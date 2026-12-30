@@ -89,6 +89,7 @@ pub fn forget(dir: &Path) -> Result<()> {
     }
     for file in [
         "identity.key",
+        "local_mcp.json",
         "state.json",
         "search.sqlite",
         "search.sqlite-wal",

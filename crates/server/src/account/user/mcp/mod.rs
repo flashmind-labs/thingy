@@ -11,8 +11,8 @@ use crate::{
     apps::{
         cloudflare as cloudflare_app,
         custom_mcp::{
-            CustomProvider, Direct, Ways, config_of, custom_tools, enabled_names, info, is_custom,
-            offered, ready,
+            self, CustomProvider, Direct, Ways, config_of, custom_tools, enabled_names, info,
+            is_custom, offered, ready,
         },
         mcp::{
             CLOUDFLARE, FASTMAIL, FastmailAccount, app_tools, display_name, is_fastmail,
@@ -222,13 +222,21 @@ impl User {
         allowed_mcps: Option<&HashSet<String>>,
     ) -> ServerTools {
         let rows = match self.mcp_servers().await {
-            Ok(rows) if !rows.is_empty() => rows,
-            Ok(_) => return ServerTools::default(),
+            Ok(rows) => rows,
             Err(error) => {
                 log::warn!("mcp: unable to list servers: {error:#}");
-                return ServerTools::default();
+                Vec::new()
             }
         };
+        let local_servers: Vec<_> = self
+            .desktops
+            .local_mcp_of(self.id())
+            .into_iter()
+            .filter(|(_, server)| allowed_mcps.is_none_or(|set| set.contains(server.id.as_str())))
+            .collect();
+        if rows.is_empty() && local_servers.is_empty() {
+            return ServerTools::default();
+        }
         let allow_fastmail = allowed_apps.is_none_or(|set| set.contains(FASTMAIL));
         let accounts = if allow_fastmail {
             fastmail_rows(&rows)
@@ -311,6 +319,14 @@ impl User {
                 let group = Group::custom(&row.name, &row.custom.as_ref()?.label);
                 Some(group.said(offered(row).instructions.as_deref()))
             }));
+        }
+
+        if !local_servers.is_empty() {
+            let (local_tools, local_hints, local_groups) =
+                custom_mcp::local_desktop_tools(&self.desktops, self.id(), &local_servers);
+            tools.extend(local_tools);
+            said.extend(local_hints);
+            groups.extend(local_groups);
         }
 
         ServerTools {

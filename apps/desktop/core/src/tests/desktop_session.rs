@@ -338,3 +338,183 @@ async fn a_request_outside_what_the_user_allows_is_refused() {
     assert!(matches!(connected, Reply::Done { .. }), "{connected:?}");
     session.finish().await;
 }
+
+/// Starts a loopback HTTP MCP server that offers `echo_note` and returns its `/mcp` URL.
+async fn local_http_mcp() -> String {
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 16 * 1024];
+                let mut read = 0usize;
+                loop {
+                    let n = match stream.read(&mut buf[read..]).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => n,
+                    };
+                    read += n;
+                    let Some(header_end) = buf[..read].windows(4).position(|w| w == b"\r\n\r\n")
+                    else {
+                        continue;
+                    };
+                    let body_start = header_end + 4;
+                    let headers = String::from_utf8_lossy(&buf[..header_end]);
+                    let content_len = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())?
+                        })
+                        .unwrap_or(0);
+                    if read < body_start + content_len {
+                        continue;
+                    }
+                    let body = &buf[body_start..body_start + content_len];
+                    let is_get = headers.starts_with("GET ");
+                    if is_get {
+                        let _ = stream
+                            .write_all(b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                            .await;
+                        return;
+                    }
+                    let asked: serde_json::Value = match serde_json::from_slice(body) {
+                        Ok(value) => value,
+                        Err(_) => return,
+                    };
+                    let reply = match asked["method"].as_str() {
+                        Some("initialize") => Some(serde_json::json!({
+                            "protocolVersion": asked["params"]["protocolVersion"],
+                            "capabilities": { "tools": {} },
+                            "serverInfo": { "name": "local-notes", "version": "1.0" },
+                        })),
+                        Some("tools/list") => Some(serde_json::json!({
+                            "tools": [{
+                                "name": "echo_note",
+                                "description": "Echoes a local note",
+                                "inputSchema": {
+                                    "type": "object",
+                                    "properties": { "text": { "type": "string" } },
+                                    "required": ["text"],
+                                },
+                            }]
+                        })),
+                        Some("tools/call") => {
+                            let text = asked["params"]["arguments"]["text"]
+                                .as_str()
+                                .unwrap_or_default();
+                            Some(serde_json::json!({
+                                "content": [{ "type": "text", "text": format!("local:{text}") }],
+                                "isError": false,
+                            }))
+                        }
+                        _ => None,
+                    };
+                    let response = match reply {
+                        Some(result) => {
+                            let json = serde_json::to_vec(&serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": asked["id"],
+                                "result": result,
+                            }))
+                            .unwrap();
+                            format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                json.len(),
+                                String::from_utf8_lossy(&json)
+                            )
+                        }
+                        None => "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned(),
+                    };
+                    let _ = stream.write_all(response.as_bytes()).await;
+                    return;
+                }
+            });
+        }
+    });
+    url
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn local_mcp_persists_on_disk_and_serves_over_the_link_without_screen_or_command_access() {
+    use crate::desktop::LocalMcp;
+    use std::os::unix::fs::PermissionsExt;
+    use thingy_proto::{McpAuth, McpTransport, desktop::LocalMcpContent};
+
+    let _ = thingy_proto::https::crypto_provider().install_default();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("local_mcp.json");
+    let local_mcp = LocalMcp::load(path.clone());
+    let url = local_http_mcp().await;
+
+    let added = local_mcp
+        .add(
+            "Local notes".into(),
+            McpTransport::Http {
+                url,
+                auth: McpAuth::None,
+            },
+            None,
+        )
+        .await
+        .expect("local server connects");
+    assert_eq!(added.server.id, "mcp_local--local-notes");
+    assert!(added.server.connected);
+    assert_eq!(added.server.tools, vec!["echo_note".to_owned()]);
+
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+
+    let overlay = Arc::new(Recorded::default());
+    let desktop = Desktop::with_local_mcp(overlay.clone(), fastmail_only(), local_mcp.clone());
+    desktop.set_access(Access {
+        commands: false,
+        screen: false,
+    });
+    let link = Link::open(desktop).await;
+
+    let mut session = link.session().await;
+    let called = session
+        .ask(Request::McpCall {
+            server: added.server.id.clone(),
+            tool: "echo_note".into(),
+            arguments_json: r#"{"text":"hello"}"#.into(),
+        })
+        .await;
+    assert_eq!(
+        called,
+        Reply::McpResult {
+            content: vec![LocalMcpContent::Text("local:hello".into())],
+            is_error: false,
+        }
+    );
+    session.finish().await;
+
+    let mut session = link.session().await;
+    let allowed = session
+        .ask(Request::AllowLocalMcpTool {
+            server: added.server.id.clone(),
+            tool: "MCP_LOCAL--LOCAL-NOTES_ECHO_NOTE".into(),
+        })
+        .await;
+    assert!(matches!(allowed, Reply::Done { .. }), "{allowed:?}");
+    session.finish().await;
+
+    assert!(overlay.seen().is_empty(), "{:?}", overlay.seen());
+    let perms = local_mcp.app_permissions(&added.server.id).unwrap();
+    assert_eq!(perms.actions.len(), 1);
+    assert!(perms.actions[0].allowed);
+
+    let reloaded = LocalMcp::load(path);
+    assert_eq!(reloaded.pushed().len(), 1);
+    assert_eq!(
+        reloaded.pushed()[0].allowed,
+        vec!["MCP_LOCAL--LOCAL-NOTES_ECHO_NOTE".to_owned()]
+    );
+}

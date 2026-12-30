@@ -12,11 +12,13 @@ import { AppPermissionsView, MAC } from "./app-permissions-view.tsx";
 import { allowedTools, chooseTool, fromPermissions, needsConfirm, stateOf, type AppTools } from "./tool-permissions-state.ts";
 import { MOBILE, WINDOWS } from "../ui/platform.ts";
 import { McpView } from "./mcp-view.tsx";
-import { authDraftOf, checkAuth, checkDraft, checkServerName, emptyDraft, nameAfterCommand, nameAfterUrl, type AddDraft, type AuthDraft, type FormField, type ProxyDraft } from "./mcp-add-state.ts";
+import { authDraftOf, checkAuth, checkDraft, checkServerName, emptyDraft, nameAfterCommand, nameAfterUrl, scopeAfterUrl, type AddDraft, type AuthDraft, type FormField, type ProxyDraft } from "./mcp-add-state.ts";
 import type { SettingsContentOwner } from "./settings.ts";
 import { S } from "../bar/core.ts";
 import { hintModel } from "../bar/hints.ts";
-import { invoke, listen } from "../ui/tauri.ts";
+import { IS_TAURI, invoke, listen } from "../ui/tauri.ts";
+
+const CAN_LOCAL = IS_TAURI && !MOBILE;
 
 // ---------- Apps ----------
 
@@ -621,7 +623,7 @@ export function drawApps() {
   if (!current || !viewIs("apps")) return;
   current.render(createElement(AppsListView, {
     apps: A.apps, accounts: A.accounts, error: A.error, connecting: A.connecting, connectError: A.connectError, servers: A.servers,
-    waiting: A.waiting, busy: A.busy, adding: A.adding, addError: A.addError, draft: A.draft,
+    waiting: A.waiting, busy: A.busy, adding: A.adding, addError: A.addError, draft: A.draft, canLocal: CAN_LOCAL,
     fields: addFields, changeDraft,
     add: () => void addServer(), startAdd: startServerAdd,
     cancelAdd: cancelServerAdd,
@@ -678,13 +680,16 @@ export function hostOf(url: string) {
 /// their own value; a change of choice or rows (`redraw`) draws the form again. The name follows
 /// the URL or command line until the user types one.
 function changeDraft(edit: Edit<AddDraft>, redraw: boolean) {
-  const previous = A.draft, next = edit(previous);
-  const follows = !next.nameTyped && (next.via !== previous.via || next.url !== previous.url || next.line !== previous.line);
-  A.draft = follows ? { ...next, name: next.via === "http" ? nameAfterUrl(next, next.url) : nameAfterCommand(next, next.line) } : next;
+  const previous = A.draft, edited = edit(previous);
+  const nextScope = scopeAfterUrl(edited, CAN_LOCAL);
+  const scoped = nextScope !== edited.scope ? { ...edited, scope: nextScope, proxy: nextScope === "local" && (edited.proxy.kind === "rayfish" || edited.proxy.kind === "tailscale") ? { kind: "none" as const } : edited.proxy } : edited;
+  const follows = !scoped.nameTyped && (scoped.via !== previous.via || scoped.url !== previous.url || scoped.line !== previous.line);
+  A.draft = follows ? { ...scoped, name: scoped.via === "http" ? nameAfterUrl(scoped, scoped.url) : nameAfterCommand(scoped, scoped.line) } : scoped;
   const field = addFields.name.current;
   if (field && field.value !== A.draft.name) field.value = A.draft.name;
-  if (A.addError && A.addError.field !== "form") A.addError = null;
-  if (redraw) drawApps();
+  const clearedError = A.addError !== null && A.addError.field !== "form";
+  if (clearedError) A.addError = null;
+  if (redraw || A.draft.scope !== previous.scope || clearedError) drawApps();
 }
 
 /// The add form's input that shows `field`'s mistake, when it has one of its own.
@@ -712,7 +717,8 @@ export async function addServer() {
   drawApps();
 
   try {
-    const server = await invoke<McpServer>("add_mcp_server_with", checked.value);
+    const command = CAN_LOCAL && A.draft.scope === "local" ? "add_local_mcp_server" : "add_mcp_server_with";
+    const server = await invoke<McpServer>(command, checked.value);
     if (addFormVersion === version) { A.adding = false; A.draft = emptyDraft(); }
     if (waitsForBrowser(server)) A.waiting = server.id;
   } catch (e) {

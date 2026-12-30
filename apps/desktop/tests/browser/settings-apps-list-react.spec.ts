@@ -83,3 +83,57 @@ test("kitesurf cdp toggle under integrations turns remote cdp on and off", async
   await expect(toggle).toHaveAttribute("aria-checked", "true");
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_kitesurf").map(call => call.args))).toEqual([{ enabled: true }]);
 });
+
+test("loopback URLs switch to Local, and local URL or command servers stay off the Thingy server", async ({ page }) => {
+  const localHttp = { id: "mcp_local--local-notes", name: "Local notes", url: "http://127.0.0.1:8080/mcp", connected: true, sign_in: false, tools: ["search"], icon_url: null, transport: { kind: "http", auth: { kind: "none" }, proxy: null } };
+  const localStdio = { id: "mcp_local--filesystem", name: "Filesystem", url: "npx -y @modelcontextprotocol/server-filesystem /srv/notes", connected: true, sign_in: false, tools: ["read_file"], icon_url: null, transport: { kind: "stdio", command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/notes"], env: ["API_KEY"], place: "mac", hosted: null, computer: null }, process: { kind: "stopped" } };
+  await openDesktop(page, {
+    settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false },
+    list_apps: [app],
+    list_mcp_servers: [server],
+    add_local_mcp_server: localHttp,
+    get_rayfish: { unavailable: null, networks: [] },
+    get_tailscale: { unavailable: null, status: "connected", sign_in_url: null, tailnet: "example", address: "100.64.0.1", machines: [] },
+    list_secrets: [{ name: "GITHUB_TOKEN", hosts: ["api.github.com"], created_at: 0, updated_at: 0, unreadable: false, always: [] }],
+    list_mcp_tools: { tools: [{ name: "search", description: "Search notes", enabled: true, usable: true }] },
+    app_permissions: { level: "ask", actions: [] },
+    app_tools: { level: "ask", tools: [] },
+  });
+  const settings = await openSettings(page);
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+  await settings.getByRole("button", { name: "New connection" }).click();
+
+  await expect(settings.getByRole("radio", { name: "Remote", exact: true })).toHaveAttribute("aria-checked", "true");
+  await expect(settings.getByRole("radio", { name: "Rayfish", exact: true })).toBeVisible();
+  await settings.getByRole("textbox", { name: "Server URL" }).fill("http://127.0.0.1:8080/mcp");
+  await expect(settings.getByRole("radio", { name: "Local", exact: true })).toHaveAttribute("aria-checked", "true");
+  await expect(settings.getByText("Stays on this computer. Available while Thingy is open here.")).toBeVisible();
+  await expect(settings.getByRole("radio", { name: "Rayfish", exact: true })).toHaveCount(0);
+  await expect(settings.getByRole("radio", { name: "Tailscale", exact: true })).toHaveCount(0);
+
+  await settings.getByRole("textbox", { name: "Name" }).fill("Local notes");
+  await page.evaluate(value => window.__navigation.respond("list_mcp_servers", value), [server, localHttp]);
+  await settings.getByRole("button", { name: "Add server" }).click();
+
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_local_mcp_server").map(call => call.args))).toEqual([
+    { name: "Local notes", transport: { kind: "http", url: "http://127.0.0.1:8080/mcp", auth: { kind: "none" } } },
+  ]);
+  const row = settings.locator("[data-mopen='mcp_local--local-notes']");
+  await expect(row).toContainText("Local");
+  await row.click();
+  await expect(settings.getByText("Local (this computer only)")).toBeVisible();
+  await settings.getByRole("button", { name: "Apps", exact: true }).click();
+
+  await settings.getByRole("button", { name: "New connection" }).click();
+  await settings.getByRole("radio", { name: "Command", exact: true }).click();
+  await expect(settings.getByRole("checkbox", { name: "GITHUB_TOKEN" })).toBeVisible();
+  await settings.getByRole("radio", { name: "Local", exact: true }).click();
+  await expect(settings.getByRole("checkbox", { name: "GITHUB_TOKEN" })).toHaveCount(0);
+  await expect(settings.getByRole("radio", { name: "Thingy server" })).toHaveCount(0);
+  await settings.getByRole("textbox", { name: "Command" }).fill("npx -y @modelcontextprotocol/server-filesystem /srv/notes");
+  await page.evaluate(value => window.__navigation.respond("add_local_mcp_server", value), localStdio);
+  await page.evaluate(value => window.__navigation.respond("list_mcp_servers", value), [server, localHttp, localStdio]);
+  await settings.getByRole("button", { name: "Add server" }).click();
+
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_local_mcp_server").length)).toBe(2);
+});

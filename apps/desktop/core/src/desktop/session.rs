@@ -15,6 +15,7 @@
 use super::{
     background,
     hands::{self, Handled, Hands, Spot},
+    local_mcp::LocalMcp,
 };
 use iroh::endpoint::Connection;
 use std::{
@@ -28,7 +29,8 @@ use std::{
     time::Duration,
 };
 use thingy_proto::desktop::{
-    Access, HOLDING_EVERY, Held, Permission, Reply, Request, read_frame, write_frame,
+    Access, HOLDING_EVERY, Held, LocalMcpContent, Permission, Reply, Request, read_frame,
+    write_frame,
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -102,6 +104,8 @@ pub struct Desktop {
     /// What the user lets the assistant do here. A request outside it is
     /// refused, whatever the server offered its model.
     access: watch::Sender<Access>,
+    /// Local MCP servers saved on this computer.
+    local_mcp: LocalMcp,
 }
 
 impl Desktop {
@@ -109,6 +113,15 @@ impl Desktop {
     /// with `connector`.
     pub fn new(overlay: Arc<dyn Overlay>, connector: Connector) -> Arc<Self> {
         Self::with_hands(overlay, connector, hands::new)
+    }
+
+    /// This computer's desktop with `local_mcp` serving local MCP tool calls.
+    pub fn with_local_mcp(
+        overlay: Arc<dyn Overlay>,
+        connector: Connector,
+        local_mcp: LocalMcp,
+    ) -> Arc<Self> {
+        Self::build(overlay, connector, hands::new, HOLDING_EVERY, local_mcp)
     }
 
     pub fn with_hands(
@@ -126,6 +139,16 @@ impl Desktop {
         hands: impl Fn() -> Box<dyn Hands> + Send + Sync + 'static,
         every: Duration,
     ) -> Arc<Self> {
+        Self::build(overlay, connector, hands, every, LocalMcp::empty())
+    }
+
+    fn build(
+        overlay: Arc<dyn Overlay>,
+        connector: Connector,
+        hands: impl Fn() -> Box<dyn Hands> + Send + Sync + 'static,
+        every: Duration,
+        local_mcp: LocalMcp,
+    ) -> Arc<Self> {
         Arc::new(Self {
             overlay,
             hands: Box::new(hands),
@@ -136,7 +159,13 @@ impl Desktop {
             held: watch::Sender::new(None),
             holding_every: every,
             access: watch::Sender::new(Access::ALL),
+            local_mcp,
         })
+    }
+
+    /// Local MCP servers managed on this computer.
+    pub fn local_mcp(&self) -> &LocalMcp {
+        &self.local_mcp
     }
 
     /// Sets what the user lets the assistant do here, for the requests
@@ -348,6 +377,50 @@ impl Desktop {
 
         if let Request::McpStdio { command, args, env } = first {
             super::mcp::bridge(&command, &args, env, send, recv).await?;
+            return Ok(Ending::Finished);
+        }
+
+        if let Request::McpCall {
+            server,
+            tool,
+            arguments_json,
+        } = first
+        {
+            let reply = match self.local_mcp.call(&server, &tool, &arguments_json).await {
+                Ok((content, is_error)) => {
+                    let content = content
+                        .into_iter()
+                        .map(|block| match block {
+                            LocalMcpContent::Text(text) => {
+                                LocalMcpContent::Text(super::sessions::scrub(text))
+                            }
+                            other => other,
+                        })
+                        .collect();
+                    Reply::McpResult { content, is_error }
+                }
+                Err(reason) => Reply::Failed {
+                    reason: super::sessions::scrub(reason),
+                    missing: None,
+                },
+            };
+            let mut send = send;
+            write_frame(&mut send, &reply).await?;
+            return Ok(Ending::Finished);
+        }
+
+        if let Request::AllowLocalMcpTool { server, tool } = first {
+            let reply = match self.local_mcp.allow_tool(&server, &tool) {
+                Ok(()) => Reply::Done {
+                    detail: format!("Allowed {tool}."),
+                },
+                Err(reason) => Reply::Failed {
+                    reason,
+                    missing: None,
+                },
+            };
+            let mut send = send;
+            write_frame(&mut send, &reply).await?;
             return Ok(Ending::Finished);
         }
 
@@ -626,7 +699,10 @@ fn too_wide(request: &Request, goal: &str) -> Option<Reply> {
 /// session need neither.
 fn refused(request: &Request, access: Access) -> Option<Reply> {
     let reason = match request {
-        Request::ConnectApp { .. } | Request::End {} => return None,
+        Request::ConnectApp { .. }
+        | Request::McpCall { .. }
+        | Request::AllowLocalMcpTool { .. }
+        | Request::End {} => return None,
         Request::RunCommand { .. }
         | Request::RunWithSecrets { .. }
         | Request::StartSession { .. }

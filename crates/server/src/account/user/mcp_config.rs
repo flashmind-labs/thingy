@@ -26,9 +26,12 @@ impl User {
             .await
     }
 
-    /// What Thingy may do in each app.
+    /// What Thingy may do in each app, including any linked local desktop MCPs.
     pub(crate) async fn app_rules(&self) -> Result<Rules> {
-        Ok(Rules::from(self.store.app_permissions(&self.key).await?))
+        let mut rows = self.store.app_permissions(&self.key).await?;
+        rows.retain(|row| !crate::protocol::desktop::is_local_mcp(&row.app));
+        rows.extend(self.desktops.local_mcp_rules_of(self.id()));
+        Ok(Rules::from(rows))
     }
 
     pub(crate) async fn save_app_permissions(&self, row: &AppPermissionRow) -> Result<()> {

@@ -6447,6 +6447,7 @@ version = "0.1.0"
 dependencies = [
  "ammonia",
  "anyhow",
+ "async-trait",
  "base64 0.23.1",
  "battery",
  "block2",
@@ -6478,6 +6479,8 @@ dependencies = [
  "pulldown-latex",
  "qrcode",
  "regex",
+ "reqwest",
+ "rmcp",
  "secrecy",
  "serde",
  "serde_bytes",

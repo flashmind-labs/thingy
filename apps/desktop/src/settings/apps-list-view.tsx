@@ -17,7 +17,7 @@ import type { CloudflareState } from "./cloudflare-state.ts";
 import { CloudflareRow } from "./cloudflare-view.tsx";
 import type { AddFields, App, AppAccount, ComposioIntegration, ConnectError, KitesurfState, McpRefresh, McpServer, OnePasswordState, TelegramLogin } from "./apps.ts";
 import { appRefreshKey } from "./apps.ts";
-import { AUTH_CHOICES, addRow, chooseAuth, editRow, parseAuthChoice, removeRow, serverIcon, serverSubtitle, type AddDraft, type AuthDraft, type FormField, type PairRow, type ProxyDraft } from "./mcp-add-state.ts";
+import { AUTH_CHOICES, addRow, chooseAuth, chooseScope, editRow, isLocalMcp, parseAuthChoice, removeRow, serverIcon, serverSubtitle, type AddDraft, type AuthDraft, type FormField, type PairRow, type ProxyDraft } from "./mcp-add-state.ts";
 
 /// A mistake shown on the field it belongs to; `form` is one the server sent back.
 /// A change to a form's draft, made to the draft as it is when the change lands, since inputs
@@ -29,6 +29,8 @@ export type FormError = { field: FormField | "form"; message: string } | null;
 interface Props {
   apps: App[] | null; accounts: Record<string, AppAccount[]>; error: string; connecting: string | null; connectError: ConnectError | null;
   servers: McpServer[] | null; waiting: string | null; busy: string | null; adding: boolean; addError: FormError; draft: AddDraft; fields: AddFields;
+  /// Whether this app can store and run local desktop MCP servers.
+  canLocal?: boolean;
   /// Takes the add form as typed; `redraw` when a choice or a row changed rather than text.
   changeDraft(edit: Edit<AddDraft>, redraw: boolean): void;
   /// Apps and servers whose tools are being read again, or failed to be, by key.
@@ -149,8 +151,10 @@ function ServerRow({ server, p }: { server: McpServer; p: Props }) {
   // A server that is not connected opens too, so its sign-in can be changed, for example to a token.
   const openable = p.waiting !== server.id && p.busy !== server.id, open = () => p.openServer(server.id);
   const refresh = p.refresh.get(server.id) ?? null, failed = refresh?.kind === "failed" ? refresh.message : null;
+  const local = isLocalMcp(server.id);
   return <div className={`dappr${openable ? " on" : ""}`} data-mopen={openable ? server.id : undefined} role={openable ? "button" : undefined} tabIndex={openable ? 0 : undefined} onClick={openable ? open : undefined} onKeyDown={openable ? e => openOnKey(e, open) : undefined}>
     <ServerIcon server={server} /><span className="tt"><b>{server.name}</b>{failed ? <small className="derr" role="alert">{failed}</small> : <small className={server.transport?.kind === "stdio" ? "dmono" : undefined}>{serverSubtitle(server)}</small>}</span>
+    {local && <span className="dtag">Local</span>}
     {p.waiting === server.id ? <Waiting cancel={p.cancelServer} /> : p.busy === server.id ? <span className="dmuted"><Spinner /></span> : server.connected ? <><span className="dtag ok">{plural(server.tools.length, "tool", "tools")}</span><RefreshButton name={server.name} refresh={refresh} run={() => p.refreshServer(server.id)} /><Chevron /></> : <><span className="dtag ask">{server.sign_in ? "Sign-in expired" : "Not connected"}</span><button className="dbtn pri" disabled={!!p.busy} onClick={e => { e.stopPropagation(); p.connectServer(server.id); }} onKeyDown={e => e.stopPropagation()}>{server.sign_in ? "Sign in" : "Retry"}</button><button className="dbtn quiet warn" disabled={!!p.busy} onClick={e => { e.stopPropagation(); p.removeServer(server.id); }} onKeyDown={e => e.stopPropagation()}>Remove</button><Chevron /></>}
   </div>;
 }
@@ -160,6 +164,7 @@ export function RefreshButton({ name, refresh, run }: { name: string; refresh: M
   return <button type="button" className="dbtn quiet small" aria-label="Refresh tools" title={`Read ${name}'s tools again`} aria-busy={busy} disabled={busy} onClick={e => { e.stopPropagation(); run(); }} onKeyDown={e => e.stopPropagation()}>{busy ? <Spinner /> : <Icon name="sync" size={13} />}</button>;
 }
 const VIA_CHOICES = [["http", "URL"], ["stdio", "Command"]] as const;
+const SCOPE_CHOICES = [["remote", "Remote"], ["local", "Local"]] as const;
 const PLACE_CHOICES = [["mac", "This Mac"], ["server", "Thingy server"]] as const;
 const PROXY_CHOICES = [["none", "None"], ["rayfish", "Rayfish"], ["tailscale", "Tailscale"], ["custom", "Custom"]] as const;
 
@@ -193,6 +198,7 @@ export function ProxyChoice({ proxy, rayfish, openRayfish, tailscale, openTailsc
 function AddServer({ p }: { p: Props }) {
   const draft = p.draft, busy = p.busy === "new", error = p.addError, change = p.changeDraft;
   const http = draft.via === "http", first = http ? p.fields.url : p.fields.line;
+  const canLocal = !!p.canLocal, local = canLocal && draft.scope === "local";
   const said = (field: FormField | "form") => error?.field === field ? error.message : "";
   const text = { autoComplete: "off", spellCheck: false, disabled: busy } as const;
   useLayoutEffect(() => { first.current?.focus(); }, [draft.via]);
@@ -201,19 +207,24 @@ function AddServer({ p }: { p: Props }) {
     <FormRow title="Connect with" id={null} error="" note={null}>
       <Segments title="Connect with" options={VIA_CHOICES} value={draft.via} disabled={() => busy} pick={via => change(d => ({ ...d, via }), true)} />
     </FormRow>
+    {canLocal && <FormRow title="Location" id={null} error="" note={local ? "Stays on this computer. Available while Thingy is open here." : null}>
+      <Segments title="Location" options={SCOPE_CHOICES} value={draft.scope} disabled={() => busy} pick={scope => change(d => chooseScope(d, scope), true)} />
+    </FormRow>}
     {http
-      ? <FormRow key="url" title="Server URL" id="murl" error={said("url")} note={null}><input ref={p.fields.url} id="murl" className="url" maxLength={2000} placeholder="https://example.com/mcp" {...text} defaultValue={draft.url} onChange={e => { const url = e.currentTarget.value; change(d => ({ ...d, url }), false); }} /></FormRow>
+      ? <FormRow key="url" title="Server URL" id="murl" error={said("url")} note={null}><input ref={p.fields.url} id="murl" className="url" maxLength={2000} placeholder={local ? "http://127.0.0.1:8080/mcp" : "https://example.com/mcp"} {...text} defaultValue={draft.url} onChange={e => { const url = e.currentTarget.value; change(d => ({ ...d, url }), false); }} /></FormRow>
       : <FormRow key="line" title="Command" id="mline" error={said("line")} note={null}><input ref={p.fields.line} id="mline" className="url" maxLength={8000} placeholder="npx -y @modelcontextprotocol/server-filesystem ~/Documents" {...text} defaultValue={draft.line} onChange={e => { const line = e.currentTarget.value; change(d => ({ ...d, line }), false); }} /></FormRow>}
     <FormRow title="Name" id="mname" error={said("name")} note={null}><input ref={p.fields.name} id="mname" maxLength={60} placeholder="Team notes" {...text} defaultValue={draft.name} onChange={e => { const name = e.currentTarget.value; change(d => ({ ...d, name, nameTyped: true }), false); }} /></FormRow>
     {http
       ? <>
         <AuthFields auth={draft.auth} error={error} busy={busy} prefix="m" guesses change={(edit, redraw) => change(d => ({ ...d, auth: edit(d.auth) }), redraw)} />
-        <ProxyChoice proxy={draft.proxy} rayfish={p.rayfish} openRayfish={p.openRayfish} tailscale={p.tailscale} openTailscale={p.openTailscale} oauth={draft.auth.choice === "oauth"} error={said("proxy")} busy={busy} change={(proxy, redraw) => change(d => ({ ...d, proxy }), redraw)} />
+        <ProxyChoice proxy={draft.proxy} rayfish={local ? null : p.rayfish} openRayfish={p.openRayfish} tailscale={local ? null : p.tailscale} openTailscale={p.openTailscale} oauth={draft.auth.choice === "oauth"} error={said("proxy")} busy={busy} change={(proxy, redraw) => change(d => ({ ...d, proxy }), redraw)} />
       </>
       : <>
         <PairRows rows={draft.env} title="Environment" what="Variable" placeholder="API_KEY" prefix="menv" error={said("env")} busy={busy} change={(edit, redraw) => change(d => ({ ...d, env: edit(d.env) }), redraw)} />
-        <SecretPicks picked={draft.secrets} busy={busy} change={secrets => change(d => ({ ...d, secrets }), true)} />
-        <RunsOn draft={draft} busy={busy} change={change} />
+        {!local && <>
+          <SecretPicks picked={draft.secrets} busy={busy} change={secrets => change(d => ({ ...d, secrets }), true)} />
+          <RunsOn draft={draft} busy={busy} change={change} />
+        </>}
       </>}
     <FormEnd submit="Add server" busy={busy ? "Connecting…" : null} ready={true} error={said("form")} cancel={p.cancelAdd} />
   </form>;

@@ -12,6 +12,7 @@ pub mod chrome;
 pub mod escape;
 mod files;
 pub mod hands;
+pub mod local_mcp;
 mod mcp;
 pub mod presses;
 pub mod privacy;
@@ -35,6 +36,7 @@ mod keys;
 #[cfg(target_os = "macos")]
 mod mac;
 
+pub use local_mcp::LocalMcp;
 pub use session::{Connector, Desktop, Ending, Overlay, Place, SessionId, serve};
 
 /// The overlay windows' title. Screenshots leave out every Thingy window.

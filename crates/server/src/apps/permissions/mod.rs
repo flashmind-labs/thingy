@@ -228,7 +228,8 @@ impl ToolApp {
             ToolApp::Catalog(app) => app.name.to_owned(),
             ToolApp::Added { slug, .. } => capitalize(
                 &slug
-                    .strip_prefix(ADDED_PREFIX)
+                    .strip_prefix(crate::protocol::desktop::LOCAL_MCP_PREFIX)
+                    .or_else(|| slug.strip_prefix(ADDED_PREFIX))
                     .unwrap_or(slug)
                     .replace(['-', '_'], " "),
             ),

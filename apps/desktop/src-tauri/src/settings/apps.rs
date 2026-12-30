@@ -1,10 +1,16 @@
 //! The Apps page's commands: connecting apps and MCP servers, and what
 //! Thingy may do in each. The work is the core's (`settings::apps`).
 
-use crate::{bar, center, error::Result, thingy::Service};
+use crate::{
+    bar, center,
+    desktop::DesktopLink,
+    error::{DesktopError, Result},
+    thingy::Service,
+};
 use std::sync::Arc;
 use tauri::{AppHandle, Manager, State};
 use thingy_desktop_core::{
+    desktop::LocalMcp,
     events::{CoreEvent, Events},
     settings::apps::{McpLink, mcp_link},
     thingy::Thingy,
@@ -16,7 +22,7 @@ use thingy_proto::{
     McpTransport, OnePasswordState, RayfishInvite, RayfishState, RefreshOnePassword,
     RemoveAppAccount, RemoveMcpServer, RenameMcpServer, SecretText, SetMcpComputer, SetMcpProxy,
     SetMcpTool, SetOnePassword, SignInTailscale, SignOutTailscale, TailscaleState,
-    TelegramAuthStep, UseRayfishForMcp, UseTailscaleForMcp,
+    TelegramAuthStep, UseRayfishForMcp, UseTailscaleForMcp, desktop::is_local_mcp,
 };
 use url::Url;
 
@@ -113,19 +119,43 @@ pub async fn submit_telegram_password(
 }
 
 #[tauri::command]
-pub async fn app_permissions(thingy: Service<'_>, slug: String) -> Result<PermissionsView> {
+pub async fn app_permissions(
+    thingy: Service<'_>,
+    local_mcp: State<'_, LocalMcp>,
+    slug: String,
+) -> Result<PermissionsView> {
+    if is_local_mcp(&slug) {
+        return local_mcp.app_permissions(&slug);
+    }
     thingy.app_permissions(slug).await
 }
 
 /// Every tool of an app, an added server (by id) or this Mac (`mac`).
 #[tauri::command]
-pub async fn app_tools(thingy: Service<'_>, slug: String) -> Result<ToolsView> {
+pub async fn app_tools(
+    thingy: Service<'_>,
+    local_mcp: State<'_, LocalMcp>,
+    slug: String,
+) -> Result<ToolsView> {
+    if is_local_mcp(&slug) {
+        return local_mcp.app_tools(&slug);
+    }
     thingy.app_tools(slug).await
 }
 
 /// Re-fetches the tool list for an app, bypassing server caches.
 #[tauri::command]
-pub async fn refresh_app_tools(thingy: Service<'_>, slug: String) -> Result<ToolsView> {
+pub async fn refresh_app_tools(
+    app: AppHandle,
+    thingy: Service<'_>,
+    local_mcp: State<'_, LocalMcp>,
+    slug: String,
+) -> Result<ToolsView> {
+    if is_local_mcp(&slug) {
+        let _ = local_mcp.reconnect(&slug, None).await?;
+        sync_link(&app);
+        return local_mcp.app_tools(&slug);
+    }
     thingy.refresh_app_tools(slug).await
 }
 
@@ -133,17 +163,38 @@ pub async fn refresh_app_tools(thingy: Service<'_>, slug: String) -> Result<Tool
 /// skip asking under `ask`.
 #[tauri::command]
 pub async fn set_app_permissions(
+    app: AppHandle,
     thingy: Service<'_>,
+    local_mcp: State<'_, LocalMcp>,
     slug: String,
     level: String,
     allowed: Vec<String>,
 ) -> Result<()> {
+    if is_local_mcp(&slug) {
+        local_mcp.set_permissions(&slug, &level, allowed)?;
+        sync_link(&app);
+        return Ok(());
+    }
     thingy.set_app_permissions(slug, &level, allowed).await
 }
 
 #[tauri::command]
-pub async fn list_mcp_servers(thingy: Service<'_>) -> Result<Vec<McpServer>> {
-    thingy.call(ListMcpServers {}).await
+pub async fn list_mcp_servers(
+    thingy: Service<'_>,
+    local_mcp: State<'_, LocalMcp>,
+) -> Result<Vec<McpServer>> {
+    let local = local_mcp.list();
+    match thingy.call(ListMcpServers {}).await {
+        Ok(mut remote) => {
+            remote.extend(local);
+            Ok(remote)
+        }
+        Err(error) if !local.is_empty() => {
+            log::debug!("listing remote MCP servers failed, showing local ones: {error}");
+            Ok(local)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Adds a server reached over `transport`: a URL with its sign-in, or a
@@ -162,6 +213,21 @@ pub async fn add_mcp_server_with(
         .await
 }
 
+/// Adds a local MCP server kept only on this computer (`local_mcp.json`).
+#[tauri::command]
+pub async fn add_local_mcp_server(
+    app: AppHandle,
+    sign_in: State<'_, SignIn>,
+    name: String,
+    transport: McpTransport,
+) -> Result<McpServer> {
+    let server = sign_in
+        .add_local_mcp_server(name, tidy_transport(transport), signed_in(app.clone()))
+        .await?;
+    sync_link(&app);
+    Ok(server)
+}
+
 /// Changes how Thingy signs in to server `id`, then connects it again as
 /// `connect_mcp_server` does.
 #[tauri::command]
@@ -171,9 +237,11 @@ pub async fn set_mcp_auth(
     id: String,
     auth: McpAuth,
 ) -> Result<McpServer> {
-    sign_in
-        .set_mcp_auth(id, tidy_auth(auth), signed_in(app))
-        .await
+    let server = sign_in
+        .set_mcp_auth(id, tidy_auth(auth), signed_in(app.clone()))
+        .await?;
+    sync_link(&app);
+    Ok(server)
 }
 
 #[tauri::command]
@@ -206,6 +274,11 @@ pub async fn leave_rayfish_network(thingy: Service<'_>, network: String) -> Resu
 
 #[tauri::command]
 pub async fn use_rayfish_for_mcp(thingy: Service<'_>, id: String) -> Result<McpServer> {
+    if is_local_mcp(&id) {
+        return Err(DesktopError::BadRequest(
+            "Rayfish runs on the Thingy server. Local servers connect from this computer.".into(),
+        ));
+    }
     thingy.call(UseRayfishForMcp { id }).await
 }
 
@@ -226,6 +299,11 @@ pub async fn sign_out_tailscale(thingy: Service<'_>) -> Result<TailscaleState> {
 
 #[tauri::command]
 pub async fn use_tailscale_for_mcp(thingy: Service<'_>, id: String) -> Result<McpServer> {
+    if is_local_mcp(&id) {
+        return Err(DesktopError::BadRequest(
+            "Tailscale runs on the Thingy server. Local servers connect from this computer.".into(),
+        ));
+    }
     thingy.call(UseTailscaleForMcp { id }).await
 }
 
@@ -265,21 +343,44 @@ pub async fn set_mcp_computer(
     id: String,
     computer: String,
 ) -> Result<McpServer> {
+    if is_local_mcp(&id) {
+        return Err(DesktopError::BadRequest(
+            "A local server stays on this computer.".into(),
+        ));
+    }
     thingy.call(SetMcpComputer { id, computer }).await
 }
 
 #[tauri::command]
 pub async fn set_mcp_proxy(
+    app: AppHandle,
     thingy: Service<'_>,
+    local_mcp: State<'_, LocalMcp>,
     id: String,
     proxy: Option<SecretText>,
 ) -> Result<McpServer> {
+    if is_local_mcp(&id) {
+        let server = local_mcp.set_proxy(&id, proxy).await?;
+        sync_link(&app);
+        return Ok(server);
+    }
     thingy.call(SetMcpProxy { id, proxy }).await
 }
 
 /// Renames server `id`; its tools and permissions stay as they are.
 #[tauri::command]
-pub async fn rename_mcp_server(thingy: Service<'_>, id: String, name: String) -> Result<McpServer> {
+pub async fn rename_mcp_server(
+    app: AppHandle,
+    thingy: Service<'_>,
+    local_mcp: State<'_, LocalMcp>,
+    id: String,
+    name: String,
+) -> Result<McpServer> {
+    if is_local_mcp(&id) {
+        let server = local_mcp.rename(&id, &name)?;
+        sync_link(&app);
+        return Ok(server);
+    }
     thingy
         .call(RenameMcpServer {
             id,
@@ -380,37 +481,72 @@ pub async fn connect_mcp_server(
     sign_in: State<'_, SignIn>,
     id: String,
 ) -> Result<McpServer> {
-    sign_in.connect_mcp_server(id, signed_in(app)).await
+    let server = sign_in
+        .connect_mcp_server(id, signed_in(app.clone()))
+        .await?;
+    sync_link(&app);
+    Ok(server)
 }
 
 /// Once an MCP sign-in ends, Apps opens and the bar hears `mcp-signed-in`
 /// with `null`, or why it failed.
 fn signed_in(app: AppHandle) -> impl FnOnce(Option<String>) + Send + 'static {
     move |failed| {
+        sync_link(&app);
         bar::show(&app, Some("apps"));
         app.state::<Events>().send(CoreEvent::McpSignedIn(failed));
     }
 }
 
+fn sync_link(app: &AppHandle) {
+    if let Some(link) = app.try_state::<DesktopLink>() {
+        link.sync();
+    }
+}
+
 /// Every tool server `id` lists, and which of them Thingy uses.
 #[tauri::command]
-pub async fn list_mcp_tools(thingy: Service<'_>, id: String) -> Result<McpTools> {
+pub async fn list_mcp_tools(
+    thingy: Service<'_>,
+    local_mcp: State<'_, LocalMcp>,
+    id: String,
+) -> Result<McpTools> {
+    if is_local_mcp(&id) {
+        return local_mcp.list_tools(&id);
+    }
     thingy.call(ListMcpTools { id }).await
 }
 
 /// Turns one tool of server `id` on or off for Thingy.
 #[tauri::command]
 pub async fn set_mcp_tool(
+    app: AppHandle,
     thingy: Service<'_>,
+    local_mcp: State<'_, LocalMcp>,
     id: String,
     tool: String,
     enabled: bool,
 ) -> Result<McpTools> {
+    if is_local_mcp(&id) {
+        let tools = local_mcp.set_tool(&id, &tool, enabled)?;
+        sync_link(&app);
+        return Ok(tools);
+    }
     thingy.call(SetMcpTool { id, tool, enabled }).await
 }
 
 #[tauri::command]
-pub async fn remove_mcp_server(thingy: Service<'_>, id: String) -> Result<()> {
+pub async fn remove_mcp_server(
+    app: AppHandle,
+    thingy: Service<'_>,
+    local_mcp: State<'_, LocalMcp>,
+    id: String,
+) -> Result<()> {
+    if is_local_mcp(&id) {
+        local_mcp.remove(&id).await?;
+        sync_link(&app);
+        return Ok(());
+    }
     thingy.call(RemoveMcpServer { id }).await
 }
 
@@ -475,9 +611,17 @@ pub fn open_link(app: &AppHandle, url: &str) {
     };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let thingy = app.state::<Arc<Thingy>>().inner().clone();
+        let local_mcp = app.state::<LocalMcp>().inner().clone();
+        let finished = if local_mcp.has_pending_sign_in(&callback.state) {
+            let result = local_mcp.finish_sign_in(callback).await;
+            sync_link(&app);
+            result
+        } else {
+            let thingy = app.state::<Arc<Thingy>>().inner().clone();
+            thingy.finish_mcp_sign_in(callback).await
+        };
 
-        match thingy.finish_mcp_sign_in(callback).await {
+        match finished {
             Ok(()) => {
                 back_to_chat(&app);
                 app.state::<Events>().send(CoreEvent::McpSignedIn(None));

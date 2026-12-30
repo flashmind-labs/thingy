@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 use tauri::async_runtime::JoinHandle;
-use thingy_proto::desktop::{Access, Push, write_frame};
+use thingy_proto::desktop::{Access, LocalMcpServer, Push, write_frame};
 use tokio::{sync::watch as channel, time::sleep};
 
 /// The first and longest pause before dialing again.
@@ -42,23 +42,35 @@ impl DesktopLink {
         }
     }
 
-    /// Uses `access`: dials the link while it allows anything, and closes
-    /// it once it allows nothing. The server hears each change at once.
+    /// Uses `access`: dials the link while it allows anything or has local
+    /// MCP servers, and closes it once neither is active. The server hears
+    /// each change at once.
     pub(crate) fn set_access(&self, access: Access) {
         self.desktop.set_access(access);
-
-        if !access.any() {
-            self.stop();
-            return;
-        }
-
-        self.start();
+        self.sync();
 
         // Only seeing and using the screen needs Accessibility and Screen
         // Recording: the first time it is on in a launch, they are asked for.
         if access.screen {
             let desktop = self.desktop.clone();
             tauri::async_runtime::spawn_blocking(move || desktop.ask_access());
+        }
+    }
+
+    /// Starts or stops the link based on whether Mac access or local MCP
+    /// servers need it.
+    pub(crate) fn sync(&self) {
+        let needed = *self.desktop.access().borrow()
+            != Access {
+                commands: false,
+                screen: false,
+            }
+            || self.desktop.local_mcp().has_pushed();
+
+        if needed {
+            self.start();
+        } else {
+            self.stop();
         }
     }
 
@@ -116,6 +128,7 @@ async fn follow(thingy: Arc<Thingy>, desktop: Arc<Desktop>) {
                 log::info!("the desktop link closed: {ended}");
             }
             () = push_access(&connection, desktop.access()) => {}
+            () = push_local_mcp(&connection, desktop.local_mcp().subscribe_pushed()) => {}
             () = thingy.until_unlinked() => {
                 connection.close(VarInt::from_u32(CLOSED), b"signed out");
             }
@@ -155,6 +168,35 @@ async fn push_access(connection: &Connection, mut access: channel::Receiver<Acce
 async fn push_one(connection: &Connection, access: Access) -> anyhow::Result<()> {
     let mut send = connection.open_uni().await?;
     write_frame(&mut send, &Push::Access(access)).await?;
+    send.finish()?;
+    Ok(())
+}
+
+/// Pushes local MCP server schemas and permissions to the server on connect
+/// and whenever they change.
+async fn push_local_mcp(
+    connection: &Connection,
+    mut servers: channel::Receiver<Vec<LocalMcpServer>>,
+) {
+    loop {
+        let now = servers.borrow_and_update().clone();
+
+        if let Err(e) = push_local_one(connection, now).await {
+            log::info!("telling the server about local MCP servers: {e}");
+        }
+
+        if servers.changed().await.is_err() {
+            return std::future::pending().await;
+        }
+    }
+}
+
+async fn push_local_one(
+    connection: &Connection,
+    servers: Vec<LocalMcpServer>,
+) -> anyhow::Result<()> {
+    let mut send = connection.open_uni().await?;
+    write_frame(&mut send, &Push::LocalMcp(servers)).await?;
     send.finish()?;
     Ok(())
 }

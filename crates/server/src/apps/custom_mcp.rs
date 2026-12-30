@@ -19,11 +19,13 @@ use crate::{
         mcp::lost_login,
         permissions::{ServerHint, ServerHints, ServerTool, ToolSlug},
         rayfish::RayfishError,
+        shelf::Group,
         tailscale::TailscaleError,
     },
     lock,
     protocol::{
         McpAuthInfo, McpProcess, McpServer as McpServerInfo, McpTool, McpTools, McpTransportInfo,
+        desktop::LocalMcpServer,
     },
     store::{CustomMcp, McpServerRow},
 };
@@ -1316,6 +1318,137 @@ impl Tool for CustomTool {
 
     fn timeout_secs(&self) -> Option<u64> {
         Some(30)
+    }
+
+    fn max_output_bytes(&self) -> usize {
+        MAX_OUTPUT_BYTES
+    }
+
+    fn concurrent(&self) -> bool {
+        false
+    }
+
+    fn humanize(&self, _args: &Value) -> String {
+        format!("{}: {}", self.label, self.tool.replace('_', " "))
+    }
+}
+
+/// Agent tools, hints and deferred tool-search groups for local MCP servers
+/// advertised by the user's linked computer.
+pub(crate) fn local_desktop_tools(
+    desktops: &Arc<Desktops>,
+    user: &str,
+    servers: &[(iroh::endpoint::Connection, LocalMcpServer)],
+) -> (Vec<Arc<dyn Tool>>, ServerHints, Vec<Group>) {
+    let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
+    let mut said = ServerHints::new();
+    let mut groups = Vec::new();
+
+    for (_, server) in servers {
+        let mut seen = HashSet::new();
+        let mut count = 0usize;
+
+        for def in &server.tools {
+            let name = tool_name(&server.id, &def.name);
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+
+            if def.destructive {
+                said.insert(ToolSlug::new(&name), ServerHint::Destructive);
+            } else if def.read_only {
+                said.insert(ToolSlug::new(&name), ServerHint::ReadOnly);
+            }
+
+            let parsed_schema: Value = serde_json::from_str(&def.input_schema_json)
+                .unwrap_or_else(|_| json!({"type": "object"}));
+            let description = def
+                .description
+                .chars()
+                .take(MAX_DESCRIPTION)
+                .collect::<String>()
+                .trim()
+                .to_owned();
+
+            tools.push(Arc::new(LocalDesktopTool {
+                desktops: desktops.clone(),
+                user: user.to_owned(),
+                server_id: server.id.clone(),
+                label: server.name.clone(),
+                tool: def.name.clone(),
+                name,
+                description: format!(
+                    "{description} (from {}, a local server on the user's computer)",
+                    server.name
+                ),
+                schema: fitted(&parsed_schema),
+            }));
+            count += 1;
+        }
+
+        if count > 0 {
+            groups
+                .push(Group::custom(&server.id, &server.name).said(server.instructions.as_deref()));
+        }
+    }
+
+    (tools, said, groups)
+}
+
+/// A tool executed on a local MCP server running on the user's linked computer.
+struct LocalDesktopTool {
+    desktops: Arc<Desktops>,
+    user: String,
+    server_id: String,
+    label: String,
+    tool: String,
+    name: String,
+    description: String,
+    schema: Value,
+}
+
+#[async_trait]
+impl Tool for LocalDesktopTool {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn description(&self) -> &str {
+        &self.description
+    }
+
+    fn parameters(&self) -> Value {
+        self.schema.clone()
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
+        let args = match ctx.args {
+            Value::Object(_) => ctx.args.clone(),
+            _ => json!({}),
+        };
+
+        match self
+            .desktops
+            .call_local_mcp(&self.user, &self.server_id, &self.tool, &args)
+            .await
+        {
+            Ok(result) => Ok(kept::tool_result(result, ctx.tool_call_id)),
+            Err(reason) => {
+                log::warn!(
+                    "local mcp: {}/{} failed: {reason}",
+                    self.server_id,
+                    self.tool
+                );
+                Ok(ToolResult::failure(
+                    ctx.tool_call_id,
+                    format!("{} could not run the tool: {reason}", self.label),
+                ))
+            }
+        }
+    }
+
+    fn timeout_secs(&self) -> Option<u64> {
+        Some(135)
     }
 
     fn max_output_bytes(&self) -> usize {

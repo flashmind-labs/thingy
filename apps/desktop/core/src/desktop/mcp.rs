@@ -79,6 +79,36 @@ pub async fn bridge(
     Ok(())
 }
 
+/// Starts a local MCP child process with the login shell's `PATH` and
+/// captures the end of its standard error.
+pub(super) async fn spawn_local(
+    command: &str,
+    args: &[String],
+    env: StdioEnv,
+) -> Result<(Child, Arc<Mutex<String>>), String> {
+    let home = dirs::home_dir();
+    let path = login_path().await;
+    let mut child = spawn(command, args, env, home.as_deref(), path.as_deref())?;
+    let said = Arc::new(Mutex::new(String::new()));
+
+    if let Some(stderr) = child.stderr.take() {
+        tokio::spawn(keep_tail(stderr, said.clone()));
+    }
+
+    Ok((child, said))
+}
+
+/// Stops a local MCP child process and its process group.
+pub(super) async fn stop_local(child: &mut Child) {
+    stop(child).await;
+}
+
+/// The last words of `said`, trimmed to `STDERR_TAIL` bytes.
+pub(super) fn stderr_tail(said: &Mutex<String>) -> String {
+    let text = said.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    tail(text.trim(), STDERR_TAIL)
+}
+
 fn failed(reason: &str) -> Reply {
     Reply::Failed {
         reason: reason.to_owned(),

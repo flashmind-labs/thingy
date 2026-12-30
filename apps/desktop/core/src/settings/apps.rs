@@ -10,7 +10,7 @@
 //! before that come back as `thingy://oauth` links instead (`mcp_link`).
 
 use crate::{
-    desktop,
+    desktop::{self, LocalMcp},
     error::{DesktopError, Result, known},
     events::{CoreEvent, Events},
     platform::open_url,
@@ -29,7 +29,7 @@ use thingy_proto::{
     McpTransport, PermissionLevel, RayfishState, RefreshAppTools, SearchApps, SecretText,
     SetAppPermissions, SetComposioIntegration, SetKitesurf, SetMcpAuth, StartAppAuth,
     StartTelegramAuth, SubmitTelegramCode, SubmitTelegramPassword, TailscaleState,
-    TelegramAuthStep, ToolKind, mcp_callback,
+    TelegramAuthStep, ToolKind, desktop::is_local_mcp, mcp_callback,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -192,18 +192,28 @@ impl From<AppTools> for ToolsView {
 pub struct SignIn {
     thingy: Arc<Thingy>,
     events: Events,
+    local_mcp: LocalMcp,
     task: Arc<Mutex<Option<AbortHandle>>>,
     mcp_task: Arc<Mutex<Option<AbortHandle>>>,
 }
 
 impl SignIn {
     pub fn new(thingy: Arc<Thingy>, events: Events) -> Self {
+        Self::with_local_mcp(thingy, events, LocalMcp::empty())
+    }
+
+    pub fn with_local_mcp(thingy: Arc<Thingy>, events: Events, local_mcp: LocalMcp) -> Self {
         Self {
             thingy,
             events,
+            local_mcp,
             task: Arc::default(),
             mcp_task: Arc::default(),
         }
+    }
+
+    pub fn local_mcp(&self) -> &LocalMcp {
+        &self.local_mcp
     }
 
     /// Opens the app's sign-in page. A Composio app returns at once and
@@ -270,6 +280,20 @@ impl SignIn {
         self.follow_mcp(loopback, connect, done)
     }
 
+    /// Adds a local MCP server saved only on this computer. One that asks for
+    /// OAuth opens it in the browser and finishes back on `loopback`.
+    pub async fn add_local_mcp_server(
+        &self,
+        name: String,
+        transport: McpTransport,
+        done: impl FnOnce(Option<String>) + Send + 'static,
+    ) -> Result<McpServer> {
+        let loopback = Loopback::bind(MCP_PATH).await?;
+        let redirect_uri = Some(loopback.redirect_uri("127.0.0.1")?);
+        let connect = self.local_mcp.add(name, transport, redirect_uri).await?;
+        self.follow_local_mcp(loopback, connect, done)
+    }
+
     /// Changes how Thingy signs in to the HTTP server `id`, then connects
     /// it again as `connect_mcp_server` does.
     pub async fn set_mcp_auth(
@@ -280,6 +304,11 @@ impl SignIn {
     ) -> Result<McpServer> {
         let loopback = Loopback::bind(MCP_PATH).await?;
         let redirect_uri = Some(loopback.redirect_uri("127.0.0.1")?);
+        if is_local_mcp(&id) {
+            let connect = self.local_mcp.set_auth(&id, auth, redirect_uri).await?;
+            return self.follow_local_mcp(loopback, connect, done);
+        }
+
         let connect = known(
             self.thingy
                 .call(SetMcpAuth {
@@ -302,11 +331,47 @@ impl SignIn {
     ) -> Result<McpServer> {
         let loopback = Loopback::bind(MCP_PATH).await?;
         let redirect_uri = Some(loopback.redirect_uri("127.0.0.1")?);
+        if is_local_mcp(&id) {
+            let connect = self.local_mcp.reconnect(&id, redirect_uri).await?;
+            return self.follow_local_mcp(loopback, connect, done);
+        }
+
         let connect = self
             .thingy
             .call(ConnectMcpServer { id, redirect_uri })
             .await?;
         self.follow_mcp(loopback, connect, done)
+    }
+
+    fn follow_local_mcp(
+        &self,
+        loopback: Loopback,
+        connect: McpConnect,
+        done: impl FnOnce(Option<String>) + Send + 'static,
+    ) -> Result<McpServer> {
+        let Some(url) = connect.auth_url else {
+            return Ok(connect.server);
+        };
+
+        let state = state_of(&url);
+        open_url(&url)?;
+
+        if !redirects_to_loopback(&url) {
+            return Ok(connect.server);
+        }
+
+        let local_mcp = self.local_mcp.clone();
+        let task = tokio::spawn(async move {
+            let finished = loopback
+                .wait(state, SIGN_IN_TIMEOUT, |callback| async move {
+                    local_mcp.finish_sign_in(callback).await
+                })
+                .await;
+            done(finished.err().map(|e| e.to_string()));
+        });
+        replace(&self.mcp_task, Some(task.abort_handle()));
+
+        Ok(connect.server)
     }
 
     /// Opens the sign-in `connect` asks for, if any, and waits for it in

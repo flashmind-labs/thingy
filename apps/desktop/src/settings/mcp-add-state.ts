@@ -5,6 +5,21 @@ import type { McpAuthInfo, McpTransportInfo, McpProcess, McpServer } from "./app
 const GENERIC = new Set(["www", "mcp", "api"]);
 const MAX_NAME = 60;
 
+/// Prefix of every local MCP server saved only on this computer.
+export const LOCAL_MCP_PREFIX = "mcp_local--";
+
+/// Whether `id` names a local desktop MCP server rather than one stored on Thingy's server.
+export function isLocalMcp(id: string): boolean {
+  return id.startsWith(LOCAL_MCP_PREFIX);
+}
+
+/// Whether `url` points at this computer's loopback interface (`localhost`, `127.x.x.x`, `[::1]`).
+export function isLoopbackUrl(url: string): boolean {
+  const host = hostOf(url.trim());
+  if (!host) return false;
+  return host === "localhost" || host === "[::1]" || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host);
+}
+
 /// A name for the server at `url`, from its host: `https://notes.example.com/mcp` is "Notes",
 /// `https://mcp.example.com` is "Example". Empty for an IP address, localhost or no host.
 export function nameFromUrl(url: string): string {
@@ -171,9 +186,15 @@ export type ProxyDraft = { kind: "none" } | { kind: "rayfish" } | { kind: "tails
 /// How the add form connects.
 export type Via = "http" | "stdio";
 
+/// Where the added server's configuration lives: on Thingy's server or only on this computer.
+export type McpScope = "remote" | "local";
+
 /// Everything typed into the add form.
 export interface AddDraft {
   via: Via;
+  scope: McpScope;
+  /// Whether the user picked `Remote` or `Local` themselves, stopping URL loopback auto-selection.
+  scopeTyped: boolean;
   name: string;
   /// Whether the user typed the name, which stops it following the URL or command.
   nameTyped: boolean;
@@ -191,7 +212,24 @@ export interface AddDraft {
 
 export const emptyAuth = (): AuthDraft => ({ choice: "none", token: "", headers: [], user: "", password: "" });
 
-export const emptyDraft = (): AddDraft => ({ via: "http", name: "", nameTyped: false, url: "", proxy: { kind: "none" }, auth: emptyAuth(), line: "", env: [], secrets: [], place: "mac", computer: null });
+export const emptyDraft = (): AddDraft => ({ via: "http", scope: "remote", scopeTyped: false, name: "", nameTyped: false, url: "", proxy: { kind: "none" }, auth: emptyAuth(), line: "", env: [], secrets: [], place: "mac", computer: null });
+
+/// Updates `draft` when the user explicitly picks `Remote` or `Local`.
+export function chooseScope(draft: AddDraft, scope: McpScope): AddDraft {
+  const proxy = scope === "local" && (draft.proxy.kind === "rayfish" || draft.proxy.kind === "tailscale")
+    ? { kind: "none" as const }
+    : draft.proxy;
+  return { ...draft, scope, scopeTyped: true, proxy };
+}
+
+/// Automatically selects `Local` for loopback URLs until the user picks `Remote` or `Local`.
+export function scopeAfterUrl(draft: AddDraft, canLocal: boolean): McpScope {
+  if (!canLocal) return "remote";
+  if (draft.scopeTyped || draft.via !== "http") return draft.scope;
+  const trimmed = draft.url.trim();
+  if (!trimmed) return "remote";
+  return isLoopbackUrl(trimmed) ? "local" : "remote";
+}
 
 /// The Auth fields for a server that signs in as `info`: the method and its names, with no secret.
 export function authDraftOf(info: McpAuthInfo): AuthDraft {
@@ -270,6 +308,7 @@ export function checkAuth(auth: AuthDraft): Checked<McpAuth> {
 /// The name and transport the add form sends, or the first field to fix.
 export function checkDraft(draft: AddDraft): Checked<{ name: string; transport: McpTransport }> {
   const name = draft.name.trim();
+  const local = draft.scope === "local";
 
   if (draft.via === "http") {
     const url = draft.url.trim();
@@ -277,14 +316,15 @@ export function checkDraft(draft: AddDraft): Checked<{ name: string; transport: 
     if (!name) return invalid("name", "Name");
     const auth = checkAuth(draft.auth);
     if (auth.kind !== "ok") return auth;
-    if (draft.proxy.kind !== "none" && auth.value.kind === "oauth") return invalid("proxy", "OAuth cannot use a proxy. Pick None or change sign-in.");
+    const proxyKind = local && (draft.proxy.kind === "rayfish" || draft.proxy.kind === "tailscale") ? "none" : draft.proxy.kind;
+    if (proxyKind !== "none" && auth.value.kind === "oauth") return invalid("proxy", "OAuth cannot use a proxy. Pick None or change sign-in.");
 
-    switch (draft.proxy.kind) {
+    switch (proxyKind) {
       case "none": return { kind: "ok", value: { name, transport: { kind: "http", url, auth: auth.value } } };
       case "rayfish": return { kind: "ok", value: { name, transport: { kind: "rayfish_http", url, auth: auth.value } } };
       case "tailscale": return { kind: "ok", value: { name, transport: { kind: "tailscale_http", url, auth: auth.value } } };
       case "custom": {
-        const proxy = draft.proxy.url.trim();
+        const proxy = draft.proxy.kind === "custom" ? draft.proxy.url.trim() : "";
         return proxy ? { kind: "ok", value: { name, transport: { kind: "proxied_http", url, auth: auth.value, proxy } } } : invalid("proxy", "Type the proxy URL");
       }
     }
@@ -297,6 +337,9 @@ export function checkDraft(draft: AddDraft): Checked<{ name: string; transport: 
   if (!name) return invalid("name", "Name");
   const env = pairsOf(draft.env, "env", "variable");
   if (env.kind !== "ok") return env;
+  if (local) {
+    return { kind: "ok", value: { name, transport: { kind: "stdio", command, args, env: env.value, place: "mac", computer: null } } };
+  }
   const stdio = { command, args, env: env.value, place: draft.place, computer: draft.place === "mac" ? draft.computer : null };
   return { kind: "ok", value: { name, transport: draft.secrets.length ? { kind: "stdio_with_secrets", ...stdio, secrets: draft.secrets } : { kind: "stdio", ...stdio } } };
 }

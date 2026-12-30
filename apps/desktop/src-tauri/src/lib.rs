@@ -357,6 +357,7 @@ pub fn run_with(context: tauri::Context) {
             report::commands::report_issue,
             report::commands::report_issue_text,
             report::commands::report_send,
+            settings::apps::add_local_mcp_server,
             settings::apps::add_mcp_server_with,
             settings::apps::app_permissions,
             settings::apps::app_tools,
@@ -583,6 +584,11 @@ fn quit(app: &AppHandle) {
         link.stop();
     }
 
+    if let Some(local_mcp) = app.try_state::<thingy_desktop_core::desktop::LocalMcp>() {
+        let local_mcp = local_mcp.inner().clone();
+        tauri::async_runtime::block_on(local_mcp.stop_all());
+    }
+
     hide_windows(app);
     // However Thingy quits, a downloaded update is installed for next time.
     // With none this returns at once.
@@ -671,7 +677,13 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     app.manage(thingy::location::Sharing::default());
     bar::zoom::apply_saved(&handle, &thingy);
     app.manage(tray::Recent::default());
-    let sign_in = thingy_desktop_core::settings::apps::SignIn::new(thingy.clone(), events.clone());
+    let local_mcp = thingy_desktop_core::desktop::LocalMcp::load(dir.join("local_mcp.json"));
+    app.manage(local_mcp.clone());
+    let sign_in = thingy_desktop_core::settings::apps::SignIn::with_local_mcp(
+        thingy.clone(),
+        events.clone(),
+        local_mcp.clone(),
+    );
     app.manage(sign_in.clone());
     app.manage(platform::update::Updates::default());
     app.manage(center::Shown::default());
@@ -698,19 +710,28 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     ));
     let screen = Arc::new(desktop::ScreenOverlay::new(handle.clone()));
     app.manage(screen.clone());
-    let desk = desktop::Desktop::new(screen, sign_in.connector());
+    let desk = desktop::Desktop::with_local_mcp(screen, sign_in.connector(), local_mcp);
     app.manage(desk.clone());
-    // Only a Mac lets the assistant use it, so only a Mac dials the link,
-    // and only while the user lets it run commands or use the screen.
     #[cfg(target_os = "macos")]
     {
         desktop::make_windows(app)?;
         voice::avatar::watch_screens(app.handle());
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
         let link = desktop::DesktopLink::new(thingy.clone(), desk);
-        link.set_access(thingy.mac_access());
+        let initial_access = if cfg!(target_os = "macos") {
+            thingy.mac_access()
+        } else {
+            thingy_proto::desktop::Access {
+                commands: false,
+                screen: false,
+            }
+        };
+        link.set_access(initial_access);
         app.manage(link);
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     drop(desk);
 
     tauri::async_runtime::spawn(notices::serve(

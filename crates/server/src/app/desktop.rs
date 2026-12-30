@@ -5,18 +5,22 @@
 //! `End`. The Mac opens a stream of its own for each connection a command
 //! that uses secrets makes to the secrets proxy ([`MacTunnel`]).
 
-use super::App;
+use super::{App, UserNotice};
 use crate::{
     agent::planner::screen::Screens,
     agent::shared_chat::user_wrote,
     protocol::desktop::{
-        Access, MacStream, Push, Reply, Request, TunnelKey, Work, read_frame, write_frame,
+        Access, LocalMcpContent, LocalMcpServer, MacStream, Push, Reply, Request, TunnelKey, Work,
+        is_local_mcp, read_frame, write_frame,
     },
     routines::waits,
-    store::SignIn,
+    store::{AppPermissionRow, SignIn},
 };
 use anyhow::Result;
-use flashmind::core::Conversation;
+use flashmind::{
+    core::Conversation,
+    tools::mcp::{McpBlob, McpContent, McpToolCallResult},
+};
 use futures::FutureExt;
 use iroh::{
     EndpointId,
@@ -34,12 +38,13 @@ use std::{
 };
 use thingy_proto::owner::Owner;
 use tokio::{
-    sync::watch,
+    sync::{broadcast, watch},
     task::JoinSet,
     time::{error::Elapsed, timeout},
 };
 
-/// How long one request may take on the Mac, opening an app included. The
+/// How long one local MCP tool call on the desktop may take.
+const LOCAL_MCP_CALL_WAIT: Duration = Duration::from_secs(130);
 /// wait starts again each time the Mac says it holds the action for the user.
 const REPLY_WAIT: Duration = Duration::from_secs(60);
 /// How long ending a session may take before the stream is dropped.
@@ -106,6 +111,8 @@ struct Link {
     screens: Arc<Screens>,
     /// What the user lets the assistant do on it, as it last pushed.
     access: watch::Sender<MacAccess>,
+    /// Local MCP servers saved on this computer, as it last pushed.
+    local_mcp: watch::Sender<Vec<LocalMcpServer>>,
     /// Its name as the user sees it, from when its key was linked.
     name: Option<String>,
 }
@@ -146,6 +153,7 @@ impl Desktops {
         let pushed = Pushed {
             screens: Arc::new(Screens::default()),
             access: watch::Sender::new(MacAccess::Awaited),
+            local_mcp: watch::Sender::new(Vec::new()),
         };
         let link = Link {
             user: user.to_owned(),
@@ -153,6 +161,7 @@ impl Desktops {
             connection: connection.clone(),
             screens: pushed.screens.clone(),
             access: pushed.access.clone(),
+            local_mcp: pushed.local_mcp.clone(),
             name,
         };
         let old = self.lock().insert(connection.remote_id(), link);
@@ -248,6 +257,169 @@ impl Desktops {
         self.newest(user, |link| link.screens.clone())
     }
 
+    /// Local MCP servers advertised by `user`'s linked computers, newest
+    /// linked computer winning when two advertise the same server id.
+    pub(crate) fn local_mcp_of(&self, user: &str) -> Vec<(Connection, LocalMcpServer)> {
+        let mut links: Vec<(u64, Connection, Vec<LocalMcpServer>)> = self
+            .lock()
+            .values()
+            .filter(|link| link.user == user && link.connection.close_reason().is_none())
+            .map(|link| {
+                (
+                    link.order,
+                    link.connection.clone(),
+                    link.local_mcp.borrow().clone(),
+                )
+            })
+            .collect();
+        links.sort_by_key(|a| std::cmp::Reverse(a.0));
+
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for (_, connection, servers) in links {
+            for server in servers {
+                if is_local_mcp(&server.id) && seen.insert(server.id.clone()) {
+                    out.push((connection.clone(), server));
+                }
+            }
+        }
+        out
+    }
+
+    /// Permission rows for `user`'s linked local MCP servers.
+    pub(crate) fn local_mcp_rules_of(&self, user: &str) -> Vec<AppPermissionRow> {
+        self.local_mcp_of(user)
+            .into_iter()
+            .map(|(_, server)| AppPermissionRow {
+                app: server.id,
+                level: server.level,
+                allowed: server.allowed,
+            })
+            .collect()
+    }
+
+    /// Calls `tool` on `user`'s linked local MCP server `server_id`.
+    pub(crate) async fn call_local_mcp(
+        &self,
+        user: &str,
+        server_id: &str,
+        tool: &str,
+        arguments: &serde_json::Value,
+    ) -> std::result::Result<McpToolCallResult, String> {
+        let connection = self
+            .local_mcp_of(user)
+            .into_iter()
+            .find(|(_, server)| server.id == server_id)
+            .map(|(connection, _)| connection)
+            .ok_or_else(|| {
+                "This local MCP server runs on your computer, which is not connected right now. \
+                 Open Thingy on that computer and try again."
+                    .to_owned()
+            })?;
+        let arguments_json = serde_json::to_string(arguments)
+            .map_err(|error| format!("Invalid tool arguments: {error}"))?;
+        let (mut send, mut recv) = connection
+            .open_bi()
+            .await
+            .map_err(|error| format!("Thingy could not reach your computer: {error}"))?;
+        let request = Request::McpCall {
+            server: server_id.to_owned(),
+            tool: tool.to_owned(),
+            arguments_json,
+        };
+        write_frame(&mut send, &request)
+            .await
+            .map_err(|error| format!("Thingy could not reach your computer: {error}"))?;
+        let _ = send.finish();
+
+        let reply = timeout(LOCAL_MCP_CALL_WAIT, read_frame::<Reply>(&mut recv))
+            .await
+            .map_err(|_| "The local MCP server did not answer in time.".to_owned())?
+            .map_err(|error| format!("Connection to your computer dropped: {error}"))?;
+
+        match reply {
+            Some(Reply::McpResult { content, is_error }) => {
+                let content = content
+                    .into_iter()
+                    .map(|item| match item {
+                        LocalMcpContent::Text(text) => McpContent::Text(text),
+                        LocalMcpContent::Blob {
+                            uri,
+                            mime_type,
+                            data,
+                        } => McpContent::Blob(McpBlob {
+                            uri,
+                            mime_type,
+                            data,
+                        }),
+                    })
+                    .collect();
+                Ok(McpToolCallResult { content, is_error })
+            }
+            Some(Reply::Failed { reason, .. }) => Err(reason),
+            Some(other) => Err(format!("Unexpected reply from computer: {other:?}")),
+            None => Err("Your computer closed the stream before answering.".to_owned()),
+        }
+    }
+
+    /// Marks `tool_slug` as always allowed on `user`'s linked local MCP server
+    /// `server_id`, both in memory now and persisted on that computer.
+    pub(crate) async fn allow_local_mcp_tool(
+        &self,
+        user: &str,
+        server_id: &str,
+        tool_slug: &str,
+    ) -> Result<()> {
+        let normalized = tool_slug.trim().to_ascii_uppercase();
+        let target = {
+            let links = self.lock();
+            links
+                .values()
+                .filter(|link| link.user == user && link.connection.close_reason().is_none())
+                .max_by_key(|link| {
+                    let has_server = link
+                        .local_mcp
+                        .borrow()
+                        .iter()
+                        .any(|item| item.id == server_id);
+                    (has_server, link.order)
+                })
+                .and_then(|link| {
+                    let has_server = link
+                        .local_mcp
+                        .borrow()
+                        .iter()
+                        .any(|item| item.id == server_id);
+                    has_server.then(|| (link.connection.clone(), link.local_mcp.clone()))
+                })
+        };
+        let Some((connection, sender)) = target else {
+            return Ok(());
+        };
+
+        sender.send_if_modified(|servers| {
+            let Some(server) = servers.iter_mut().find(|item| item.id == server_id) else {
+                return false;
+            };
+            if server.allowed.contains(&normalized) {
+                return false;
+            }
+            server.allowed.push(normalized.clone());
+            server.allowed.sort();
+            true
+        });
+
+        let (mut send, mut recv) = connection.open_bi().await?;
+        let request = Request::AllowLocalMcpTool {
+            server: server_id.to_owned(),
+            tool: normalized,
+        };
+        write_frame(&mut send, &request).await?;
+        let _ = send.finish();
+        let _ = timeout(REPLY_WAIT, read_frame::<Reply>(&mut recv)).await;
+        Ok(())
+    }
+
     fn newest<T>(&self, user: &str, take: impl Fn(&Link) -> T) -> Option<T> {
         self.lock()
             .values()
@@ -287,7 +459,7 @@ impl App {
         let access = pushed.access.clone();
         let taking = async {
             tokio::join!(
-                take_pushes(&connection, pushed),
+                take_pushes(&connection, pushed, &user, &self.notifications),
                 take_tunnels(&connection, &user, &self.desktops),
                 self.resume_routines(&user, access, told),
             );
@@ -297,6 +469,7 @@ impl App {
             () = taking => connection.closed().await,
         };
         self.desktops.remove(&connection);
+        let _ = self.notifications.send(UserNotice::changed(&user, ""));
         log::info!("desktop unlinked; user={user} key={endpoint}: {closed}");
         Ok(())
     }
@@ -395,19 +568,30 @@ impl App {
 pub(crate) struct Pushed {
     screens: Arc<Screens>,
     access: watch::Sender<MacAccess>,
+    local_mcp: watch::Sender<Vec<LocalMcpServer>>,
 }
 
 /// Takes each stream the Mac opens to push to, until the connection closes.
 /// Streams are read side by side, so a short one, such as the access, is
 /// not held up behind the screen's, which stays open while live mode is on.
-async fn take_pushes(connection: &Connection, pushed: Pushed) {
+async fn take_pushes(
+    connection: &Connection,
+    pushed: Pushed,
+    user: &str,
+    notifications: &broadcast::Sender<UserNotice>,
+) {
     let mut streams = JoinSet::new();
 
     loop {
         tokio::select! {
             accepted = connection.accept_uni() => {
                 let Ok(recv) = accepted else { break };
-                streams.spawn(take_stream(recv, pushed.clone()));
+                streams.spawn(take_stream(
+                    recv,
+                    pushed.clone(),
+                    user.to_owned(),
+                    notifications.clone(),
+                ));
             }
             Some(done) = streams.join_next() => {
                 if let Err(e) = done {
@@ -477,8 +661,17 @@ async fn tunnel(send: SendStream, recv: RecvStream, proxy: SocketAddr) {
 
 /// Reads one pushed stream. Of the screen the newest update is kept; a
 /// screen stream that ends leaves none, as live mode ended.
-async fn take_stream(mut recv: RecvStream, pushed: Pushed) {
-    let Pushed { screens, access } = pushed;
+async fn take_stream(
+    mut recv: RecvStream,
+    pushed: Pushed,
+    user: String,
+    notifications: broadcast::Sender<UserNotice>,
+) {
+    let Pushed {
+        screens,
+        access,
+        local_mcp,
+    } = pushed;
     let mut updates = 0u64;
 
     loop {
@@ -494,6 +687,15 @@ async fn take_stream(mut recv: RecvStream, pushed: Pushed) {
                     now.screen
                 );
                 access.send_replace(MacAccess::Said(now));
+            }
+            Ok(Some(Push::LocalMcp(servers))) => {
+                let valid: Vec<LocalMcpServer> = servers
+                    .into_iter()
+                    .filter(|server| is_local_mcp(&server.id))
+                    .collect();
+                log::info!("desktop pushed local MCP servers; count={}", valid.len());
+                local_mcp.send_replace(valid);
+                let _ = notifications.send(UserNotice::changed(&user, ""));
             }
             Ok(Some(other)) => log::debug!("an unknown push from the Mac: {other:?}"),
             Ok(None) => break,

@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Icon } from "../ui/icons.tsx";
 import { FormEnd, FormRow, IconAction, Spinner } from "../ui/kit.tsx";
 import { AuthFields, ProxyChoice, RefreshButton, ServerIcon, useComputers, type Edit, type FormError } from "./apps-list-view.tsx";
-import { MAX_SERVER_NAME, authSummary, joinCommandLine, placeLabel, processLine, proxyDraftOf, type AuthDraft, type ProxyDraft } from "./mcp-add-state.ts";
+import { MAX_SERVER_NAME, authSummary, isLocalMcp, joinCommandLine, placeLabel, processLine, proxyDraftOf, type AuthDraft, type ProxyDraft } from "./mcp-add-state.ts";
 import type { RayfishState } from "./rayfish-state.ts";
 import type { TailscaleState } from "./tailscale-state.ts";
 import type { McpComputer, McpRefresh, McpServer, McpTools } from "./apps.ts";
@@ -65,6 +65,7 @@ function Name({ p }: { p: Props }) {
 /// change, or a stdio server's command, variables, place and process.
 function Connection({ p }: { p: Props }) {
   const transport = p.server.transport;
+  const local = isLocalMcp(p.server.id);
   if (!transport || transport.kind === "unknown") return null;
 
   if (transport.kind === "stdio") {
@@ -73,7 +74,7 @@ function Connection({ p }: { p: Props }) {
       <Fact title="Command"><span className="dmono">{joinCommandLine(transport.command, transport.args)}</span></Fact>
       {transport.env.length > 0 && <Fact title="Environment"><span className="dmono">{transport.env.join(", ")}</span></Fact>}
       {!!transport.secrets?.length && <Fact title="Secrets"><span className="dmono">{transport.secrets.join(", ")}</span></Fact>}
-      {transport.place !== "mac" && <Fact title="Runs on">{placeLabel(transport.place)}</Fact>}
+      {local ? <Fact title="Location">Local (this computer only)</Fact> : transport.place !== "mac" && <Fact title="Runs on">{placeLabel(transport.place)}</Fact>}
       {transport.hosted && <>
         <Fact title="User"><span className="dmono">{transport.hosted.user}</span></Fact>
         <Fact title="Folder"><span className="dmono">{transport.hosted.folder}</span></Fact>
@@ -81,21 +82,22 @@ function Connection({ p }: { p: Props }) {
       </>}
       {process && <Fact title="Status">{process.kind === "error" ? <span className="derr" role="alert">{process.text}</span> : process.text}</Fact>}
     </div>
-    {transport.place === "mac" && <ComputerSetting key={p.server.id} computer={transport.computer ?? null} p={p} />}</>;
+    {!local && transport.place === "mac" && <ComputerSetting key={p.server.id} computer={transport.computer ?? null} p={p} />}</>;
   }
 
   const edit = p.authEdit, failed = p.authError?.field === "form" ? p.authError.message : "";
-  if (!edit) {
-    return <Setting title="Sign-in" value={authSummary(transport.auth)}>
-      {p.waiting ? <span className="dmuted"><Spinner /> Waiting for browser…</span>
-        : <IconAction icon="edit" label="Change sign-in" disabled={p.busy} run={p.startAuth} />}
-    </Setting>;
-  }
-
-  return <form className="dfrows" onSubmit={e => { e.preventDefault(); p.saveAuth(); }}>
-    <AuthFields auth={edit} error={p.authError} busy={p.busy} prefix="ma" change={p.changeAuth} />
-    <FormEnd submit="Save and connect" busy={p.busy ? "Connecting…" : null} ready={true} error={failed} cancel={p.cancelAuth} />
-  </form>;
+  return <>
+    {local && <Setting title="Location" value="Local (this computer only)">{null}</Setting>}
+    {!edit
+      ? <Setting title="Sign-in" value={authSummary(transport.auth)}>
+          {p.waiting ? <span className="dmuted"><Spinner /> Waiting for browser…</span>
+            : <IconAction icon="edit" label="Change sign-in" disabled={p.busy} run={p.startAuth} />}
+        </Setting>
+      : <form className="dfrows" onSubmit={e => { e.preventDefault(); p.saveAuth(); }}>
+          <AuthFields auth={edit} error={p.authError} busy={p.busy} prefix="ma" change={p.changeAuth} />
+          <FormEnd submit="Save and connect" busy={p.busy ? "Connecting…" : null} ready={true} error={failed} cancel={p.cancelAuth} />
+        </form>}
+  </>;
 }
 
 /// The computer a server runs on, which the user can change to another of theirs.
@@ -132,6 +134,7 @@ function Setting({ title, value, children }: { title: string; value: string; chi
 function ProxySettings({ p }: { p: Props }) {
   const [draft, setDraft] = useState<ProxyDraft | null>(null);
   const transport = p.server.transport;
+  const local = isLocalMcp(p.server.id);
   if (transport?.kind !== "http") return null;
   const current = transport.proxy ?? null;
   const oauth = p.server.sign_in || transport.auth.kind === "oauth";
@@ -153,7 +156,7 @@ function ProxySettings({ p }: { p: Props }) {
   const ready = proxy.kind !== "custom" || proxy.url !== "";
 
   return <form className="dfrows" onSubmit={event => { event.preventDefault(); if (ready) void save(proxy); }}>
-    <ProxyChoice proxy={draft} rayfish={p.rayfish} openRayfish={p.openRayfish} tailscale={p.tailscale} openTailscale={p.openTailscale} oauth={false} error="" busy={busy} change={setDraft} />
+    <ProxyChoice proxy={draft} rayfish={local ? null : p.rayfish} openRayfish={p.openRayfish} tailscale={local ? null : p.tailscale} openTailscale={p.openTailscale} oauth={false} error="" busy={busy} change={setDraft} />
     <FormEnd submit="Save and connect" busy={busy ? "Connecting…" : null} ready={ready} error="" cancel={() => setDraft(null)} />
   </form>;
 }

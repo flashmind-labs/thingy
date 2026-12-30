@@ -304,6 +304,21 @@ pub enum Request {
         timeout_secs: u64,
         secrets: SecretsProxy,
     },
+    /// Calls `tool` on the local desktop MCP server `server` with
+    /// `arguments_json` (a JSON object encoded as text). Needs no `Begin`;
+    /// answered `McpResult`, else `Failed`.
+    McpCall {
+        server: String,
+        tool: String,
+        arguments_json: String,
+    },
+    /// Records "Always allow" for `tool` (uppercase agent tool name) on the
+    /// local desktop MCP server `server`. Needs no `Begin`; answered `Done`,
+    /// else `Failed`.
+    AllowLocalMcpTool {
+        server: String,
+        tool: String,
+    },
 }
 
 /// The variables that send a command's web traffic to the secrets proxy.
@@ -745,6 +760,12 @@ pub enum Reply {
     Holding {
         held: Held,
     },
+    /// A local desktop MCP tool's output, for `McpCall`.
+    McpResult {
+        content: Vec<LocalMcpContent>,
+        #[serde(default)]
+        is_error: bool,
+    },
 }
 
 /// How often the app says it still holds an action for the user: well
@@ -868,6 +889,63 @@ pub enum Push {
     /// before it never sends it, and its server allows everything; a server
     /// released before it drops the stream.
     Access(Access),
+    /// Local MCP servers saved on this computer and ready to use, pushed on
+    /// connect and whenever they or their permissions change.
+    LocalMcp(Vec<LocalMcpServer>),
+}
+
+/// Prefix of every local desktop MCP server id (`mcp_local--`), distinct from
+/// server-stored custom MCP ids (`mcp_` with single hyphens).
+pub const LOCAL_MCP_PREFIX: &str = "mcp_local--";
+
+/// Whether `id` names a local desktop MCP server.
+pub fn is_local_mcp(id: &str) -> bool {
+    id.starts_with(LOCAL_MCP_PREFIX)
+}
+
+/// One local MCP server saved on the user's computer, advertised on the
+/// desktop link while that computer is connected. Never carries URLs,
+/// commands, tokens or environment values.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalMcpServer {
+    /// Starts with [`LOCAL_MCP_PREFIX`].
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub instructions: Option<String>,
+    #[serde(default)]
+    pub tools: Vec<LocalMcpTool>,
+    pub level: crate::PermissionLevel,
+    /// Uppercase agent tool names allowed without asking under `Ask`.
+    #[serde(default)]
+    pub allowed: Vec<String>,
+}
+
+/// One enabled tool of a [`LocalMcpServer`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalMcpTool {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// JSON Schema object encoded as JSON text.
+    pub input_schema_json: String,
+    #[serde(default)]
+    pub read_only: bool,
+    #[serde(default)]
+    pub destructive: bool,
+}
+
+/// One content item returned by a local desktop MCP tool call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LocalMcpContent {
+    Text(String),
+    Blob {
+        #[serde(default)]
+        uri: Option<String>,
+        #[serde(default)]
+        mime_type: Option<String>,
+        data: String,
+    },
 }
 
 /// What the user lets the assistant do on their Mac, by group.

@@ -586,6 +586,12 @@ pub(crate) async fn allow_always_in(user: &User, tool: &str, is_project: bool) -
     let Some((app, slug)) = rule_of(tool, is_project) else {
         return Ok(());
     };
+    if crate::protocol::desktop::is_local_mcp(app.as_ref()) {
+        return user
+            .desktops
+            .allow_local_mcp_tool(user.id(), app.as_ref(), &slug.0)
+            .await;
+    }
     let rules = user.app_rules().await?;
     let mut rule = rules.0.get(app.as_ref()).cloned().unwrap_or_default();
     rule.allowed.insert(slug.0);

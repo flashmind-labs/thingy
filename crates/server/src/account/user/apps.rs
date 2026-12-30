@@ -381,6 +381,13 @@ impl User {
             Err(error) => log::warn!("apps: unable to list added MCP servers: {error:#}"),
         }
 
+        names.extend(
+            self.desktops
+                .local_mcp_of(self.id())
+                .into_iter()
+                .map(|(_, server)| server.name),
+        );
+
         names
     }
 

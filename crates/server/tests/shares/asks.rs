@@ -30,11 +30,12 @@ use thingy_server::{
     protocol::{
         ActiveRun, AnswerApproval, Approval, ApprovalDecision, Chat, DeleteCron, DeleteTurn,
         DeviceKind, DeviceQuery, Event as StreamEvent, GetEvents, GetUpdates, HistoryEntry,
-        ListMemories, MessageBody, RunCron, RunEvent, SteerRun, Steered, SyncSession, Update,
+        ListMemories, MessageBody, PermissionLevel, RunCron, RunEvent, SteerRun, Steered,
+        SyncSession, Update,
         client::Replies,
         desktop::{
-            Access, CommandRun, DESKTOP_ALPN, Held, Page, Push, Reply, Request, SessionRead, TabId,
-            Tree, Window, read_frame, write_frame,
+            Access, CommandRun, DESKTOP_ALPN, Held, LocalMcpContent, LocalMcpServer, LocalMcpTool,
+            Page, Push, Reply, Request, SessionRead, TabId, Tree, Window, read_frame, write_frame,
         },
     },
     routines::{
@@ -1583,6 +1584,16 @@ impl Shows {
                     exit_code: None,
                 })
             }
+            Request::McpCall {
+                tool,
+                arguments_json,
+                ..
+            } => Reply::McpResult {
+                content: vec![LocalMcpContent::Text(format!(
+                    "LOCAL {tool} {arguments_json}"
+                ))],
+                is_error: false,
+            },
             _ => Reply::Done {
                 detail: String::new(),
             },
@@ -2076,4 +2087,110 @@ async fn searching_many_marked_chats_is_quick() {
     assert_eq!(found.len(), 20);
     assert!(found.iter().all(|hit| hit.copied));
     assert!(took < Duration::from_secs(1), "{took:?}");
+}
+
+#[tokio::test]
+async fn local_desktop_mcp_runs_over_the_link_without_saving_anything_on_the_server() {
+    let h = Harness::new().await;
+    let mac = h.link_mac().await;
+    let push = Push::LocalMcp(vec![LocalMcpServer {
+        id: "mcp_local--local-notes".into(),
+        name: "Local notes".into(),
+        instructions: None,
+        level: PermissionLevel::Ask {},
+        allowed: Vec::new(),
+        tools: vec![
+            LocalMcpTool {
+                name: "search_notes".into(),
+                description: "Searches local notes".into(),
+                input_schema_json: r#"{"type":"object","properties":{"query":{"type":"string"}}}"#
+                    .into(),
+                read_only: true,
+                destructive: false,
+            },
+            LocalMcpTool {
+                name: "add_note".into(),
+                description: "Adds a local note".into(),
+                input_schema_json: r#"{"type":"object","properties":{"title":{"type":"string"}}}"#
+                    .into(),
+                read_only: false,
+                destructive: false,
+            },
+        ],
+    }]);
+    let mut stream = mac.link.open_uni().await.expect("a push stream");
+    write_frame(&mut stream, &push)
+        .await
+        .expect("local MCPs pushed");
+    stream.finish().expect("push stream ends");
+
+    h.until(async || {
+        let offered = h.user.mcp_tools().await;
+        offered
+            .tools
+            .iter()
+            .any(|tool| tool.name() == "MCP_LOCAL--LOCAL-NOTES_ADD_NOTE")
+            .then_some(())
+    })
+    .await;
+
+    let chat = h.chat_of(vec![asked("hi")]).await;
+    h.say(
+        chat,
+        r#"MCP_LOCAL--LOCAL-NOTES_SEARCH_NOTES {"query":"tea"}"#,
+    )
+    .await;
+    assert_eq!(h.card(chat).await, None);
+    assert!(mac.asked().iter().any(|request| matches!(
+        request,
+        Request::McpCall { server, tool, .. }
+            if server == "mcp_local--local-notes" && tool == "search_notes"
+    )));
+
+    h.say(
+        chat,
+        r#"MCP_LOCAL--LOCAL-NOTES_ADD_NOTE {"title":"Buy tea"}"#,
+    )
+    .await;
+    let (query, card) = h.card(chat).await.expect("acting tool asks first");
+    assert_eq!(card.app, "Local notes");
+    h.answer_card(chat, &query, ApprovalDecision::Always {})
+        .await;
+
+    let asked_requests = mac.asked();
+    assert!(asked_requests.iter().any(|request| matches!(
+        request,
+        Request::AllowLocalMcpTool { server, tool }
+            if server == "mcp_local--local-notes" && tool == "MCP_LOCAL--LOCAL-NOTES_ADD_NOTE"
+    )));
+    assert!(asked_requests.iter().any(|request| matches!(
+        request,
+        Request::McpCall { server, tool, .. }
+            if server == "mcp_local--local-notes" && tool == "add_note"
+    )));
+
+    let mut db = h.db.connection().await.expect("a connection");
+    let saved_servers: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM mcp_servers WHERE name LIKE 'mcp_local--%'")
+            .fetch_one(&mut db)
+            .await
+            .expect("mcp_servers count");
+    let saved_perms: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM app_permissions WHERE app LIKE 'mcp_local--%'")
+            .fetch_one(&mut db)
+            .await
+            .expect("app_permissions count");
+    assert_eq!(saved_servers, 0);
+    assert_eq!(saved_perms, 0);
+
+    mac.link.close(0u32.into(), b"closed");
+    h.until(async || {
+        let offered = h.user.mcp_tools().await;
+        (!offered
+            .tools
+            .iter()
+            .any(|tool| tool.name().starts_with("MCP_LOCAL--")))
+        .then_some(())
+    })
+    .await;
 }

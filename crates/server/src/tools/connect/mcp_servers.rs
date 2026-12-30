@@ -647,10 +647,27 @@ impl Tool for ListMcpServersTool {
             Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
         };
 
-        let mut lines: Vec<String> = match servers.is_empty() {
+        let local_servers = self.user.desktops.local_mcp_of(self.user.id());
+        let mut lines: Vec<String> = match servers.is_empty() && local_servers.is_empty() {
             true => vec!["The user has added no MCP servers.".to_owned()],
             false => servers.iter().map(server_line).collect(),
         };
+        for (_, local) in &local_servers {
+            let tools = if local.tools.is_empty() {
+                "no tools".to_owned()
+            } else {
+                let names: Vec<String> = local
+                    .tools
+                    .iter()
+                    .map(|t| tool_name(&local.id, &t.name))
+                    .collect();
+                format!("tools: {}", names.join(", "))
+            };
+            lines.push(format!(
+                "- {} (id {}, local on connected computer): ready, {tools}",
+                local.name, local.id
+            ));
+        }
 
         match self.user.telegram_accounts().await {
             Ok(accounts) => lines.extend(accounts.iter().map(|account| {
