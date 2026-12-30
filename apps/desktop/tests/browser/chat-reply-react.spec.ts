@@ -78,14 +78,19 @@ test("a table in a reply copies as a Markdown table, whole or in part", async ({
 });
 
 test("Read mode shows a long reply on its own, and scrolling past it goes to the next prompt @webkit", async ({ page }) => {
-  const long = (name: string) => [1, 40, 1, 40].map((paragraphs, index) => `<h2>${name} ${index + 1}</h2>${`<p>${"Text. ".repeat(20)}</p>`.repeat(paragraphs)}`).join("");
+  const drawing = `<pre><code class="language-svg">&lt;svg viewBox="0 0 240 220"&gt;&lt;title&gt;Flow&lt;/title&gt;&lt;rect width="240" height="220" fill="#5e6ad2"/&gt;&lt;/svg&gt;</code></pre>`;
+  const long = (name: string, withDrawing = false) => [1, 40, 1, 40].map((paragraphs, index) => `<h2>${name} ${index + 1}</h2>${withDrawing && index === 1 ? drawing : ""}${`<p>${"Text. ".repeat(20)}</p>`.repeat(paragraphs)}`).join("");
   const asked = (text: string, at: number) => ({ role: "user", text, at, images: [], model: "", thinking: "" });
   const said = (html: string) => ({ role: "assistant", steps: [{ kind: "text", html }], replies: [], model: "" });
-  const turns = [asked("Hello", 1), said("<p>Hi</p>"), asked("About rivers", 2), said(long("River")), asked("About lakes", 3), said(long("Lake")), asked("Thanks", 4), said("<p>Welcome</p>")];
+  const turns = [asked("Hello", 1), said("<p>Hi</p>"), asked("About rivers", 2), said(long("River", true)), asked("About lakes", 3), said(long("Lake")), asked("Thanks", 4), said("<p>Welcome</p>")];
   await openDesktop(page, { open_session: turns, session_agents: [], session_files: [], session_sources: [] }, "simple");
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
 
   const body = page.locator("#body"), headings = page.locator("#body h2:visible"), prompts = page.locator("#body .dcoderen.user:visible");
+  const diagrams = page.locator('#body iframe[title="SVG drawing"]:visible');
+  await expect(page.frameLocator('#body iframe[title="SVG drawing"]').first().locator("#export:not(:disabled)")).toBeVisible();
+  const diagramHeight = (await diagrams.boundingBox())!.height;
+  expect(diagramHeight).toBeGreaterThan(200);
   const leave = page.getByRole("button", { name: "Leave Read mode" }), pull = page.locator(".dpull");
   const scroll = () => body.evaluate(el => ({ top: el.scrollTop, end: el.scrollHeight - el.clientHeight }));
   // One gesture: its events come within a moment of each other, and a pause ends it.
@@ -102,14 +107,19 @@ test("Read mode shows a long reply on its own, and scrolling past it goes to the
   await expect(leave.locator("..")).toContainText("About rivers");
   while (await page.getByRole("button", { name: /^Previous: / }).count()) await page.getByRole("button", { name: /^Previous: / }).click();
   await expect(headings).toHaveText(["River 1"]);
+  await expect(diagrams).toHaveCount(0);
 
   // Pages turn left to right, and each starts at its top.
   await page.keyboard.press("ArrowRight");
   await expect(headings).toHaveText(["River 2"]);
+  await expect(diagrams).toHaveCount(1);
+  expect((await diagrams.boundingBox())!.height).toBe(diagramHeight);
   await body.evaluate(el => { el.scrollTop = 500; });
   await page.keyboard.press("ArrowRight");
+  await expect(diagrams).toHaveCount(0);
   await page.keyboard.press("ArrowLeft");
   await expect(headings).toHaveText(["River 2"]);
+  await expect(diagrams).toHaveCount(1);
   expect((await scroll()).top).toBe(0);
   expect((await scroll()).end).toBeGreaterThan(500);
 

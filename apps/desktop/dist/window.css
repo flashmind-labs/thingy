@@ -160,7 +160,7 @@ html, body.cbody { background: var(--ink) }
 #pane-box .dcoderen.agent.md .dreplytext > :last-child { margin-bottom: 0 }
 
 /* A long reply's sections: beside it where there is room, else one line above it that opens the list. */
-.dbody:not([data-all-pages]) .dreplytext > [data-off-page] { display: none }
+.dbody:not([data-all-pages]) .dreplytext > [data-off-page] { display: none !important }
 .dsections { position: sticky; top: -24px; z-index: 2; margin-bottom: 12px; border-bottom: 1px solid var(--border); background: var(--ink); font-size: 13px; line-height: 19px; white-space: normal; -webkit-user-select: none; user-select: none }
 .dsections button { border: 0; background: transparent; color: var(--muted); font: inherit; text-align: left; cursor: pointer }
 .dsections button:hover:not(:disabled) { color: var(--fg) }
