@@ -1106,6 +1106,11 @@ export async function webInvoke<T = unknown>(
         pinned: boolArg(args, "pinned"),
       })) as T;
 
+    case "reorder_pinned_sessions": {
+      const ids = (Array.isArray(args?.ids) ? args.ids : []).map(uuidBytes);
+      return (await client.call("ReorderPinnedSessions", { ids })) as T;
+    }
+
     case "chat_pick":
       return (await client.call("GetChatPick", { chat: uuidBytes(args.id) })) as T;
 

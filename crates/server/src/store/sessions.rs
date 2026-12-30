@@ -11,7 +11,10 @@ use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
 use flashmind::core::{Conversation, ConversationEntry, EntryKind};
 use sqlx::{PgConnection, Postgres, Row, Transaction, postgres::PgRow};
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 use uuid::Uuid;
 
 /// Which turns `Store::delete_turn` removes.
@@ -198,15 +201,15 @@ impl Listing {
     }
 }
 
-/// Session id, title, pinned, updated_at, bot_id, archived, unread, shared_from and newest_only columns, reading `chats c` and `chat_members m`.
+/// Session id, title, pinned, updated_at, bot_id, archived, unread, shared_from, newest_only and pin_order columns, reading `chats c` and `chat_members m`.
 fn session_columns() -> String {
     format!(
         "c.id, {SESSION_TITLE}, m.pinned, c.updated_at, c.bot_id, m.archived, m.unread,
-         c.shared_from, c.newest_only"
+         c.shared_from, c.newest_only, m.pin_order"
     )
 }
 
-/// A session from the columns id, title, pinned, updated_at, bot_id, archived, unread, shared_from and newest_only.
+/// A session from the columns id, title, pinned, updated_at, bot_id, archived, unread, shared_from, newest_only and pin_order.
 fn session(r: &PgRow) -> Result<Session> {
     Ok(Session {
         id: r.try_get::<Uuid, _>(0)?.to_string(),
@@ -218,6 +221,7 @@ fn session(r: &PgRow) -> Result<Session> {
         unread: r.try_get(6)?,
         shared_from: r.try_get(7)?,
         newest_only: r.try_get(8)?,
+        pin_order: r.try_get(9)?,
     })
 }
 
@@ -258,12 +262,19 @@ impl Store {
         let rows = sqlx::query(&format!(
             "SELECT * FROM (
                  SELECT {}, c.seq, row_number() OVER (
-                     PARTITION BY m.archived ORDER BY m.pinned DESC, c.seq DESC) AS place
+                     PARTITION BY m.archived
+                     ORDER BY m.pinned DESC,
+                              CASE WHEN m.pinned THEN m.pin_order END ASC NULLS LAST,
+                              CASE WHEN NOT m.pinned THEN c.seq END DESC,
+                              c.id ASC) AS place
                  FROM chats c JOIN chat_members m ON m.chat_id = c.id
                  WHERE m.user_id = $1 AND c.kind = 'session' AND {SHOWN} AND {}
              ) listed
              WHERE place <= 200
-             ORDER BY pinned DESC, seq DESC",
+             ORDER BY pinned DESC,
+                      CASE WHEN pinned THEN pin_order END ASC NULLS LAST,
+                      CASE WHEN NOT pinned THEN seq END DESC,
+                      id ASC",
             session_columns(),
             listing.condition()
         ))
@@ -325,8 +336,8 @@ impl Store {
             .map(|r| {
                 Ok(FoundSession {
                     session: session(r)?,
-                    text: r.try_get(9)?,
-                    from_user: r.try_get(10)?,
+                    text: r.try_get(10)?,
+                    from_user: r.try_get(11)?,
                 })
             })
             .collect()
@@ -835,29 +846,123 @@ impl Store {
         chat: Uuid,
         pinned: bool,
     ) -> Result<bool> {
-        if !self.owns_session(user, chat).await? {
-            return Ok(false);
-        }
-
         let mut tx = self.pool.begin().await?;
-        let changed =
-            sqlx::query("UPDATE chat_members SET pinned = $3, kept_at = now() WHERE chat_id = $1 AND user_id = $2")
-                .bind(chat)
-                .bind(user.as_ref())
-                .bind(pinned)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected();
+        let existing: Option<(bool, Option<i64>)> = sqlx::query_as(
+            "SELECT m.pinned, m.pin_order
+             FROM chat_members m JOIN chats c ON c.id = m.chat_id
+             WHERE m.chat_id = $1 AND m.user_id = $2 AND c.kind = 'session'
+             FOR UPDATE OF m",
+        )
+        .bind(chat)
+        .bind(user.as_ref())
+        .fetch_optional(&mut *tx)
+        .await?;
 
-        if changed == 0 {
+        let Some((was_pinned, old_order)) = existing else {
             tx.rollback().await?;
             return Ok(false);
-        }
+        };
+
+        let pin_order = if pinned {
+            match old_order.filter(|_| was_pinned) {
+                Some(order) => Some(order),
+                None => {
+                    let next: i64 = sqlx::query_scalar(
+                        "SELECT COALESCE(MAX(pin_order), 0) + 1
+                         FROM chat_members
+                         WHERE user_id = $1 AND pinned",
+                    )
+                    .bind(user.as_ref())
+                    .fetch_one(&mut *tx)
+                    .await?;
+                    Some(next)
+                }
+            }
+        } else {
+            None
+        };
+
+        sqlx::query(
+            "UPDATE chat_members
+             SET pinned = $3, pin_order = $4, kept_at = now()
+             WHERE chat_id = $1 AND user_id = $2",
+        )
+        .bind(chat)
+        .bind(user.as_ref())
+        .bind(pinned)
+        .bind(pin_order)
+        .execute(&mut *tx)
+        .await?;
 
         let bumped = log_chat(&mut tx, chat, UpdateOp::Chat, Readers::User(user.as_ref())).await?;
         tx.commit().await?;
         self.announce(&bumped);
         Ok(true)
+    }
+
+    pub(crate) async fn reorder_pinned_sessions(&self, user: &UserKey, ids: &[Uuid]) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let pinned: Vec<(Uuid, Option<i64>)> = sqlx::query_as(
+            "SELECT m.chat_id, m.pin_order
+             FROM chat_members m JOIN chats c ON c.id = m.chat_id
+             WHERE m.user_id = $1 AND m.pinned AND c.kind = 'session'
+             ORDER BY m.pin_order ASC NULLS LAST, m.chat_id ASC
+             FOR UPDATE OF m",
+        )
+        .bind(user.as_ref())
+        .fetch_all(&mut *tx)
+        .await?;
+
+        if pinned.is_empty() {
+            tx.rollback().await?;
+            return Ok(());
+        }
+
+        let current: HashMap<Uuid, Option<i64>> = pinned.iter().copied().collect();
+        let mut ordered = Vec::with_capacity(pinned.len());
+        let mut seen = HashSet::with_capacity(pinned.len());
+
+        for id in ids {
+            if current.contains_key(id) && seen.insert(*id) {
+                ordered.push(*id);
+            }
+        }
+
+        for (id, _) in &pinned {
+            if seen.insert(*id) {
+                ordered.push(*id);
+            }
+        }
+
+        let mut bumped = Vec::new();
+
+        for (index, chat) in ordered.into_iter().enumerate() {
+            let order = i64::try_from(index + 1).expect("pinned chat count fits i64");
+
+            if current.get(&chat).copied().flatten() == Some(order) {
+                continue;
+            }
+
+            sqlx::query(
+                "UPDATE chat_members SET pin_order = $3 WHERE chat_id = $1 AND user_id = $2",
+            )
+            .bind(chat)
+            .bind(user.as_ref())
+            .bind(order)
+            .execute(&mut *tx)
+            .await?;
+            bumped.extend(
+                log_chat(&mut tx, chat, UpdateOp::Chat, Readers::User(user.as_ref())).await?,
+            );
+        }
+
+        tx.commit().await?;
+
+        if !bumped.is_empty() {
+            self.announce(&bumped);
+        }
+
+        Ok(())
     }
 
     pub(crate) async fn archive_session(

@@ -1,9 +1,23 @@
+import type { DragEvent, KeyboardEvent } from "react";
 import { Icon } from "../ui/icons.tsx";
 import type { ChatItem } from "./state.ts";
+import type { DropSide } from "./sidebar-chats-state.ts";
 import { Spinner } from "../ui/kit.tsx";
 import { formatSidebarAge } from "./sidebar-scroll-state.ts";
 import { BotAvatar } from "../lists/bots-view.tsx";
 import { normalizeBotColor, type Bot } from "../lists/bots-state.ts";
+
+export interface SidebarRowDrag {
+  draggable: boolean;
+  dragging: boolean;
+  dropSide: DropSide | null;
+  onDragStart?(event: DragEvent<HTMLButtonElement>): void;
+  onDragEnd?(): void;
+  onDragOver(event: DragEvent<HTMLDivElement>): void;
+  onDragLeave(event: DragEvent<HTMLDivElement>): void;
+  onDrop(event: DragEvent<HTMLDivElement>): void;
+  onKeyDown?(event: KeyboardEvent<HTMLButtonElement>): void;
+}
 
 function Pin({ id, pinned, toggle }: { id: string; pinned: boolean; toggle(): void }) {
   return <button type="button" className="pa" data-id={id} aria-label={pinned ? "Unpin" : "Pin to top"} onClick={event => { event.stopPropagation(); toggle(); }}><Icon name="pin" /></button>;
@@ -22,6 +36,7 @@ export function SidebarChatRow({
   answering,
   nested = false,
   now,
+  drag = null,
   open,
   pin,
   archive,
@@ -33,6 +48,7 @@ export function SidebarChatRow({
   answering: boolean;
   nested?: boolean;
   now?: number;
+  drag?: SidebarRowDrag | null;
   open(): void;
   pin(): void;
   archive(): void;
@@ -45,11 +61,25 @@ export function SidebarChatRow({
   const pinned = chat.pinned && !chat.archived;
   return (
     <div
-      className={`cc-si cc-chat${nested ? " cc-bot-chat" : ""}${unread ? " unread" : ""}${pinned ? " pinned" : ""}`}
-      onClick={open}
+      className={`cc-si cc-chat${nested ? " cc-bot-chat" : ""}${unread ? " unread" : ""}${pinned ? " pinned" : ""}${drag?.dragging ? " cc-dragging" : ""}`}
+      data-drop={drag?.dropSide ?? undefined}
+      onClick={() => { if (!drag?.dragging) open(); }}
       onContextMenu={event => menu(event.nativeEvent)}
+      onDragOver={drag?.onDragOver}
+      onDragLeave={drag?.onDragLeave}
+      onDrop={drag?.onDrop}
     >
-      <button type="button" className="open" aria-label={unread ? `${chat.title}, unread` : chat.title} aria-current={current ? "true" : undefined}>
+      <button
+        type="button"
+        className="open"
+        data-chat-id={chat.id}
+        draggable={drag?.draggable || undefined}
+        onDragStart={drag?.onDragStart}
+        onDragEnd={drag?.onDragEnd}
+        onKeyDown={drag?.onKeyDown}
+        aria-label={unread ? `${chat.title}, unread` : chat.title}
+        aria-current={current ? "true" : undefined}
+      >
         <span className="sidebar-icon" style={{ display: "contents" }}><Icon name={pinned ? "pin" : "chat"} /></span>
         <span className="cc-initial" aria-hidden="true">{[...chat.title.trim()][0]?.toUpperCase()}</span>
         <span className="tt">{chat.title}</span>

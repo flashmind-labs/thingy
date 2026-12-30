@@ -4,14 +4,14 @@ import { invoke } from "../ui/tauri.ts";
 import { openPalette } from "./palette.ts";
 import { pane } from "../bar/pane.ts";
 import { live, S, type View } from "../bar/core.ts";
-import { nextChat, withPin } from "../bar/recent-state.ts";
+import { nextChat, withPin, withPinnedOrder } from "../bar/recent-state.ts";
 import { refreshHints } from "../bar/hints.ts";
 import { openShareLink } from "../share/incoming-view.tsx";
 import { openShare } from "../share/share-view.tsx";
 import { confirmSheet, openMenu, renameSheet } from "../ui/menu.ts";
 import { openNewWindow } from "./pane.ts";
 import { type ChatItem, type GroupHead, type HeadAction, state, type GroupSlot, type SidebarGroup, groups } from "./state.ts";
-import { type ChatListView, leftArchived, listedChats } from "./sidebar-chats-state.ts";
+import { type ChatListView, type PinDropTarget, dropSide, leftArchived, listedChats, movePinnedChat, stepPinnedChat } from "./sidebar-chats-state.ts";
 import { currentLocation, go, goHome, drawTop } from "./views.ts";
 import { thingyViews } from "../settings/subscription.ts";
 import { assistantFooter, signedOutFooter } from "../settings/server-state.ts";
@@ -22,7 +22,7 @@ import { placeWindowParts } from "./window-root.ts";
 import { closeDrawer, windowHost } from "./window-shell.tsx";
 import { SidebarShell, SidebarItem, SidebarGroup as SidebarGroupView, type SideFooter, type SideLink } from "./sidebar-shell.tsx";
 import { SyncSidebarRow } from "./sync-status.tsx";
-import { SidebarBotGroup, SidebarChatRow } from "./sidebar-rows.tsx";
+import { SidebarBotGroup, SidebarChatRow, type SidebarRowDrag } from "./sidebar-rows.tsx";
 import { splitChatsByBot, type Bot } from "../lists/bots-state.ts";
 import { findCachedBot, loadBotsCache, onBotsChanged, openBotSheet } from "../lists/bots.ts";
 import type { Dashboard } from "../lists/dashboards-state.ts";
@@ -162,9 +162,25 @@ function restorePinFocus(id: string) {
   document.querySelector<HTMLElement>(`.cc-chat .pa[data-id="${CSS.escape(id)}"]`)?.focus();
 }
 
+function restoreOpenFocus(id: string) {
+  const on = document.activeElement;
+  if (on && on !== document.body) return;
+  document.querySelector<HTMLElement>(`.cc-chat .open[data-chat-id="${CSS.escape(id)}"]`)?.focus();
+}
+
 /// Draws the sidebar with chat `id` pinned or not, before the server has said so.
 function showPinned(id: string, pinned: boolean) {
   chatList = withPin(chatList, id, pinned);
+  S.cache = chatList;
+  refreshHints();
+
+  const chats = groups.get("chats");
+  if (chats?.items) chats.items = listedChats(chatList, chatListView);
+  drawSide();
+}
+
+function showPinnedOrder(ids: readonly string[]) {
+  chatList = withPinnedOrder(chatList, ids);
   S.cache = chatList;
   refreshHints();
 
@@ -190,6 +206,21 @@ export async function setPinned(c: ChatItem, pinned: boolean) {
 
   await reloadChats();
   if (hadFocus) restorePinFocus(c.id);
+}
+
+/// Saves a new order for the pinned chats. Shows at once; a refusal puts the old order back.
+export async function setPinnedOrder(ids: string[], focusId?: string) {
+  showPinnedOrder(ids);
+  if (focusId) restoreOpenFocus(focusId);
+
+  try {
+    await invoke("reorder_pinned_sessions", { ids });
+  } catch (e) {
+    confirmSheet({ title: "Could not reorder pinned chats", text: String(e), action: "OK", run: async () => {} });
+  }
+
+  await reloadChats();
+  if (focusId) restoreOpenFocus(focusId);
 }
 
 /// Archives chat `c`, or restores it. Archiving the open chat moves on to the
@@ -267,9 +298,131 @@ function deleteChat(c: ChatItem) {
   });
 }
 
+let draggingPinnedId: string | null = null;
+let pinDropTarget: PinDropTarget | null = null;
+
+function setPinDropTarget(next: PinDropTarget | null) {
+  if (pinDropTarget?.id === next?.id && pinDropTarget?.side === next?.side) return;
+  pinDropTarget = next;
+  drawSide();
+}
+
+function clearPinDrag() {
+  if (draggingPinnedId === null && pinDropTarget === null) return;
+  draggingPinnedId = null;
+  pinDropTarget = null;
+  drawSide();
+}
+
+function resolvePinDrop(
+  pinnedIds: readonly string[],
+  draggedId: string,
+  targetId: string,
+  element: HTMLElement,
+  clientY: number,
+): PinDropTarget | null {
+  const fromIndex = pinnedIds.indexOf(draggedId);
+  const targetIndex = pinnedIds.indexOf(targetId);
+  if (fromIndex < 0 || targetIndex < 0 || fromIndex === targetIndex) return null;
+
+  const box = element.getBoundingClientRect();
+  const side = dropSide(fromIndex, targetIndex, clientY, box.top, box.height);
+  const target: PinDropTarget = { id: targetId, side };
+  return movePinnedChat(pinnedIds, draggedId, target) ? target : null;
+}
+
+function chatRowDrag(c: ChatItem): SidebarRowDrag | null {
+  if (chatListView !== "open" || c.archived) return null;
+  const pinnedIds = openChats().filter(row => row.pinned).map(row => row.id);
+  if (pinnedIds.length < 2) return null;
+
+  if (!c.pinned) {
+    return {
+      draggable: false,
+      dragging: false,
+      dropSide: null,
+      onDragOver: event => {
+        if (!draggingPinnedId) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        const lastId = pinnedIds[pinnedIds.length - 1];
+        const target = lastId && movePinnedChat(pinnedIds, draggingPinnedId, { id: lastId, side: "after" })
+          ? { id: lastId, side: "after" as const }
+          : null;
+        setPinDropTarget(target);
+      },
+      onDragLeave: event => {
+        if (!draggingPinnedId) return;
+        const related = event.relatedTarget;
+        if (related instanceof Node && event.currentTarget.contains(related)) return;
+        setPinDropTarget(null);
+      },
+      onDrop: event => {
+        if (!draggingPinnedId) return;
+        event.preventDefault();
+        const dragged = draggingPinnedId;
+        const lastId = pinnedIds[pinnedIds.length - 1];
+        clearPinDrag();
+        if (lastId) {
+          const nextIds = movePinnedChat(pinnedIds, dragged, { id: lastId, side: "after" });
+          if (nextIds) void setPinnedOrder(nextIds);
+        }
+      },
+    };
+  }
+
+  return {
+    draggable: true,
+    dragging: draggingPinnedId === c.id,
+    dropSide: pinDropTarget?.id === c.id ? pinDropTarget.side : null,
+    onDragStart: event => {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", c.id);
+      draggingPinnedId = c.id;
+      pinDropTarget = null;
+      requestAnimationFrame(() => {
+        if (draggingPinnedId === c.id) drawSide();
+      });
+    },
+    onDragEnd: () => clearPinDrag(),
+    onDragOver: event => {
+      if (!draggingPinnedId) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      setPinDropTarget(resolvePinDrop(pinnedIds, draggingPinnedId, c.id, event.currentTarget, event.clientY));
+    },
+    onDragLeave: event => {
+      if (!draggingPinnedId) return;
+      const related = event.relatedTarget;
+      if (related instanceof Node && event.currentTarget.contains(related)) return;
+      if (pinDropTarget?.id === c.id) setPinDropTarget(null);
+    },
+    onDrop: event => {
+      if (!draggingPinnedId) return;
+      event.preventDefault();
+      const dragged = draggingPinnedId;
+      const target = resolvePinDrop(pinnedIds, dragged, c.id, event.currentTarget, event.clientY);
+      clearPinDrag();
+      if (target) {
+        const nextIds = movePinnedChat(pinnedIds, dragged, target);
+        if (nextIds) void setPinnedOrder(nextIds);
+      }
+    },
+    onKeyDown: event => {
+      if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      const step = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+      if (!step) return;
+      event.preventDefault();
+      const nextIds = stepPinnedChat(pinnedIds, c.id, step);
+      if (nextIds) void setPinnedOrder(nextIds, c.id);
+    },
+  };
+}
+
 function chatReact(c: ChatItem) {
   const on = litPane(), current = on.view === "chat" && on.session === c.id;
   return createElement(SidebarChatRow, { chat: c, bot: c.pinned ? findCachedBot(c.bot_id) : null, current, answering: running().has(c.id),
+    drag: chatRowDrag(c),
     open: () => { go({ chat: { session: c.id } }); }, pin: () => { void setPinned(c, !c.pinned); },
     archive: () => { void setArchived(c, !c.archived); },
     menu: event => chatMenu(event, c) });

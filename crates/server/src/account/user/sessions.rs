@@ -145,6 +145,13 @@ impl User {
         Ok(pinned)
     }
 
+    /// Sets the order of the user's pinned sessions.
+    pub async fn reorder_pinned_sessions(&self, ids: &[Uuid]) -> Result<()> {
+        self.store.reorder_pinned_sessions(&self.key, ids).await?;
+        self.changed("");
+        Ok(())
+    }
+
     /// What the user picked for a chat; `None` when they have no such chat.
     pub async fn chat_pick(&self, chat: Uuid) -> Result<Option<ChatPick>> {
         self.store.chat_pick(&self.key, chat).await

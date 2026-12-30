@@ -41,10 +41,11 @@ use thingy_server::{
         Highlight, HistoryEntry, InviteDevice, LinkDevice, ListCrons, ListDevices, ListHighlights,
         ListMcpServers, ListPlaces, ListSecrets, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES,
         MeetingHeard, MeetingLine, MeetingName, MemorySource, Mention, MentionKind, MessageBody,
-        Notice, PeekInvite, RefreshOnePassword, RemoveDevice, RemoveHighlight, RunEvent,
-        SecretText, Session, SetAgents, SetCustomInstructions, SetOnePassword, SpokenTurns,
-        SteerRunWith, Steered, SuggestPrompts, TranscribeMeeting, Update, UpdateLocation,
-        UpdatePlace, Upload, UpsertPersonProfile, UsageGroup, UsageSubject, WatchBrowser,
+        Notice, PeekInvite, PinSession, RefreshOnePassword, RemoveDevice, RemoveHighlight,
+        ReorderPinnedSessions, RunEvent, SecretText, Session, SetAgents, SetCustomInstructions,
+        SetOnePassword, SpokenTurns, SteerRunWith, Steered, SuggestPrompts, TranscribeMeeting,
+        Update, UpdateLocation, UpdatePlace, Upload, UpsertPersonProfile, UsageGroup, UsageSubject,
+        WatchBrowser,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
         http as wire,
@@ -3342,4 +3343,144 @@ async fn a_card_says_how_far_its_place_is_once_the_location_is_known() {
         assert_eq!(c.call(&inside).await.unwrap(), None);
     }
     assert_eq!(visits.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn pinned_chats_keep_their_order_across_new_messages_and_reorder() {
+    let h = Harness::new().await;
+    let c = h.client().await;
+
+    let say = |session_id: Uuid, message: &str| Chat {
+        mentions: Vec::new(),
+        browser: false,
+        trips: false,
+        openui: false,
+        session_id,
+        request_id: Uuid::new_v4(),
+        message: message.to_owned(),
+        images: Vec::new(),
+        model: None,
+        thinking: None,
+        platform: None,
+        files: Vec::new(),
+        research: false,
+        voice: None,
+        spoken: false,
+        screen: None,
+        progress: false,
+        secrets: false,
+        choices: false,
+        agents: false,
+        read_shared: false,
+        tool_arguments: false,
+        thinking_pick: None,
+        model_pick: None,
+        bot_id: None,
+    };
+
+    let (first, second, third) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    for (id, text) in [(first, "Alpha"), (second, "Beta"), (third, "Gamma")] {
+        let mut replies = c.stream(&say(id, text)).await.unwrap();
+        drain(&mut replies).await;
+    }
+
+    c.call(&PinSession {
+        id: first.to_string(),
+        pinned: true,
+    })
+    .await
+    .unwrap();
+    c.call(&PinSession {
+        id: second.to_string(),
+        pinned: true,
+    })
+    .await
+    .unwrap();
+
+    // A new message in `second` updates its timestamp without moving it ahead of `first`.
+    let mut replies = c.stream(&say(second, "Follow up")).await.unwrap();
+    drain(&mut replies).await;
+
+    let listed = c.call(&ListSessions {}).await.unwrap();
+    let order: Vec<(&str, bool, Option<i64>)> = listed
+        .iter()
+        .map(|s| (s.id.as_str(), s.pinned, s.pin_order))
+        .collect();
+    assert_eq!(
+        order,
+        vec![
+            (first.to_string().as_str(), true, Some(1)),
+            (second.to_string().as_str(), true, Some(2)),
+            (third.to_string().as_str(), false, None),
+        ]
+    );
+
+    c.call(&PinSession {
+        id: third.to_string(),
+        pinned: true,
+    })
+    .await
+    .unwrap();
+
+    c.call(&ReorderPinnedSessions {
+        ids: vec![third, first, second],
+    })
+    .await
+    .unwrap();
+
+    // Activity after reordering leaves the custom order intact.
+    let mut replies = c.stream(&say(second, "Another turn")).await.unwrap();
+    drain(&mut replies).await;
+
+    let listed = c.call(&ListSessions {}).await.unwrap();
+    let ids: Vec<(&str, Option<i64>)> = listed
+        .iter()
+        .map(|s| (s.id.as_str(), s.pin_order))
+        .collect();
+    assert_eq!(
+        ids,
+        vec![
+            (third.to_string().as_str(), Some(1)),
+            (first.to_string().as_str(), Some(2)),
+            (second.to_string().as_str(), Some(3)),
+        ]
+    );
+
+    // Sync updates carry the saved `pin_order` to other devices.
+    let page = c
+        .call(&GetUpdates {
+            after: 0,
+            slim: true,
+        })
+        .await
+        .unwrap();
+    let mut synced_orders = std::collections::HashMap::new();
+    for update in page.updates {
+        if let Update::Chat { chat, .. } = update {
+            synced_orders.insert(chat.id, chat.pin_order);
+        }
+    }
+    assert_eq!(synced_orders.get(&third), Some(&Some(1)));
+    assert_eq!(synced_orders.get(&first), Some(&Some(2)));
+    assert_eq!(synced_orders.get(&second), Some(&Some(3)));
+
+    c.call(&PinSession {
+        id: first.to_string(),
+        pinned: false,
+    })
+    .await
+    .unwrap();
+    let listed = c.call(&ListSessions {}).await.unwrap();
+    let unpinned_ids: Vec<(&str, bool, Option<i64>)> = listed
+        .iter()
+        .map(|s| (s.id.as_str(), s.pinned, s.pin_order))
+        .collect();
+    assert_eq!(
+        unpinned_ids,
+        vec![
+            (third.to_string().as_str(), true, Some(1)),
+            (second.to_string().as_str(), true, Some(3)),
+            (first.to_string().as_str(), false, None),
+        ]
+    );
 }

@@ -53,6 +53,7 @@ fn keep_a_chat(chats: &Chats) -> Uuid {
                     unread: false,
                     shared_from: None,
                     newest_only: false,
+                    pin_order: None,
                 },
             },
             message(

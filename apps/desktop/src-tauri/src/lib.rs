@@ -306,6 +306,7 @@ pub fn run_with(context: tauri::Context) {
             chat::sessions::session_tool_arguments,
             chat::sessions::tool_output,
             chat::sessions::pin_session,
+            chat::sessions::reorder_pinned_sessions,
             chat::sessions::archive_session,
             chat::sessions::chat_pick,
             chat::sessions::set_chat_pick,

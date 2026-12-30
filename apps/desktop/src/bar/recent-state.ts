@@ -13,13 +13,78 @@ export function recentChats(rows: readonly ChatRow[], limit = RECENT_LIMIT): Cha
     .slice(0, limit);
 }
 
-/// Pinned first, then the latest: the order the chat lists show.
-export const byRecent = (a: ChatRow, b: ChatRow) => (Number(b.pinned) - Number(a.pinned)) || (b.updated_at - a.updated_at);
+/// Pinned first in their fixed order, then unpinned chats newest first.
+export function byRecent(a: ChatRow, b: ChatRow): number {
+  if (a.pinned !== b.pinned) return Number(b.pinned) - Number(a.pinned);
+
+  if (a.pinned) {
+    if (a.pin_order !== b.pin_order) {
+      if (a.pin_order === null) return 1;
+      if (b.pin_order === null) return -1;
+      return a.pin_order - b.pin_order;
+    }
+
+    return 0;
+  }
+
+  return b.updated_at - a.updated_at;
+}
 
 /// `rows` with chat `id` pinned or not, in the order they then show: archived chats last.
 export function withPin(rows: readonly ChatRow[], id: string, pinned: boolean): ChatRow[] {
+  const orderedPinnedIds = rows
+    .filter(row => row.pinned && row.id !== id)
+    .map(row => row.id);
+
+  if (pinned) {
+    const alreadyAt = rows.findIndex(row => row.id === id && row.pinned);
+
+    if (alreadyAt >= 0) {
+      const keptIds = rows.filter(row => row.pinned).map(row => row.id);
+      orderedPinnedIds.splice(0, orderedPinnedIds.length, ...keptIds);
+    } else {
+      orderedPinnedIds.push(id);
+    }
+  }
+
+  const order = new Map<string, number>(orderedPinnedIds.map((pinnedId, index) => [pinnedId, index + 1]));
+
   return rows
-    .map(row => row.id === id ? { ...row, pinned } : row)
+    .map(row => {
+      if (row.id === id) {
+        return { ...row, pinned, pin_order: pinned ? (order.get(id) ?? 1) : null };
+      }
+
+      if (row.pinned) {
+        return { ...row, pin_order: order.get(row.id) ?? row.pin_order };
+      }
+
+      return row;
+    })
+    .sort((a, b) => (Number(a.archived) - Number(b.archived)) || byRecent(a, b));
+}
+
+/// `rows` with its pinned chats reordered so `ids` come first in that order,
+/// followed by any other pinned chats in their current order.
+export function withPinnedOrder(rows: readonly ChatRow[], ids: readonly string[]): ChatRow[] {
+  const pinnedIds = rows.filter(row => row.pinned).map(row => row.id);
+  const pinnedSet = new Set(pinnedIds);
+  const order = new Map<string, number>();
+
+  for (const id of ids) {
+    if (pinnedSet.has(id) && !order.has(id)) {
+      order.set(id, order.size + 1);
+    }
+  }
+
+  for (const id of pinnedIds) {
+    if (!order.has(id)) {
+      order.set(id, order.size + 1);
+    }
+  }
+
+  return rows
+    .map(row => row.pinned ? { ...row, pin_order: order.get(row.id) ?? null } : row)
     .sort((a, b) => (Number(a.archived) - Number(b.archived)) || byRecent(a, b));
 }
 

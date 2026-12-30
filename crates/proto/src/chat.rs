@@ -544,6 +544,9 @@ ffi_structs! {
         /// reads the rest when it needs it.
         #[serde(default)]
         pub newest_only: bool,
+        /// Its place among the caller's pinned chats, lowest first, when `pinned`.
+        #[serde(default)]
+        pub pin_order: Option<i64>,
     }
 
     /// A shared copy of a session. Sharing was removed; released apps still read it.
@@ -635,6 +638,9 @@ ffi_structs! {
         /// As `Session::newest_only`.
         #[serde(default)]
         pub newest_only: bool,
+        /// As `Session::pin_order`.
+        #[serde(default)]
+        pub pin_order: Option<i64>,
     }
 
     /// One step of a chat: a message, a tool call, an approval card.

@@ -97,6 +97,14 @@ html, body.cbody { background: var(--ink) }
 .cc-chat .arc:hover { color: var(--hot) }
 .cc-chat:is(:hover, :focus-within) .open { padding-right: 54px }
 .cc-chat.pinned .pa { color: var(--hot) }
+.cc-chat .open[draggable="true"] { -webkit-user-drag: element }
+.cc-chat.cc-dragging { opacity: .45 }
+.cc-chat[data-drop="before"]::after, .cc-chat[data-drop="after"]::after { content: ""; position: absolute; left: 6px; right: 6px; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; z-index: 2 }
+.cc-chat[data-drop="before"]::after { top: -1px }
+.cc-chat[data-drop="after"]::after { bottom: -1px }
+.cc-list:has(.cc-dragging) .cc-chat :is(.pa, .arc) { opacity: 0; pointer-events: none }
+.cc-list:has(.cc-dragging) .cc-chat .open { padding-right: 8px }
+.cc-list:has(.cc-dragging) .cc-chat .open .n { visibility: visible }
 
 /* Scroll-position indicator and edge fades for the sidebar Chats list. */
 .cc-chat-scroll-wrap { position: relative; display: flex; flex-direction: column; min-width: 0 }

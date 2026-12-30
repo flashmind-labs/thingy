@@ -63,6 +63,7 @@ fn info(id: Uuid, kind: ChatKind, title: &str) -> ChatInfo {
         unread: false,
         shared_from: None,
         newest_only: false,
+        pin_order: None,
     }
 }
 

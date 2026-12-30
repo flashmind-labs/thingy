@@ -27,6 +27,7 @@ export interface ChatRow {
   id: string;
   title: string;
   pinned: boolean;
+  pin_order: number | null;
   updated_at: number;
   bot_id?: string | null;
   /// Closed: left out of the sidebar and recent lists.

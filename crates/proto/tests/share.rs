@@ -448,6 +448,7 @@ fn released_apps_read_chats_that_say_what_the_assistant_started_with() {
         unread: false,
         shared_from: Some("Ana".to_owned()),
         newest_only: true,
+        pin_order: None,
     };
     let bytes = http::encode(&session).unwrap();
     let read: ReleasedSession = http::decode(&bytes).unwrap();
@@ -466,6 +467,7 @@ fn released_apps_read_chats_that_say_what_the_assistant_started_with() {
         unread: false,
         shared_from: Some("Ana".to_owned()),
         newest_only: true,
+        pin_order: None,
     };
     let bytes = http::encode(&chat).unwrap();
     let read: ReleasedChat = http::decode(&bytes).unwrap();
@@ -489,6 +491,7 @@ fn released_apps_read_chats_that_say_what_the_assistant_started_with() {
     };
     let read: Session = http::decode(&http::encode(&older).unwrap()).unwrap();
     assert!(!read.newest_only);
+    assert_eq!(read.pin_order, None);
 }
 
 /// A `HistoryEntry` is its fields in order, and a reader refuses one more. So

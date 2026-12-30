@@ -2165,4 +2165,8 @@ requests! {
     /// time: those before call `before`, or the latest. Servers from before it do not answer it,
     /// and the app says so.
     640 ListWebhookCalls { webhook: String, before: Option<i64> } => Call<WebhookCalls>
+    /// Sets the order of the caller's pinned chats: `ids` come first in the
+    /// order given, and any other pinned chats keep their relative order after
+    /// them. Unpinned or unknown ids in `ids` are ignored.
+    650 ReorderPinnedSessions { ids: Vec<Uuid> } => Call<()>
 }

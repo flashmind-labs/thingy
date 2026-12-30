@@ -14,6 +14,8 @@ use uuid::Uuid;
 
 /// The longest model id a chat keeps, as the apps bound it.
 const MAX_MODEL_ID_BYTES: usize = 200;
+/// Maximum ids accepted in one pinned-chat reorder call.
+const MAX_PINNED_ORDER_IDS: usize = 500;
 
 pub(super) async fn list_sessions(cx: Cx, _: ListSessions) -> Reply<Vec<Session>> {
     Ok(cx.user.sessions().await?)
@@ -337,6 +339,20 @@ async fn delete_turns(
 
 pub(super) async fn pin_session(cx: Cx, PinSession { id, pinned }: PinSession) -> Reply<()> {
     found(cx.user.pin_session(chat_id(&id)?, pinned).await?)
+}
+
+pub(super) async fn reorder_pinned_sessions(
+    cx: Cx,
+    ReorderPinnedSessions { ids }: ReorderPinnedSessions,
+) -> Reply<()> {
+    if ids.len() > MAX_PINNED_ORDER_IDS {
+        return Err(ApiError::bad_request(format!(
+            "at most {MAX_PINNED_ORDER_IDS} pinned chats can be reordered at once"
+        )));
+    }
+
+    cx.user.reorder_pinned_sessions(&ids).await?;
+    Ok(())
 }
 
 pub(super) async fn get_chat_pick(cx: Cx, GetChatPick { chat }: GetChatPick) -> Reply<ChatPick> {

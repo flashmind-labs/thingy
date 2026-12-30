@@ -109,17 +109,19 @@ struct Unsaved {
     gone: HashSet<Uuid>,
 }
 
-/// A pin or unpin on its way to the server.
+/// A pin, unpin or pin-order change on its way to the server.
 struct PendingPin {
     ticket: u64,
     pinned: bool,
+    pin_order: Option<i64>,
 }
 
 /// Raised when `ChatInfo` gains a field the server may already have set: an
 /// older copy is then read again from the start. 1 added `archived`. 2 left
 /// out the tool outputs a chat does not draw. 3 added `shared_from` and
 /// `newest_only`, with `ChatMessage::copied`. 4 added `TurnInfo::read_shared`.
-const INDEX_VERSION: u32 = 4;
+/// 5 added `ChatInfo::pin_order`.
+const INDEX_VERSION: u32 = 5;
 
 /// `index.json`: the cursor and the chats, without their messages.
 #[derive(Serialize, Deserialize)]
@@ -476,7 +478,24 @@ impl Chats {
         let mut synced = self.synced();
         synced.last_pin += 1;
         let ticket = synced.last_pin;
-        synced.pins.insert(id, PendingPin { ticket, pinned });
+        let pin_order = if pinned {
+            let existing = synced
+                .chats
+                .get(&id)
+                .filter(|chat| synced.pinned(chat))
+                .and_then(|chat| synced.pin_order(chat));
+            Some(existing.unwrap_or_else(|| synced.next_pin_order(id)))
+        } else {
+            None
+        };
+        synced.pins.insert(
+            id,
+            PendingPin {
+                ticket,
+                pinned,
+                pin_order,
+            },
+        );
         ticket
     }
 
@@ -484,14 +503,90 @@ impl Chats {
     /// took, or goes back to the log's on `None`. A newer pin still shows.
     pub fn settle_pin(&self, id: Uuid, ticket: u64, saved: Option<bool>) {
         let mut synced = self.synced();
+        let pending_order = synced
+            .pins
+            .get(&id)
+            .filter(|pin| pin.ticket == ticket)
+            .and_then(|pin| pin.pin_order);
 
         if let Some(pinned) = saved
             && let Some(chat) = synced.chats.get_mut(&id)
         {
             chat.pinned = pinned;
+            chat.pin_order = if pinned {
+                pending_order.or(chat.pin_order)
+            } else {
+                None
+            };
         }
 
         if synced.pins.get(&id).is_some_and(|pin| pin.ticket == ticket) {
+            synced.pins.remove(&id);
+        }
+    }
+
+    /// Shows pinned chats in `ids` order while the server is asked.
+    pub fn start_pin_order(&self, ids: &[Uuid]) -> u64 {
+        let mut synced = self.synced();
+        synced.last_pin += 1;
+        let ticket = synced.last_pin;
+
+        let mut pinned: Vec<(Uuid, Option<i64>)> = synced
+            .chats
+            .values()
+            .filter(|chat| matches!(chat.kind, ChatKind::Session {}) && synced.pinned(chat))
+            .map(|chat| (chat.id, synced.pin_order(chat)))
+            .collect();
+        pinned.sort_by_key(|(id, order)| (order.is_none(), *order, *id));
+
+        let known: HashSet<Uuid> = pinned.iter().map(|(id, _)| *id).collect();
+        let mut ordered = Vec::with_capacity(pinned.len());
+        let mut seen = HashSet::with_capacity(pinned.len());
+
+        for id in ids {
+            if known.contains(id) && seen.insert(*id) {
+                ordered.push(*id);
+            }
+        }
+
+        for (id, _) in pinned {
+            if seen.insert(id) {
+                ordered.push(id);
+            }
+        }
+
+        for (index, id) in ordered.into_iter().enumerate() {
+            let order = i64::try_from(index + 1).expect("pinned chat count fits i64");
+            synced.pins.insert(
+                id,
+                PendingPin {
+                    ticket,
+                    pinned: true,
+                    pin_order: Some(order),
+                },
+            );
+        }
+
+        ticket
+    }
+
+    /// Ends the reorder `ticket` started: writes the order when `saved`, or
+    /// drops it so the log's order shows again.
+    pub fn settle_pin_order(&self, ticket: u64, saved: bool) {
+        let mut synced = self.synced();
+        let settled: Vec<(Uuid, Option<i64>)> = synced
+            .pins
+            .iter()
+            .filter(|(_, pin)| pin.ticket == ticket)
+            .map(|(id, pin)| (*id, pin.pin_order))
+            .collect();
+
+        for (id, pin_order) in settled {
+            if saved && let Some(chat) = synced.chats.get_mut(&id) {
+                chat.pinned = true;
+                chat.pin_order = pin_order;
+            }
+
             synced.pins.remove(&id);
         }
     }
@@ -536,8 +631,8 @@ impl Chats {
         !synced.ready || chat.is_some_and(|chat| chat.shared_from.is_some())
     }
 
-    /// The sessions, pinned first then newest, or `None` before the copy
-    /// is worth showing.
+    /// The sessions, pinned first in their fixed order then newest, or `None`
+    /// before the copy is worth showing.
     pub fn sessions(&self) -> Option<Vec<Session>> {
         let synced = self.synced();
 
@@ -552,7 +647,19 @@ impl Chats {
             .filter(|chat| !synced.alerts.contains(&chat.id))
             .map(|chat| synced.session(chat))
             .collect();
-        sessions.sort_by_key(|s| (Reverse(s.pinned), Reverse(s.updated_at)));
+        sessions.sort_by(|a, b| {
+            b.pinned.cmp(&a.pinned).then_with(|| {
+                if a.pinned {
+                    (a.pin_order.is_none(), a.pin_order, &a.id).cmp(&(
+                        b.pin_order.is_none(),
+                        b.pin_order,
+                        &b.id,
+                    ))
+                } else {
+                    (Reverse(a.updated_at), &a.id).cmp(&(Reverse(b.updated_at), &b.id))
+                }
+            })
+        });
         Some(sessions)
     }
 
@@ -641,6 +748,32 @@ impl Synced {
             .map_or(chat.pinned, |pin| pin.pinned)
     }
 
+    /// `chat`'s place among pinned chats: as last asked here, else as the log says.
+    fn pin_order(&self, chat: &ChatInfo) -> Option<i64> {
+        self.pins
+            .get(&chat.id)
+            .map_or(chat.pin_order, |pin| pin.pin_order)
+    }
+
+    /// The place a newly pinned chat gets, after any existing pinned ones.
+    fn next_pin_order(&self, exclude: Uuid) -> i64 {
+        let mut max_order = 0i64;
+        let mut count = 0i64;
+
+        for chat in self.chats.values() {
+            if chat.id != exclude && matches!(chat.kind, ChatKind::Session {}) && self.pinned(chat)
+            {
+                count += 1;
+
+                if let Some(order) = self.pin_order(chat) {
+                    max_order = max_order.max(order);
+                }
+            }
+        }
+
+        max_order.max(count) + 1
+    }
+
     /// `chat` as the lists show it.
     fn session(&self, chat: &ChatInfo) -> Session {
         Session {
@@ -653,6 +786,7 @@ impl Synced {
             unread: chat.unread,
             shared_from: chat.shared_from.clone(),
             newest_only: chat.newest_only,
+            pin_order: self.pin_order(chat),
         }
     }
 

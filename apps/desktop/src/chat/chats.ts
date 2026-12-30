@@ -20,6 +20,8 @@ export interface SessionSummary {
   id: string;
   title: string;
   pinned: boolean;
+  /// Its place among pinned chats, lowest first, when `pinned`.
+  pin_order?: number | null;
   /// When its turns last changed, in milliseconds since the Unix epoch.
   updated_at: number;
   bot_id?: string | null;
@@ -47,19 +49,35 @@ export type ChatAction =
 
 export function rows(sessions: SessionSummary[]) {
   noteSenders(sessions);
-  const all: ChatRow[] = sessions.map(s => ({ id: s.id, title: s.title || "New chat", pinned: s.pinned, updated_at: s.updated_at, bot_id: s.bot_id ?? null, archived: Boolean(s.archived), unread: Boolean(s.unread), snippet: s.snippet })).sort(byRecent);
+  const all: ChatRow[] = sessions.map(s => ({
+    id: s.id,
+    title: s.title || "New chat",
+    pinned: s.pinned,
+    pin_order: s.pinned ? (s.pin_order ?? null) : null,
+    updated_at: s.updated_at,
+    bot_id: s.bot_id ?? null,
+    archived: Boolean(s.archived),
+    unread: Boolean(s.unread),
+    snippet: s.snippet,
+  })).sort(byRecent);
   // Archived chats come last, with their own limit, so they never push others out.
   return [false, true].flatMap(archived => all.filter(c => c.archived === archived).slice(0, 50));
 }
 
-/// Moves chat `id` to the top of the cached list now, so ⌘K shows it there
-/// before the server's list comes back. A new chat is titled by its first message.
+/// Updates chat `id` in the cached list now, so ⌘K shows an unpinned chat at
+/// the top before the server's list comes back while pinned chats keep their
+/// place. A new chat is titled by its first message.
 export function touch(id: string, message?: string) {
   const old = S.cache.find(c => c.id === id);
   if (!old && !message) return;
   // A new array: the open list may be drawing the old one.
-  const c = { ...(old ?? { id, title: message!.slice(0, 80), pinned: false, bot_id: S.botId ?? null }), updated_at: Date.now(), archived: false, unread: false };
-  S.cache = [c, ...S.cache.filter(x => x.id !== id)].sort(byRecent);
+  const c: ChatRow = {
+    ...(old ?? { id, title: message!.slice(0, 80), pinned: false, pin_order: null, bot_id: S.botId ?? null }),
+    updated_at: Date.now(),
+    archived: false,
+    unread: false,
+  };
+  S.cache = (old ? S.cache.map(x => x.id === id ? c : x) : [c, ...S.cache]).sort(byRecent);
 }
 
 /// Marks the chat on screen read, once the window has the keys.

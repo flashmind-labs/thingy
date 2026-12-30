@@ -18,8 +18,8 @@ use thingy_proto::{
     DeleteTurnsFrom, DistanceTo, DropSteer, DropSteerWith, FindPicture, GetChatPick,
     GetContextUsage, GetRouteCard, GetSessionAgents, GetSessionFiles, GetSessionSources,
     GetShownCard, ListActiveRuns, Mention, PinSession, ReadSession, ReasoningLevel, RenameSession,
-    RouteCard, SentFiles, Session, SessionMatch, SetChatPick, ShownCard, SteerRun, SteerRunWith,
-    Steered, StockChart, StopAgent, TurnAgent, TurnSources, UnreadSession,
+    ReorderPinnedSessions, RouteCard, SentFiles, Session, SessionMatch, SetChatPick, ShownCard,
+    SteerRun, SteerRunWith, Steered, StockChart, StopAgent, TurnAgent, TurnSources, UnreadSession,
 };
 use uuid::Uuid;
 
@@ -379,6 +379,21 @@ pub async fn pin_session(thingy: Service<'_>, id: String, pinned: bool) -> Resul
     thingy
         .chats()
         .settle_pin(chat, ticket, answer.is_ok().then_some(pinned));
+
+    answer
+}
+
+#[tauri::command]
+pub async fn reorder_pinned_sessions(thingy: Service<'_>, ids: Vec<Uuid>) -> Result<()> {
+    let ticket = thingy.chats().start_pin_order(&ids);
+    let answer = match thingy.call(ReorderPinnedSessions { ids }).await {
+        Ok(()) => Ok(()),
+        Err(e) if unknown_op(&e) => Err(DesktopError::BadRequest(
+            "Update your Thingy server to reorder pinned chats.".into(),
+        )),
+        Err(e) => Err(e),
+    };
+    thingy.chats().settle_pin_order(ticket, answer.is_ok());
 
     answer
 }
