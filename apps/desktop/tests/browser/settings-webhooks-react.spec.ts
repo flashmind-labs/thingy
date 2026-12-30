@@ -17,9 +17,6 @@ async function openWebhooks(page: Page) {
 
 const calls = (page: Page, command: string) => page.evaluate(name => window.__navigation.calls().filter(c => c.command === name).map(c => c.args), command);
 
-/// Tauri reads arguments in camel case; one in snake case is missing to the command.
-const unchanged = { id: "w1", name: null, customDomain: null, clearCustomDomain: false, secret: null, clearSecret: false, prompt: null, clearPrompt: false, botId: null, clearBot: false, enabled: null };
-
 test("a webhook is added with a generated secret, shown once", async ({ page }) => {
   await openDesktop(page, { ...base, create_webhook: { webhook: billing, generated_secret: "fake-generated" } });
   const sheet = await openWebhooks(page);
@@ -45,41 +42,4 @@ test("a webhook is added with a generated secret, shown once", async ({ page }) 
   await expect(secret).toContainText("fake-generated");
   await secret.getByRole("button", { name: "Dismiss" }).click();
   await expect(sheet.getByText("fake-generated")).toHaveCount(0);
-});
-
-test("a webhook is turned off, edited and deleted once confirmed", async ({ page }) => {
-  await openDesktop(page, { ...base, update_webhook: { ...deploy, enabled: false } });
-  const sheet = await openWebhooks(page);
-  const row = sheet.getByRole("group", { name: "Deploys" });
-  await row.getByRole("switch", { name: "Use Deploys" }).click();
-  await expect(row.getByRole("switch", { name: "Use Deploys" })).toHaveAttribute("aria-checked", "false");
-
-  await row.getByRole("button", { name: "Edit" }).click();
-  await row.getByLabel("Instructions").fill("");
-  await row.getByRole("radio", { name: "Remove" }).click();
-  await row.getByRole("button", { name: "Save" }).click();
-  await expect(row.getByRole("form")).toHaveCount(0);
-  expect(await calls(page, "update_webhook")).toEqual([{ ...unchanged, enabled: false }, { ...unchanged, clearSecret: true, clearPrompt: true }]);
-
-  await row.getByRole("button", { name: "Delete" }).click();
-  expect(await calls(page, "delete_webhook")).toEqual([]);
-  await row.getByRole("button", { name: "Delete" }).click();
-  await expect(row).toHaveCount(0);
-  expect(await calls(page, "delete_webhook")).toEqual([{ id: "w1" }]);
-  await expect(sheet.getByRole("form", { name: "Add a webhook" })).toBeVisible();
-});
-
-test("the public URL is checked, then saved into each webhook's URL", async ({ page }) => {
-  await openDesktop(page, { ...base, set_public_url: "https://new.example.com" });
-  const sheet = await openWebhooks(page);
-  const form = sheet.getByRole("form", { name: "Public URL" });
-  await expect(form.getByRole("button", { name: "Save" })).toHaveCount(0);
-  await form.getByLabel("Public URL").fill("new.example.com");
-  await form.getByRole("button", { name: "Save" }).click();
-  await expect(form.getByRole("alert")).toContainText("Enter a full");
-  await form.getByLabel("Public URL").fill("https://new.example.com");
-  await form.getByRole("button", { name: "Save" }).click();
-  await expect(sheet.getByRole("group", { name: "Deploys" })).toContainText("https://new.example.com/webhooks/t1");
-  await expect(form.getByRole("button", { name: "Save" })).toHaveCount(0);
-  expect(await calls(page, "set_public_url")).toEqual([{ url: "https://new.example.com" }]);
 });

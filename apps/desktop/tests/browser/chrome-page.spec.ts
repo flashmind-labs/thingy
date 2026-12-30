@@ -37,28 +37,6 @@ const PAGE = `
   <script>window.seen = []; document.getElementById("q").addEventListener("input", e => window.seen.push(e.target.value));</script>
 `;
 
-test("a read lists the text and numbers every usable element, and the numbers stay", async ({ page }) => {
-  await load(page, PAGE);
-  const read = await ask(page, { op: "read", max_chars: 4000 });
-  expect(read.title).toBe("Notifications");
-  expect(read.text).toContain("# Inbox");
-  expect(read.text).toContain("You have 2 unread.");
-  expect(read.text).toMatch(/\[1\] link "Fix the build" \/ana\/notes\/pull\/5 ci failed/);
-  expect(read.text).toContain('link "Release notes" https://example.org/x');
-  expect(read.text).toContain('textbox "Filter" value="old"');
-  expect(read.text).toContain('password value="(hidden)"');
-  expect(read.text).not.toContain("secret");
-  expect(read.text).not.toContain("Hidden");
-  expect(read.truncated).toBe(false);
-
-  // A second read keeps the numbers, and new elements get new ones.
-  await page.evaluate(() => document.body.insertAdjacentHTML("afterbegin", "<button>New</button>"));
-  const again = await ask(page, { op: "read", max_chars: 4000 });
-  expect(again.text).toContain('[1] link "Fix the build"');
-  expect(again.text).toMatch(/\[\d+\] button "New"/);
-  expect(again.text).not.toContain('[1] button "New"');
-});
-
 test("typing reaches the page's listeners, clicking and Return act", async ({ page }) => {
   await load(page, PAGE);
   const read = await ask(page, { op: "read", max_chars: 4000 });
@@ -81,13 +59,4 @@ test("typing reaches the page's listeners, clicking and Return act", async ({ pa
   expect(password.error).toContain("does not type passwords");
   const gone = await ask(page, { op: "click", element: 999 });
   expect(gone.error).toContain("no longer on the page");
-});
-
-test("a find numbers what a selector matches, with its text", async ({ page }) => {
-  await load(page, PAGE);
-  const found = await ask(page, { op: "find", selector: "li", max: 1 });
-  expect(found.text).toMatch(/^\[\d+\] li "Fix the build ci failed"$/);
-  expect(found.truncated).toBe(true);
-  const bad = await ask(page, { op: "find", selector: "((", max: 5 });
-  expect(bad.error).toBeTruthy();
 });

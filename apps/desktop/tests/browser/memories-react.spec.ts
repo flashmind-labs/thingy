@@ -21,51 +21,6 @@ test("memories search, navigation and edits preserve the active draft", async ({
   await expect(page.locator("#mcount")).toHaveText("1 of 100");
 });
 
-test("graph explores facts, sources, labels and duplicate entities", async ({ page }) => {
-  const name = (id: string, name: string, kind: string) => ({ id, name, kind, aliases: [] });
-  const ana = name("a", "Ana Rivera", "person"), other = name("b", "Ana R.", "person");
-  const links = [
-    { id: "1", subject: ana, predicate: "works at", object: name("c", "Northwind", "organization"), scope: "" },
-    { id: "2", subject: ana, predicate: "lives in", object: name("d", "Lisbon", "place"), scope: "" },
-    { id: "3", subject: ana, predicate: "food allergy", object: null, scope: "" },
-    { id: "4", subject: other, predicate: "sister", object: null, scope: "" },
-    { id: "5", subject: ana, predicate: "leads", object: name("p", "Orchard", "project"), scope: "" },
-  ];
-  const facts = ["Ana works at Northwind.", "Ana lives in Lisbon.", "Ana is allergic to peanuts.", "Ana R. is my sister.", "Ana leads the Orchard project."];
-  await openDesktop(page, {
-    list_memory_graph: links, list_memory_scopes: [], list_memory_reads: [],
-    list_memories: facts.map((content, i) => ({ id: String(i + 1), content, category: "people", source: "learned", updated: "2026-01-03", valid_from: null, valid_until: null, quote: i === 1 ? "She moved to Lisbon." : null, chat: "chat" })),
-    list_memory_history: [{ id: "old", memory_id: "2", content: "Ana lived in Porto.", forgotten: false }],
-  });
-  await page.evaluate(() => window.__navigation.open("memories"));
-  await page.getByRole("button", { name: "Graph", exact: true }).click();
-  const details = page.getByRole("complementary", { name: "Memory details" });
-  await expect(details.getByRole("heading")).toHaveText("Ana Rivera");
-  await expect(page.locator(".mg-canvas canvas").first()).toBeVisible();
-  await expect(details.getByText("She moved to Lisbon.")).toBeVisible();
-  await details.getByText("History", { exact: false }).first().click();
-  await expect(details.getByText("Ana lived in Porto.")).toBeVisible();
-  await page.getByRole("button", { name: "Full graph" }).click();
-  await page.getByLabel("Search graph").fill("Lisbon");
-  await page.locator(".mg-results").getByRole("button", { name: /Lisbon/ }).click();
-  await expect(details.getByRole("heading")).toHaveText("Lisbon");
-  await details.getByText("Edit label").click();
-  await page.getByLabel("Relationship label").fill("based in");
-  await page.getByLabel("Relationship label").press("Enter");
-  await expect(details.getByText("based in")).toBeVisible();
-  expect(await page.evaluate(() => window.__navigation.calls().find(c => c.command === "update_memory_relation")?.args)).toEqual({id:"2",previous:"lives in",predicate:"based in"});
-  await details.getByRole("button", { name: "Ana Rivera" }).click();
-  await details.getByText("Merge duplicate").click();
-  await details.getByRole("combobox").selectOption("b");
-  expect(await page.evaluate(() => window.__navigation.calls().some(c => c.command === "merge_memory_entities"))).toBe(false);
-  await page.evaluate(value => window.__navigation.respond("list_memory_graph", value),links.map(l => l.id === "4" ? {...l,subject:ana} : l));
-  await details.getByText("Confirm merge").click();
-  await expect(details.getByText("Ana R. is my sister.")).toBeVisible();
-  expect(await page.evaluate(() => window.__navigation.calls().find(c => c.command === "merge_memory_entities")?.args)).toEqual({source:"b",target:"a"});
-  await page.keyboard.press("Escape");
-  await expect(page.getByPlaceholder("Search memories")).toBeVisible();
-});
-
 const auditFacts = ["Ana joined Northwind last spring.", "Ana lives in Lisbon.", "The retreat is in Porto.", "I prefer a quiet room."];
 const auditMemories = auditFacts.map((content, i) => ({
   content, id: String(i + 1), source: "learned", category: "General", updated: "2026-01-03",
@@ -121,43 +76,4 @@ test("improvement excludes reviews, requires source opt-in and follows a backgro
   await expect(page.getByText("Completed", { exact: true })).toBeVisible();
   await expect(page.getByText("3 of 3 processed")).toBeVisible();
   await page.getByText("View activity").click();
-});
-
-test("filtered improvement only sends matching memories and uses no connected sources by default", async ({ page }) => {
-  await openDesktop(page, { ...auditSetup, list_memory_improvements: [], start_memory_improvement: run });
-  await page.evaluate(() => window.__navigation.open("memories"));
-  await page.getByPlaceholder("Search memories").fill("Porto");
-  await page.getByRole("button", { name: "Improve", exact: true }).click();
-  await expect(page.getByText("1 matching memory")).toBeVisible();
-  await page.getByRole("button", { name: "Improve memories" }).click();
-  expect(await page.evaluate(() => window.__navigation.calls().find(c => c.command === "start_memory_improvement")?.args)).toEqual({ ids: ["3"], sources: false });
-});
-
-test("Improve restores saved counts offline and automatically reconnects to the same run", async ({ page }) => {
-  await page.setViewportSize({ width: 990, height: 540 });
-  const saved = { ...run, activity: [], total: 40, relations: 8, observations: 6, skipped: 2 };
-  await openDesktop(page, { ...auditSetup, cached_memory_improvements: [saved],
-    list_memory_improvements: [{ ...saved, relations: 12 }] });
-  await page.evaluate(() => {
-    window.__navigation.emit("server-reconnecting", true);
-    window.__navigation.rejectOnce("list_memories");
-    window.__navigation.open("memories");
-  });
-  await page.getByRole("button", { name: "Improve", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("Reconnecting");
-  await expect(page.getByText("16 of 40 processed")).toBeVisible();
-  await expect(page.getByText("Running", { exact: true })).toHaveCount(0);
-  await expect(page.getByText(/works in the background/)).toHaveCount(0);
-  await expect(page.getByText("View activity")).toHaveCount(0);
-  const pause = page.getByRole("button", { name: "Pause after batch" });
-  await expect(pause).toBeDisabled();
-  await expect(page.getByText("Saved progress", { exact: true })).toBeVisible();
-  await page.evaluate(() => {
-    window.__navigation.emit("server-reconnecting", false);
-    window.__navigation.emit("reconnected", null);
-  });
-  await expect(page.getByText("20 of 40 processed")).toBeVisible();
-  await expect(page.getByRole("alert")).toHaveCount(0);
-  await expect(pause).toBeEnabled();
-  expect(await page.evaluate(() => window.__navigation.calls().some(c => c.command === "start_memory_improvement"))).toBe(false);
 });

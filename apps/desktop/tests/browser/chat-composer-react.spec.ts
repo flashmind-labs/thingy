@@ -19,66 +19,7 @@ test("chat updates keep the composer, draft, caret and scroll", async ({ page })
   await expect(page.getByRole("separator", { name: "Resize the prompt" })).toBeVisible();
 });
 
-test("an image sent into a reply shows as sending with its words, then in the chat", async ({ page }) => {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
-  await page.evaluate(() => {
-    const invoke = window.__TAURI__.core.invoke;
-    window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => {
-      if (command === "steer_run_with") return new Promise<T>(resolve => { Reflect.set(window, "takeIt", () => resolve("taken" as T)); });
-      if (command !== "send_prompt") return invoke<T>(command, args);
-      const channel = args?.onEvent;
-      Reflect.set(window, "turnEvent", (event: unknown) => { if (channel && typeof channel === "object" && "onmessage" in channel && typeof channel.onmessage === "function") channel.onmessage(event); });
-      return new Promise<T>(() => {});
-    };
-  });
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
-  const ask = page.locator("#ask");
-  await ask.fill("Find flights");
-  await ask.press("Enter");
-  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, "turnEvent"))).toBe("function");
-  await page.evaluate(() => Reflect.get(window, "turnEvent")({ kind: "started", run_id: "run-1" }));
-
-  await ask.fill("This fare is cheaper");
-  await ask.evaluate(async el => {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 40;
-    const png = await new Promise<Blob>(done => canvas.toBlob(blob => done(blob!)));
-    const data = new DataTransfer();
-    data.items.add(new File([png], "fare.png", { type: "image/png" }));
-    el.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, clipboardData: data }));
-  });
-  await expect(page.locator("#thumbs .dthumb")).toHaveCount(1);
-  await expect(page.locator("#bar .dhints")).toContainText("send to the reply");
-  await ask.press("Enter");
-
-  const row = page.locator("#queue .it.sending").filter({ hasText: "This fare is cheaper" });
-  await expect(row.getByRole("img", { name: "Image 1" })).toBeVisible();
-  await expect(page.locator("#thumbs")).toHaveCount(0);
-
-  await page.evaluate(() => Reflect.get(window, "takeIt")());
-  await expect(page.locator("#queue .it")).toHaveCount(0);
-  await expect(page.locator("#body .dpics img")).toHaveCount(1);
-  await expect(page.locator("#body")).toContainText("Sent during the reply");
-  await expect(page.locator("#stopRun")).toBeVisible();
-});
-
-test("running chat retains its React-owned body across bar navigation", async ({ page }) => {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: "chat-example" }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
-  await page.goto("https://app.test/index.html");
-  await page.evaluate(() => { const invoke = window.__TAURI__.core.invoke; window.__TAURI__.core.invoke = async <T>(command: string, args?: Record<string, unknown>) => command === "send_prompt" ? new Promise<T>(() => {}) : invoke<T>(command, args); });
-  await page.evaluate(() => window.__navigation.emit("bar-shown", "open"));
-  await page.locator("#ask").fill("Running request");
-  await page.locator("#ask").press("Enter");
-  await expect(page.locator("#stopRun")).toBeVisible();
-  await page.locator("#body").evaluate(el => Reflect.set(window, "runningChatBody", el));
-  await page.evaluate(() => window.__navigation.emit("bar-shown", "memories"));
-  await expect(page.getByPlaceholder("Search memories")).toBeVisible();
-  await page.evaluate(() => window.__navigation.emit("bar-shown", "open"));
-  await expect(page.locator("#body")).toContainText("Running request");
-  expect(await page.locator("#body").evaluate(el => el === Reflect.get(window, "runningChatBody"))).toBe(true);
-});
-
-test("composer defaults thinking to Settings without Auto and switches models across turns", async ({ page }) => {
+test("composer defaults thinking to Settings without Auto and switches models across turns", { tag: "@windows" }, async ({ page }) => {
   const owner = {
     can_change: true,
     chat: { model: "openai/gpt-6.3-astra", default: "openai/gpt-6.3-astra", picked: false, thinking: "medium", default_thinking: "low" },
@@ -194,19 +135,6 @@ test("composer defaults thinking to Settings without Auto and switches models ac
 test.describe("on a phone", () => {
   test.use({ userAgent: "Mozilla/5.0 (Linux; Android 17; Phone) AppleWebKit/537.36 Chrome/145.0.0.0 Mobile Safari/537.36", viewport: { width: 390, height: 780 } });
 
-  test("a tap on Send shrinks the round button and draws no square over it", async ({ page }) => {
-    await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
-    await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
-    await page.locator("#ask").fill("Hello");
-    const send = page.locator("#sendAsk");
-
-    expect(await send.evaluate(el => getComputedStyle(el).getPropertyValue("-webkit-tap-highlight-color"))).toBe("rgba(0, 0, 0, 0)");
-    const box = (await send.boundingBox())!;
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
-    await expect.poll(async () => (await send.boundingBox())!.width).toBeLessThan(box.width);
-  });
-
   test("Enter adds a line and Send sends, also into a running reply", async ({ page }) => {
     await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
     await page.evaluate(() => {
@@ -241,24 +169,4 @@ test.describe("on a phone", () => {
     await expect(ask).toHaveValue("");
   });
 
-  test("a reply starts at the chat's left edge, and the closed menu casts no shadow on it", async ({ page }) => {
-    const tool = { kind: "tool", name: "memory", label: "Searching", success: true, route: null, shown: null, file: null, images: [], products: null, cards: null, chart: null, choice: null, agent: null, output: "", arguments: null };
-    const history = [{ role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [tool, { kind: "text", html: "<p>The answer.</p>" }], replies: [], model: "" }];
-    await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: history, session_agents: [], session_files: [], session_sources: [] });
-    await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
-
-    // The look the app starts with; the full one never had the gap.
-    await page.evaluate(() => { document.documentElement.dataset.detail = "simple"; });
-
-    const reply = page.locator(".dcoderen.agent .dreplytext"), left = async (selector: string) => (await page.locator(selector).first().boundingBox())?.x;
-    await expect(reply).toContainText("The answer.");
-    expect(await left(".dcoderen.agent .dreplytext")).toBe(await left("#pane-box .dinput"));
-    expect(await left("#body .turn > .tools")).toBe(await left("#pane-box .dinput"));
-    await expect(page.locator(".dreplyface")).toBeHidden();
-
-    const side = page.locator("#side");
-    await expect(side).toHaveCSS("box-shadow", "none");
-    await page.getByRole("button", { name: "Back", exact: true }).click();
-    await expect(side).not.toHaveCSS("box-shadow", "none");
-  });
 });

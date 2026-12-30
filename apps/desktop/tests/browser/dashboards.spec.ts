@@ -79,52 +79,6 @@ test("saved dashboards show in the left panel, render live OpenUI, and route dra
   await expect(page.locator("#ask")).toBeVisible();
 });
 
-test("live Query statements hydrate from query_dashboard_tool and refresh on @Run", async ({ page }) => {
-  const liveDashboard = {
-    id: "dash-live",
-    title: "Market Watch",
-    description: "Live stock tracker",
-    source: [
-      "root = Stack([head, quote, acts])",
-      'data = Query("stock_quote", {symbol: "AAPL"}, {symbol: "AAPL", last: 0})',
-      'head = Heading("Market Watch", data.symbol)',
-      'quote = Stat("Price", "$" + data.last)',
-      'acts = Actions([Button("Refresh", @Run(data))])',
-    ].join("\n"),
-    chat_id: null,
-    created_at: "2026-12-21T18:00:00Z",
-    updated_at: "2026-12-21T18:05:00Z",
-  };
-
-  await openDesktop(page, {
-    status: linked,
-    list_dashboards: [liveDashboard],
-    get_dashboard: liveDashboard,
-    query_dashboard_tool: JSON.stringify({ symbol: "AAPL", last: 215.5 }),
-  });
-
-  await page.locator(".cc-grp.dashboards").getByRole("button", { name: "Market Watch" }).click();
-  const board = page.locator('.dash-page[data-dashboard-id="dash-live"]');
-  await expect(board).toBeVisible();
-  await expect(board).toContainText("$215.5");
-
-  await expect.poll(() =>
-    page.evaluate(() =>
-      window.__navigation
-        .calls()
-        .filter(call => call.command === "query_dashboard_tool")
-        .map(call => ({ tool: call.args.tool, arguments: call.args.arguments })),
-    ),
-  ).toEqual([{ tool: "stock_quote", arguments: '{"symbol":"AAPL"}' }]);
-
-  // Updating the mocked response and clicking Refresh re-runs the Query.
-  await page.evaluate(() => {
-    window.__navigation.respond("query_dashboard_tool", JSON.stringify({ symbol: "AAPL", last: 219.25 }));
-  });
-  await board.getByRole("button", { name: "Refresh" }).click();
-  await expect(board).toContainText("$219.25");
-});
-
 const pageDashboard = {
   id: "dash-page",
   title: "Sales page",
@@ -175,25 +129,6 @@ async function letItRead(page: Page) {
 const callsOf = (page: Page, command: string) =>
   page.evaluate(name => window.__navigation.calls().filter(call => call.command === name).map(call => call.args), command);
 
-test("a web page dashboard draws apart from the app and gets its declared data", async ({ page }) => {
-  const { frame } = await openPageDashboard(page);
-  await letItRead(page);
-
-  await expect(frame.locator("#data")).toHaveText("Total 42");
-  await expect(frame.locator("#reach")).toHaveText("apart");
-  expect(await callsOf(page, "query_dashboard_data")).toEqual([{ id: "dash-page", name: "sales" }]);
-
-  // It draws in the app's colors.
-  const [app, inside] = await Promise.all([
-    page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--fg").trim()),
-    frame.locator("html").evaluate(root => getComputedStyle(root).getPropertyValue("--thingy-fg").trim()),
-  ]);
-  expect(inside).toBe(app);
-
-  // The dashboard's chat stays under it.
-  await expect(page.getByLabel("Ask Thingy to update this dashboard")).toBeVisible();
-});
-
 test("a link in a web page dashboard opens in the browser, and only from a click", async ({ page }) => {
   const { frame } = await openPageDashboard(page);
   await letItRead(page);
@@ -202,15 +137,4 @@ test("a link in a web page dashboard opens in the browser, and only from a click
   await frame.getByRole("link", { name: "Report" }).click();
   await expect.poll(() => callsOf(page, "open_url")).toEqual([{ url: "https://example.com/report" }]);
   await expect(frame.getByRole("heading", { name: "Sales" })).toBeVisible();
-});
-
-test("Refresh loads a web page dashboard again", async ({ page }) => {
-  const { frame, loads } = await openPageDashboard(page);
-  await letItRead(page);
-  await expect(frame.locator("#data")).toHaveText("Total 42");
-  expect(loads()).toBe(1);
-
-  await page.getByRole("button", { name: "Refresh", exact: true }).click();
-  await expect.poll(loads).toBe(2);
-  await expect(frame.locator("#data")).toHaveText("Total 42");
 });

@@ -1,7 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { captureRun, openDesktop, pageErrors, runEvents, startReply } from "./harness.ts";
 
-
 /// The turn's thoughts, texts and tool calls as they stand on the page, in order.
 const order = (page: Page) => page.locator("#body .turn").last().evaluate(turn => Array.from(turn.querySelectorAll(".dthink.dstep, .dcoderen.agent, .tool.row"), el => {
   // A thought by its first sentence.

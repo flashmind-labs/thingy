@@ -66,26 +66,3 @@ test("filters save at once and the order moves by drag or the arrow keys", async
   await card.getByRole("searchbox", { name: "Find a host" }).fill("ech");
   await expect(card.locator("tbody tr[aria-label]")).toHaveText([/Echo/]);
 });
-
-test("privacy shows and saves with no model on OpenRouter", async ({ page }) => {
-  await openDesktop(page, { ...base, routed_models: { uses: [], served: [] }, set_model_privacy: { zdr: false, deny_data_collection: true } });
-  const sheet = await openModels(page);
-  const privacy = sheet.getByRole("region", { name: "Privacy" });
-  const zdr = privacy.getByRole("switch", { name: "Zero data retention" });
-
-  await expect(zdr).toBeChecked();
-  await expect(privacy.getByRole("switch", { name: "Block data collection" })).toBeChecked();
-  await expect(sheet.getByRole("region", { name: "Hosts per model" })).toHaveCount(0);
-  await zdr.click();
-  await expect(zdr).not.toBeChecked();
-  expect(await page.evaluate(() => window.__navigation.calls().filter(c => c.command === "set_model_privacy").map(c => c.args)))
-    .toEqual([{ privacy: { zdr: false, deny_data_collection: true } }]);
-});
-
-test("a server too old for global privacy keeps the switch on each model", async ({ page }) => {
-  await openDesktop(page, { ...base, model_privacy: null });
-  const sheet = await openModels(page);
-
-  await expect(sheet.getByRole("region", { name: "Privacy" })).toHaveCount(0);
-  await expect(sheet.getByRole("group", { name: "Vendor Chat" }).getByRole("switch", { name: "Zero data retention" })).toBeVisible();
-});

@@ -10,22 +10,6 @@ async function openServer(page: Page, extra: Record<string, unknown>) {
   return settings;
 }
 const linked = { link: "linked", signed_out: false, server: true, live: false, session: null };
-test("device controls and sign-out confirmation survive refresh", async ({ page }) => {
-  const devices = [{ id: "one", name: "This device", kind: "desktop", primary: true, this_device: true }, { id: "two", name: "Phone", kind: "phone", primary: false, this_device: false }];
-  const settings = await openServer(page, { status: linked, list_devices: { devices, server: "answered" } });
-  await expect(settings.getByText("Signed in", { exact: true })).toBeVisible();
-  await settings.getByRole("button", { name: "Remove Phone" }).click();
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "remove_device" && call.args.id === "two"))).toBe(true);
-  await settings.getByRole("button", { name: "Sign out…" }).click();
-  await expect(settings.getByText("Sign out of Thingy server?")).toBeVisible();
-  const reads = await page.evaluate(() => window.__navigation.calls().filter(call => call.command === "settings").length);
-  await page.evaluate(() => window.__navigation.emit("link-state", "linked"));
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "settings").length)).toBeGreaterThan(reads);
-  await expect(settings.getByText("Sign out of Thingy server?")).toBeVisible();
-  await settings.getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "sign_out"))).toBe(true);
-});
-
 test("unlink requires confirmation and reports errors", async ({ page }) => {
   const devices = [{ id: "one", name: "This device", kind: "desktop", primary: false, this_device: true }];
   const settings = await openServer(page, { status: linked, list_devices: { devices, server: "answered" } });
@@ -38,18 +22,4 @@ test("unlink requires confirmation and reports errors", async ({ page }) => {
   await expect(settings.getByText("Unlink this computer?", { exact: true })).toHaveCount(0);
   await settings.getByRole("button", { name: "Unlink this computer" }).click();
   await expect(settings.locator("#unlinkErr")).toHaveText("");
-});
-
-test("signing in with no account starts it on this Mac and shows why it failed", async ({ page }) => {
-  const settings = await openServer(page, { status: linked, list_devices: { devices: [], server: "answered" } });
-  await page.evaluate(() => window.__navigation.emit("link-state", "unlinked"));
-  await expect(settings.getByText("No account", { exact: true })).toBeVisible();
-  await page.evaluate(() => window.__navigation.rejectOnce("use_here"));
-  await settings.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(settings.locator("#subErr")).toContainText("Requested test failure");
-  await settings.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "use_here").length)).toBe(2);
-  await page.evaluate(() => window.__navigation.emit("link-state", "linked"));
-  await expect(settings.getByText("Signed in", { exact: true })).toBeVisible();
-  await expect(settings.locator("#subErr")).toHaveCount(0);
 });

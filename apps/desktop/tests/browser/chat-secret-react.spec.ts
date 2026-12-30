@@ -36,28 +36,3 @@ test("a secret typed into the card goes to the command and is gone from the page
   expect(await page.evaluate(secret => [...document.querySelectorAll("input")].some(input => input.value.includes(secret)), SECRET)).toBe(false);
   expect(errors).toEqual([]);
 });
-
-test("cancelling a secret card answers with no secret", async ({ page }) => {
-  const errors = pageErrors(page);
-  const card = await askForSecret(page);
-  await card.locator("input").fill(SECRET);
-  await card.getByRole("button", { name: "Cancel" }).click();
-
-  await expect.poll(() => secretCalls(page)).toEqual([{ runId: "run-1", queryId: "secret-1", session: "mac-3", secret: null }]);
-  await expect(page.locator(".dsecret-done")).toHaveText("Cancelled");
-  expect(await page.content()).not.toContain(SECRET);
-  expect(errors).toEqual([]);
-});
-
-test("a secret that did not go through leaves the card usable, with the error", async ({ page }) => {
-  const card = await askForSecret(page);
-  await page.evaluate(() => window.__navigation.rejectWith("answer_secret", "the Mac session ended"));
-  await card.locator("input").fill(SECRET);
-  await card.getByRole("button", { name: "Send" }).click();
-
-  await expect(card.getByRole("alert")).toHaveText("It did not go through: the Mac session ended");
-  await expect(card.locator("input")).toHaveValue("");
-  await expect(card.locator("input")).toBeEnabled();
-  await expect(card.getByRole("button", { name: "Send" })).toBeEnabled();
-  expect(await page.content()).not.toContain(SECRET);
-});

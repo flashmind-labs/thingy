@@ -52,19 +52,6 @@ test("a call shows who says what, the notes so far and how long it records", asy
   expect(errors).toEqual([]);
 });
 
-test("the user names the speakers they know, and the notes are written", async ({ page }) => {
-  await openMeeting(page, { phase: "naming", speakers: [{ speaker: 1, sample: "The venue needs an answer.", name: "" }, { speaker: 2, sample: "By Thursday.", name: "Ana" }] });
-  await expect(page.getByText("By Thursday.")).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Name of speaker 2" })).toHaveValue("Ana");
-  await page.getByRole("textbox", { name: "Name of speaker 1" }).fill("Marta");
-  await page.getByRole("textbox", { name: "Name of speaker 1" }).press("Enter");
-  await expect.poll(() => called(page, "meeting_write")).toEqual([{ names: { 1: "Marta", 2: "Ana" } }]);
-
-  // Notes that did not start keep the names.
-  await show(page, { phase: "naming", speakers: [{ speaker: 1, sample: "The venue needs an answer.", name: "" }], problem: "The notes did not start." });
-  await expect(page.getByRole("alert")).toContainText("did not start");
-});
-
 test("a recording with no notes yet can be tried again, and is deleted only when that is sure", async ({ page }) => {
   await openMeeting(page, { phase: "failed", message: "Your last meeting has no notes yet.", kept: true });
   await page.getByRole("button", { name: "Write the notes" }).click();

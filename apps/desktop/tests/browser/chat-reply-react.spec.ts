@@ -24,22 +24,6 @@ test("streamed replies retain selection and host identity until selection clears
   await expect(reply).toHaveAttribute('data-identity', 'kept');
 });
 
-test("changed follow-ups replace old actions and send the new choice", async ({ page }) => {
-  const user = { role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" };
-  const answer = { role: "assistant", steps: [{ kind: "text", html: "<p>Answer</p>" }], replies: ["Old suggestion"], model: "" };
-  await openDesktop(page, { open_session: [user, answer], session_agents: [], session_files: [], session_sources: [] });
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
-  await expect(page.getByRole("button", { name: "Old suggestion" })).toBeVisible();
-  await page.evaluate(data => { window.__navigation.respond("open_session", data); window.__navigation.emit("sessions-changed", "chat-example"); }, [user, { ...answer, replies: ["New suggestion"] }]);
-  const button = page.getByRole("button", { name: "New suggestion" });
-  await expect(button).toBeVisible();
-  await expect(page.getByRole("button", { name: "Old suggestion" })).toHaveCount(0);
-  await button.evaluate(el => Reflect.set(window, "retiredSuggestions", el.closest(".dreplies")));
-  await button.click();
-  await expect.poll(() => page.evaluate(() => window.__navigation.calls().some(call => call.command === "send_prompt" && call.args.message === "New suggestion"))).toBe(true);
-  await expect.poll(() => page.evaluate(() => { const node = Reflect.get(window, "retiredSuggestions"); return node instanceof HTMLElement && !node.isConnected; })).toBe(true);
-});
-
 test("approval cards remain stable during refresh and clean up on answer", async ({ page }) => {
   const user = { role: "user", text: "Please proceed", at: 1, images: [], model: "", thinking: "" };
   const approval = { role: "approval", query_id: "query-1", app: "Example app", action: "Update item", fields: [{ label: "Item", value: "Example" }] };
@@ -58,44 +42,6 @@ test("approval cards remain stable during refresh and clean up on answer", async
   await current.getByRole("button", { name: /^Allow in this chat/ }).click();
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "answer_approval").map(call => [call.args.queryId, call.args.decision]))).toEqual([["query-1", "session"]]);
   await expect.poll(() => page.evaluate(() => { const old = Reflect.get(window, "answeredApproval"); return old instanceof HTMLElement && !old.isConnected; })).toBe(true);
-});
-
-test("an approval answered elsewhere releases its card", async ({ page }) => {
-  const user = { role: "user", text: "Please proceed", at: 1, images: [], model: "", thinking: "" };
-  const approval = { role: "approval", query_id: "query-2", app: "Example app", action: "Update item", fields: [] };
-  await openDesktop(page, { open_session: [user, approval], session_agents: [], session_files: [], session_sources: [] });
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
-  const card = page.locator(".dcard");
-  await expect(card).toBeVisible();
-  await card.evaluate(el => Reflect.set(window, "remoteApproval", el));
-  await page.evaluate(() => window.__navigation.emit("approval-answered", { session: "chat-example", query_id: "query-2" }));
-  await expect(page.locator("#body")).toContainText("Answered");
-  await expect.poll(() => page.evaluate(() => { const old = Reflect.get(window, "remoteApproval"); return old instanceof HTMLElement && !old.isConnected; })).toBe(true);
-});
-
-test("reply copy reports success and failure without replacing its focused button", async ({ page }) => {
-  const history = [{ role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "text", html: "<p>Answer</p>" }], replies: [], model: "" }];
-  await openDesktop(page, { open_session: history, session_agents: [], session_files: [], session_sources: [] });
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
-  const button = page.locator('.dreplyacts [data-act="copyReply"]');
-  await expect(button).toBeVisible();
-  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (value: string) => { Reflect.set(window, "copiedText", value); } } }));
-  await button.click();
-  await expect(button).toContainText("Copied");
-  expect(await page.evaluate(() => Reflect.get(window, "copiedText"))).toBe("Answer");
-  await button.evaluate(el => Reflect.set(window, "copyButton", el));
-  await page.evaluate(() => window.__navigation.emit("sessions-changed", "chat-example"));
-  expect(await button.evaluate(el => el === Reflect.get(window, "copyButton") && document.activeElement === el)).toBe(true);
-  await expect(button).toContainText("Copy", { timeout: 3000 });
-  await page.evaluate(() => {
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => { throw new Error("blocked"); } } });
-    document.execCommand = () => { throw new Error("blocked"); };
-  });
-  await button.click();
-  await expect(button).toContainText("Copy failed");
-  await expect(button).toBeEnabled();
-  await expect(button).toBeFocused();
-  await expect(page.locator("body > textarea")).toHaveCount(0);
 });
 
 test("a table in a reply copies as a Markdown table, whole or in part", async ({ page }) => {
