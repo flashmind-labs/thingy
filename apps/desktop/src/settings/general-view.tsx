@@ -1,3 +1,4 @@
+import { MemoryPreviewSetting } from "../chat/memory-preview.tsx";
 import { useState, type ReactNode } from "react";
 import type { VoiceJob, VoiceModels } from "./voice-models-state.ts";
 import { VoiceModelRows, type VoiceSaving } from "./voice-models-view.tsx";
@@ -21,6 +22,7 @@ export function GeneralView(p: GeneralProps) {
       <div className="dtoggle"><span><b>Launch at login</b><small>Keep Thingy in the tray after a restart</small></span><button type="button" className="dswitch" role="switch" id="autostart" aria-label="Launch at login" aria-checked={s.autostart} disabled={p.busy.size > 0} onClick={() => p.autostart(!s.autostart)} /></div>
       <div className="dtoggle"><span><b>Show the assistant on screen</b><small>{s.show_avatar ? "A little robot in the corner: click it to talk, drag it anywhere" : "It only comes up while you talk or a message arrives"}</small></span><button type="button" className="dswitch" role="switch" id="showAvatar" aria-label="Show the assistant on screen" aria-checked={s.show_avatar} disabled={p.busy.size > 0} onClick={() => p.avatar(!s.show_avatar)} /></div>
     </Group>}
+    {!MOBILE && <Group title="Chat"><MemoryPreviewSetting /></Group>}
     <Group title="Help">
       {!MOBILE && <div className="dtoggle"><span><b>Keyboard shortcuts</b><small>Every shortcut, by where it works</small></span><button className="dbtn" id="openShortcuts" onClick={p.shortcuts}>Show…</button></div>}
       <div className="dtoggle"><span><b>Report a problem</b><small>Collect logs and send them to us</small></span><button className="dbtn" id="openReport" onClick={p.report}>Report…</button></div>

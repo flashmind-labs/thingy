@@ -17,8 +17,8 @@ use thingy_desktop_core::error::known;
 use thingy_proto::{
     ClearMemories, DeleteMemory, ListMemoryAudit, ListMemoryGraph, ListMemoryHistory,
     ListMemoryImprovements, ListMemoryReads, MemoryAudit, MemoryImprovement, MemoryLink,
-    MemoryRead, MemoryVersion, MergeMemoryEntities, PauseMemoryImprovement, StartMemoryImprovement,
-    UpdateMemory, UpdateMemoryRelation,
+    MemoryRead, MemoryVersion, MergeMemoryEntities, PauseMemoryImprovement, PreviewMemories,
+    StartMemoryImprovement, UpdateMemory, UpdateMemoryRelation,
 };
 use uuid::Uuid;
 
@@ -225,4 +225,9 @@ pub async fn suggest_prompts(thingy: Service<'_>) -> Result<thingy_proto::Prompt
     thingy
         .call(thingy_proto::SuggestPrompts { refresh: false })
         .await
+}
+
+#[tauri::command]
+pub async fn preview_memories(thingy: Service<'_>, draft: String) -> Result<Vec<String>> {
+    thingy.call(PreviewMemories { draft }).await
 }

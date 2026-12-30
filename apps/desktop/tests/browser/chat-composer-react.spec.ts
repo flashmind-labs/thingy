@@ -307,3 +307,30 @@ test("@ picks people, apps, chats, routines and skills, and the message carries 
     await expect(ask).toHaveValue("");
   }
 });
+
+test("memory preview waits 400 ms after the last edit", async ({ page }) => {
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [], preview_memories: ["Likes quiet cafes"] });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "example" } }));
+  const ask = page.locator("#ask");
+  await expect(ask).toBeVisible();
+  await page.clock.install({ time: new Date(2026, 0, 1) });
+  await page.clock.pauseAt(new Date(2026, 0, 1, 0, 1));
+  const calls = () => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "preview_memories").map(c => c.args));
+  await ask.fill("private draft");
+  await page.clock.fastForward(500);
+  expect(await calls()).toEqual([]);
+  await page.evaluate(() => {
+    localStorage.setItem("memory-preview", "on");
+    window.dispatchEvent(new Event("memory-preview"));
+  });
+  await ask.fill("Find a");
+  await page.clock.fastForward(300);
+  await ask.fill("Find a cafe");
+  await page.clock.fastForward(399);
+  expect(await calls()).toEqual([]);
+  await page.clock.fastForward(1);
+  await expect(page.getByText("Likes quiet cafes")).toBeVisible();
+  expect(await calls()).toEqual([{ draft: "Find a cafe" }]);
+  await ask.fill("");
+  await expect(page.getByText("Likes quiet cafes")).toHaveCount(0);
+});

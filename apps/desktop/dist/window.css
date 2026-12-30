@@ -522,3 +522,6 @@ html, body.cbody { background: var(--ink) }
 .dmark-open { position: absolute; inset: 0; border: 0; border-radius: inherit; background: transparent; cursor: pointer }
 .dmark-remove { position: absolute; top: 12px; right: 8px; opacity: 0 }
 .dmark:is(:hover, :focus-within) .dmark-remove, html[data-mobile] .dmark-remove { opacity: 1 }
+
+.memory-preview { display: flex; flex: 1 0 100%; min-width: 0; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; overflow: hidden }
+.memory-preview > span { overflow: hidden; text-overflow: ellipsis; border: 1px solid var(--border); border-radius: 12px; padding: 0 8px }

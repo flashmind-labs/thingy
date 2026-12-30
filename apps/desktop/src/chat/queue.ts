@@ -35,6 +35,7 @@ export function setAsk(text: string) {
   const ask = chatAsk.current;
   if (!ask) return;
   ask.value = text;
+  ask.dispatchEvent(new Event("draft-replaced"));
   grow(ask);
 }
 
