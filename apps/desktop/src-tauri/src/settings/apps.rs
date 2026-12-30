@@ -11,12 +11,12 @@ use thingy_desktop_core::{
 };
 use thingy_proto::{
     AppAccount, ComposioIntegration, CreateRayfishNetwork, DisconnectApp, GetOnePassword,
-    InviteToRayfishNetwork, JoinRayfishNetwork, LeaveRayfishNetwork, ListAppAccounts,
-    ListMcpServers, ListMcpTools, McpAuth, McpSecretPair, McpServer, McpTools, McpTransport,
-    OnePasswordState, RayfishInvite, RayfishState, RefreshOnePassword, RemoveAppAccount,
-    RemoveMcpServer, RenameMcpServer, SecretText, SetMcpComputer, SetMcpProxy, SetMcpTool,
-    SetOnePassword, SignInTailscale, SignOutTailscale, TailscaleState, TelegramAuthStep,
-    UseRayfishForMcp, UseTailscaleForMcp,
+    InviteToRayfishNetwork, JoinRayfishNetwork, KitesurfState, LeaveRayfishNetwork,
+    ListAppAccounts, ListMcpServers, ListMcpTools, McpAuth, McpSecretPair, McpServer, McpTools,
+    McpTransport, OnePasswordState, RayfishInvite, RayfishState, RefreshOnePassword,
+    RemoveAppAccount, RemoveMcpServer, RenameMcpServer, SecretText, SetMcpComputer, SetMcpProxy,
+    SetMcpTool, SetOnePassword, SignInTailscale, SignOutTailscale, TailscaleState,
+    TelegramAuthStep, UseRayfishForMcp, UseTailscaleForMcp,
 };
 use url::Url;
 
@@ -246,6 +246,16 @@ pub async fn set_onepassword(
 #[tauri::command]
 pub async fn refresh_onepassword(thingy: Service<'_>) -> Result<OnePasswordState> {
     thingy.call(RefreshOnePassword {}).await
+}
+
+#[tauri::command]
+pub async fn get_kitesurf(thingy: Service<'_>) -> Result<Option<KitesurfState>> {
+    thingy.kitesurf().await
+}
+
+#[tauri::command]
+pub async fn set_kitesurf(thingy: Service<'_>, enabled: bool) -> Result<KitesurfState> {
+    thingy.set_kitesurf(enabled).await
 }
 
 /// Moves an added server to another of the user's computers.

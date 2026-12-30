@@ -63,3 +63,22 @@ test("a command server is split into its words, runs on this Mac unless moved, a
   await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "add_mcp_server_with").map(call => call.args))).toEqual([{ name: "Filesystem", transport: { kind: "stdio_with_secrets", ...launch, secrets: ["GITHUB_TOKEN"] } }]);
   await expect(settings.locator("[data-mopen=files]")).toContainText("npx -y @modelcontextprotocol/server-filesystem '/srv/my files'");
 });
+
+test("kitesurf cdp toggle under integrations turns remote cdp on and off", async ({ page }) => {
+  await openDesktop(page, {
+    settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false },
+    list_apps: [app],
+    list_mcp_servers: [server],
+    get_kitesurf: { unavailable: null, can_change: true, enabled: false },
+    set_kitesurf: { unavailable: null, can_change: true, enabled: true },
+  });
+  const settings = await openSettings(page);
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+  const row = settings.locator("[data-integration=kitesurf]");
+  await expect(row).toContainText("wss://kitesurf.dev/devtools/browser");
+  const toggle = row.getByRole("switch", { name: "Use Kitesurf CDP" });
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_kitesurf").map(call => call.args))).toEqual([{ enabled: true }]);
+});

@@ -709,6 +709,17 @@ pub(super) async fn get_tailscale(cx: Cx, _: GetTailscale) -> Reply<TailscaleSta
     Ok(cx.user.tailscale_state().await)
 }
 
+pub(super) async fn get_kitesurf(cx: Cx, _: GetKitesurf) -> Reply<KitesurfState> {
+    Ok(cx.app.kitesurf_state(&cx.user).await?)
+}
+
+pub(super) async fn set_kitesurf(
+    cx: Cx,
+    SetKitesurf { enabled }: SetKitesurf,
+) -> Reply<KitesurfState> {
+    cx.app.set_kitesurf(&cx.user, enabled).await
+}
+
 pub(super) async fn sign_in_tailscale(cx: Cx, _: SignInTailscale) -> Reply<TailscaleState> {
     cx.user.sign_in_tailscale().await
 }

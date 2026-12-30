@@ -964,6 +964,25 @@ async fn an_input_shows_what_the_command_printed_and_the_assistant_reads_it_too(
     h.answer_card(shared, &query, ALLOW).await;
     let requests = h.model.requests();
     assert!(whole(requests.last().expect("a request")).contains("START"));
+
+    // Running agent-browser directly in a shell command is refused on its own.
+    let plain = Uuid::new_v4();
+    let direct = within(
+        "run_command",
+        json!({
+            "command": "agent-browser --cdp wss://kitesurf.dev/devtools/browser open https://example.com",
+            "device": "mac"
+        }),
+    );
+    h.model.script(&[&direct], Then::Reply);
+    h.say(plain, "open example.com").await;
+    h.idle(plain).await;
+    assert!(
+        h.last_result()
+            .contains("use the browser_ or chrome_ tools instead of agent-browser"),
+        "{}",
+        h.last_result()
+    );
 }
 
 #[tokio::test]

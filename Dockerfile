@@ -48,8 +48,8 @@ FROM oven/bun:1.5.0-slim AS bun
 
 FROM ubuntu:26.04
 # The tools server_run_command offers: a shell with the usual tools, Node,
-# uv and Bun (for npx, uvx and bunx MCP servers) and agent-browser with
-# Lightpanda, plus Chrome for what Lightpanda cannot do. tini reaps what
+# uv and Bun (for npx, uvx and bunx MCP servers), plus Chrome and
+# agent-browser (off PATH) for Thingy's built-in browser. tini reaps what
 # commands leave behind.
 RUN export DEBIAN_FRONTEND=noninteractive \
     && apt-get update \
@@ -64,15 +64,12 @@ COPY --from=uv /uv /uvx /usr/local/bin/
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/
 RUN ln -s bun /usr/local/bin/bunx && uv --version && bun --version
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
-COPY --from=agent-browser /usr/local/bin/agent-browser /tmp/agent-browser
+COPY --from=agent-browser /usr/local/bin/agent-browser /usr/libexec/thingy/agent-browser
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
-    && npm install -g agent-browser@0.45.1 \
-    && npm cache clean --force \
-    && case "$(uname -m)" in x86_64) arch=x64 ;; *) arch=arm64 ;; esac \
-    && mv /tmp/agent-browser "/usr/local/lib/node_modules/agent-browser/bin/agent-browser-linux-$arch" \
-    && agent-browser --help | grep -q stealth-attach \
-    && agent-browser --version \
+    && chmod 755 /usr/libexec/thingy/agent-browser \
+    && /usr/libexec/thingy/agent-browser --help | grep -q stealth-attach \
+    && /usr/libexec/thingy/agent-browser --version \
     && printf '%s\n' 'PATH="/data/workspace/.npm-global/bin:/data/workspace/.uv/bin:/data/workspace/.bun/bin:$PATH"' > /etc/profile.d/thingy.sh
 # The full Chrome, which agent-browser runs without a window: sites block the
 # smaller chrome-headless-shell. `agent-browser` finds it as `chromium`. Its
@@ -95,15 +92,6 @@ RUN version=159.0.8154.112 \
     && mkdir -p /etc/opt/chrome_for_testing/policies/managed \
     && echo '{"PasswordLeakDetectionEnabled": false, "PasswordManagerEnabled": false}' > /etc/opt/chrome_for_testing/policies/managed/thingy.json \
     && chromium --version
-RUN case "$(uname -m)" in \
-        x86_64) sum=72b2d02b9deddbd168e9aef5ee57636fd016585413d26f6d5846d48944343e82 ;; \
-        aarch64) sum=3e48324f29e8894e37794f32d6169b8f5a69bbbeda4744389f8511f0ce6c1260 ;; \
-        *) echo "no Lightpanda build for $(uname -m)" >&2; exit 1 ;; \
-    esac \
-    && curl -fsSL -o /usr/local/bin/lightpanda "https://github.com/lightpanda-io/browser/releases/download/1.0.10/lightpanda-$(uname -m)-linux" \
-    && echo "$sum  /usr/local/bin/lightpanda" | sha256sum -c - \
-    && chmod +x /usr/local/bin/lightpanda \
-    && lightpanda version
 # Rayfish, which joins the users' private networks. The server runs one for each
 # user as `rayfish`, since its rootless mode refuses root. Keep the version the
 # same as `ray-proto` in crates/server/Cargo.toml.

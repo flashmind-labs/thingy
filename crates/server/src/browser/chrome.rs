@@ -1,7 +1,9 @@
 //! A user's Chrome: one process with their sign-ins, in which every chat has
 //! its own page ([`Browser`]). It runs while a page is open.
 
-use super::{Browser, BrowserHost, Page, STEALTH, agent_browser, end_program, end_session};
+use super::{
+    Browser, BrowserHost, Endpoint, Page, STEALTH, agent_browser, end_program, end_session,
+};
 use futures::{FutureExt, SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::json;
@@ -10,7 +12,10 @@ use std::{
     ffi::OsStr,
     io::ErrorKind,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, Weak},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use thingy_proto::owner::Owner;
@@ -34,6 +39,7 @@ pub(super) struct Chrome {
     pub(super) patience: Duration,
     /// The `agent-browser` session that started it. Its pages' names start with it.
     pub(super) session: String,
+    kitesurf: Arc<AtomicBool>,
     running: Owner<Option<Running>>,
     /// The pages of the chats, those someone uses.
     chats: Mutex<HashMap<String, Weak<Browser>>>,
@@ -53,7 +59,7 @@ impl Drop for Running {
 }
 
 impl Chrome {
-    pub(super) fn new(host: &BrowserHost, user: &str) -> Self {
+    pub(super) fn new(host: &BrowserHost, user: &str, kitesurf: Arc<AtomicBool>) -> Self {
         // An id may hold what a session or a folder name cannot.
         let name = &blake3::hash(user.as_bytes()).to_hex()[..16];
 
@@ -62,8 +68,19 @@ impl Chrome {
             profile: host.root.join(name),
             patience: host.patience,
             session: format!("thingy-{name}"),
+            kitesurf,
             running: Owner::new(),
             chats: Mutex::default(),
+        }
+    }
+
+    pub(super) fn uses_kitesurf(&self) -> bool {
+        self.kitesurf.load(Ordering::Acquire)
+    }
+
+    pub(super) async fn close_all(&self) {
+        for page in self.pages() {
+            page.close_open().await;
         }
     }
 
@@ -90,6 +107,14 @@ impl Chrome {
 
     /// Counts a new page as open, starting Chrome when it is not running.
     pub(super) async fn join(self: &Arc<Self>) -> Result<Page, String> {
+        if self.uses_kitesurf() {
+            return Ok(Page {
+                session: format!("{}-{}", self.session, Uuid::new_v4().simple()),
+                endpoint: Endpoint::Kitesurf,
+                _watched: None,
+            });
+        }
+
         let this = self.clone();
         self.running
             .run(move |running| async move { this.join_in(running).await }.boxed())
@@ -110,7 +135,7 @@ impl Chrome {
         running.pages.insert(session.clone());
         Ok(Page {
             session,
-            port: running.port.clone(),
+            endpoint: Endpoint::Chrome(running.port.clone()),
             _watched: None,
         })
     }

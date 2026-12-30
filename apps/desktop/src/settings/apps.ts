@@ -105,6 +105,13 @@ export interface OnePasswordState {
   error: string | null;
 }
 
+/// Whether the assistant's browser on the server runs over CDP on Kitesurf instead of local Chrome.
+export interface KitesurfState {
+  unavailable: string | null;
+  can_change: boolean;
+  enabled: boolean;
+}
+
 /// A remote MCP server the user added.
 export interface McpServer {
   id: string;
@@ -242,6 +249,9 @@ interface AppsState {
   onepasswordToken: string;
   onepasswordBusy: boolean;
   onepasswordError: string;
+  kitesurf: KitesurfState | null;
+  kitesurfBusy: boolean;
+  kitesurfError: string;
   /// Live search across Composio apps under Settings > Apps.
   appQuery: string;
   searchResults: App[] | null;
@@ -259,6 +269,7 @@ export const A: AppsState = { apps: null, error: "", connecting: null, connectEr
   accounts: {}, removing: null, accountsError: "",
   rayfish: null, tailscale: null, cloudflare: null, composio: null, composioOpen: false, composioKey: "", composioBusy: false, composioError: "",
   onepassword: null, onepasswordOpen: false, onepasswordToken: "", onepasswordBusy: false, onepasswordError: "",
+  kitesurf: null, kitesurfBusy: false, kitesurfError: "",
   appQuery: "", searchResults: null, searching: false, searchError: "",
   telegramLogin: null };
 
@@ -386,6 +397,7 @@ export async function loadApps() {
   void readTailscale();
   void readCloudflare();
   void readOnePassword();
+  void readKitesurf();
   const [servers, composio, ...accounts] = await Promise.all([
     invoke<McpServer[] | null>("list_mcp_servers").catch(() => A.servers),
     invoke<ComposioIntegration | null>("get_composio_integration").catch(() => A.composio),
@@ -421,6 +433,11 @@ async function readCloudflare() {
 
 async function readOnePassword() {
   try { A.onepassword = await invoke<OnePasswordState | null>("get_onepassword") ?? null; } catch { return; }
+  if (listShown()) drawApps();
+}
+
+async function readKitesurf() {
+  try { A.kitesurf = await invoke<KitesurfState | null>("get_kitesurf") ?? null; } catch { return; }
   if (listShown()) drawApps();
 }
 
@@ -577,6 +594,21 @@ async function refreshOnePassword() {
   }
 }
 
+async function setKitesurf(enabled: boolean) {
+  if (A.kitesurfBusy) return;
+  A.kitesurfBusy = true;
+  A.kitesurfError = "";
+  drawApps();
+  try {
+    A.kitesurf = await invoke<KitesurfState>("set_kitesurf", { enabled });
+  } catch (error) {
+    A.kitesurfError = String(error);
+  } finally {
+    A.kitesurfBusy = false;
+    if (listShown()) drawApps();
+  }
+}
+
 async function loadAccounts(app: App) {
   const accounts = app.connected ? await invoke<AppAccount[]>("list_app_accounts", { slug: app.slug }).catch(() => null) : [];
   if (accounts) A.accounts[app.slug] = accounts;
@@ -623,6 +655,10 @@ export function drawApps() {
     saveOnePasswordToken: () => void saveOnePasswordToken(),
     removeOnePasswordToken: () => void removeOnePasswordToken(),
     refreshOnePassword: () => void refreshOnePassword(),
+    kitesurf: A.kitesurf,
+    kitesurfBusy: A.kitesurfBusy,
+    kitesurfError: A.kitesurfError,
+    setKitesurf: (enabled: boolean) => void setKitesurf(enabled),
     appQuery: A.appQuery,
     searchResults: A.searchResults,
     searching: A.searching,

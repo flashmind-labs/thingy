@@ -231,13 +231,7 @@ impl RunCommandTool {
                  is inside it), and you fully own it: apt-get install -y, npm install -g, pip, \
                  services. Only /data survives a redeploy, so keep files, clones and installs \
                  under /data/workspace (npm -g already goes there). Node (npx), uv (uvx), Bun \
-                 (bunx), git, python3, curl, jq and agent-browser (a headless browser: \
-                 agent-browser open URL, snapshot -i, click @e2, fill @e3 \"text\", close) are \
-                 installed. It runs Lightpanda, which is light but draws pages without their \
-                 styling. For a site with a login use the browser_ tools, not this. For a \
-                 screenshot, or a page that comes back empty or stuck, use Chrome instead: put \
-                 --session chrome --engine chrome on every agent-browser command, and close it \
-                 when done. Leave a service running with \
+                 (bunx), git, python3, curl and jq are installed. Leave a service running with \
                  setsid nohup CMD > /data/workspace/CMD.log 2>&1 &.",
                 "On the Mac it runs with the user's login zsh (.zprofile and .zshrc, so Homebrew \
                  is on PATH) in the home folder; a brew install there shows the user a card \
@@ -406,6 +400,10 @@ impl RunCommandTool {
     async fn on_server(&self, ctx: &ToolContext<'_>, call: Call) -> ToolResult {
         let id = ctx.tool_call_id;
 
+        if let Some(reason) = server_shell::refuses_agent_browser(&call.command) {
+            return ToolResult::failure(id, reason);
+        }
+
         if interactive(&ctx.args) {
             if !call.secrets.is_empty() {
                 return ToolResult::failure(
@@ -465,6 +463,10 @@ impl RunCommandTool {
     async fn on_mac(&self, ctx: &ToolContext<'_>, desktop: &Connection, call: Call) -> ToolResult {
         let id = ctx.tool_call_id;
         let mac = self.devices.mac_label();
+
+        if let Some(reason) = server_shell::refuses_agent_browser(&call.command) {
+            return ToolResult::failure(id, reason);
+        }
 
         if !call.secrets.is_empty() && interactive(&ctx.args) {
             return ToolResult::failure(

@@ -2171,4 +2171,9 @@ requests! {
     650 ReorderPinnedSessions { ids: Vec<Uuid> } => Call<()>
     /// Up to four memory texts recalled from the draft alone, in order of relevance.
     651 PreviewMemories { draft: String } => Call<Vec<String>>
+    /// Whether the assistant's browser on the server connects over CDP to Kitesurf
+    /// instead of local Chrome. Servers from before it do not answer it.
+    660 GetKitesurf {} => Call<KitesurfState>
+    /// Turns Kitesurf CDP on or off for the assistant's browser on the server; owner only.
+    661 SetKitesurf { enabled: bool } => Call<KitesurfState>
 }

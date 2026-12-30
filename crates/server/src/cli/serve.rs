@@ -283,6 +283,7 @@ pub async fn run(config_path: &Path) -> Result<()> {
     app.refresh_admin_chatgpt_model().await;
     app.load_member_chatgpt().await?;
     app.load_public_url().await?;
+    app.load_kitesurf_browser().await?;
     app.start_cloudflare().await;
     app.start_users().await?;
     // Turns the last stop or crash cut off carry on before the apps connect, so they

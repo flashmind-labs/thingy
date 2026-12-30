@@ -37,21 +37,23 @@ use super::{
         create_rayfish_network, disconnect_app, disconnect_provider_auth, finish_app_auth,
         finish_mcp_auth, finish_provider_auth, get_agent_metrics, get_agents, get_app_permissions,
         get_app_tools, get_compaction_settings, get_composio_integration, get_credits,
-        get_custom_instructions, get_email_attachment, get_firecrawl_integration, get_maker_icon,
-        get_model_privacy, get_models, get_onepassword, get_owner_models, get_provider_auth,
-        get_provider_routing, get_rayfish, get_server_keys, get_speaking_languages, get_tailscale,
-        get_usage_breakdown, get_usage_details, get_voice_models, invite_to_rayfish_network,
-        join_rayfish_network, leave_rayfish_network, list_agent_log, list_app_accounts, list_apps,
-        list_mcp_servers, list_mcp_tools, list_model_endpoints, list_owner_model_choices,
-        list_routed_models, read_email, refresh_app_tools, refresh_onepassword, remove_app_account,
-        remove_mcp_server, rename_mcp_server, search_apps, set_agents, set_app_permissions,
-        set_auto_model, set_compaction_settings, set_composio_integration, set_custom_instructions,
-        set_firecrawl_integration, set_job_thinking, set_mcp_auth, set_mcp_computer, set_mcp_proxy,
-        set_mcp_tool, set_model, set_model_privacy, set_onepassword, set_openrouter_chat,
-        set_owner_model, set_provider_routing, set_server_key, set_speaking_languages,
-        set_thinking, set_voice_model, sign_in_tailscale, sign_out_tailscale, start_app_auth,
-        start_provider_auth, start_telegram_auth, submit_telegram_code, submit_telegram_password,
-        test_owner_model, use_rayfish_for_mcp, use_tailscale_for_mcp,
+        get_custom_instructions, get_email_attachment, get_firecrawl_integration, get_kitesurf,
+        get_maker_icon, get_model_privacy, get_models, get_onepassword, get_owner_models,
+        get_provider_auth, get_provider_routing, get_rayfish, get_server_keys,
+        get_speaking_languages, get_tailscale, get_usage_breakdown, get_usage_details,
+        get_voice_models, invite_to_rayfish_network, join_rayfish_network, leave_rayfish_network,
+        list_agent_log, list_app_accounts, list_apps, list_mcp_servers, list_mcp_tools,
+        list_model_endpoints, list_owner_model_choices, list_routed_models, read_email,
+        refresh_app_tools, refresh_onepassword, remove_app_account, remove_mcp_server,
+        rename_mcp_server, search_apps, set_agents, set_app_permissions, set_auto_model,
+        set_compaction_settings, set_composio_integration, set_custom_instructions,
+        set_firecrawl_integration, set_job_thinking, set_kitesurf, set_mcp_auth, set_mcp_computer,
+        set_mcp_proxy, set_mcp_tool, set_model, set_model_privacy, set_onepassword,
+        set_openrouter_chat, set_owner_model, set_provider_routing, set_server_key,
+        set_speaking_languages, set_thinking, set_voice_model, sign_in_tailscale,
+        sign_out_tailscale, start_app_auth, start_provider_auth, start_telegram_auth,
+        submit_telegram_code, submit_telegram_password, test_owner_model, use_rayfish_for_mcp,
+        use_tailscale_for_mcp,
     },
     shares, *,
 };
@@ -269,6 +271,8 @@ pub fn router() -> Router {
         .duplex(browser::watch_browser)
         .call(browser::get_browser_field)
         .call(browser::use_browser_page)
+        .call(get_kitesurf)
+        .call(set_kitesurf)
         .call(super::webhooks::list_webhooks)
         .call(super::webhooks::create_webhook)
         .call(super::webhooks::update_webhook)

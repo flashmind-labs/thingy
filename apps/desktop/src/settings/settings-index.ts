@@ -85,6 +85,7 @@ export const SETTINGS: readonly SettingEntry[] = [
   row("instructions", "Instructions", ["custom instructions", "system prompt", "personality"], ["Your instructions"]),
 
   row("apps", "Composio", ["add Composio API key", "integrations"]),
+  row("apps", "Kitesurf", ["cdp", "browser", "devtools", "integrations"], ["Use Kitesurf CDP", "Kitesurf"]),
   row("apps", "Rayfish", ["private networks", "integrations"]),
   row("apps", "Tailscale", ["tailnet", "private networks", "integrations"]),
   { ...row("apps", "Cloudflare", ["public address", "domain", "integrations"], []), path: openSub(CLOUDFLARE_SUB) },

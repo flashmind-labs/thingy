@@ -20,7 +20,10 @@ use crate::{
     protocol::desktop::{
         ElementRef, Frame, KeyPress, MouseButton, Page, Reply, Request, Target, Tree, Work,
     },
-    tools::mac::{MacTool, PAGE_CHARS},
+    tools::{
+        mac::{MacTool, PAGE_CHARS},
+        server_shell,
+    },
 };
 use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -2306,6 +2309,12 @@ impl<'a> State<'a> {
                 .map(|index| self.name_of(index))
                 .unwrap_or_default(),
         };
+        if let Line::Run(command) = line
+            && let Some(reason) = server_shell::refuses_agent_browser(command)
+        {
+            return Some(Ran::Failed(reason.to_owned()));
+        }
+
         let risk = match line {
             Line::Run(command) => safety::command(command),
             Line::Type { text, .. } | Line::PageType { text, .. } => safety::typing(text, app),

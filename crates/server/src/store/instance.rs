@@ -36,6 +36,8 @@ const CLOUDFLARE_ASSISTANT: &str = "cloudflare_assistant";
 const OPENROUTER_CONFIG_DISABLED: &str = "openrouter_config_disabled";
 /// The `server_settings` key set while the owner keeps chat models off OpenRouter.
 const OPENROUTER_CHAT_OFF: &str = "openrouter_chat_off";
+/// The `server_settings` key set while the assistant's browser runs over CDP on Kitesurf.
+const KITESURF_BROWSER: &str = "kitesurf_browser";
 
 fn service_key_name(service: crate::protocol::ServerServiceKey) -> Option<&'static str> {
     match service {
@@ -336,6 +338,16 @@ impl Store {
 
     pub(crate) async fn set_cloudflare_assistant(&self, on: bool, by: &str) -> Result<()> {
         self.set_owner_setting(CLOUDFLARE_ASSISTANT, on.then_some("1"), by)
+            .await
+    }
+
+    /// Whether the owner runs the assistant's browser over CDP on Kitesurf.
+    pub(crate) async fn kitesurf_browser(&self) -> Result<bool> {
+        Ok(self.owner_setting(KITESURF_BROWSER).await?.as_deref() == Some("1"))
+    }
+
+    pub(crate) async fn set_kitesurf_browser(&self, on: bool, by: &str) -> Result<()> {
+        self.set_owner_setting(KITESURF_BROWSER, on.then_some("1"), by)
             .await
     }
 

@@ -15,7 +15,7 @@ import { tailscaleOffered, type TailscaleState } from "./tailscale-state.ts";
 import { TailscaleRow } from "./tailscale-view.tsx";
 import type { CloudflareState } from "./cloudflare-state.ts";
 import { CloudflareRow } from "./cloudflare-view.tsx";
-import type { AddFields, App, AppAccount, ComposioIntegration, ConnectError, McpRefresh, McpServer, OnePasswordState, TelegramLogin } from "./apps.ts";
+import type { AddFields, App, AppAccount, ComposioIntegration, ConnectError, KitesurfState, McpRefresh, McpServer, OnePasswordState, TelegramLogin } from "./apps.ts";
 import { appRefreshKey } from "./apps.ts";
 import { AUTH_CHOICES, addRow, chooseAuth, editRow, parseAuthChoice, removeRow, serverIcon, serverSubtitle, type AddDraft, type AuthDraft, type FormField, type PairRow, type ProxyDraft } from "./mcp-add-state.ts";
 
@@ -66,6 +66,11 @@ interface Props {
   saveOnePasswordToken(): void;
   removeOnePasswordToken(): void;
   refreshOnePassword(): void;
+  /// Kitesurf CDP toggle for the assistant's browser on the server.
+  kitesurf: KitesurfState | null;
+  kitesurfBusy: boolean;
+  kitesurfError: string;
+  setKitesurf(enabled: boolean): void;
   /// Live search across Composio apps.
   appQuery: string;
   searchResults: App[] | null;
@@ -393,6 +398,26 @@ function OnePasswordIntegrationRow({ p }: { p: Props }) {
     </form>}
   </>;
 }
+function KitesurfIntegrationRow({ p }: { p: Props }) {
+  const [failedLogo, setFailedLogo] = useState(false);
+  const info = p.kitesurf;
+  if (!info || !info.can_change) return null;
+  const subtitle = info.unavailable
+    ? info.unavailable
+    : info.enabled
+      ? "Assistant browser connects over CDP to wss://kitesurf.dev/devtools/browser (stateless, logins do not stay)"
+      : "Run the assistant browser over CDP on wss://kitesurf.dev/devtools/browser instead of local Chrome";
+
+  return <div className="dappr" data-integration="kitesurf">
+    {!failedLogo
+      ? <img className="dalogo" src="https://kitesurf.dev/favicon.ico" alt="" onError={() => setFailedLogo(true)} />
+      : <span className="dalogo"><Icon name="globe" size={16} /></span>}
+    <span className="tt"><b>Kitesurf</b>{p.kitesurfError ? <small className="derr" role="alert">{p.kitesurfError}</small> : <small>{subtitle}</small>}</span>
+    {info.unavailable
+      ? <span className="dmuted">Unavailable</span>
+      : <button type="button" className="dswitch" role="switch" id="kitesurfCdp" aria-label="Use Kitesurf CDP" aria-checked={info.enabled} disabled={p.kitesurfBusy} onClick={() => p.setKitesurf(!info.enabled)} />}
+  </div>;
+}
 export function AppsListView(p: Props) {
   const connectedApps = (p.apps ?? []).filter(app => app.connected);
   const composioConfigured = p.composio ? p.composio.configured : true;
@@ -403,11 +428,13 @@ export function AppsListView(p: Props) {
   const searching = p.appQuery.trim().length > 0;
   const shownMore = searching ? (p.searchResults ?? []) : moreApps;
   const hasMore = shownMore.length > 0 || p.servers !== null || !!p.composio?.configured;
+  const hasIntegrations = !!(p.composio || p.onepassword || p.rayfish || p.tailscale || p.kitesurf?.can_change);
   return <div className="dlist dapps" id="alist">{p.error ? <div className="derr dpad">{p.error}</div> : !p.apps && <div className="dmuted dpad"><Spinner /></div>}
-    {(p.composio || p.onepassword || p.rayfish || p.tailscale || p.servers) && <div className="dsec dsplit dservers"><span>{p.composio || p.onepassword || p.rayfish || p.tailscale ? "Integrations" : ""}</span>{p.servers && !p.adding && <button type="button" className="dbtn quiet small" onClick={p.startAdd}><Icon name="add" size={12} />New connection</button>}</div>}
+    {(hasIntegrations || p.servers) && <div className="dsec dsplit dservers"><span>{hasIntegrations ? "Integrations" : ""}</span>{p.servers && !p.adding && <button type="button" className="dbtn quiet small" onClick={p.startAdd}><Icon name="add" size={12} />New connection</button>}</div>}
     {p.servers && p.adding && <AddServer p={p} />}
     <ComposioIntegrationRow p={p} />
     <OnePasswordIntegrationRow p={p} />
+    <KitesurfIntegrationRow p={p} />
     {p.rayfish && <RayfishRow state={p.rayfish} open={p.openRayfish} />}
     {p.tailscale && <TailscaleRow state={p.tailscale} open={p.openTailscale} />}
     <CloudflareRow state={p.cloudflare} open={p.openCloudflare} />

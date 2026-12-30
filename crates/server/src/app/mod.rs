@@ -537,6 +537,49 @@ impl App {
         }
     }
 
+    /// Loads any saved Kitesurf browser toggle from `server_settings`.
+    pub async fn load_kitesurf_browser(&self) -> Result<()> {
+        self.browsers
+            .init_kitesurf(self.store.kitesurf_browser().await?);
+        Ok(())
+    }
+
+    /// Whether the assistant's browser on the server connects over CDP to Kitesurf.
+    pub(crate) async fn kitesurf_state(
+        &self,
+        user: &User,
+    ) -> Result<crate::protocol::KitesurfState> {
+        let can_change = self.is_owner(user).await?;
+        let unavailable =
+            (!self.browsers.available()).then(|| "This server has no browser.".to_owned());
+        Ok(crate::protocol::KitesurfState {
+            unavailable,
+            can_change,
+            enabled: self.browsers.uses_kitesurf(),
+        })
+    }
+
+    /// Turns Kitesurf CDP on or off for the assistant's browser on the server.
+    pub(crate) async fn set_kitesurf(
+        &self,
+        user: &User,
+        enabled: bool,
+    ) -> Result<crate::protocol::KitesurfState, crate::protocol::ApiError> {
+        if !self.is_owner(user).await? {
+            return Err(crate::protocol::ApiError::Unauthorized {});
+        }
+
+        if !self.browsers.available() {
+            return Err(crate::protocol::ApiError::bad_request(
+                "This server has no browser.",
+            ));
+        }
+
+        self.store.set_kitesurf_browser(enabled, user.id()).await?;
+        self.browsers.set_kitesurf(enabled).await;
+        Ok(self.kitesurf_state(user).await?)
+    }
+
     /// The server's configured public base URL / custom domain, if any.
     pub fn public_url(&self) -> Option<String> {
         self.public_url

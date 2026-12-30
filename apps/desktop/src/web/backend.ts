@@ -1665,6 +1665,10 @@ export async function webInvoke<T = unknown>(
       return (await client.call("SetOnePassword", { token: optStrArg(args, "token") })) as T;
     case "refresh_onepassword":
       return (await client.call("RefreshOnePassword", {})) as T;
+    case "get_kitesurf":
+      return (await client.call("GetKitesurf", {})) as T;
+    case "set_kitesurf":
+      return (await client.call("SetKitesurf", { enabled: boolArg(args, "enabled") })) as T;
     case "firecrawl_integration":
       return (await client.call("GetFirecrawlIntegration", {})) as T;
     case "set_firecrawl_integration":

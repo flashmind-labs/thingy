@@ -10,6 +10,9 @@ page = at("page-" + session)
 command = json.load(sys.stdin)[0]
 with open(at("log"), "a") as log:
     log.write(session + " " + json.dumps(command) + "\n")
+if "AGENT_BROWSER_CDP" in os.environ:
+    with open(at("cdp"), "a") as cdp:
+        cdp.write(session + " " + os.environ["AGENT_BROWSER_CDP"] + " " + json.dumps(command) + "\n")
 if command == ["snapshot"] and os.path.exists(at("hangs")): time.sleep(60)
 if command == ["dialog", "dismiss"] and not os.path.exists(at("dialog")): sys.exit(1)
 chrome = open(at("devtools")).read() if os.path.exists(at("devtools")) else "1"

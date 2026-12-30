@@ -1000,6 +1000,18 @@ wire_structs! {
         pub keys: Vec<ServerServiceKeyStatus>,
     }
 
+    /// Whether the assistant's browser on the server connects over CDP to Kitesurf
+    /// (`wss://kitesurf.dev/devtools/browser`) instead of local Chrome.
+    pub struct KitesurfState {
+        /// Why this server cannot use it; `None` when it has a browser.
+        #[serde(default)]
+        pub unavailable: Option<String>,
+        /// Only the server's owner has the server's browser and may change it.
+        pub can_change: bool,
+        /// Whether Kitesurf CDP is turned on.
+        pub enabled: bool,
+    }
+
     /// The models that hear and speak for the assistant.
     pub struct VoiceModels {
         /// Only the assistant's owner may pick them.

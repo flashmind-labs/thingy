@@ -36,14 +36,15 @@ use thingy_server::{
         AddHighlight, AddMcpServer, AgentName, ApiError, AppEvent, BrowserEvent, BrowserInput,
         CancelRun, Chat, CreateCron, DeleteLocation, DeletePlace, DeleteTurnsFrom, DeviceKind,
         DeviceQuery, DistanceTo, Event, ExistingSessions, FindPicture, GetAgents,
-        GetCustomInstructions, GetEvents, GetOnePassword, GetRun, GetSession, GetSessionAgents,
-        GetSessionFiles, GetSessionImages, GetToolOutput, GetUpdates, GetUsageBreakdown, Health,
-        Highlight, HistoryEntry, InviteDevice, LinkDevice, ListCrons, ListDevices, ListHighlights,
-        ListMcpServers, ListPlaces, ListSecrets, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES,
-        MeetingHeard, MeetingLine, MeetingName, MemorySource, Mention, MentionKind, MessageBody,
-        Notice, PeekInvite, PinSession, PreviewMemories, RefreshOnePassword, RemoveDevice,
-        RemoveHighlight, ReorderPinnedSessions, RunEvent, SecretText, Session, SetAgents,
-        SetCustomInstructions, SetOnePassword, SpokenTurns, SteerRunWith, Steered, SuggestPrompts,
+        GetCustomInstructions, GetEvents, GetKitesurf, GetOnePassword, GetRun, GetSession,
+        GetSessionAgents, GetSessionFiles, GetSessionImages, GetToolOutput, GetUpdates,
+        GetUsageBreakdown, Health, Highlight, HistoryEntry, InviteDevice, KitesurfState,
+        LinkDevice, ListCrons, ListDevices, ListHighlights, ListMcpServers, ListPlaces,
+        ListSecrets, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES, MeetingHeard, MeetingLine,
+        MeetingName, MemorySource, Mention, MentionKind, MessageBody, Notice, PeekInvite,
+        PinSession, PreviewMemories, RefreshOnePassword, RemoveDevice, RemoveHighlight,
+        ReorderPinnedSessions, RunEvent, SecretText, Session, SetAgents, SetCustomInstructions,
+        SetKitesurf, SetOnePassword, SpokenTurns, SteerRunWith, Steered, SuggestPrompts,
         TranscribeMeeting, Update, UpdateLocation, UpdatePlace, Upload, UpsertPersonProfile,
         UsageGroup, UsageSubject, WatchBrowser,
         client::{Client, Events, Replies},
@@ -3310,6 +3311,52 @@ async fn the_agent_has_the_user_sign_in_to_its_browser() {
     while watching.next().await.unwrap().expect("still watching")
         != (BrowserEvent::Control { user: false })
     {}
+
+    // Kitesurf CDP starts off: local Chrome made a profile and took commands on its port.
+    let kitesurf = c.call(&GetKitesurf {}).await.unwrap();
+    assert_eq!(
+        kitesurf,
+        KitesurfState {
+            unavailable: None,
+            can_change: true,
+            enabled: false,
+        }
+    );
+    assert!(dir.path().join("profiles").is_dir());
+    let cdp_before = std::fs::read_to_string(dir.path().join("cdp")).unwrap();
+    assert!(cdp_before.contains(" 1 [\"open\""), "{cdp_before}");
+    assert!(!cdp_before.contains("wss://kitesurf.dev/devtools/browser"));
+
+    // Turning Kitesurf on closes the open local Chrome page, saves the setting, and runs
+    // subsequent browser_open calls over CDP against Kitesurf without starting local Chrome.
+    let toggled = c.call(&SetKitesurf { enabled: true }).await.unwrap();
+    assert!(toggled.enabled);
+    let closed = std::fs::read_to_string(dir.path().join("cdp")).unwrap();
+    assert!(closed.contains(r#" 1 ["close"]"#), "{closed}");
+    std::fs::remove_dir_all(dir.path().join("profiles")).unwrap();
+    std::fs::remove_file(dir.path().join("cdp")).unwrap();
+    let mut remote = c.stream(&ask(true, Uuid::new_v4())).await.unwrap();
+    while let Some(reply) = remote.next().await.unwrap() {
+        if let RunEvent::ToolResult {
+            name,
+            success,
+            output,
+            ..
+        } = reply.event
+            && name == "browser_open"
+        {
+            assert!(success, "{output}");
+            break;
+        }
+    }
+    assert!(!dir.path().join("profiles").exists());
+    let cdp_after = std::fs::read_to_string(dir.path().join("cdp")).unwrap();
+    assert!(
+        cdp_after.contains(
+            " wss://kitesurf.dev/devtools/browser [\"open\", \"https://example.com/login\"]"
+        ),
+        "{cdp_after}"
+    );
 }
 
 #[tokio::test]

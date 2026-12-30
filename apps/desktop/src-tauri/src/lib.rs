@@ -375,6 +375,8 @@ pub fn run_with(context: tauri::Context) {
             settings::apps::get_onepassword,
             settings::apps::set_onepassword,
             settings::apps::refresh_onepassword,
+            settings::apps::get_kitesurf,
+            settings::apps::set_kitesurf,
             settings::apps::list_app_accounts,
             settings::apps::list_apps,
             settings::apps::list_mcp_servers,

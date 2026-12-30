@@ -24,11 +24,12 @@ use std::{
 use thingy_proto::{
     AddAppAccount, AddMcpServer, AddMcpServerWith, AppIntegration, AppKind, AppPermissions,
     AppTools, ComposioIntegration, ConnectApp, ConnectLink, ConnectMcpServer, FinishAppAuth,
-    FinishMcpAuth, GetAppPermissions, GetAppTools, GetComposioIntegration, GetRayfish,
-    GetTailscale, ListApps, McpAuth, McpCallback, McpConnect, McpServer, McpTransport,
-    PermissionLevel, RayfishState, RefreshAppTools, SearchApps, SecretText, SetAppPermissions,
-    SetComposioIntegration, SetMcpAuth, StartAppAuth, StartTelegramAuth, SubmitTelegramCode,
-    SubmitTelegramPassword, TailscaleState, TelegramAuthStep, ToolKind, mcp_callback,
+    FinishMcpAuth, GetAppPermissions, GetAppTools, GetComposioIntegration, GetKitesurf, GetRayfish,
+    GetTailscale, KitesurfState, ListApps, McpAuth, McpCallback, McpConnect, McpServer,
+    McpTransport, PermissionLevel, RayfishState, RefreshAppTools, SearchApps, SecretText,
+    SetAppPermissions, SetComposioIntegration, SetKitesurf, SetMcpAuth, StartAppAuth,
+    StartTelegramAuth, SubmitTelegramCode, SubmitTelegramPassword, TailscaleState,
+    TelegramAuthStep, ToolKind, mcp_callback,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -466,6 +467,15 @@ impl Thingy {
     /// The user's tailnet; `None` likewise.
     pub async fn tailscale(&self) -> Result<Option<TailscaleState>> {
         known(self.call(GetTailscale {}).await)
+    }
+
+    /// Whether the server's browser runs over CDP on Kitesurf; `None` from an older server.
+    pub async fn kitesurf(&self) -> Result<Option<KitesurfState>> {
+        known(self.call(GetKitesurf {}).await)
+    }
+
+    pub async fn set_kitesurf(&self, enabled: bool) -> Result<KitesurfState> {
+        self.call(SetKitesurf { enabled }).await
     }
 
     pub async fn app_permissions(&self, slug: String) -> Result<PermissionsView> {

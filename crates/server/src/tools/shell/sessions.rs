@@ -77,6 +77,10 @@ impl Place {
 
     /// Starts `call` as a session on `host`; what the model reads.
     pub(crate) async fn start(&self, host: SessionHost, call: &Call) -> Result<String, String> {
+        if let Some(reason) = server_shell::refuses_agent_browser(&call.command) {
+            return Err(reason.to_owned());
+        }
+
         let shown_cwd = call
             .cwd
             .as_ref()

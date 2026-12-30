@@ -35,9 +35,6 @@ const UV_HOME: &str = "/data/workspace/.uv";
 const BUN_HOME: &str = "/data/workspace/.bun";
 /// The home folder commands see.
 const HOME: &str = "/root";
-/// The engine `agent-browser` drives unless a command names another: it takes
-/// far less memory than Chrome, which stays installed for `--engine chrome`.
-const BROWSER_ENGINE: &str = "lightpanda";
 /// The shell: a login bash, so `/etc/profile.d` puts the npm prefix on PATH.
 const SHELL: [&str; 2] = ["/bin/bash", "-lc"];
 /// What the shell runs: change to the folder, then the command, both given
@@ -80,14 +77,25 @@ pub(crate) fn command_env() -> Vec<(&'static str, String)> {
         ("NO_COLOR", "1".to_owned()),
         ("DEBIAN_FRONTEND", "noninteractive".to_owned()),
         ("NPM_CONFIG_PREFIX", NPM_PREFIX.to_owned()),
-        ("AGENT_BROWSER_ENGINE", BROWSER_ENGINE.to_owned()),
-        ("LIGHTPANDA_DISABLE_TELEMETRY", "true".to_owned()),
         ("UV_TOOL_DIR", format!("{UV_HOME}/tools")),
         ("UV_TOOL_BIN_DIR", format!("{UV_HOME}/bin")),
         ("UV_PYTHON_INSTALL_DIR", format!("{UV_HOME}/python")),
         ("UV_CACHE_DIR", format!("{UV_HOME}/cache")),
         ("BUN_INSTALL", BUN_HOME.to_owned()),
     ]
+}
+
+/// Why `command` may not run `agent-browser`: the assistant uses its browser tools instead.
+pub(crate) fn refuses_agent_browser(command: &str) -> Option<&'static str> {
+    let flat: String = command
+        .to_lowercase()
+        .chars()
+        .filter(|c| !matches!(c, '"' | '\'' | '\\'))
+        .collect();
+
+    flat.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+        .any(|word| word == "agent-browser")
+        .then_some("Not run: use the browser_ or chrome_ tools instead of agent-browser.")
 }
 
 /// Where a command runs: the workspace, a folder in it for a relative

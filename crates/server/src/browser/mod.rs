@@ -27,7 +27,10 @@ use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use thingy_proto::owner::Owner;
@@ -41,6 +44,10 @@ use tokio_util::task::AbortOnDropHandle;
 
 /// Where the sign-ins are kept, a folder for each user.
 const ROOT: &str = "/data/browser";
+/// Where the container keeps `agent-browser`, off `PATH`.
+const PROGRAM: &str = "/usr/libexec/thingy/agent-browser";
+/// Kitesurf's remote CDP endpoint.
+pub(crate) const KITESURF_CDP: &str = "wss://kitesurf.dev/devtools/browser";
 /// A page closes after this long with nothing done in it, and Chrome with the
 /// last, which frees their memory.
 const IDLE: Duration = Duration::from_secs(15 * 60);
@@ -108,10 +115,17 @@ pub struct BrowserHost {
 impl BrowserHost {
     /// The browser of this server; `None` outside its container.
     pub(crate) fn find() -> Option<Self> {
-        server_shell::available().then(|| Self {
-            program: "agent-browser".into(),
-            root: ROOT.into(),
-            patience: PATIENCE,
+        server_shell::available().then(|| {
+            let program = match Path::new(PROGRAM).is_file() {
+                true => PathBuf::from(PROGRAM),
+                false => PathBuf::from("agent-browser"),
+            };
+
+            Self {
+                program,
+                root: ROOT.into(),
+                patience: PATIENCE,
+            }
         })
     }
 }
@@ -119,6 +133,7 @@ impl BrowserHost {
 /// Every user's browser.
 pub(crate) struct Browsers {
     host: Option<BrowserHost>,
+    kitesurf: Arc<AtomicBool>,
     users: Mutex<HashMap<String, Arc<Chrome>>>,
 }
 
@@ -126,7 +141,32 @@ impl Browsers {
     pub(crate) fn new(host: Option<BrowserHost>) -> Self {
         Self {
             host,
+            kitesurf: Arc::default(),
             users: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn available(&self) -> bool {
+        self.host.is_some()
+    }
+
+    pub(crate) fn uses_kitesurf(&self) -> bool {
+        self.kitesurf.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn init_kitesurf(&self, on: bool) {
+        self.kitesurf.store(on, Ordering::Release);
+    }
+
+    pub(crate) async fn set_kitesurf(&self, on: bool) {
+        if self.kitesurf.swap(on, Ordering::AcqRel) == on {
+            return;
+        }
+
+        let chromes: Vec<Arc<Chrome>> = crate::lock(&self.users).values().cloned().collect();
+
+        for chrome in chromes {
+            chrome.close_all().await;
         }
     }
 
@@ -137,7 +177,7 @@ impl Browsers {
         let mut users = crate::lock(&self.users);
         let chrome = users
             .entry(user.to_owned())
-            .or_insert_with(|| Arc::new(Chrome::new(host, user)));
+            .or_insert_with(|| Arc::new(Chrome::new(host, user, self.kitesurf.clone())));
         Some(chrome.page(chat))
     }
 }
@@ -172,12 +212,41 @@ impl Ending {
     }
 }
 
+/// Where an open page runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Endpoint {
+    /// The user's local Chrome on `port`.
+    Chrome(String),
+    /// Kitesurf over CDP (`KITESURF_CDP`).
+    Kitesurf,
+}
+
+impl Endpoint {
+    fn cdp(&self) -> &str {
+        match self {
+            Self::Chrome(port) => port,
+            Self::Kitesurf => KITESURF_CDP,
+        }
+    }
+
+    fn chrome_port(&self) -> Option<&str> {
+        match self {
+            Self::Chrome(port) => Some(port),
+            Self::Kitesurf => None,
+        }
+    }
+
+    fn is_kitesurf(&self) -> bool {
+        matches!(self, Self::Kitesurf)
+    }
+}
+
 /// A page that is open.
 struct Page {
     /// Its `agent-browser` session, new each time: one stays bound to its first tab.
     session: String,
-    /// The port of the Chrome it is in.
-    port: String,
+    /// Where the browser it is in runs.
+    endpoint: Endpoint,
     /// Closes it when it is stuck or idle.
     _watched: Option<AbortOnDropHandle<()>>,
 }
@@ -273,10 +342,33 @@ impl Browser {
         self.record().address = Some(url.to_owned());
 
         if let Some(page) = open.as_ref() {
-            return self.send(page, &json!(["open", url])).await.map(drop);
+            if page.endpoint.is_kitesurf() == self.chrome.uses_kitesurf() {
+                return self.send(page, &json!(["open", url])).await.map(drop);
+            }
+
+            self.close(open).await;
         }
 
         let page = open.insert(self.chrome.join().await?);
+
+        if page.endpoint.is_kitesurf() {
+            let watching = tokio::spawn(self.clone().look_after(Page {
+                session: page.session.clone(),
+                endpoint: page.endpoint.clone(),
+                _watched: None,
+            }));
+            page._watched = Some(AbortOnDropHandle::new(watching));
+            let opened = self.send(page, &json!(["open", url])).await;
+
+            if let Some(tab) = self.shown_tab(page).await {
+                self.record().tabs = vec![tab];
+                self.keep_live(page).await;
+            }
+
+            self.refresh(open).await;
+            return opened.map(drop);
+        }
+
         // The first page of a session gets a tab of its own. It is empty, so the
         // tab is known and watched before `url` can hang it.
         let _ = self.send(page, &json!(["open", "about:blank"])).await;
@@ -289,7 +381,7 @@ impl Browser {
 
         let watching = tokio::spawn(self.clone().look_after(Page {
             session: page.session.clone(),
-            port: page.port.clone(),
+            endpoint: page.endpoint.clone(),
             _watched: None,
         }));
         page._watched = Some(AbortOnDropHandle::new(watching));
@@ -298,6 +390,11 @@ impl Browser {
         // A page that failed to load is still open, to watch.
         self.refresh(open).await;
         opened.map(drop)
+    }
+
+    pub(super) async fn close_open(self: &Arc<Self>) {
+        self.with_page(|this, open| async move { this.close(open).await }.boxed())
+            .await;
     }
 
     /// Those who watch it see it at `url`.
@@ -536,7 +633,9 @@ impl Browser {
     async fn gone(&self, open: &mut Option<Page>) {
         self.record().tabs.clear();
 
-        if let Some(page) = open.take() {
+        if let Some(page) = open.take()
+            && !page.endpoint.is_kitesurf()
+        {
             self.chrome.leave(page.session).await;
         }
 
@@ -559,8 +658,8 @@ impl Browser {
 
             let tab = self.record().tabs.last().cloned();
 
-            if let Some(tab) = tab
-                && !devtools::answers(&page.port, &tab, patience).await
+            if let (Some(port), Some(tab)) = (page.endpoint.chrome_port(), tab)
+                && !devtools::answers(port, &tab, patience).await
                 && !self.asks_user().await
                 && !self.dismiss_dialog(&page).await
             {
@@ -621,12 +720,14 @@ impl Browser {
         let tabs = std::mem::take(&mut self.record().tabs);
         end_session(&page.session).await;
 
-        match devtools::close(&page.port, &tabs).await {
-            Ok(Some(address)) => self.record().address = Some(address),
-            Ok(None) => {}
-            Err(error) => {
-                log::warn!("a browser stopped responding, so it is ended: {error}");
-                self.chrome.end(page.port.clone()).await;
+        if let Some(port) = page.endpoint.chrome_port() {
+            match devtools::close(port, &tabs).await {
+                Ok(Some(address)) => self.record().address = Some(address),
+                Ok(None) => {}
+                Err(error) => {
+                    log::warn!("a browser stopped responding, so it is ended: {error}");
+                    self.chrome.end(port.to_owned()).await;
+                }
             }
         }
 
@@ -759,7 +860,7 @@ impl Browser {
     /// Runs one command on `page`, and on no other chat's.
     async fn tell(&self, page: &Page, command: &Value) -> Result<Value, String> {
         let settings = [
-            ("AGENT_BROWSER_CDP", OsStr::new(&page.port)),
+            ("AGENT_BROWSER_CDP", OsStr::new(page.endpoint.cdp())),
             ("AGENT_BROWSER_PIN_TAB", OsStr::new("1")),
             (STEALTH, OsStr::new("1")),
             ("AGENT_BROWSER_STREAM_MAX_WIDTH", OsStr::new(PICTURE_SIDE)),
