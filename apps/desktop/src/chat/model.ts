@@ -87,7 +87,6 @@ function stillAllowed(
   serverKeys: ServerKeysStatus | null,
 ): MediaPromptPick | null {
   if (!pick) return null;
-  if (pick.kind === "video") return serverKeys !== null && !klingAvailable(serverKeys) ? null : pick;
   const colon = pick.id.indexOf(":");
   const prefix = colon > 0 ? pick.id.slice(0, colon).toLowerCase() : "";
   if (prefix === "kling") return serverKeys !== null && !klingAvailable(serverKeys) ? null : pick;

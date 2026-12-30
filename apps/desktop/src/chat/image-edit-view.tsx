@@ -1124,7 +1124,7 @@ export function ImageEditBar({
         onChange={e => setSelectedModel(e.currentTarget.value)}
       >
         <option value="">Auto (Default model)</option>
-        {models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+        {models.map(m => <option key={m.id} value={m.id}>{`${m.label} · ${m.service}`}</option>)}
         <option value={CUSTOM_MODEL_PICK}>Custom service:model...</option>
       </select>}
 

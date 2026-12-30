@@ -409,7 +409,7 @@ test("memory preview waits 400 ms after the last edit", async ({ page }) => {
   await expect(page.getByRole("option", { selected: true })).toContainText("Avoids dairy");
 });
 
-test("composer selects Kling 4.0 for text-to-video and attached reference images, keeps approval, and clears back to normal chat", async ({ page }) => {
+test("composer selects video models across providers for text-to-video and attached images, keeps approval, and clears back to normal chat", async ({ page }) => {
   const errors = pageErrors(page);
   const owner = {
     can_change: true,
@@ -422,10 +422,26 @@ test("composer selects Kling 4.0 for text-to-video and attached reference images
   await openDesktop(page, {
     status: { link: "linked", signed_out: false, server: true, live: false, session: null },
     owner_models: owner,
+    provider_auth: {
+      can_change: true,
+      needs_setup: false,
+      chatgpt_connected: false,
+      chatgpt_email: null,
+      chatgpt_plan: null,
+      chatgpt_usage_url: "https://chatgpt.com/settings/usage",
+      openrouter_connected: true,
+      openrouter_source: "config",
+      embeddings_enabled: true,
+      openrouter_chat: true,
+    },
     server_keys: {
       can_change: true,
       can_use_kling: true,
-      keys: [{ service: "kling", configured: true, source: "saved", last4: "9876" }],
+      keys: [
+        { service: "fal", configured: true, source: "saved", last4: "1234" },
+        { service: "venice", configured: true, source: "saved", last4: "5678" },
+        { service: "kling", configured: true, source: "saved", last4: "9876" },
+      ],
     },
     send_prompt: { at: 1 },
     open_session: [],
@@ -451,16 +467,21 @@ test("composer selects Kling 4.0 for text-to-video and attached reference images
 
   await expect(modelBtn).toHaveAccessibleName("Model: GPT 6.3 Astra (default), Thinking: Medium (default)");
 
-  // Select Kling 4.0 directly in the composer model picker.
+  // Select Kling 4.0 from the unified Video rail tab (with divider separating chat providers from media modes).
   await modelBtn.click();
   const dialog = page.getByRole("dialog", { name: "Provider, model and thinking" });
-  await dialog.getByRole("button", { name: "Kling" }).click();
+  await expect(dialog.locator(".dmodel-rail .dmodel-sep")).toHaveCount(1);
+  await expect(dialog.getByRole("button", { name: "Kling" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Video" }).click();
   await expect(dialog.getByRole("radiogroup", { name: "Thinking" })).toHaveCount(0);
-  await dialog.getByRole("option", { name: /Kling 4\.0/ }).click();
+  await expect(dialog.getByRole("option", { name: /Veo 3\.1 Fast.*OpenRouter/ })).toBeVisible();
+  await expect(dialog.getByRole("option", { name: /Veo 3\.1 Lite.*fal/ })).toBeVisible();
+  await expect(dialog.getByRole("option", { name: /Wan 3\.0.*Venice/ })).toBeVisible();
+  await dialog.getByRole("option", { name: /^Kling 4\.0 Kling$/ }).click();
 
   await expect(modelBtn).toHaveAccessibleName("Video model: Kling 4.0");
   await expect(page.locator("#clearVideoAsk")).toBeVisible();
-  await expect(ask).toHaveAttribute("placeholder", "Describe the video to make with Kling…");
+  await expect(ask).toHaveAttribute("placeholder", "Describe the video to make with Kling 4.0…");
 
   // 1. Text-only Kling video request: reaches video_gen with kling:kling-4.0, keeps chat model, and hides tool syntax while preserving user text.
   await ask.fill("A paper lantern drifting down a quiet river at dusk");
@@ -496,7 +517,32 @@ test("composer selects Kling 4.0 for text-to-video and attached reference images
   });
   await expect(page.locator(".dcoderen.user .said").nth(1)).toHaveText("The bird circles the tower");
 
-  // 3. Clearing Kling video returns the composer to normal chat and preserves plain messages.
+  // 3. Switching to fal Veo 3.1 Lite enforces 1 starting image and uses the image-to-video slug with first_frame.
+  await modelBtn.click();
+  await dialog.getByRole("option", { name: /Veo 3\.1 Lite.*fal/ }).click();
+  await expect(modelBtn).toHaveAccessibleName("Video model: Veo 3.1 Lite");
+  const chooserTwo = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Attach" }).click();
+  await page.getByRole("menuitem", { name: "Files…" }).click();
+  await (await chooserTwo).setFiles([
+    { name: "a.png", mimeType: "image/png", buffer: PNG },
+    { name: "b.png", mimeType: "image/png", buffer: PNG },
+  ]);
+  await ask.fill("Pan across the valley");
+  await ask.press("Enter");
+  await expect(page.locator(".derr")).toHaveText("Veo 3.1 Lite takes up to 1 reference image in one message");
+  await page.getByRole("button", { name: "Remove image 2" }).click();
+  await ask.press("Enter");
+  await expect.poll(() => sent().then(list => list.length)).toBe(3);
+  expect((await sent())[2]).toEqual({
+    message: 'Pan across the valley\n\n[Thingy video: use video_gen with model fal:fal-ai/veo3.1/lite/image-to-video and first_frame {"attached":1}]',
+    images: 1,
+    model: null,
+    thinking: null,
+  });
+  await expect(page.locator(".dcoderen.user .said").nth(2)).toHaveText("Pan across the valley");
+
+  // 4. Clearing video returns the composer to normal chat and preserves plain messages.
   await page.locator("#clearVideoAsk").click();
   await expect(page.locator("#clearVideoAsk")).toHaveCount(0);
   await expect(modelBtn).toHaveAccessibleName("Model: GPT 6.3 Astra (default), Thinking: Medium (default)");
@@ -504,18 +550,18 @@ test("composer selects Kling 4.0 for text-to-video and attached reference images
 
   await ask.fill("Thanks, summarize our two ideas");
   await ask.press("Enter");
-  await expect.poll(() => sent().then(list => list.length)).toBe(3);
-  expect((await sent())[2]).toEqual({
+  await expect.poll(() => sent().then(list => list.length)).toBe(4);
+  expect((await sent())[3]).toEqual({
     message: "Thanks, summarize our two ideas",
     images: 0,
     model: null,
     thinking: null,
   });
 
-  // 4. Re-selecting Kling 4.0 keeps the existing video_gen approval card flow.
+  // 5. Re-selecting Kling 4.0 keeps the existing video_gen approval card flow.
   await modelBtn.click();
-  await dialog.getByRole("button", { name: "Kling" }).click();
-  await dialog.getByRole("option", { name: /Kling 4\.0/ }).click();
+  await dialog.getByRole("button", { name: "Video" }).click();
+  await dialog.getByRole("option", { name: /^Kling 4\.0 Kling$/ }).click();
   await captureRun(page);
   await ask.fill("Waves breaking over basalt cliffs");
   await ask.press("Enter");
@@ -541,7 +587,7 @@ test("composer selects Kling 4.0 for text-to-video and attached reference images
   expect(errors).toEqual([]);
 });
 
-test("member composer enables Kling only when shared media allows can_use_kling", async ({ page }) => {
+test("member composer enables Video only when shared media allows can_use_kling", async ({ page }) => {
   const errors = pageErrors(page);
   await openDesktop(page, {
     status: { link: "linked", signed_out: false, server: true, live: false, session: null },
@@ -575,7 +621,10 @@ test("member composer enables Kling only when shared media allows can_use_kling"
   await page.locator("#modelAsk").click();
   const dialog = page.getByRole("dialog", { name: "Provider, model and thinking" });
   await expect(dialog.getByRole("button", { name: "Images" })).toBeEnabled();
-  await expect(dialog.getByRole("button", { name: "Kling" })).toBeEnabled();
+  await expect(dialog.getByRole("button", { name: "Video" })).toBeEnabled();
+  await dialog.getByRole("button", { name: "Video" }).click();
+  await expect(dialog.getByRole("option", { name: /^Kling 4\.0 Kling$/ })).toBeVisible();
+  await expect(dialog.getByRole("option", { name: /OpenRouter/ })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

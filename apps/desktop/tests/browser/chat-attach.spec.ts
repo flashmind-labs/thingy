@@ -200,7 +200,8 @@ test("edit an unsent image with the composer and the image provider picker", asy
   await page.evaluate(() => localStorage.setItem("thingy.imageEdits.recent", JSON.stringify(["venice:qwen-image-3-5-edit"])));
   await pencil.click();
   await expect(ask).toHaveAttribute("placeholder", "Describe your changes…");
-  await expect(page.locator("#modelAsk")).toContainText("Venice");
+  await expect(page.locator("#modelAsk")).toContainText("Qwen-Image-3.5");
+  await expect(page.locator("#modelAsk")).not.toContainText("(Venice)");
   for (const selector of [".cc-iedit-tools", ".cc-iedit-hint"]) {
     await expect(page.locator(selector)).toHaveCSS("background-color", /^rgb\(/);
   }
@@ -209,9 +210,12 @@ test("edit an unsent image with the composer and the image provider picker", asy
   const picker = page.getByRole("dialog", { name: "Image editing model" });
   await expect(picker.getByRole("radiogroup")).toHaveCount(0);
   await picker.getByRole("button", { name: "OpenRouter" }).click();
-  await picker.getByRole("combobox").fill("Qwen-Image-3 (OpenRouter)");
+  await expect(picker.getByRole("option", { name: /\(OpenRouter\)/ })).toHaveCount(0);
+  await expect(picker.getByRole("option").first()).toHaveText("Qwen-Image-3");
+  await picker.getByRole("combobox").fill("Qwen-Image-3");
   await picker.getByRole("combobox").press("Enter");
-  await expect(page.locator("#modelAsk")).toContainText("Qwen-Image-3 (OpenRouter)");
+  await expect(page.locator("#modelAsk")).toContainText("Qwen-Image-3");
+  await expect(page.locator("#modelAsk")).not.toContainText("(OpenRouter)");
   await expect(page.locator(".cc-iedit-bar")).toContainText("Base 1 × 1 px · Lossless up to 4096 × 4096 px (2 MB) · Up to 16 locked boxes.");
   await page.getByLabel("Output resolution").selectOption("2K");
   await expect(page.getByLabel("Edit cropped area only")).toHaveCount(0);

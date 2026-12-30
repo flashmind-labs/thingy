@@ -609,18 +609,18 @@ const CURATED_EDIT_MODELS: readonly {
   label: string;
   service: string;
 }[] = [
-  { serviceKey: "fal", id: "fal:alibaba/qwen-image-3.5/edit", label: "Qwen-Image-3.5 (fal)", service: "fal" },
-  { serviceKey: "venice", id: "venice:qwen-image-3-5-edit", label: "Qwen-Image-3.5 (Venice)", service: "Venice" },
-  { serviceKey: "openrouter", id: "openrouter:qwen/qwen-image-3", label: "Qwen-Image-3 (OpenRouter)", service: "OpenRouter" },
-  { serviceKey: "openrouter", id: "openrouter:qwen/qwen-image-3-pro", label: "Qwen-Image-3 Pro (OpenRouter)", service: "OpenRouter" },
-  { serviceKey: "openrouter", id: "openrouter:google/gemini-nano-banana-3", label: "Nano Banana 3 (OpenRouter)", service: "OpenRouter" },
-  { serviceKey: "google", id: "google:gemini-nano-banana-3", label: "Nano Banana 3 (Google AI)", service: "Google AI" },
-  { serviceKey: "fal", id: "fal:fal-ai/flux-2/edit", label: "FLUX.2 Edit (fal)", service: "fal" },
-  { serviceKey: "venice", id: "venice:flux-3-1-image-fast-edit", label: "FLUX 3.1 Edit (Venice)", service: "Venice" },
-  { serviceKey: "openrouter", id: "openrouter:black-forest-labs/flux-3-1-image", label: "FLUX 3.1 (OpenRouter)", service: "OpenRouter" },
-  { serviceKey: "open_ai", id: "openai:gpt-image-2.6-flare", label: "GPT-Image 2.6 (OpenAI)", service: "OpenAI" },
-  { serviceKey: "openrouter", id: "openrouter:openai/gpt-image-2.5-flare", label: "GPT-Image 2.5 (OpenRouter)", service: "OpenRouter" },
-  { serviceKey: "kling", id: "kling:kling-4.0", label: "Kling 4.0 (Kling)", service: "Kling" },
+  { serviceKey: "fal", id: "fal:alibaba/qwen-image-3.5/edit", label: "Qwen-Image-3.5", service: "fal" },
+  { serviceKey: "venice", id: "venice:qwen-image-3-5-edit", label: "Qwen-Image-3.5", service: "Venice" },
+  { serviceKey: "openrouter", id: "openrouter:qwen/qwen-image-3", label: "Qwen-Image-3", service: "OpenRouter" },
+  { serviceKey: "openrouter", id: "openrouter:qwen/qwen-image-3-pro", label: "Qwen-Image-3 Pro", service: "OpenRouter" },
+  { serviceKey: "openrouter", id: "openrouter:google/gemini-nano-banana-3", label: "Nano Banana 3", service: "OpenRouter" },
+  { serviceKey: "google", id: "google:gemini-nano-banana-3", label: "Nano Banana 3", service: "Google AI" },
+  { serviceKey: "fal", id: "fal:fal-ai/flux-2/edit", label: "FLUX.2 Edit", service: "fal" },
+  { serviceKey: "venice", id: "venice:flux-3-1-image-fast-edit", label: "FLUX 3.1 Edit", service: "Venice" },
+  { serviceKey: "openrouter", id: "openrouter:black-forest-labs/flux-3-1-image", label: "FLUX 3.1", service: "OpenRouter" },
+  { serviceKey: "open_ai", id: "openai:gpt-image-2.6-flare", label: "GPT-Image 2.6", service: "OpenAI" },
+  { serviceKey: "openrouter", id: "openrouter:openai/gpt-image-2.5-flare", label: "GPT-Image 2.5", service: "OpenRouter" },
+  { serviceKey: "kling", id: "kling:kling-4.0", label: "Kling 4.0", service: "Kling" },
 ];
 
 /// Lists `service:model` choices backed by keys connected on the server, falling back

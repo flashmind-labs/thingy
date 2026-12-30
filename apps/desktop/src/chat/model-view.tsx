@@ -1,6 +1,6 @@
 import { useStore } from "zustand";
 import { chatModels, defaultChatModel, defaultChatThinking, ensureChatModelsLoaded, setMediaPick } from "./model.ts";
-import { availableImageModels, klingAvailable } from "./model-state.ts";
+import { availableImageModels, availableVideoModels } from "./model-state.ts";
 import { pickModel, pickThinking } from "./picks-sync.ts";
 import { picks } from "./thinking.ts";
 import { invoke } from "../ui/tauri.ts";
@@ -32,14 +32,15 @@ function ConversationModelPicker({ allowVideo }: { allowVideo: boolean }) {
   const defaultId = defaultChatModel(state.owner);
   const serverKeys = allowVideo ? state.serverKeys : null;
   const imageModels = allowVideo ? availableImageModels(state.providerAuth, serverKeys) : [];
+  const videoModels = allowVideo ? availableVideoModels(state.providerAuth, serverKeys) : [];
   const mediaPick = allowVideo ? state.mediaPick : null;
-  const canMedia = allowVideo && (klingAvailable(serverKeys) || imageModels.length > 0 || mediaPick !== null);
+  const canMedia = allowVideo && (videoModels.length > 0 || imageModels.length > 0 || mediaPick !== null);
   if ((!state.owner || !defaultId) && !canMedia) return null;
   return <ModelPicker all={state.choices ?? (state.owner ? state.owner.suggested.map(bare) : [])}
     defaultId={defaultId ?? ""} modelOverride={overrideOf(state.picks, state.session)}
     settingsThinking={defaultChatThinking(state.owner)} thinkingOverride={overrideOf(levels.picks, levels.session)}
     providerAuth={state.providerAuth} serverKeys={serverKeys}
-    imageModels={imageModels}
+    imageModels={imageModels} videoModels={videoModels}
     mediaPick={mediaPick} setMediaPick={allowVideo ? setMediaPick : undefined}
     openUsage={url => void invoke("open_url", { url })}
     setModelPick={pickModel} setPick={pickThinking} />;

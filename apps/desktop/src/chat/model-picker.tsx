@@ -32,14 +32,28 @@ import {
   type MediaPromptPick,
   type ModelPickerProvider,
   type PickerPlacement,
+  type VideoPromptModelOption,
 } from "./model-state.ts";
 import { pickLabel, THINKING_PICKS, type ThinkingLevel } from "./thinking-state.ts";
 
 function ProviderBadge({ provider }: { provider: ModelPickerProvider }) {
   if (provider === "images") return <span className="dmodel-rmk" aria-hidden="true"><Icon name="image" size={15} /></span>;
-  if (provider === "kling") return <span className="dmodel-rmk" aria-hidden="true"><Logo logo="kling" /></span>;
+  if (provider === "video") return <span className="dmodel-rmk" aria-hidden="true"><Icon name="video" size={15} /></span>;
   const mark = providerMark(provider === "chat_gpt" ? "chatgpt" : "openrouter");
   return <span className="dmodel-rmk" aria-hidden="true">{mark ?? <Icon name="paneModel" />}</span>;
+}
+
+function ServiceBadge({ service }: { service: string }) {
+  switch (service) {
+    case "OpenRouter": return <span className="dmodel-rmk" aria-hidden="true">{providerMark("openrouter") ?? <Icon name="paneModel" />}</span>;
+    case "OpenAI": return <span className="dmodel-rmk" aria-hidden="true">{providerMark("chatgpt") ?? <Icon name="paneModel" />}</span>;
+    case "Google AI": return <span className="dmodel-rmk" aria-hidden="true"><Logo logo="gemini" /></span>;
+    case "fal": return <span className="dmodel-rmk" aria-hidden="true"><Logo logo="fal" /></span>;
+    case "Venice": return <span className="dmodel-rmk" aria-hidden="true"><Logo logo="venice" /></span>;
+    case "Kling": return <span className="dmodel-rmk" aria-hidden="true"><Logo logo="kling" /></span>;
+    case "Z.ai": return <span className="dmodel-rmk" aria-hidden="true"><Logo logo="zai" /></span>;
+    default: return <span className="dmodel-rmk" aria-hidden="true">{providerMark(service.toLowerCase()) ?? <Icon name="paneModel" />}</span>;
+  }
 }
 
 function Check() {
@@ -68,6 +82,7 @@ interface ConversationPicker extends PickerSelection {
   providerAuth: ProviderAuthStatus | null;
   serverKeys?: ServerKeysStatus | null;
   imageModels?: readonly ImagePromptModelOption[];
+  videoModels?: readonly VideoPromptModelOption[];
   mediaPick?: MediaPromptPick | null;
   setMediaPick?: (pick: MediaPromptPick | null) => void;
   openUsage: (url: string) => void;
@@ -90,6 +105,8 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
   const providerAuth = chat?.providerAuth ?? null;
   const serverKeys = chat?.serverKeys ?? null;
   const imageModels = chat?.imageModels ?? [];
+  const videoModels = chat?.videoModels ?? [];
+  const allowMedia = Boolean(chat?.setMediaPick);
   const mediaPick = !images ? (chat?.mediaPick ?? null) : null;
   const settingsThinking = chat?.settingsThinking ?? "off";
   const thinkingOverride = chat?.thinkingOverride ?? null;
@@ -112,32 +129,41 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
   const defaultListed = useMemo(() => all.find(model => model.id === (defaultId ?? "")) ?? bare(defaultId ?? ""), [all, defaultId]);
 
   const rail = useMemo(
-    () => providerRailItems(providerAuth, all, serverKeys, mediaPick),
-    [providerAuth, all, serverKeys, mediaPick],
+    () => providerRailItems(providerAuth, all, serverKeys, mediaPick, allowMedia),
+    [providerAuth, all, serverKeys, mediaPick, allowMedia],
   );
-  const includeKling = rail.some(item => item.id === "kling" && item.enabled);
   const activeImage = images?.find(item => item.id === modelOverride);
   const activeProviderLabel = images ? service : rail.find(item => item.id === provider)?.label ?? "Model";
 
   const activeThinking = thinkingOverride ?? settingsThinking;
   const isDefaultThinking = thinkingOverride === null;
   const reasons = !images && Boolean(activeId) && activeListed.reasoning !== false;
-  const twoColumn = Boolean(images) || provider === "images" || provider === "kling";
+  const twoColumn = Boolean(images) || provider === "images" || provider === "video";
 
   // A search looks in every provider, so typing a name is enough to pick it.
   const scope = query.trim() ? undefined : provider;
   const activeChatShort = activeId ? shortModelName(activeListed.name) : "Chat";
   const { rows: chatRows, more } = useMemo(
-    () => (open && !images && (defaultId || includeKling || imageModels.length > 0)
-      ? chatModelRows(all, defaultListed, query, scope, { includeKling, imageModels, activeChatLabel: activeChatShort })
+    () => (open && !images && (defaultId || videoModels.length > 0 || imageModels.length > 0)
+      ? chatModelRows(all, defaultListed, query, scope, { imageModels, videoModels, activeChatLabel: activeChatShort })
       : { rows: [] as readonly ChatModelRow[], more: 0 }),
-    [open, images, defaultId, includeKling, imageModels, all, defaultListed, query, scope, activeChatShort],
+    [open, images, defaultId, videoModels, imageModels, all, defaultListed, query, scope, activeChatShort],
   );
-  const rows: readonly ChatModelRow[] = images ? images
-    .filter(item => query.trim()
-      ? item.label.toLowerCase().includes(query.trim().toLowerCase())
+  const trimmedImageQuery = query.trim().toLowerCase();
+  const rows: readonly ChatModelRow[] = images ? [...images]
+    .filter(item => trimmedImageQuery
+      ? `${item.label} ${item.service} ${item.id}`.toLowerCase().includes(trimmedImageQuery)
       : item.service === service)
-    .map(item => ({ kind: "typed", id: item.id, label: item.label, thinking: null, note: "" })) : chatRows;
+    .sort((a, b) => {
+      if (!trimmedImageQuery) return 0;
+      const aExact = a.label.toLowerCase() === trimmedImageQuery ? 0 : 1;
+      const bExact = b.label.toLowerCase() === trimmedImageQuery ? 0 : 1;
+      if (aExact !== bExact) return aExact - bExact;
+      const aService = a.service === service ? 0 : 1;
+      const bService = b.service === service ? 0 : 1;
+      return aService - bService;
+    })
+    .map(item => ({ kind: "typed", id: item.id, label: item.label, thinking: null, note: trimmedImageQuery ? item.service : "" })) : chatRows;
   const highlight = lit === null ? -1 : rows.findIndex(row => chatModelRowKey(row) === lit.key);
   const previewThinking = (rows[highlight] ?? rows[0])?.thinking ?? null;
 
@@ -172,7 +198,7 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
     else setProvider(nextProvider);
     setQuery(initialQuery);
     setLit(null);
-    setPlace(initialPlace(Boolean(images) || nextProvider === "images" || nextProvider === "kling"));
+    setPlace(initialPlace(Boolean(images) || nextProvider === "images" || nextProvider === "video"));
     setOpen(true);
   };
 
@@ -274,7 +300,8 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
       return;
     }
     if (row.kind === "video") {
-      chat?.setMediaPick?.({ kind: "video", id: row.id, label: row.label });
+      const label = row.label.startsWith("Use ") ? row.id : row.label;
+      chat?.setMediaPick?.({ kind: "video", id: row.id, label });
       close("ask");
       return;
     }
@@ -349,7 +376,7 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
       thinkingPicked: true,
       ariaLabel: `${mediaPick.kind === "video" ? "Video" : "Image"} model: ${mediaPick.label}`,
       title: mediaPick.kind === "video"
-        ? "Kling video selected for this prompt"
+        ? `${mediaPick.label} video generation selected for this prompt`
         : `${mediaPick.label} image generation selected for this prompt`,
     }
     : modelPillView(images ? activeImage?.label ?? "Auto image model" : activeChatShort, !isDefaultModel, activeThinking, !isDefaultThinking, reasons);
@@ -394,8 +421,8 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
       type="button"
       id={mediaPick.kind === "video" ? "clearVideoAsk" : "clearImageAsk"}
       className="dmodel-clear"
-      aria-label={mediaPick.kind === "video" ? "Clear Kling video" : `Clear ${mediaPick.label} image`}
-      title={mediaPick.kind === "video" ? "Clear Kling video and return to normal chat" : `Clear ${mediaPick.label} image and return to normal chat`}
+      aria-label={mediaPick.kind === "video" ? `Clear ${mediaPick.label} video` : `Clear ${mediaPick.label} image`}
+      title={mediaPick.kind === "video" ? `Clear ${mediaPick.label} video and return to normal chat` : `Clear ${mediaPick.label} image and return to normal chat`}
       onMouseDown={event => event.preventDefault()}
       onClick={() => {
         chat?.setMediaPick?.(null);
@@ -419,20 +446,22 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
           key={name} type="button" aria-pressed={service === name}
           onClick={() => { setService(name); setQuery(""); setLit(null); search.current?.focus(); }}
         >
-          <span className="dmodel-rmk">{providerMark(name.toLowerCase()) ?? <Icon name="paneModel" />}</span>
+          <ServiceBadge service={name} />
           <span className="dmodel-rname">{name}</span>
-        </button>) : rail.map(item => <button
-          key={item.id}
-          type="button"
-          data-provider={item.id}
-          aria-pressed={item.id === provider}
-          title={item.enabled ? item.label : `${item.label} (not connected)`}
-          disabled={!item.enabled}
-          onClick={() => selectProvider(item.id)}
-        >
-          <ProviderBadge provider={item.id} />
-          <span className="dmodel-rname">{item.label}</span>
-        </button>)}
+        </button>) : rail.map((item, index) => <Fragment key={item.id}>
+          {index > 0 && rail[index - 1]?.section !== item.section && <div className="dmodel-sep" role="separator" />}
+          <button
+            type="button"
+            data-provider={item.id}
+            aria-pressed={item.id === provider}
+            title={item.enabled ? item.label : `${item.label} (not connected)`}
+            disabled={!item.enabled}
+            onClick={() => selectProvider(item.id)}
+          >
+            <ProviderBadge provider={item.id} />
+            <span className="dmodel-rname">{item.label}</span>
+          </button>
+        </Fragment>)}
       </div>
 
       <div className="dmodel-list">
@@ -489,8 +518,8 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
           {!rows.length && <p className="dmodel-none" role="status">
             {images ? "No matching image models." : provider === "images"
               ? "No image model matches. Type service:model to use it anyway."
-              : provider === "kling"
-                ? "No matching Kling video models."
+              : provider === "video"
+                ? "No video model matches. Type service:model to use it anyway."
                 : provider === "chat_gpt"
                   ? "No ChatGPT model matches. Type openai:<model> to use it anyway."
                   : "No OpenRouter model matches. Type vendor/model to use it anyway."}
