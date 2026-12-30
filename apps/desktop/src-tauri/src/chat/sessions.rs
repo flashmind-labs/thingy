@@ -15,12 +15,12 @@ use tauri::{Manager, State, WebviewWindow, ipc::Channel};
 use thingy_desktop_core::thingy::{SyncStatus, image_uris, uploads};
 use thingy_proto::{
     ApiError, ArchiveSession, CancelRun, Chart, ChartRange, ChatPick, ContextUsage, DeleteSession,
-    DeleteTurnsFrom, DistanceTo, DropSteer, DropSteerWith, FindPicture, GetChatPick,
+    DeleteTurnsFrom, DistanceTo, DropSteer, DropSteerWith, FindPicture, GetChatDraft, GetChatPick,
     GetContextUsage, GetRouteCard, GetSessionAgents, GetSessionFiles, GetSessionMemories,
     GetSessionSources, GetShownCard, ListActiveRuns, Mention, PinSession, ReadSession,
     ReasoningLevel, RenameSession, ReorderPinnedSessions, RouteCard, SentFiles, Session,
-    SessionMatch, SetChatPick, ShownCard, SteerRun, SteerRunWith, Steered, StockChart, StopAgent,
-    TurnAgent, TurnMemories, TurnSources, UnreadSession,
+    SessionMatch, SetChatDraft, SetChatPick, ShownCard, SteerRun, SteerRunWith, Steered,
+    StockChart, StopAgent, TurnAgent, TurnMemories, TurnSources, UnreadSession,
 };
 use uuid::Uuid;
 
@@ -415,6 +415,17 @@ pub async fn chat_pick(thingy: Service<'_>, id: Uuid) -> Result<ChatPick> {
 #[tauri::command]
 pub async fn set_chat_pick(thingy: Service<'_>, id: Uuid, pick: ChatPick) -> Result<()> {
     thingy.call(SetChatPick { chat: id, pick }).await
+}
+
+/// The unsent message draft saved for chat `id` on any device.
+#[tauri::command]
+pub async fn chat_draft(thingy: Service<'_>, id: Uuid) -> Result<String> {
+    thingy.call(GetChatDraft { chat: id }).await
+}
+
+#[tauri::command]
+pub async fn set_chat_draft(thingy: Service<'_>, id: Uuid, draft: String) -> Result<()> {
+    thingy.call(SetChatDraft { chat: id, draft }).await
 }
 
 #[tauri::command]

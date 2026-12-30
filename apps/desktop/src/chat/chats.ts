@@ -4,6 +4,7 @@ import { $, $$, type ChatRow, type ChatsMode, live, S } from "../bar/core.ts";
 import { hintModel, refreshHints } from "../bar/hints.ts";
 import { byRecent, withPin } from "../bar/recent-state.ts";
 import { openSession } from "./history.ts";
+import { forgetDraft } from "./drafts-sync.ts";
 import { esc } from "../ui/format.ts";
 import { ICON } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
@@ -224,6 +225,7 @@ export async function chatAction(a: ChatAction) {
       }
       case "delete-yes":
         await invoke("delete_session", { id: c.id });
+        forgetDraft(c.id);
         live.delete(c.id);
         if (S.session === c.id) S.session = null;
         reload();

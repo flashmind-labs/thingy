@@ -8,12 +8,13 @@ import { createChatBody, disposeChatBody } from "./transcript.ts";
 
 import { attach, attached, drawAttached, unattach } from "./attach.ts";
 import { composeField } from "./compose.ts";
+import { fieldDraftOf, noteDraft } from "./drafts-sync.ts";
 import { mentionSpans } from "./mentions.tsx";
 import { $, bar, here, live, PANE, queued, S, windowHooks } from "../bar/core.ts";
 import { recentChats } from "../bar/recent-state.ts";
 import { renderLink } from "../bar/link.ts";
 import { currentChatHints, refreshHints } from "../bar/hints.ts";
-import { LV, takeDraft, VN, type LiveView } from "../bar/live.ts";
+import { LV, takeDraft, type LiveView } from "../bar/live.ts";
 import { isReading } from "./read-mode.ts";
 import { followsAfterScroll, returnScroll } from "./logscroll.ts";
 import { MOBILE } from "../ui/platform.ts";
@@ -23,7 +24,7 @@ import { reducedMotion } from "../ui/dom.ts";
 import { invoke } from "../ui/tauri.ts";
 import type { ChatBody } from "../ui/turn.ts";
 import { grow } from "./ask-height.ts";
-import { canSteer, sendNow, setAsk, takeBackQueued, takeBackSending } from "./queue.ts";
+import { canSteer, sendNow, takeBackQueued, takeBackSending } from "./queue.ts";
 import { openSession } from "./history.ts";
 import { findCachedBot } from "../lists/bots.ts";
 
@@ -81,14 +82,27 @@ export function renderChat() {
   drawAttached();
   const ask = chatAsk.current;
   if (!ask) return;
-  let multi = false, typed = false;
-  ask.addEventListener("input", () => {
-    grow(ask);
-    if (multi !== ask.value.includes("\n")) { multi = !multi; refreshHints(); }
-    if (typed !== !!ask.value.trim()) { typed = !typed; refreshHints(); }
-  });
-  grow(ask);
   composeField(ask, { images: attach, mentions: mentionSpans });
+  const initial = fieldDraftOf(S.session);
+  if (initial) ask.value = initial;
+  let multi = ask.value.includes("\n"), typed = !!ask.value.trim();
+  const syncAsk = () => {
+    grow(ask);
+    const nowMulti = ask.value.includes("\n"), nowTyped = !!ask.value.trim();
+    if (multi !== nowMulti || typed !== nowTyped) {
+      multi = nowMulti;
+      typed = nowTyped;
+      refreshHints();
+    }
+  };
+  ask.addEventListener("input", event => {
+    syncAsk();
+    noteDraft(ask.value, event instanceof InputEvent && event.isComposing ? "local" : "debounced");
+  });
+  ask.addEventListener("compositionend", () => noteDraft(ask.value, "debounced"));
+  ask.addEventListener("draft-replaced", syncAsk);
+  grow(ask);
+  if (multi || typed) refreshHints();
   takeDraft(ask);
   focusAsk();
 }
@@ -148,21 +162,14 @@ export function showSwitcher(shown: boolean) {
   drawQueue();
 }
 
-/// Goes on with chat `id`: in the bar here, in the window through its own navigation. Words typed
-/// in the prompt go along; the chat already open stays as it is.
+/// Goes on with chat `id`: in the bar here, in the window through its own navigation. Each chat
+/// keeps its own draft.
 export async function openRecent(id: string) {
   showSwitcher(false);
   if (id === S.session && S.view === "chat") return focusAsk();
-  const typed = chatAsk.current?.value ?? "";
-
-  if (PANE && windowHooks) {
-    // The window opens the chat after a beat, in a new prompt: the words wait as its draft.
-    if (typed) { const kept = VN.drafts.get(id); VN.drafts.set(id, kept ? `${typed} ${kept}` : typed); }
-    return windowHooks.openChat(id);
-  }
+  if (PANE && windowHooks) return windowHooks.openChat(id);
 
   const opening = openSession(id);
-  if (typed) setAsk(typed);
   focusAsk();
   await opening;
 }

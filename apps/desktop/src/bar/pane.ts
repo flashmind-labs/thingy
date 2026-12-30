@@ -4,7 +4,7 @@ import "./events.ts";
 
 import { renderApps } from "../settings/apps.ts";
 import { body, focusAsk, newChat, renderChat } from "../chat/chat.ts";
-import { grow } from "../chat/ask-height.ts";
+import { setAsk } from "../chat/queue.ts";
 import { send, watchRun } from "../chat/runs.ts";
 import { renderChats, markSeen, rows, type SessionSummary } from "../chat/chats.ts";
 import { changeListeners, type ChatRow, connectWindow, current, live, type PaneNow, S } from "./core.ts";
@@ -136,10 +136,7 @@ export const pane = {
     await start();
     if (S.link !== "linked") return renderLink();
     await newChat();
-    const ask = chatAsk.current;
-    if (!ask) return;
-    ask.value = text;
-    grow(ask);
+    setAsk(text);
     refreshHints();
     focusAsk();
   },

@@ -69,6 +69,65 @@ test("picks made before the server kept them go up once, unless it has some", as
   expect(await saved()).toHaveLength(1);
 });
 
+test("each chat keeps its own draft locally and on the server, and sending clears it", async ({ page }) => {
+  await openDesktop(page, {
+    status: { link: "linked", signed_out: false, server: true, live: false, session: null },
+    list_sessions: [
+      { id: "chat-a", title: "First chat", pinned: false, updated_at: 2000, bot_id: null, archived: false, unread: false },
+      { id: "chat-b", title: "Second chat", pinned: false, updated_at: 1000, bot_id: null, archived: false, unread: false },
+    ],
+    open_session: [], session_agents: [], session_files: [], session_sources: [],
+    "chat_draft:chat-a": "From another device",
+    "chat_draft:chat-b": "",
+  });
+  const open = (session: string | null) => page.evaluate(id => window.__navigation.open({ chat: { session: id } }), session);
+  const saved = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_chat_draft").map(call => call.args));
+  const ask = page.locator("#ask");
+
+  // Opening a chat shows the draft stored for it on the server.
+  await open("chat-a");
+  await expect(ask).toHaveValue("From another device");
+
+  // Typing updates the draft and flushes it immediately when switching to another chat.
+  await ask.fill("Updated in chat A");
+  await open("chat-b");
+  await expect(ask).toHaveValue("");
+  await expect.poll(saved).toEqual([{ id: "chat-a", draft: "Updated in chat A" }]);
+
+  // Failed server saves keep the draft locally and retry on reconnect.
+  await page.evaluate(() => window.__navigation.rejectWith("set_chat_draft", "no connection"));
+  await ask.fill("Draft in chat B");
+  await open(null);
+  await expect(ask).toHaveValue("");
+  await ask.fill("Fresh chat draft");
+
+  await page.evaluate(() => {
+    window.__navigation.acceptAgain("set_chat_draft");
+    window.__navigation.respond("chat_draft:chat-a", "Updated in chat A");
+    window.__navigation.respond("chat_draft:chat-b", "Draft in chat B");
+    window.__navigation.emit("reconnected", null);
+  });
+  await expect.poll(saved).toEqual([
+    { id: "chat-a", draft: "Updated in chat A" },
+    { id: "chat-b", draft: "Draft in chat B" },
+    { id: "chat-b", draft: "Draft in chat B" },
+  ]);
+
+  // Returning to each chat (and to the unsent new chat) restores its own draft.
+  await open("chat-a");
+  await expect(ask).toHaveValue("Updated in chat A");
+  await open(null);
+  await expect(ask).toHaveValue("Fresh chat draft");
+  await open("chat-b");
+  await expect(ask).toHaveValue("Draft in chat B");
+
+  // Sending clears the session's draft locally and on the server.
+  await page.evaluate(() => window.__navigation.hold("send_prompt"));
+  await ask.press("Enter");
+  await expect(ask).toHaveValue("");
+  await expect.poll(async () => (await saved()).at(-1)).toEqual({ id: "chat-b", draft: "" });
+});
+
 test("composer defaults thinking to Settings without Auto and switches models across turns", { tag: "@windows" }, async ({ page }) => {
   const owner = {
     can_change: true,

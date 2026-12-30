@@ -29,6 +29,7 @@ mod blobs;
 mod bots;
 mod chat_allows;
 pub(crate) use chat_allows::ChatAllow;
+mod chat_drafts;
 mod chat_picks;
 mod chat_shares;
 pub(crate) use chat_shares::{

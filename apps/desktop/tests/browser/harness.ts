@@ -137,9 +137,9 @@ function installNativeBoundary(responses: Record<string, unknown>): void {
         const failure = failing.get(command);
         if (failure !== undefined) throw failure;
         if (command === "center_pending") { pendingReads++; const target = pending; pending = null; return target; }
-        // An answer under `command:model` is for that model only, such as `model_endpoints:vendor/x`.
-        const model = typeof args.model === "string" ? args.model : null;
-        const keyed = model === null ? undefined : answers[`${command}:${model}`];
+        // An answer under `command:<model|id>` is for that target only, such as `model_endpoints:vendor/x`.
+        const target = typeof args.model === "string" ? args.model : typeof args.id === "string" ? args.id : null;
+        const keyed = target === null ? undefined : answers[`${command}:${target}`];
         return structuredClone(keyed ?? answers[command] ?? null);
       },
       Channel: class<T> { id = 0; onmessage(_message: T): void {} },

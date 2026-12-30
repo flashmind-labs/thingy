@@ -27,12 +27,13 @@ use thingy_server::{
     memory::memories::embeddings::EmbedderConfig,
     protocol::{
         AddMcpServerWith, ApiError, CancelMemberInvite, Chat, ChatPick, CompactionSettings,
-        DeleteMemberData, DeleteSession, GetChatPick, GetCredits, GetFirecrawlIntegration,
-        GetOwnerModels, GetProviderAuth, GetServerKeys, GetServerPeople, InviteDevice,
-        InviteMember, JoinAccount, ListSessions, McpAuth, McpPlace, McpTransport, MeetingHeard,
-        ModelProviderAuth, ModelUse, OpenRouterAuthSource, PeekInvite, RemoveMember, RunEvent, Say,
-        ServerPeople, SetChatPick, SetCompactionSettings, SetOwnerModel, SetPublicUrl,
-        SetSharedUse, SharedUse, StartProviderAuth, TranscribeMeeting, client::Client,
+        DeleteMemberData, DeleteSession, GetChatDraft, GetChatPick, GetCredits,
+        GetFirecrawlIntegration, GetOwnerModels, GetProviderAuth, GetServerKeys, GetServerPeople,
+        InviteDevice, InviteMember, JoinAccount, ListSessions, McpAuth, McpPlace, McpTransport,
+        MeetingHeard, ModelProviderAuth, ModelUse, OpenRouterAuthSource, PeekInvite, RemoveMember,
+        RunEvent, Say, ServerPeople, SetChatDraft, SetChatPick, SetCompactionSettings,
+        SetOwnerModel, SetPublicUrl, SetSharedUse, SharedUse, StartProviderAuth, TranscribeMeeting,
+        client::Client,
     },
     push::Pulse,
     store::{NewKey, Seat, TestDb},
@@ -532,7 +533,11 @@ async fn a_chat_keeps_the_picks_of_its_owner() {
     let missing = server.admin.call(&read).await.unwrap_err();
     assert!(matches!(api_error(missing), ApiError::NotFound {}));
 
-    // The chat begins with what its first message was sent with.
+    let read_draft = GetChatDraft { chat };
+    let missing_draft = server.admin.call(&read_draft).await.unwrap_err();
+    assert!(matches!(api_error(missing_draft), ApiError::NotFound {}));
+
+    // The chat begins with what its first message was sent with, and an empty draft.
     let first = ChatPick {
         model: Some("vendor/other".into()),
         thinking: Some(ReasoningLevel::XHigh),
@@ -540,6 +545,14 @@ async fn a_chat_keeps_the_picks_of_its_owner() {
     let failed = say_with(&server.admin, chat, "hello", first.clone()).await;
     assert_eq!(failed, None);
     assert_eq!(server.admin.call(&read).await.unwrap(), first);
+    assert_eq!(server.admin.call(&read_draft).await.unwrap(), "");
+
+    let draft = SetChatDraft {
+        chat,
+        draft: "unsent follow-up\nsecond line".into(),
+    };
+    server.admin.call(&draft).await.unwrap();
+    assert_eq!(server.admin.call(&read_draft).await.unwrap(), draft.draft);
 
     // A later message without picks, as an older app sends, leaves them.
     assert_eq!(say_in(&server.admin, chat, "hello again").await, None);
@@ -555,21 +568,49 @@ async fn a_chat_keeps_the_picks_of_its_owner() {
     server.admin.call(&changed).await.unwrap();
     assert_eq!(server.admin.call(&read).await.unwrap(), changed.pick);
 
-    // Nobody else reads or changes them.
+    // Nobody else reads or changes picks or drafts.
     let refused = sam.client.call(&read).await.unwrap_err();
     assert!(matches!(api_error(refused), ApiError::NotFound {}));
+    let refused_draft = sam.client.call(&read_draft).await.unwrap_err();
+    assert!(matches!(api_error(refused_draft), ApiError::NotFound {}));
     let theirs = SetChatPick {
         chat,
         pick: first.clone(),
     };
     let refused = sam.client.call(&theirs).await.unwrap_err();
     assert!(matches!(api_error(refused), ApiError::NotFound {}));
+    let their_draft = SetChatDraft {
+        chat,
+        draft: "intruder".into(),
+    };
+    let refused_draft = sam.client.call(&their_draft).await.unwrap_err();
+    assert!(matches!(api_error(refused_draft), ApiError::NotFound {}));
     assert_eq!(server.admin.call(&read).await.unwrap(), changed.pick);
+    assert_eq!(server.admin.call(&read_draft).await.unwrap(), draft.draft);
+
+    let oversize = SetChatDraft {
+        chat,
+        draft: "x".repeat(256 * 1024 + 1),
+    };
+    let too_long = server.admin.call(&oversize).await.unwrap_err();
+    assert!(matches!(api_error(too_long), ApiError::BadRequest { .. }));
+
+    server
+        .admin
+        .call(&SetChatDraft {
+            chat,
+            draft: String::new(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(server.admin.call(&read_draft).await.unwrap(), "");
 
     let id = chat.to_string();
     server.admin.call(&DeleteSession { id }).await.unwrap();
     let gone = server.admin.call(&read).await.unwrap_err();
     assert!(matches!(api_error(gone), ApiError::NotFound {}));
+    let gone_draft = server.admin.call(&read_draft).await.unwrap_err();
+    assert!(matches!(api_error(gone_draft), ApiError::NotFound {}));
 }
 
 #[tokio::test]

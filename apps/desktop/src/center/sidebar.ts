@@ -8,6 +8,7 @@ import { nextChat, withPin, withPinnedOrder } from "../bar/recent-state.ts";
 import { refreshHints } from "../bar/hints.ts";
 import { openShareLink } from "../share/incoming-view.tsx";
 import { openShare } from "../share/share-view.tsx";
+import { forgetDraft } from "../chat/drafts-sync.ts";
 import { confirmSheet, openMenu, renameSheet } from "../ui/menu.ts";
 import { openNewWindow } from "./pane.ts";
 import { type ChatItem, type GroupHead, type HeadAction, state, type GroupSlot, type SidebarGroup, groups } from "./state.ts";
@@ -289,6 +290,7 @@ function deleteChat(c: ChatItem) {
     action: "Delete",
     run: async () => {
       await invoke("delete_session", { id: c.id });
+      forgetDraft(c.id);
       live.delete(c.id);
       const wasOpen = paneOn().session === c.id;
       if (S.session === c.id) S.session = null;

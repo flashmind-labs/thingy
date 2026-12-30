@@ -253,10 +253,16 @@ test("the web app sends each decision and prompt as the server reads it", async 
   await invoke("send_prompt", { session: ID, message: "Think", images: [], files: [], thinking: "xhigh", model: null });
   await expect.poll(() => last("Chat")).toMatchObject({ message: "Think", thinking_pick: "xhigh" });
 
-  // A chat's picks go by its id's bytes.
+  // A chat's picks and draft go by its id's bytes.
   await invoke("set_chat_pick", { id: ID, pick: { model: "vendor/other", thinking: "xhigh" } });
   await expect.poll(() => last("SetChatPick")).toMatchObject({ pick: { model: "vendor/other", thinking: "xhigh" } });
   expect(last("SetChatPick")?.chat).toHaveLength(16);
   await invoke("chat_pick", { id: ID });
   await expect.poll(() => last("GetChatPick")?.chat).toHaveLength(16);
+
+  await invoke("set_chat_draft", { id: ID, draft: "unsent words" });
+  await expect.poll(() => last("SetChatDraft")).toMatchObject({ draft: "unsent words" });
+  expect(last("SetChatDraft")?.chat).toHaveLength(16);
+  await invoke("chat_draft", { id: ID });
+  await expect.poll(() => last("GetChatDraft")?.chat).toHaveLength(16);
 });

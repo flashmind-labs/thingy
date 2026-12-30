@@ -7,6 +7,7 @@ import { askText, drawWork, failed, makeTurn, newTurn, suggestions, toolOutput }
 import { mergeSteps, savedSteps, type SavedStep } from "./turn-steps-state.ts";
 import { answeredTurns, approvalCard, dropAnsweredCard } from "./approval-cards.ts";
 import { body, drawLatest, forgetChat, keepDown, newChat, renderChat, scrollDown } from "./chat.ts";
+import { forgetDraft } from "./drafts-sync.ts";
 import { sendQueued } from "./queue.ts";
 import { markSeen } from "./chats.ts";
 import { watchRun } from "./runs.ts";
@@ -212,6 +213,7 @@ export async function openSession(id: string): Promise<boolean> {
 
     if (chatGone(e)) {
       GONE.add(id);
+      forgetDraft(id);
       // An empty new chat, not a turn that "did not finish".
       if (here) await newChat();
       return false;

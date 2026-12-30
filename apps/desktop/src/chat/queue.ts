@@ -8,6 +8,7 @@
 // queued before the card showed waits for its answer.
 import { mentionsIn } from "./mentions.tsx";
 import { chatAsk } from "./chat-shell.tsx";
+import { noteDraft } from "./drafts-sync.ts";
 import { here, live, queued, S } from "../bar/core.ts";
 import { refreshHints } from "../bar/hints.ts";
 import { drawQueue } from "./chat.ts";
@@ -35,6 +36,7 @@ export function setAsk(text: string) {
   const ask = chatAsk.current;
   if (!ask) return;
   ask.value = text;
+  noteDraft(text, "immediate");
   ask.dispatchEvent(new Event("draft-replaced"));
   grow(ask);
 }

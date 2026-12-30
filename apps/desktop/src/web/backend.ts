@@ -1117,6 +1117,12 @@ export async function webInvoke<T = unknown>(
     case "set_chat_pick":
       return (await client.call("SetChatPick", { chat: uuidBytes(args.id), pick: args.pick })) as T;
 
+    case "chat_draft":
+      return (await client.call("GetChatDraft", { chat: uuidBytes(args.id) })) as T;
+
+    case "set_chat_draft":
+      return (await client.call("SetChatDraft", { chat: uuidBytes(args.id), draft: strArg(args, "draft") })) as T;
+
     case "archive_session":
       return (await client.call("ArchiveSession", {
         id: strArg(args, "id"),

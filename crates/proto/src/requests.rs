@@ -2180,4 +2180,11 @@ requests! {
     660 GetKitesurf {} => Call<KitesurfState>
     /// Turns Kitesurf CDP on or off for the assistant's browser on the server; owner only.
     661 SetKitesurf { enabled: bool } => Call<KitesurfState>
+    /// The unsent message draft the caller kept in `chat`, on any device; empty when there is
+    /// none. `NotFound` when the caller has no such chat. Servers from before it do not answer
+    /// it, and the app keeps drafts itself.
+    670 GetChatDraft { chat: Uuid } => Call<String>
+    /// Replaces the unsent message draft the caller keeps in `chat`; an empty `draft` clears it.
+    /// `NotFound` when the caller has no such chat.
+    671 SetChatDraft { chat: Uuid, draft: String } => Call<()>
 }

@@ -14,6 +14,8 @@ use uuid::Uuid;
 
 /// The longest model id a chat keeps, as the apps bound it.
 const MAX_MODEL_ID_BYTES: usize = 200;
+/// The longest unsent draft a chat keeps.
+const MAX_CHAT_DRAFT_BYTES: usize = 256 * 1024;
 /// Maximum ids accepted in one pinned-chat reorder call.
 const MAX_PINNED_ORDER_IDS: usize = 500;
 
@@ -386,6 +388,23 @@ pub(super) async fn set_chat_pick(cx: Cx, SetChatPick { chat, pick }: SetChatPic
         ..pick
     };
     found(cx.user.set_chat_pick(chat, &pick).await?)
+}
+
+pub(super) async fn get_chat_draft(cx: Cx, GetChatDraft { chat }: GetChatDraft) -> Reply<String> {
+    cx.user.chat_draft(chat).await?.ok_or(ApiError::NotFound {})
+}
+
+pub(super) async fn set_chat_draft(
+    cx: Cx,
+    SetChatDraft { chat, draft }: SetChatDraft,
+) -> Reply<()> {
+    if draft.len() > MAX_CHAT_DRAFT_BYTES {
+        return Err(ApiError::bad_request(format!(
+            "a draft is at most {MAX_CHAT_DRAFT_BYTES} bytes"
+        )));
+    }
+
+    found(cx.user.set_chat_draft(chat, &draft).await?)
 }
 
 pub(super) async fn archive_session(

@@ -162,6 +162,16 @@ impl User {
         self.store.set_chat_pick(&self.key, chat, pick).await
     }
 
+    /// The unsent draft the user keeps in a chat; `None` when they have no such chat.
+    pub async fn chat_draft(&self, chat: Uuid) -> Result<Option<String>> {
+        self.store.chat_draft(&self.key, chat).await
+    }
+
+    /// Keeps the unsent draft for a chat; `false` when they have no such chat.
+    pub async fn set_chat_draft(&self, chat: Uuid, draft: &str) -> Result<bool> {
+        self.store.set_chat_draft(&self.key, chat, draft).await
+    }
+
     /// Archives a chat or restores it; `false` when the user has no such chat.
     pub async fn archive_session(&self, session_id: Uuid, archived: bool) -> Result<bool> {
         let found = self

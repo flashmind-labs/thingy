@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { createDocumentScope } from "../ui/document-root.tsx";
 import { ComposeOverlay, ComposePopup } from "./compose-overlay.tsx";
-import { composeMessage as compose, fenceSpan, imagePath, lineCount, normalizeNewlines, PASTE_PILL_LINES, pillAt, pillsIn, Pastes, snapCaret, snapSelection, type Span } from "./compose-text.ts";
+import { composeMessage as compose, expandPills, fenceSpan, imagePath, lineCount, normalizeNewlines, PASTE_PILL_LINES, pillAt, pillsIn, Pastes, snapCaret, snapSelection, type Span } from "./compose-text.ts";
 import { invoke } from "../ui/tauri.ts";
 
 // A composer's field as flsh's prompt: a long paste is one pill, removed
@@ -17,6 +17,16 @@ const pastes = new Pastes();
 /// What a composer sends for what is in its field: pills expanded, then fenced.
 export function composeMessage(value: string) {
   return compose(value, pastes);
+}
+
+/// `value` with any pasted-text pills expanded to their full text, without adding code fences.
+export function expandDraft(value: string): string {
+  return expandPills(value, pastes);
+}
+
+/// Whether every pill in `value` still has its full text in memory here.
+export function hasPillTexts(value: string): boolean {
+  return pillsIn(value).every(pill => pastes.get(pill.id) !== undefined);
 }
 
 export interface ComposeOptions {

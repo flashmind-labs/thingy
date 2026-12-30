@@ -251,17 +251,7 @@ if (!PANE) listen<LiveEvent>("live", e => {
 
   switch (v.kind) {
     case "view":
-      if (!LV.on) {
-        forgetHeight();
-        // What was typed in the prompt comes back when live mode ends.
-        const ask = S.view === "chat" ? chatAsk.current : null, typed = ask?.value.trim();
-
-        if (typed) {
-          const key = S.session ?? "", kept = VN.drafts.get(key);
-          VN.drafts.set(key, kept ? `${typed} ${kept}` : typed);
-          ask!.value = "";
-        }
-      }
+      if (!LV.on) forgetHeight();
 
       LV.on = true;
       LV.view = v;

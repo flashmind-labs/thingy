@@ -310,6 +310,8 @@ pub fn run_with(context: tauri::Context) {
             chat::sessions::archive_session,
             chat::sessions::chat_pick,
             chat::sessions::set_chat_pick,
+            chat::sessions::chat_draft,
+            chat::sessions::set_chat_draft,
             chat::highlights::list_highlights,
             chat::highlights::add_highlight,
             chat::highlights::remove_highlight,
