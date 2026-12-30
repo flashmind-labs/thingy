@@ -123,7 +123,9 @@ pub(crate) fn identity_address(value: &Value) -> Option<String> {
 
 pub(crate) const KEEP_ALIVE: Duration = Duration::from_secs(6 * 60 * 60);
 
-/// How often connected custom MCP servers refresh their cached tool lists.
+/// How long after a start the first refresh of added servers' tools comes.
+pub(crate) const FIRST_TOOLS_REFRESH: Duration = Duration::from_secs(10 * 60);
+/// How often added servers and Telegram look for updates and refresh their cached tools.
 pub(crate) const TOOLS_REFRESH_SWEEP: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Timeout for one Fastmail request, under flashmind's 30 second connect timeout.

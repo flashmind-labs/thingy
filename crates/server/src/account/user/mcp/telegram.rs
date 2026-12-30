@@ -16,6 +16,7 @@ use crate::{
 use anyhow::Result;
 use flashmind::tools::mcp::McpServerConfig;
 use serde_json::json;
+use std::path::Path;
 
 impl User {
     /// Connected Telegram accounts, oldest (the default) first.
@@ -158,7 +159,7 @@ impl User {
         &self,
         account_id: &str,
         offset: usize,
-        dir: &std::path::Path,
+        dir: &Path,
         user: Option<&str>,
     ) -> Result<AppAccount, ApiError> {
         let phone = self.mcp_servers().await.ok().and_then(|rows| {
@@ -170,9 +171,7 @@ impl User {
         telegram::ensure_installed().await.map_err(|error| {
             ApiError::bad_request(format!("Could not install Telegram support: {error}"))
         })?;
-        let offered = self
-            .direct_mcp
-            .connect(account_id, &target(dir), None)
+        self.connect_telegram(account_id, dir)
             .await
             .map_err(|error| {
                 log::warn!("telegram: tgcli-mcp connect failed for {account_id}: {error:#}");
@@ -180,17 +179,6 @@ impl User {
                     "Signed in to Telegram, but tgcli-mcp could not start: {error}"
                 ))
             })?;
-        let config = McpServerConfig {
-            name: account_id.to_owned(),
-            cached_tools: offered.tools,
-            instructions: offered.instructions,
-            ..Default::default()
-        };
-        let config_json = serde_json::to_value(&config)
-            .map_err(|error| internal("encode Telegram config")(error.into()))?;
-        self.save_mcp_config(account_id, config_json)
-            .await
-            .map_err(internal("save Telegram config"))?;
         self.save_mcp_credentials(
             account_id,
             json!({
@@ -209,6 +197,90 @@ impl User {
             id: account_id.to_owned(),
             address: label,
         })
+    }
+
+    /// Starts `tgcli-mcp` for the account again and saves the tools it offers.
+    async fn connect_telegram(&self, account_id: &str, dir: &Path) -> Result<()> {
+        let offered = self
+            .direct_mcp
+            .connect(account_id, &target(dir), None)
+            .await?;
+        let config = McpServerConfig {
+            name: account_id.to_owned(),
+            cached_tools: offered.tools,
+            instructions: offered.instructions,
+            ..Default::default()
+        };
+        self.save_mcp_config(account_id, serde_json::to_value(&config)?)
+            .await
+    }
+
+    /// Installs a newer `tgcli` release when there is one and starts every account on it,
+    /// or goes back to the one before if an account does not start. Returns the new version.
+    pub(crate) async fn update_telegram(&self) -> Result<Option<String>> {
+        if !self.has_telegram() {
+            return Ok(None);
+        }
+
+        let accounts = self.telegram_accounts().await?;
+
+        if accounts.is_empty() {
+            return Ok(None);
+        }
+
+        let Some(update) = telegram::update().await? else {
+            return Ok(None);
+        };
+
+        for account in &accounts {
+            let Err(error) = self
+                .connect_telegram(&account.name, &account.store_dir)
+                .await
+            else {
+                continue;
+            };
+
+            let version = update.version.clone();
+            update.undo()?;
+
+            for account in &accounts {
+                self.direct_mcp.close(&account.name).await;
+            }
+
+            return Err(error.context(format!(
+                "tgcli {version} did not start, so the version before it stays"
+            )));
+        }
+
+        let version = update.version.clone();
+        update.keep();
+        log::info!("telegram: updated tgcli; version={version}");
+        Ok(Some(version))
+    }
+
+    /// Updates Telegram when a newer version is out, and starts the account `id` again.
+    /// Returns the version it updated to.
+    pub(crate) async fn restart_telegram(&self, id: &str) -> Result<Option<String>, ApiError> {
+        let accounts = self
+            .telegram_accounts()
+            .await
+            .map_err(internal("list Telegram accounts"))?;
+        let account = accounts
+            .iter()
+            .find(|account| account.name == id)
+            .ok_or(ApiError::NotFound {})?;
+        let updated = self
+            .update_telegram()
+            .await
+            .map_err(|error| ApiError::bad_request(format!("{error:#}")))?;
+
+        if updated.is_none() {
+            self.connect_telegram(&account.name, &account.store_dir)
+                .await
+                .map_err(|error| ApiError::bad_request(format!("{error:#}")))?;
+        }
+
+        Ok(updated)
     }
 
     /// Disconnects and removes one Telegram account by id (`telegram-1`, ...).

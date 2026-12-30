@@ -14,6 +14,7 @@ use crate::{
             transport::{Computer, checked_proxy, proxy_label},
         },
         permissions::{self, ApprovalPayload, Approved},
+        telegram::is_telegram,
     },
     protocol::{
         ApiError, Approval, ApprovalField, McpAuth, McpAuthInfo, McpComputer, McpPlace, McpProcess,
@@ -651,6 +652,17 @@ impl Tool for ListMcpServersTool {
             false => servers.iter().map(server_line).collect(),
         };
 
+        match self.user.telegram_accounts().await {
+            Ok(accounts) => lines.extend(accounts.iter().map(|account| {
+                format!(
+                    "- Telegram {} (id {}): built in; only mcp_restart takes its id",
+                    account.display_label(),
+                    account.name
+                )
+            })),
+            Err(error) => log::warn!("mcp: unable to list Telegram accounts: {error:#}"),
+        }
+
         match self.user.computers().await {
             Ok(computers) if !computers.is_empty() => {
                 let names: Vec<String> = computers
@@ -1070,7 +1082,8 @@ impl Tool for RestartMcpServerTool {
 
     fn description(&self) -> &str {
         "Start an MCP server that runs a command again and read its tools again, by the id \
-         mcp_list gives. Use it after you change the file of one you wrote on the user's \
+         mcp_list gives. It also updates Telegram, and an npx or uvx server with no version \
+         pinned, when a newer version is out. Use it when the user asks for an update, or after you change the file of one you wrote on the user's \
          computer; one you deployed takes a change with mcp_deploy."
     }
 
@@ -1105,7 +1118,25 @@ impl Tool for RestartMcpServerTool {
             Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
         };
 
-        Ok(match self.user.restart_mcp(args.id.trim()).await {
+        let server = args.id.trim();
+
+        if is_telegram(server) {
+            return Ok(match self.user.restart_telegram(server).await {
+                Ok(Some(version)) => ToolResult::success(
+                    id,
+                    format!(
+                        "Telegram updated to {version} and runs again. New tools are yours from the user's next message."
+                    ),
+                ),
+                Ok(None) => ToolResult::success(
+                    id,
+                    "Telegram runs again. It already had the newest version.",
+                ),
+                Err(error) => ToolResult::failure(id, said(&error)),
+            });
+        }
+
+        Ok(match self.user.restart_mcp(server).await {
             Ok(server) => ToolResult::success(
                 id,
                 format!(

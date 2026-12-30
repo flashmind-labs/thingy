@@ -156,6 +156,15 @@ impl Target {
     }
 }
 
+/// Which version of a package `npx` or `uvx` starts, when the user pinned none.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Versions {
+    /// The newest published one.
+    Newest,
+    /// The one fetched last, without asking the registry, so a call starts fast.
+    Cached,
+}
+
 /// How a server is reached when it connects: the user's computer it runs on,
 /// when that one is linked now.
 pub(crate) type MacLink = Option<Connection>;
@@ -319,13 +328,14 @@ impl Direct {
         target: &Target,
         mac: MacLink,
         tail: Tail,
+        versions: Versions,
     ) -> Result<Live> {
         let Target::Stdio(stdio) = target else {
-            return open(name, target, mac, tail).await;
+            return open(name, target, mac, tail, versions).await;
         };
 
         if stdio.secrets.is_empty() {
-            return open(name, target, mac, tail).await;
+            return open(name, target, mac, tail, versions).await;
         }
 
         let owner = self
@@ -350,7 +360,7 @@ impl Direct {
             given.push((format!("[SECRET:{wanted}]"), secret.value.clone()));
         }
 
-        match open(name, &Target::Stdio(stdio), mac, tail).await {
+        match open(name, &Target::Stdio(stdio), mac, tail, versions).await {
             Ok(mut live) => {
                 live.given = given;
                 Ok(live)
@@ -371,7 +381,8 @@ impl Direct {
         drop_live(&mut slot).await;
         slot.failures = 0;
         slot.failed_at = None;
-        self.start(name, &mut slot, target, mac).await
+        self.start(name, &mut slot, target, mac, Versions::Newest)
+            .await
     }
 
     pub(crate) async fn call(
@@ -404,7 +415,8 @@ impl Direct {
                 );
             }
 
-            self.start(name, &mut slot, target, mac()).await?;
+            self.start(name, &mut slot, target, mac(), Versions::Cached)
+                .await?;
         }
 
         let live = slot.live.as_mut().context("MCP connection missing")?;
@@ -498,13 +510,14 @@ impl Direct {
         slot: &mut Slot,
         target: &Target,
         mac: MacLink,
+        versions: Versions,
     ) -> Result<Offered> {
         let tail = Tail::default();
         self.logs().insert(name.to_owned(), tail.clone());
 
         match timeout(
             CONNECT_WAIT,
-            self.open_with_secrets(name, target, mac, tail),
+            self.open_with_secrets(name, target, mac, tail, versions),
         )
         .await
         {
@@ -647,7 +660,13 @@ pub(super) fn through(builder: ClientBuilder, tunnel: &Tunnel) -> ClientBuilder 
         .redirect(redirect::Policy::none())
 }
 
-async fn open(name: &str, target: &Target, mac: MacLink, tail: Tail) -> Result<Live> {
+async fn open(
+    name: &str,
+    target: &Target,
+    mac: MacLink,
+    tail: Tail,
+    versions: Versions,
+) -> Result<Live> {
     match target {
         Target::Http { url, auth, proxy } => {
             let headers = auth.headers().map_err(|error| anyhow!("{error}"))?;
@@ -689,7 +708,7 @@ async fn open(name: &str, target: &Target, mac: MacLink, tail: Tail) -> Result<L
         Target::Stdio(stdio) => match stdio.place {
             McpPlace::Mac => open_on_mac(name, stdio, mac).await,
             McpPlace::Server => match server_dir() {
-                Some(dir) => open_here(name, stdio, &dir, tail).await,
+                Some(dir) => open_here(name, stdio, &dir, tail, versions).await,
                 None => bail!(
                     "This Thingy server cannot run commands, so it cannot start this server. \
                      Run it on the Mac instead."
@@ -721,15 +740,20 @@ fn server_dir() -> Option<PathBuf> {
 
 /// Starts `stdio` on this machine in `cwd`, with only the environment a
 /// server command gets and the server's own variables.
-async fn open_here(name: &str, stdio: &Stdio, cwd: &Path, tail: Tail) -> Result<Live> {
+async fn open_here(
+    name: &str,
+    stdio: &Stdio,
+    cwd: &Path,
+    tail: Tail,
+    versions: Versions,
+) -> Result<Live> {
     let home = server_shell::command_env()
         .into_iter()
         .find_map(|(name, value)| (name == "HOME").then_some(value));
     let mut command = Command::new(&stdio.command);
     command
         .args(
-            stdio
-                .args
+            runner_args(stdio, cwd, versions)
                 .iter()
                 .map(|arg| expand_home(arg, home.as_deref())),
         )
@@ -743,6 +767,64 @@ async fn open_here(name: &str, stdio: &Stdio, cwd: &Path, tail: Tail) -> Result<
                 .map(|var| (var.name.as_str(), var.value.expose_secret())),
         );
     serve(name, &stdio.command, command, tail).await
+}
+
+/// The arguments `stdio` starts with. `npx` and `uvx` keep what they fetched first, so a
+/// package with no version pinned is asked for as `versions` says.
+fn runner_args(stdio: &Stdio, cwd: &Path, versions: Versions) -> Vec<String> {
+    let mut args = stdio.args.clone();
+
+    match stdio.command.as_str() {
+        "uvx" if versions == Versions::Newest => args.insert(0, "--refresh".to_owned()),
+        "npx" => {
+            let package = args
+                .iter()
+                .position(|arg| !matches!(arg.as_str(), "-y" | "--yes"));
+
+            if let Some(at) = package
+                && is_unpinned(&args[at])
+                && !is_installed(&args[at], cwd)
+            {
+                args[at].push_str("@latest");
+                args.insert(
+                    0,
+                    match versions {
+                        Versions::Newest => "--prefer-online",
+                        Versions::Cached => "--prefer-offline",
+                    }
+                    .to_owned(),
+                );
+            }
+        }
+        _ => {}
+    }
+
+    args
+}
+
+/// Whether `package` is a registry name with no version, such as `@scope/name`.
+fn is_unpinned(package: &str) -> bool {
+    let name = match package.strip_prefix('@') {
+        Some(scoped) => match scoped.split_once('/') {
+            Some((_, name)) => name,
+            None => return false,
+        },
+        None => package,
+    };
+
+    !name.is_empty() && !name.starts_with(['-', '.', '~']) && !name.contains(['@', '/', ':', '\\'])
+}
+
+/// Whether `package` is installed where `npx` looks before the registry: that copy, perhaps
+/// a private one, is the one to run.
+fn is_installed(package: &str, cwd: &Path) -> bool {
+    [
+        cwd.join("node_modules"),
+        cwd.join(".npm-global/lib/node_modules"),
+    ]
+    .iter()
+    .any(|modules| modules.join(package).exists() || modules.join(".bin").join(package).exists())
+        || cwd.join(".npm-global/bin").join(package).exists()
 }
 
 /// Starts a server an agent wrote, with `owner`'s secrets it was allowed.

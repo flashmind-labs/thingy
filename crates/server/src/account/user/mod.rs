@@ -34,7 +34,7 @@ use crate::{
     apps::feeds::{self, SYNC_SWEEP},
     apps::{
         Composio,
-        mcp::{KEEP_ALIVE, McpSlot, TOOLS_REFRESH_SWEEP},
+        mcp::{FIRST_TOOLS_REFRESH, KEEP_ALIVE, McpSlot, TOOLS_REFRESH_SWEEP},
     },
     apps::{
         custom_mcp::Networks,
@@ -60,7 +60,7 @@ use std::{
 };
 use tokio::{
     sync::{Notify, OnceCell, broadcast},
-    time::{Interval, MissedTickBehavior, interval},
+    time::{Instant as TokioInstant, Interval, MissedTickBehavior, interval, interval_at},
 };
 
 pub use apps::AppTools;
@@ -331,7 +331,7 @@ impl User {
         }
     }
 
-    /// Starts the user's Rayfish and Tailscale, the MCP keep-alive, daily MCP tool refresh, the hourly feed sync and memory filing,
+    /// Starts the user's Rayfish and Tailscale, the MCP keep-alive, daily MCP update and tool refresh, the hourly feed sync and memory filing,
     /// memory curation every 12 hours and the daily memory log merge.
     pub fn start(self: &Arc<Self>, app: &Arc<App>) {
         tokio::spawn(self.networks.rayfish.clone().run(self.stopped.clone()));
@@ -350,11 +350,18 @@ impl User {
 
         let user = self.clone();
         tokio::spawn(async move {
-            let mut ticks = interval(TOOLS_REFRESH_SWEEP);
-            ticks.tick().await;
+            // Soon after a start too: a server deployed every day would never get to it.
+            let mut ticks = interval_at(
+                TokioInstant::now() + FIRST_TOOLS_REFRESH,
+                TOOLS_REFRESH_SWEEP,
+            );
 
             while user.tick(&mut ticks).await {
                 user.refresh_custom_mcp_tools().await;
+
+                if let Err(error) = user.update_telegram().await {
+                    log::warn!("telegram: update failed: {error:#}");
+                }
             }
         });
 

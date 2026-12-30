@@ -21,13 +21,16 @@ use flashmind::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     path::{Path, PathBuf},
     process::Stdio as ProcessStdio,
     sync::{Arc, OnceLock},
     time::Duration,
 };
-use tokio::{io::AsyncWriteExt, process::Command, time::timeout};
+use tokio::{
+    io::AsyncWriteExt, process::Command, sync::MutexGuard as AsyncMutexGuard, time::timeout,
+};
 
 pub const TELEGRAM: &str = "telegram";
 
@@ -43,7 +46,10 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 /// Base URL for downloading `tgcli` and `tgcli-mcp` binaries on demand.
 const RELEASE_DOWNLOAD_BASE: &str = "https://github.com/dgrr/tgcli/releases/latest/download";
 
-/// Serializes on-demand downloads of `tgcli` and `tgcli-mcp`.
+/// The newest release, with the SHA-256 of each file.
+const LATEST_RELEASE: &str = "https://api.github.com/repos/dgrr/tgcli/releases/latest";
+
+/// Serializes downloads and updates of `tgcli` and `tgcli-mcp`.
 static INSTALL_LOCK: OnceLock<AsyncMutex<()>> = OnceLock::new();
 
 /// MCP tools from `tgcli-mcp` that only exist for manual chat login and are
@@ -193,6 +199,148 @@ pub(crate) async fn ensure_installed() -> Result<()> {
     }
 
     Ok(())
+}
+
+#[derive(Deserialize)]
+struct Release {
+    tag_name: String,
+    assets: Vec<ReleaseAsset>,
+}
+
+#[derive(Deserialize)]
+struct ReleaseAsset {
+    name: String,
+    browser_download_url: String,
+    /// `sha256:` and the hash in hex.
+    digest: Option<String>,
+}
+
+/// Newer binaries put in place, with the ones they replaced kept until `keep` or `undo`.
+pub(crate) struct Update {
+    pub(crate) version: String,
+    replaced: Vec<PathBuf>,
+    _installing: AsyncMutexGuard<'static, ()>,
+}
+
+impl Update {
+    /// Deletes the binaries the update replaced.
+    pub(crate) fn keep(self) {
+        for path in &self.replaced {
+            if let Err(error) = std::fs::remove_file(old_binary(path)) {
+                log::warn!("telegram: unable to delete an old binary: {error}");
+            }
+        }
+    }
+
+    /// Puts back the binaries the update replaced.
+    pub(crate) fn undo(self) -> Result<()> {
+        for path in &self.replaced {
+            std::fs::rename(old_binary(path), path)
+                .with_context(|| format!("could not restore {}", path.display()))?;
+        }
+
+        Ok(())
+    }
+}
+
+fn old_binary(path: &Path) -> PathBuf {
+    path.with_extension("old")
+}
+
+/// Puts the newest release in place of the binaries Thingy downloaded; `None` when they are
+/// the newest, or when none of them is Thingy's to replace.
+pub(crate) async fn update() -> Result<Option<Update>> {
+    let installing = INSTALL_LOCK
+        .get_or_init(|| AsyncMutex::new(()))
+        .lock()
+        .await;
+    let installed: Vec<(&str, PathBuf)> = ["tgcli", "tgcli-mcp"]
+        .into_iter()
+        .map(|name| (name, bin_dir().join(name)))
+        .filter(|(_, path)| path.is_file())
+        .collect();
+
+    if installed.is_empty() {
+        return Ok(None);
+    }
+
+    let (os, arch) = release_platform()?;
+    let http = thingy_proto::https::client()
+        .timeout(DOWNLOAD_TIMEOUT)
+        .user_agent("tgcli-updater")
+        .build()
+        .context("could not build HTTP client for the tgcli update")?;
+    let release: Release = http
+        .get(LATEST_RELEASE)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .context("could not look for a newer tgcli")?
+        .json()
+        .await
+        .context("could not read the newest tgcli release")?;
+    let mut newer = Vec::new();
+
+    for (name, path) in installed {
+        let file = format!("{name}-{os}-{arch}");
+        let asset = release
+            .assets
+            .iter()
+            .find(|asset| asset.name == file)
+            .with_context(|| format!("tgcli {} has no {file}", release.tag_name))?;
+        let wanted = asset
+            .digest
+            .as_deref()
+            .and_then(|digest| digest.strip_prefix("sha256:"))
+            .with_context(|| format!("{file} has no checksum"))?;
+
+        if sha256_of(&path).await? == wanted {
+            continue;
+        }
+
+        let new = path.with_extension("new");
+        download_binary(&http, &asset.browser_download_url, &new).await?;
+
+        if sha256_of(&new).await? != wanted {
+            let _ = tokio::fs::remove_file(&new).await;
+            bail!("{file} does not match its checksum");
+        }
+
+        newer.push((new, path));
+    }
+
+    if newer.is_empty() {
+        return Ok(None);
+    }
+
+    let mut update = Update {
+        version: release.tag_name,
+        replaced: Vec::new(),
+        _installing: installing,
+    };
+
+    // Every file is checked by now, so the two change together.
+    for (new, path) in newer {
+        let swapped = std::fs::copy(&path, old_binary(&path))
+            .and_then(|_| std::fs::rename(&new, &path))
+            .with_context(|| format!("could not replace {}", path.display()));
+
+        if let Err(error) = swapped {
+            update.undo()?;
+            return Err(error);
+        }
+
+        update.replaced.push(path);
+    }
+
+    Ok(Some(update))
+}
+
+async fn sha256_of(path: &Path) -> Result<String> {
+    let bytes = tokio::fs::read(path)
+        .await
+        .with_context(|| format!("could not read {}", path.display()))?;
+    Ok(hex::encode(Sha256::digest(&bytes)))
 }
 
 async fn download_binary(http: &reqwest::Client, url: &str, dest: &Path) -> Result<()> {
