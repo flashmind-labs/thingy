@@ -1,3 +1,4 @@
+import { closeReadMode, readMode } from "../chat/read-mode.ts";
 import { closeChatFind, openChatFind, stepChatFind } from "../chat/find.ts";
 import { drawThrough } from "../chat/history.ts";
 
@@ -11,7 +12,7 @@ import { A, addServer, cancelServerAdd, renderApps } from "../settings/apps.ts";
 import { attachedCount, unattach } from "../chat/attach.ts";
 import { answer } from "../chat/approval-cards.ts";
 import { pressNumber, sendTicked } from "../chat/choice-cards.ts";
-import { barRecent, newChat, openRecent, renderChat, showSwitcher, switchChats, toWindow } from "../chat/chat.ts";
+import { barRecent, focusAsk, newChat, openRecent, renderChat, showSwitcher, switchChats, toWindow } from "../chat/chat.ts";
 import { HOLD_MS, type HoldInput, type HoldState, chatStepKey, nextChat, nextHold, recentIndex } from "./recent-state.ts";
 import { popQueued, sendAllNow, sendQueued } from "../chat/queue.ts";
 import { send, stop } from "../chat/runs.ts";
@@ -71,6 +72,7 @@ function backStep(): (() => unknown) | null {
   if (S.view === "apps" && A.adding) return cancelServerAdd;
   if (S.view === "apps") return () => renderSettings();
   if ((S.view === "memories" || S.view === "routines" || S.view === "skills" || S.view === "bots" || S.view === "highlights" || S.view === "settings") && S.link === "linked") return backToChat;
+  if (S.view === "chat" && readMode.getState().open) return () => { closeReadMode(); focusAsk(); };
   if (!PANE && S.view === "chat" && (S.session !== null || S.botId !== null)) return newChat;
   return null;
 }

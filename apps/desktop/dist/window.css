@@ -161,39 +161,55 @@ html, body.cbody { background: var(--ink) }
 
 /* A long reply's sections: beside it where there is room, else one line above it that opens the list. */
 .dbody:not([data-all-pages]) .dreplytext > [data-off-page] { display: none }
-/* Room under a short page, so turning to it does not move the reply. It takes no part in the layout. */
-.dcoderen.agent[data-room] { position: relative }
-.dcoderen.agent[data-room]::after { content: ""; position: absolute; top: calc(var(--room) - 1px); left: 0; width: 1px; height: 1px; pointer-events: none }
 .dsections { position: sticky; top: -24px; z-index: 2; margin-bottom: 12px; border-bottom: 1px solid var(--border); background: var(--ink); font-size: 13px; line-height: 19px; white-space: normal; -webkit-user-select: none; user-select: none }
-.dsections button, .dreplypager button { border: 0; background: transparent; color: var(--muted); font: inherit; text-align: left; cursor: pointer }
-:is(.dsections, .dreplypager) button:hover:not(:disabled) { color: var(--fg) }
+.dsections button { border: 0; background: transparent; color: var(--muted); font: inherit; text-align: left; cursor: pointer }
+.dsections button:hover:not(:disabled) { color: var(--fg) }
 .dsections-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px }
 .dsections-name { display: none; color: var(--muted) }
 .dsections-now { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0; white-space: nowrap }
 .dsections-now b { overflow: hidden; text-overflow: ellipsis; color: var(--fg); font-weight: 500 }
 .dsections-now svg { flex: none; transition: transform .15s }
 .dsections.open .dsections-now svg { transform: rotate(90deg) }
-.dreading { flex: none; display: flex; padding: 2px; border-radius: var(--radius-sm); background: var(--elev) }
-.dreading button { display: grid; place-items: center; width: 28px; height: 22px; padding: 0; border-radius: calc(var(--radius-sm) - 2px) }
-.dreading button[aria-pressed="true"] { background: var(--ink); color: var(--fg) }
 .dsections-list { display: none; position: absolute; inset: 100% 0 auto; max-height: min(50vh, 420px); overflow-y: auto; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-pop) }
 .dsections.open .dsections-list { display: grid }
 .dsections-list button { padding: 7px 10px; border-radius: var(--radius-sm) }
 .dsections-list button[aria-current] { color: var(--fg); font-weight: 500 }
-.dreplypager { position: sticky; bottom: -16px; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; margin-top: 16px; border-top: 1px solid var(--border); background: var(--ink); color: var(--muted); font-size: 13px; line-height: 20px; white-space: nowrap; -webkit-user-select: none; user-select: none }
-.dreplypager button { justify-self: start; display: flex; align-items: center; gap: 6px; max-width: 100%; min-height: 40px; padding: 0 }
-.dreplypager button span { overflow: hidden; text-overflow: ellipsis }
-.dreplypager button svg { flex: none }
-.dreplypager button:disabled { opacity: .45; cursor: default }
-.dreplypager .prev svg { transform: rotate(180deg) }
-.dreplypager .next { justify-self: end; color: var(--fg) }
-/* "Latest" sits above the pages' row. */
-.dbar:has(.dreplypager) .dlatest { margin-top: -40px }
+/* Read mode: one long reply on its own, between a bar that names its prompt and the way to its other pages. */
+.dbody[data-reading]:not([data-all-pages]) :is(.dshared-end, .dworkq, .turn:not(:has(> [data-open]))) { display: none }
+/* A card that waits for an answer always shows. What else came with the reply shows under its last page. */
+.dbody[data-reading]:not([data-all-pages]) .turn > :not([data-open], [data-open] ~ *) { display: none }
+.dbody[data-reading]:not([data-all-pages], [data-last-page]) .turn > [data-open] ~ :not(.dcard) { display: none }
+.dbody[data-reading]:not([data-all-pages]) .turn > [data-open] ~ .sectioned { display: none }
+.dread { position: relative; flex: none; display: flex; align-items: center; color: var(--muted); font-size: 13px; line-height: 20px; white-space: nowrap; -webkit-user-select: none; user-select: none }
+.dread button { border: 0; background: transparent; color: var(--muted); font: inherit; cursor: pointer }
+.dread button:hover:not(:disabled) { color: var(--fg) }
+.dread button:disabled { opacity: .45; cursor: default }
+.dread-head { gap: 8px; min-height: 44px; padding: 0 16px 0 10px; border-bottom: 1px solid var(--border) }
+.dread-head > b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg); font-weight: 500 }
+:is(.dread .dread-close, .dsections .dread-open) { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: var(--radius-sm) }
+:is(.dread .dread-close, .dsections .dread-open):hover { background: var(--hover) }
+.dread-foot { justify-content: space-between; gap: 24px; margin: 0 var(--col-r) 8px var(--col-l); border-top: 1px solid var(--border) }
+.dread-foot button { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 40px; padding: 0 }
+.dread-foot button span { overflow: hidden; text-overflow: ellipsis }
+.dread-foot button svg { flex: none }
+.dread-foot .prev svg { transform: rotate(180deg) }
+.dread-foot .next { color: var(--fg) }
+/* Scrolling past the page: the page makes room for how far is left to the other prompt. */
+.dpull { position: absolute; left: 0; right: 0; z-index: 3; display: grid; justify-items: center; gap: 8px; padding: 10px; background: var(--ink); color: var(--fg); pointer-events: none }
+.dread-head > .dpull { top: 100%; margin-top: 1px }
+.dread-foot > .dpull { bottom: 100%; margin-bottom: 1px }
+.dpull > span { max-width: min(560px, 80%); overflow: hidden; text-overflow: ellipsis }
+.dpull > i { width: 120px; height: 3px; overflow: hidden; border-radius: 2px; background: var(--border) }
+.dpull > i > i { display: block; height: 100%; background: var(--accent) }
+.dbody[data-reading] .turn { transition: transform .18s ease-out }
+.dbody[data-pull="previous"] .turn { transform: translateY(32px) }
+.dbody[data-pull="next"] .turn { transform: translateY(-36px) }
+@media (prefers-reduced-motion: reduce) { .dbody[data-reading] .turn { transition: none } }
 @container (min-width: 956px) {
   /* The list goes in the room on the reply's right, and the reply is narrower where that is too small. */
   .dcoderen.agent.sectioned { display: grid; grid-template-columns: minmax(0, 1fr) 0 }
   :root:not([data-mobile="1"]) #pane-box > .dbar[data-view="chat"] .dcoderen.agent.sectioned { max-width: min(720px, calc(100% - 228px)) }
-  .dcoderen.agent.sectioned > :is(.dreplytext, .dreplypager) { grid-column: 1 }
+  .dcoderen.agent.sectioned > .dreplytext { grid-column: 1 }
   .dcoderen.agent.sectioned > .dreplytext { grid-row: 1; min-width: 0 }
   .dcoderen.agent.sectioned > .dsections { grid-area: 1 / 2 / span 2; align-self: start; top: 0; width: 200px; margin: 0 0 0 28px; border: 0; background: none }
   .dsections-name { display: block }

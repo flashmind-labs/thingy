@@ -1,6 +1,8 @@
 import { useLayoutEffect, useState } from "react";
 import { turnElement, turnsOf, viewOf, type Turn } from "./transcript.ts";
 import { askText } from "./turns.ts";
+import { useStore } from "zustand";
+import { readMode } from "./read-mode.ts";
 import { focusAsk, scrollDown } from "./chat.ts";
 import { atBottom } from "./logscroll.ts";
 import { drawThrough, earlierPrompts } from "./history.ts";
@@ -41,6 +43,7 @@ function sameNavigation(a: Navigation | null, b: Navigation) {
 }
 
 export function ChatNavigation({ body }: { body: ChatBody }) {
+  const reading = useStore(readMode, ({ open }) => open?.body === body);
   const [navigation, setNavigation] = useState<Navigation | null>(null);
   useLayoutEffect(() => {
     let frame = 0;
@@ -52,7 +55,8 @@ export function ChatNavigation({ body }: { body: ChatBody }) {
     schedule();
     return () => { resize.disconnect(); body.removeEventListener(NAVIGATION_CHANGED, schedule); if (frame) cancelAnimationFrame(frame); };
   }, [body]);
-  if (!navigation) return null;
+  // Read mode shows one reply, with no other place in the chat to go to.
+  if (!navigation || reading) return null;
   const jump = (tick: Tick) => {
     if (tick.earlier !== null) {
       drawThrough(body, tick.earlier);

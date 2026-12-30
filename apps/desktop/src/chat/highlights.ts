@@ -10,7 +10,7 @@ import { invoke } from "../ui/tauri.ts";
 import { rangeMarkdown } from "./copy-markdown.ts";
 import { jumpOnOpen, refreshSession } from "./history.ts";
 import { findWords, type Span } from "./highlights-state.ts";
-import { turnToPageOf } from "./reply-sections.tsx";
+import { showPlaceOf } from "./read-mode.ts";
 import { turnElement, turnsOf, viewOf, type Turn } from "./transcript.ts";
 import { turnState } from "./turn-state.ts";
 
@@ -301,7 +301,7 @@ export function showOnOpen(highlight: ChatHighlight) {
     clearTimeout(litTimer);
     litTimer = window.setTimeout(() => { lit = null; paint(turn.body); }, LIT_MS);
     paint(turn.body);
-    turnToPageOf(range.startContainer);
+    showPlaceOf(range.startContainer);
     const { body } = turn, place = range.getBoundingClientRect(), area = body.getBoundingClientRect();
     body.scrollTop += place.top - area.top - body.clientHeight / 2 + place.height / 2;
     return true;

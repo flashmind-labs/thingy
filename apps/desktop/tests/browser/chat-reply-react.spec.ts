@@ -77,41 +77,98 @@ test("a table in a reply copies as a Markdown table, whole or in part", async ({
   expect.soft(await copied("Three", "Three")).toBe("Three");
 });
 
-test("turning a reply's page leaves the reply where it is on screen", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("thingy.reading", "pages"));
-  const html = [20, 40, 1, 40, 1].map((paragraphs, index) => `<h2>Part ${index + 1}</h2>${`<p>${"Text. ".repeat(20)}</p>`.repeat(paragraphs)}`).join("");
-  const user = { role: "user", text: "Teach me", at: 1, images: [], model: "", thinking: "" };
-  await openDesktop(page, { open_session: [user, { role: "assistant", steps: [{ kind: "text", html }], replies: [], model: "" }], session_agents: [], session_files: [], session_sources: [] }, "simple");
+test("Read mode shows a long reply on its own, and scrolling past it goes to the next prompt @webkit", async ({ page }) => {
+  const long = (name: string) => [1, 40, 1, 40].map((paragraphs, index) => `<h2>${name} ${index + 1}</h2>${`<p>${"Text. ".repeat(20)}</p>`.repeat(paragraphs)}`).join("");
+  const asked = (text: string, at: number) => ({ role: "user", text, at, images: [], model: "", thinking: "" });
+  const said = (html: string) => ({ role: "assistant", steps: [{ kind: "text", html }], replies: [], model: "" });
+  const turns = [asked("Hello", 1), said("<p>Hi</p>"), asked("About rivers", 2), said(long("River")), asked("About lakes", 3), said(long("Lake")), asked("Thanks", 4), said("<p>Welcome</p>")];
+  await openDesktop(page, { open_session: turns, session_agents: [], session_files: [], session_sources: [] }, "simple");
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
-  await page.getByRole("button", { name: "Pages", exact: true }).click();
-  const body = page.locator("#body"), heading = page.locator("#body h2:visible");
-  await expect(heading).toHaveText(["Part 1"]);
-  const top = () => heading.evaluate(el => Math.round(el.getBoundingClientRect().top - el.closest("#body")!.getBoundingClientRect().top));
-  // What follows the turn, a resize or a click let go of, has had its frames.
-  const settled = async () => { await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done()))))); return top(); };
-  const turn = async (way: "Next" | "Previous", to: string) => {
-    await page.getByRole("group", { name: "Pages of this reply" }).getByRole("button", { name: way }).click();
-    await expect(heading).toHaveText([to]);
-    return settled();
+
+  const body = page.locator("#body"), headings = page.locator("#body h2:visible"), prompts = page.locator("#body .dcoderen.user:visible");
+  const leave = page.getByRole("button", { name: "Leave Read mode" }), pull = page.locator(".dpull");
+  const scroll = () => body.evaluate(el => ({ top: el.scrollTop, end: el.scrollHeight - el.clientHeight }));
+  // One gesture: its events come within a moment of each other, and a pause ends it.
+  const wheel = async (screens: number) => {
+    await body.evaluate((el, screens) => {
+      for (let step = 0; step < 10; step++) el.dispatchEvent(new WheelEvent("wheel", { deltaY: el.clientHeight * screens / 10, bubbles: true, cancelable: true }));
+    }, screens);
   };
+  const pause = async () => { const since = await page.evaluate(() => performance.now()); await page.waitForFunction(since => performance.now() - since > 200, since); };
 
-  // The reply's top is in view, below the top of the chat.
-  await body.evaluate(el => { el.scrollTop = 0; });
-  const start = await settled();
-  for (const to of ["Part 2", "Part 3", "Part 4", "Part 5"]) expect.soft(await turn("Next", to), to).toBe(start);
-  expect.soft(await turn("Previous", "Part 4")).toBe(start);
+  await page.getByRole("button", { name: "Read mode" }).first().click();
+  await expect(headings).toHaveCount(1);
+  await expect(prompts).toHaveCount(0);
+  await expect(leave.locator("..")).toContainText("About rivers");
+  while (await page.getByRole("button", { name: /^Previous: / }).count()) await page.getByRole("button", { name: /^Previous: / }).click();
+  await expect(headings).toHaveText(["River 1"]);
 
-  // Read down a long page, the next one starts at the top of the chat, and so does a short one.
-  await body.evaluate(el => { el.scrollTop = 900; });
-  const pinned = await turn("Next", "Part 5");
-  expect(pinned).toBeGreaterThanOrEqual(0);
-  expect(pinned).toBeLessThan(80);
-  expect(await turn("Previous", "Part 4")).toBe(pinned);
+  // Pages turn left to right, and each starts at its top.
+  await page.keyboard.press("ArrowRight");
+  await expect(headings).toHaveText(["River 2"]);
+  await body.evaluate(el => { el.scrollTop = 500; });
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowLeft");
+  await expect(headings).toHaveText(["River 2"]);
+  expect((await scroll()).top).toBe(0);
+  expect((await scroll()).end).toBeGreaterThan(500);
 
-  // A message sent after a short page leaves none of its room behind.
-  await turn("Next", "Part 5");
-  await expect(page.locator("#body [data-room]")).toHaveCount(1);
-  await page.locator("#ask").fill("Thanks");
+  // A gesture that began inside the page stays on it, and so does a short one past its end.
+  await wheel(1);
+  await body.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await wheel(1);
+  await expect(headings).toHaveText(["River 2"]);
+  await expect(pull).toHaveCount(0);
+  await pause();
+  await wheel(.3);
+  await expect(pull).toContainText("About lakes");
+  await expect(pull).toHaveCount(0);
+  await expect(headings).toHaveText(["River 2"]);
+
+  // Far enough goes to the next long reply, and back to the page left, at its end.
+  await wheel(.6);
+  await expect(headings).toHaveText(["Lake 1"]);
+  await pause();
+  await wheel(-.3);
+  await expect(pull).toContainText("About rivers");
+  await wheel(-.3);
+  await expect(headings).toHaveText(["River 2"]);
+  const { top, end } = await scroll();
+  expect(end - top).toBeLessThan(2);
+
+  // Past a page's end to a short reply shows it in the chat.
+  await pause();
+  await wheel(.6);
+  await expect(headings).toHaveText(["Lake 1"]);
+  await pause();
+  await wheel(.6);
+  await expect(leave).toHaveCount(0);
+  await expect(page.locator("#body p", { hasText: "Welcome" })).toBeInViewport();
+  await expect(prompts).toHaveCount(4);
+
+  // Escape goes back to the section that was read.
+  await page.getByRole("button", { name: "Read mode" }).last().click();
+  await expect(leave).toBeVisible();
+  await page.getByRole("navigation", { name: "Sections of this reply" }).getByRole("button", { name: "Lake 3" }).click();
+  await expect(headings).toHaveText(["Lake 3"]);
+  await page.keyboard.press("Escape");
+  await expect(leave).toHaveCount(0);
+  await expect(headings).toHaveCount(8);
+  await expect(page.getByRole("heading", { name: "Lake 3" })).toBeInViewport();
+
+  // Find reaches what Read mode hides.
+  await page.getByRole("button", { name: "Read mode" }).last().click();
+  await page.keyboard.press("Meta+f");
+  await page.getByRole("search", { name: "Search conversation" }).getByRole("textbox").fill("River 4");
+  await expect(leave).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "River 4" })).toBeInViewport();
+  await page.keyboard.press("Escape");
+
+  // A message sent from Read mode shows in the chat.
+  await page.getByRole("button", { name: "Read mode" }).last().click();
+  await page.locator("#ask").fill("One more");
   await page.locator("#ask").press("Enter");
-  await expect(page.locator("#body [data-room]")).toHaveCount(0);
+  await expect(leave).toHaveCount(0);
+  await expect(prompts.last()).toBeInViewport();
+  await expect(prompts.last()).toContainText("One more");
 });

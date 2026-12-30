@@ -1,111 +1,31 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { flushSync } from "react-dom";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useStore } from "zustand";
 import { PANE } from "../bar/core.ts";
-import type { Reading } from "../ui/appearance-state.ts";
-import { reducedMotion } from "../ui/dom.ts";
-import { dropRoom, keepRoom, releaseClick } from "../ui/followend.ts";
 import { Icon } from "../ui/icons.tsx";
-import { OFF_PAGE } from "../ui/patch-html.ts";
-import { reading, setReading, subscribeAppearance } from "../ui/skin.ts";
 import type { ChatBody } from "../ui/turn.ts";
 import { chatAsk } from "./chat-shell.tsx";
 import { atBottom } from "./logscroll.ts";
-import { updateChatNavigation } from "./navigation-view.tsx";
+import { leaveReadMode, openReply, pageOf, readMode, replyChanged, turnPage } from "./read-mode.ts";
+import { bodyOf, headings, scrollToTop, showPage, titlesOf } from "./reply-dom.ts";
 
-// The sections of a long reply: a list of them that marks the one being read,
-// and pages that show one at a time. They are read from the headings in the
-// page, so they follow a reply while it is written.
+// The sections of a long reply: a list of them that marks the one being read.
 
-/// The fewest sections a reply has a list and pages for.
-const FEWEST = 4;
-/// Room, in pixels, left above a section or a page scrolled to.
-const LEAD = 12;
 /// How far below the top of the chat, in pixels, a heading counts as reached.
 const REACHED = 120;
 
-/// On a chat's body, shows every page of its replies at once, for find to read.
-export const ALL_PAGES = "data-all-pages";
-/// Asks the reply a block is in to turn to its page.
-const TURN_TO = "reply-turn-to";
 /// Asks a reply for the section after or before the one it is at.
 const STEP = "reply-step";
 
 export interface ReplySections {
   titles: readonly string[];
-  /// The section being read, which is the page that shows.
+  /// The section being read.
   at: number;
-  reading: Reading;
+  /// Whether Read mode shows the reply, with that section as its page.
+  reading: boolean;
   /// Goes to a section: its page, or its place in the scroll.
   go(to: number): void;
-  read(reading: Reading): void;
-}
-
-/// The headings that start the sections of `text`: those of the first level it has enough of.
-function headings(text: HTMLElement): Element[] {
-  const blocks = [...text.children];
-  return ["H1", "H2", "H3"].map(level => blocks.filter(block => block.tagName === level)).find(found => found.length >= FEWEST) ?? [];
-}
-
-/// The section each block of `text` is in. What comes before the first heading is in the first.
-function sectionOf(text: HTMLElement, block: Element): number {
-  return Math.max(0, headings(text).findLastIndex(heading => heading === block || !!(heading.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING)));
-}
-
-/// Marks the blocks of `text` that are not on `page`; none are when it is null.
-function showPage(text: HTMLElement, page: number | null) {
-  const starts = new Set(headings(text));
-  let section = -1;
-
-  for (const block of text.children) {
-    if (starts.has(block)) section++;
-    block.toggleAttribute(OFF_PAGE, page !== null && starts.size > 0 && Math.max(0, section) !== page);
-  }
-}
-
-const bodyOf = (element: Element | null) => element?.closest<ChatBody>(".dbody") ?? null;
-
-/// Scrolls the chat so `element` is at its top. The chat stops following its
-/// end, and lets go of the button that was clicked.
-function scrollToTop(element: Element, smooth: boolean) {
-  const body = bodyOf(element);
-  if (!body) return;
-
-  releaseClick(body);
-  body.stuck = false;
-  const top = body.scrollTop + belowTop(element, body);
-  dropRoom(body);
-  body.scrollTo({ top, behavior: smooth && !reducedMotion() ? "smooth" : "instant" });
-  updateChatNavigation(body);
-}
-
-/// How far, in pixels, `element` is below where `scrollToTop` puts it.
-function belowTop(element: Element, body: ChatBody) {
-  return element.getBoundingClientRect().top - body.getBoundingClientRect().top - barHeight(element) - LEAD;
-}
-
-/// Runs `turn`, which changes the page of the reply `text`, and keeps the reply's top where it
-/// is on screen. A top scrolled out of view comes back to the top of the chat.
-function turnInPlace(text: HTMLElement, turn: () => void) {
-  const body = bodyOf(text), reply = text.parentElement;
-  if (!body || !reply) return turn();
-
-  // Read first: the browser scrolls up when the next page is shorter.
-  const below = Math.max(0, belowTop(text, body));
-  turn();
-
-  releaseClick(body);
-  body.stuck = false;
-  const top = body.scrollTop + belowTop(text, body) - below;
-  dropRoom(body);
-  keepRoom(body, reply, top);
-  body.scrollTo({ top, behavior: "instant" });
-  updateChatNavigation(body);
-}
-
-/// The room the list takes at the top of a narrow chat, above the text it heads.
-function barHeight(element: Element) {
-  const text = element.closest(".dreplytext"), list = text?.parentElement?.querySelector(".dsections");
-  return text && list && list.getBoundingClientRect().right <= text.getBoundingClientRect().right + 1 ? list.getBoundingClientRect().height : 0;
+  /// Opens the reply in Read mode, at the section being read.
+  read(): void;
 }
 
 /// The section of `text` the reader is in, or null while the reply is out of view.
@@ -121,14 +41,12 @@ function sectionInView(text: HTMLElement): number | null {
 }
 
 /// The sections of the reply in `box`, null for one without enough of them.
-export function useReplySections(box: RefObject<HTMLDivElement | null>): ReplySections | null {
-  const mode = useSyncExternalStore(subscribeAppearance, reading);
+export function useReplySections(box: RefObject<HTMLDivElement | null>, running: boolean): ReplySections | null {
   const [titles, setTitles] = useState<readonly string[]>([]);
-  const [at, setAt] = useState(0);
-  const page = useRef<number | null>(null);
-  const picked = useRef(false);
-  const sectioned = titles.length > 0;
-  page.current = mode === "pages" ? at : null;
+  const [near, setNear] = useState(0);
+  // Read again whenever Read mode changes.
+  const page = useStore(readMode, () => pageOf(box.current)), reading = page !== null;
+  const sectioned = titles.length > 0, at = Math.min(page ?? near, Math.max(0, titles.length - 1));
 
   // Blocks that come in for another page are marked before they are painted.
   useLayoutEffect(() => {
@@ -136,63 +54,48 @@ export function useReplySections(box: RefObject<HTMLDivElement | null>): ReplySe
     if (!text || !PANE) return;
 
     const update = () => {
-      showPage(text, page.current);
-      const next = headings(text).map(heading => heading.textContent?.trim() ?? "");
+      const next = titlesOf(text);
+      showPage(text, pageOf(text));
       setTitles(now => now.length === next.length && now.every((title, index) => title === next[index]) ? now : next);
     };
     const changes = new MutationObserver(update);
     changes.observe(text, { childList: true, characterData: true, subtree: true });
     update();
-    return () => changes.disconnect();
+    return () => { changes.disconnect(); if (pageOf(text) !== null) leaveReadMode(); };
   }, []);
 
-  useLayoutEffect(() => { if (box.current && PANE) showPage(box.current, page.current); }, [mode, at]);
-
-  // Only the reply the pages were picked in stays at its section; the others start at their first.
-  useLayoutEffect(() => {
-    if (mode === "pages" && !picked.current) setAt(0);
-    picked.current = false;
-  }, [mode]);
+  useLayoutEffect(() => { if (box.current) replyChanged(box.current, titles, running); }, [titles, running]);
 
   useEffect(() => {
     const text = box.current, body = bodyOf(text);
-    if (!text || !body || !sectioned || mode !== "scroll") return;
+    if (!text || !body || !sectioned || reading) return;
 
     let frame = 0;
-    const follow = () => { frame ||= requestAnimationFrame(() => { frame = 0; setAt(now => sectionInView(text) ?? now); }); };
+    const follow = () => { frame ||= requestAnimationFrame(() => { frame = 0; setNear(now => sectionInView(text) ?? now); }); };
     body.addEventListener("scroll", follow, { passive: true });
     follow();
     return () => { body.removeEventListener("scroll", follow); cancelAnimationFrame(frame); };
-  }, [mode, sectioned, titles]);
+  }, [reading, sectioned, titles]);
 
   const go = (to: number) => {
-    const text = box.current;
-    if (!text || to < 0 || to >= titles.length) return;
-
-    if (mode === "pages") {
-      turnInPlace(text, () => flushSync(() => setAt(to)));
-    } else {
-      const heading = headings(text)[to];
-      if (heading) scrollToTop(heading, true);
-    }
+    if (reading) return turnPage(to);
+    const heading = box.current ? headings(box.current)[to] : undefined;
+    if (heading) scrollToTop(heading, true);
   };
 
   useEffect(() => {
     const text = box.current;
-    if (!text || !sectioned || mode !== "pages") return;
+    if (!text || !reading) return;
 
-    const turnTo = (event: Event) => { if (event.target instanceof Element) { const block = event.target; flushSync(() => setAt(sectionOf(text, block))); } };
     const key = (event: KeyboardEvent) => {
       const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-      if (!step || event.defaultPrevented || event.shiftKey || event.metaKey || event.altKey || event.ctrlKey) return;
-      if (!turnsPages(event.target, text) || !inMiddle(text)) return;
+      if (!step || event.defaultPrevented || event.shiftKey || event.metaKey || event.altKey || event.ctrlKey || !turnsPages(event.target, text)) return;
       event.preventDefault();
-      go(at + step);
+      turnPage(at + step);
     };
-    text.addEventListener(TURN_TO, turnTo);
     document.addEventListener("keydown", key);
-    return () => { text.removeEventListener(TURN_TO, turnTo); document.removeEventListener("keydown", key); };
-  }, [mode, sectioned, at, titles]);
+    return () => document.removeEventListener("keydown", key);
+  }, [reading, at]);
 
   useEffect(() => {
     const text = box.current;
@@ -207,21 +110,10 @@ export function useReplySections(box: RefObject<HTMLDivElement | null>): ReplySe
     };
     text.addEventListener(STEP, step);
     return () => text.removeEventListener(STEP, step);
-  }, [mode, sectioned, at, titles]);
+  }, [reading, sectioned, at, titles]);
 
   if (!sectioned) return null;
-
-  const read = (next: Reading) => {
-    const text = box.current;
-    if (!text || next === mode) return;
-
-    picked.current = true;
-    flushSync(() => setReading(next));
-    const heading = headings(text)[at];
-    scrollToTop(next === "scroll" && at > 0 && heading ? heading : text, false);
-  };
-
-  return { titles, at: Math.min(at, titles.length - 1), reading: mode, go, read };
+  return { titles, at, reading, go, read: () => { if (box.current) openReply(box.current, at); } };
 }
 
 /// Turns the last reply in sight of `body` that has sections one on or back, as "next page" said
@@ -235,24 +127,10 @@ export function stepReply(body: ChatBody, step: 1 | -1): boolean {
   return !!text && !text.dispatchEvent(new CustomEvent<number>(STEP, { detail: step, cancelable: true }));
 }
 
-/// Whether an arrow pressed on `target` may turn a page: with nothing typed in the prompt, or in the reply.
+/// Whether an arrow pressed on `target` may turn a page: with nothing typed in the prompt, or in Read mode's own parts.
 function turnsPages(target: EventTarget | null, text: HTMLElement) {
   if (target === chatAsk.current) return !chatAsk.current?.value;
-  return target === document.body || (target instanceof Node && !!text.parentElement?.contains(target));
-}
-
-/// Whether `text`'s reply is across the middle of the chat, as only one can be.
-function inMiddle(text: HTMLElement) {
-  const view = bodyOf(text)?.getBoundingClientRect(), own = text.parentElement?.getBoundingClientRect();
-  if (!view?.height || !own) return false;
-  const middle = view.top + view.height / 2;
-  return own.top <= middle && own.bottom > middle;
-}
-
-/// Turns the reply that holds `node` to its page, when that is not the one that shows.
-export function turnToPageOf(node: Node) {
-  const block = node.parentElement?.closest(`.dreplytext > [${OFF_PAGE}]`);
-  block?.dispatchEvent(new Event(TURN_TO, { bubbles: true }));
+  return target === document.body || (target instanceof Element && (!!text.parentElement?.contains(target) || target.closest(".dread") !== null));
 }
 
 const place = ({ at, titles }: ReplySections, running: boolean) => `${at + 1} of ${titles.length}${running ? " so far" : ""}`;
@@ -273,22 +151,8 @@ export function SectionList({ parts, running }: { parts: ReplySections; running:
     <div className="dsections-top">
       <span className="dsections-name">In this reply</span>
       <button type="button" className="dsections-now" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="chev" /><span>{place(parts, running)}</span><b>{parts.titles[parts.at]}</b></button>
-      <div className="dreading" role="group" aria-label="How long replies read">
-        <button type="button" aria-label="Scroll" title="Scroll" aria-pressed={parts.reading === "scroll"} onClick={() => parts.read("scroll")}><Icon name="scroll" /></button>
-        <button type="button" aria-label="Pages" title="Pages" aria-pressed={parts.reading === "pages"} onClick={() => parts.read("pages")}><Icon name="pages" /></button>
-      </div>
+      {!parts.reading && <button type="button" className="dread-open" aria-label="Read mode" title="Read mode: this reply on its own, a page at a time" onClick={parts.read}><Icon name="pages" /></button>}
     </div>
     <div className="dsections-list">{parts.titles.map((title, index) => <button type="button" key={index} aria-current={index === parts.at ? "true" : undefined} onClick={() => { setOpen(false); parts.go(index); }}>{title}</button>)}</div>
   </nav>;
-}
-
-/// The way to the pages before and after the one that shows.
-export function ReplyPager({ parts, running }: { parts: ReplySections; running: boolean }) {
-  const { at, titles, go } = parts, last = at === titles.length - 1;
-
-  return <div className="dreplypager" role="group" aria-label="Pages of this reply">
-    <button type="button" className="prev" disabled={at === 0} aria-label={at ? `Previous: ${titles[at - 1]}` : "Previous"} onClick={() => go(at - 1)}><Icon name="chev" /><span>{titles[at - 1] ?? "Previous"}</span></button>
-    <span aria-live="polite">{place(parts, running)}</span>
-    <button type="button" className="next" disabled={last} aria-label={last ? "Next" : `Next: ${titles[at + 1]}`} onClick={() => go(at + 1)}><span>{titles[at + 1] ?? (running ? "Writing…" : "End")}</span><Icon name="chev" /></button>
-  </div>;
 }

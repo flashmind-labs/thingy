@@ -13,9 +13,10 @@ import { recentChats } from "../bar/recent-state.ts";
 import { renderLink } from "../bar/link.ts";
 import { currentChatHints, refreshHints } from "../bar/hints.ts";
 import { LV, takeDraft, VN, type LiveView } from "../bar/live.ts";
+import { isReading } from "./read-mode.ts";
 import { followsAfterScroll, returnScroll } from "./logscroll.ts";
 import { MOBILE } from "../ui/platform.ts";
-import { dropRoom, followDown, followEnd, moveLog, releaseClick, unfollowEnd } from "../ui/followend.ts";
+import { followDown, followEnd, moveLog, releaseClick, unfollowEnd } from "../ui/followend.ts";
 import { paneShown } from "../ui/active.ts";
 import { reducedMotion } from "../ui/dom.ts";
 import { invoke } from "../ui/tauri.ts";
@@ -72,7 +73,7 @@ export function renderChat() {
   const b = body()!;
   // A chat put back goes where the reader left it if they had scrolled up, else to its end.
   moveLog(b, kept ? returnScroll(b, b.top ?? 0) : b.scrollTop);
-  b.onscroll = () => { b.stuck = followsAfterScroll(b.stuck !== false, b.top ?? 0, b); b.top = b.scrollTop; drawLatest(); };
+  b.onscroll = () => { b.stuck = !isReading(b) && followsAfterScroll(b.stuck !== false, b.top ?? 0, b); b.top = b.scrollTop; drawLatest(); };
   followEnd(b, { streaming: () => !!here()?.run, leftEnd: drawLatest, glides: () => paneShown() && !reducedMotion() });
   drawLatest();
   drawQueue();
@@ -94,7 +95,8 @@ export function renderChat() {
 /// A phone shows its keyboard only for a tap on the prompt, so nothing focuses it there.
 export function focusAsk() { if (!MOBILE) chatAsk.current?.focus(); }
 export function body() { return $<ChatBody>("#body"); }
-export function scrollDown() { const b = body(); if (b) { releaseClick(b); dropRoom(b); b.stuck = true; moveLog(b, b.scrollHeight); } }
+/// Goes to the newest turn, unless Read mode shows an older reply.
+export function scrollDown() { const b = body(); if (b && !isReading(b)) { releaseClick(b); b.stuck = true; moveLog(b, b.scrollHeight); } }
 /// Follows a streaming reply down, unless the user scrolled up to read.
 export function keepDown() { const b = body(); if (b && b.stuck !== false) followDown(b); }
 

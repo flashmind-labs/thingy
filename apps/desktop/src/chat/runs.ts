@@ -24,6 +24,7 @@ import { dropSecretCard, secretCard } from "./secret-cards.ts";
 import { BROWSER_SIGN_IN, usesBrowser } from "./browser-state.ts";
 import { MOBILE } from "../ui/platform.ts";
 import { chatAsk } from "./chat-shell.tsx";
+import { leaveReadMode } from "./read-mode.ts";
 import { showBrowser, showPage } from "./panel.ts";
 import { answerWithText, choiceCard, dropChoiceCard } from "./choice-cards.ts";
 import type { ChoiceAsk } from "./choice-cards-state.ts";
@@ -465,6 +466,7 @@ export async function sendPrompt(prompt: QueuedPrompt) {
   if (began) beganWithPicks(id);
   drawAttached();
   removeChatSuggestions(body()!);
+  leaveReadMode();
 
   const turn = newTurn(message, pics.map(url => ({ url })), [...files]);
   turnState(turn).user = true;

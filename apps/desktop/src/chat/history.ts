@@ -18,6 +18,7 @@ import type { AskFile } from "./attach.ts";
 import type { ImageRef } from "./media.ts";
 import { replyActs, stoppedRow, stoppedView } from "./rerun.ts";
 import { QUIET_TOOLS, stepLabel } from "./tools.ts";
+import { isReading, leaveReadMode } from "./read-mode.ts";
 import { HISTORY_CHUNK, chatGone, windowStart } from "./history-state.ts";
 import { keepWaitingQuestions } from "../bar/work.ts";
 import { senders } from "../share/shares.ts";
@@ -141,6 +142,7 @@ const JUMPED_MS = 2000;
 
 /// Scrolls `b` to the turn from `at` on, drawing earlier turns until it is there, and lights it.
 function showMoment(b: ChatBody, { at, show }: Jump) {
+  if (isReading(b)) leaveReadMode();
   if (show) {
     b.stuck = false;
     do if (turnsOf(b).some(show)) return; while (drawEarlier(b));
@@ -283,7 +285,7 @@ export function drawHistory(id: string, turns: HistoryTurn[]) {
 
   if (!watching.has(b)) {
     watching.add(b);
-    b.addEventListener("scroll", () => { if (b.scrollTop < NEAR_TOP) drawEarlier(b); }, { passive: true });
+    b.addEventListener("scroll", () => { if (b.scrollTop < NEAR_TOP && !isReading(b)) drawEarlier(b); }, { passive: true });
   }
 
   const { drawn, last } = buildTurns(id, b, turns.slice(start));
@@ -306,7 +308,7 @@ export function drawHistory(id: string, turns: HistoryTurn[]) {
 
 /// Draws the next older prompts above the ones shown, keeping the reader's
 /// place: nothing here anchors the scroll, so it is put back by hand.
-function drawEarlier(b: ChatBody) {
+export function drawEarlier(b: ChatBody) {
   const old = undrawn.get(b), id = S.session;
   if (!old?.length || !id || body() !== b) return false;
   const start = windowStart(old.map(t => t.role), HISTORY_CHUNK);

@@ -2,7 +2,7 @@ import { createElement, createRef } from "react";
 import { flushSync } from "react-dom";
 import { createDocumentView } from "../ui/document-root.tsx";
 import { FindView } from "./find-view.tsx";
-import { ALL_PAGES, turnToPageOf } from "./reply-sections.tsx";
+import { showPlaceOf } from "./read-mode.ts";
 import { nextMatch, searchPattern, textMatches } from "./find-state.ts";
 
 export interface ChatSearch {
@@ -26,6 +26,9 @@ export function closeChatFind() {
   active.close();
   return true;
 }
+
+/// On a chat's body, shows all of it while it is searched.
+const ALL_PAGES = "data-all-pages";
 
 /// The names of the highlights that `::highlight()` paints in style.css.
 const MATCH = "chat-match", CURRENT = "chat-match-current";
@@ -101,7 +104,7 @@ export function openChatFind(chat: ChatSearch) {
       error = e instanceof Error ? e.message : String(e);
     }
 
-    // Text on a long reply's other pages counts too.
+    // What Read mode hides counts too.
     body.setAttribute(ALL_PAGES, "");
     matches = matchingRanges(body, pattern);
     body.removeAttribute(ALL_PAGES);
@@ -117,7 +120,7 @@ export function openChatFind(chat: ChatSearch) {
     const selected = matches[current]?.[0];
     if (!selected) return;
 
-    turnToPageOf(selected.startContainer);
+    showPlaceOf(selected.startContainer);
     body.stuck = false;
 
     // Open command output and thoughts can scroll inside the conversation.

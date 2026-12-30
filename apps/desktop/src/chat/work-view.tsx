@@ -38,7 +38,7 @@ import { drawnHtml, holdsPictures, type TextOrigin } from "../share/other-text.t
 import { fadeIn, reducedMotion } from "../ui/dom.ts";
 import { patchHtml, textLength } from "../ui/patch-html.ts";
 import { chatAsk } from "./chat-shell.tsx";
-import { ReplyPager, SectionList, useReplySections } from "./reply-sections.tsx";
+import { SectionList, useReplySections } from "./reply-sections.tsx";
 import { setAsk } from "./queue.ts";
 import { endTextFade, fadeNewText } from "../ui/text-fade.ts";
 import type { ChatBody } from "../ui/turn.ts";
@@ -198,13 +198,12 @@ const Reply = memo(function Reply({ html: written, origin, face, writing, last, 
     return () => { if (element) { stopTyping(element); dropOpenUi(element); } };
   }, []);
 
-  const parts = useReplySections(box);
+  const parts = useReplySections(box, running);
 
   return <div className={`dcoderen agent md${writing ? " writing" : ""}${running ? " running" : ""}${parts ? " sectioned" : ""}`}>
     {face && <ReplyFace />}
     {parts && <SectionList parts={parts} running={running} />}
     <div className="dreplytext" ref={box} />
-    {parts?.reading === "pages" && <ReplyPager parts={parts} running={running} />}
   </div>;
 });
 
