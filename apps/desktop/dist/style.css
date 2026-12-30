@@ -1462,7 +1462,7 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .cx-field { position: relative; z-index: 1 }
 .cx-layer { position: absolute; z-index: 0; box-sizing: border-box; margin: 0; border: 0; overflow: hidden; pointer-events: none; color: transparent; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal }
 .cx-pill { border-radius: 5px; background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent), 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent) }
-.cx-mention { border-radius: 5px; background: color-mix(in srgb, var(--link) 20%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--link) 20%, transparent), 0 0 0 3px color-mix(in srgb, var(--link) 34%, transparent) }
+.cx-mention { padding-block: 2px; border-radius: 5px; background: color-mix(in srgb, var(--link) 20%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--link) 34%, transparent) }
 .dmention-ref { display: inline; padding: 1px 5px; margin: 0 1px; border: 0; border-radius: 5px; background: color-mix(in srgb, var(--link) 20%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--link) 34%, transparent); color: var(--link); font: inherit; line-height: inherit; cursor: pointer }
 .dmention-ref:hover { background: color-mix(in srgb, var(--link) 30%, transparent) }
 .dmention-ref:focus-visible { outline: 2px solid var(--link); outline-offset: 1px }
