@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { PANE } from "../bar/core.ts";
 import type { Reading } from "../ui/appearance-state.ts";
 import { reducedMotion } from "../ui/dom.ts";
-import { releaseClick } from "../ui/followend.ts";
+import { dropRoom, keepRoom, releaseClick } from "../ui/followend.ts";
 import { Icon } from "../ui/icons.tsx";
 import { OFF_PAGE } from "../ui/patch-html.ts";
 import { reading, setReading, subscribeAppearance } from "../ui/skin.ts";
@@ -72,8 +72,33 @@ function scrollToTop(element: Element, smooth: boolean) {
 
   releaseClick(body);
   body.stuck = false;
-  const top = body.scrollTop + element.getBoundingClientRect().top - body.getBoundingClientRect().top - barHeight(element) - LEAD;
+  const top = body.scrollTop + belowTop(element, body);
+  dropRoom(body);
   body.scrollTo({ top, behavior: smooth && !reducedMotion() ? "smooth" : "instant" });
+  updateChatNavigation(body);
+}
+
+/// How far, in pixels, `element` is below where `scrollToTop` puts it.
+function belowTop(element: Element, body: ChatBody) {
+  return element.getBoundingClientRect().top - body.getBoundingClientRect().top - barHeight(element) - LEAD;
+}
+
+/// Runs `turn`, which changes the page of the reply `text`, and keeps the reply's top where it
+/// is on screen. A top scrolled out of view comes back to the top of the chat.
+function turnInPlace(text: HTMLElement, turn: () => void) {
+  const body = bodyOf(text), reply = text.parentElement;
+  if (!body || !reply) return turn();
+
+  // Read first: the browser scrolls up when the next page is shorter.
+  const below = Math.max(0, belowTop(text, body));
+  turn();
+
+  releaseClick(body);
+  body.stuck = false;
+  const top = body.scrollTop + belowTop(text, body) - below;
+  dropRoom(body);
+  keepRoom(body, reply, top);
+  body.scrollTo({ top, behavior: "instant" });
   updateChatNavigation(body);
 }
 
@@ -145,8 +170,7 @@ export function useReplySections(box: RefObject<HTMLDivElement | null>): ReplySe
     if (!text || to < 0 || to >= titles.length) return;
 
     if (mode === "pages") {
-      flushSync(() => setAt(to));
-      scrollToTop(text, false);
+      turnInPlace(text, () => flushSync(() => setAt(to)));
     } else {
       const heading = headings(text)[to];
       if (heading) scrollToTop(heading, true);

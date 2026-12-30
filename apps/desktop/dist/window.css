@@ -161,6 +161,9 @@ html, body.cbody { background: var(--ink) }
 
 /* A long reply's sections: beside it where there is room, else one line above it that opens the list. */
 .dbody:not([data-all-pages]) .dreplytext > [data-off-page] { display: none }
+/* Room under a short page, so turning to it does not move the reply. It takes no part in the layout. */
+.dcoderen.agent[data-room] { position: relative }
+.dcoderen.agent[data-room]::after { content: ""; position: absolute; top: calc(var(--room) - 1px); left: 0; width: 1px; height: 1px; pointer-events: none }
 .dsections { position: sticky; top: -24px; z-index: 2; margin-bottom: 12px; border-bottom: 1px solid var(--border); background: var(--ink); font-size: 13px; line-height: 19px; white-space: normal; -webkit-user-select: none; user-select: none }
 .dsections button, .dreplypager button { border: 0; background: transparent; color: var(--muted); font: inherit; text-align: left; cursor: pointer }
 :is(.dsections, .dreplypager) button:hover:not(:disabled) { color: var(--fg) }

@@ -76,3 +76,42 @@ test("a table in a reply copies as a Markdown table, whole or in part", async ({
   expect.soft(await copied("BBB", "Both are examples.")).toBe(`${head}\n${second}\n\nBoth are examples.`);
   expect.soft(await copied("Three", "Three")).toBe("Three");
 });
+
+test("turning a reply's page leaves the reply where it is on screen", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("thingy.reading", "pages"));
+  const html = [20, 40, 1, 40, 1].map((paragraphs, index) => `<h2>Part ${index + 1}</h2>${`<p>${"Text. ".repeat(20)}</p>`.repeat(paragraphs)}`).join("");
+  const user = { role: "user", text: "Teach me", at: 1, images: [], model: "", thinking: "" };
+  await openDesktop(page, { open_session: [user, { role: "assistant", steps: [{ kind: "text", html }], replies: [], model: "" }], session_agents: [], session_files: [], session_sources: [] }, "simple");
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+  await page.getByRole("button", { name: "Pages", exact: true }).click();
+  const body = page.locator("#body"), heading = page.locator("#body h2:visible");
+  await expect(heading).toHaveText(["Part 1"]);
+  const top = () => heading.evaluate(el => Math.round(el.getBoundingClientRect().top - el.closest("#body")!.getBoundingClientRect().top));
+  // What follows the turn, a resize or a click let go of, has had its frames.
+  const settled = async () => { await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done()))))); return top(); };
+  const turn = async (way: "Next" | "Previous", to: string) => {
+    await page.getByRole("group", { name: "Pages of this reply" }).getByRole("button", { name: way }).click();
+    await expect(heading).toHaveText([to]);
+    return settled();
+  };
+
+  // The reply's top is in view, below the top of the chat.
+  await body.evaluate(el => { el.scrollTop = 0; });
+  const start = await settled();
+  for (const to of ["Part 2", "Part 3", "Part 4", "Part 5"]) expect.soft(await turn("Next", to), to).toBe(start);
+  expect.soft(await turn("Previous", "Part 4")).toBe(start);
+
+  // Read down a long page, the next one starts at the top of the chat, and so does a short one.
+  await body.evaluate(el => { el.scrollTop = 900; });
+  const pinned = await turn("Next", "Part 5");
+  expect(pinned).toBeGreaterThanOrEqual(0);
+  expect(pinned).toBeLessThan(80);
+  expect(await turn("Previous", "Part 4")).toBe(pinned);
+
+  // A message sent after a short page leaves none of its room behind.
+  await turn("Next", "Part 5");
+  await expect(page.locator("#body [data-room]")).toHaveCount(1);
+  await page.locator("#ask").fill("Thanks");
+  await page.locator("#ask").press("Enter");
+  await expect(page.locator("#body [data-room]")).toHaveCount(0);
+});

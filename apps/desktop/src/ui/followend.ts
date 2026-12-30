@@ -32,6 +32,23 @@ export function moveLog(box: ChatBody, to: number) {
   box.top = box.scrollTop;
 }
 
+/// Marks the element that keeps room under it, so its log can scroll further than it is long.
+const ROOM = "data-room";
+
+/// Takes away the room `keepRoom` made in a log.
+export function dropRoom(box: ChatBody) {
+  for (const element of box.querySelectorAll(`[${ROOM}]`)) element.removeAttribute(ROOM);
+}
+
+/// Lets a log too short for it scroll to `top`, with empty room that starts at `element`.
+/// What the log gains later takes that room up.
+export function keepRoom(box: ChatBody, element: HTMLElement, top: number) {
+  if (top <= box.scrollHeight - box.clientHeight) return;
+  const start = element.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+  element.style.setProperty("--room", `${top + box.clientHeight - start}px`);
+  element.setAttribute(ROOM, "");
+}
+
 // Display-contents hosts have no size of their own, so observe their boxes.
 function boxes(parent: Element): HTMLElement[] {
   return [...parent.children].flatMap(child => child instanceof HTMLElement
