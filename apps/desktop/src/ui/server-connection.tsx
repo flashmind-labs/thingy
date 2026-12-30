@@ -9,6 +9,8 @@ const BAR_AFTER_MS = 2000;
 
 /// True as soon as the server is lost, so messages wait from then on.
 export const useReconnecting = create<boolean>(() => false);
+/// True while the Disconnected bar itself is visible (after `BAR_AFTER_MS`).
+export const useDisconnectBar = create<boolean>(() => false);
 
 /// Follows the connection and shows the bar while it is lost.
 export function mountServerConnection() {
@@ -39,9 +41,20 @@ function ServerConnection() {
   const [late, setLate] = useState(false);
 
   useEffect(() => {
-    if (!reconnecting) return;
-    const timer = setTimeout(() => setLate(true), BAR_AFTER_MS);
-    return () => { clearTimeout(timer); setLate(false); };
+    if (!reconnecting) {
+      useDisconnectBar.setState(false);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      setLate(true);
+      useDisconnectBar.setState(true);
+    }, BAR_AFTER_MS);
+    return () => {
+      clearTimeout(timer);
+      setLate(false);
+      useDisconnectBar.setState(false);
+    };
   }, [reconnecting]);
 
   return reconnecting && late ? <ReconnectBar /> : null;

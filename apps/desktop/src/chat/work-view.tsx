@@ -49,6 +49,7 @@ import type { AskFile } from "./attach.ts";
 import { destination, phaseNotice } from "./secret-cards-state.ts";
 import { answeredChoice, answerLine, typed, type AnsweredChoice } from "./choice-cards-state.ts";
 import { approvalDock, placeTurnElement, setView, type ApprovalView, type ChoiceView, type SecretView, type WorkLive, type WorkBlock, type WorkRow, type ReplyActions, type Sent, type SentItem, type StoppedView, type TranscriptState, type Turn, type TurnView, type WorkThought, type WorkView } from "./transcript.ts";
+import { SyncChatTail } from "../center/sync-status.tsx";
 
 
 // A chat's transcript as React draws it: one list of turns, each drawn from
@@ -63,7 +64,7 @@ export function TranscriptView({ store, body }: { store: StoreApi<TranscriptStat
   // A prompt cannot be edited while the chat answers or waits on a card.
   const locked = turns.some(view => view.work?.running || view.approval);
   const lastCopied = turns.findLastIndex(view => view.copied);
-  return <Session value={session}>{turns.map((view, index) => <Fragment key={view.turn.key}><TurnRow view={view} locked={locked} docked={view === waiting} shared={shared} />{index === lastCopied && <div className="dshared-end" role="separator" aria-label={SHARED_END}>{SHARED_END}</div>}</Fragment>)}{dock && <DockedApproval value={waiting?.approval ?? null} host={dock} />}{background && <div className="dworkq dgrid8"><BackgroundView value={background} /></div>}</Session>;
+  return <Session value={session}>{turns.map((view, index) => <Fragment key={view.turn.key}><TurnRow view={view} locked={locked} docked={view === waiting} shared={shared} />{index === lastCopied && <div className="dshared-end" role="separator" aria-label={SHARED_END}>{SHARED_END}</div>}</Fragment>)}{dock && <DockedApproval value={waiting?.approval ?? null} host={dock} />}{background && <div className="dworkq dgrid8"><BackgroundView value={background} /></div>}<SyncChatTail session={session} hasTurns={turns.length > 0} locked={locked} /></Session>;
 }
 
 /// The ID of the chat a part is drawn in.

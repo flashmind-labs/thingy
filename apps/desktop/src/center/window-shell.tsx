@@ -7,6 +7,7 @@ import { chatModels } from "../chat/model.ts";
 import { closePanel, openPanel, panelKind } from "../chat/panel.ts";
 import { Icon } from "../ui/icons.tsx";
 import { MOBILE } from "../ui/platform.ts";
+import { SyncTopPill } from "./sync-status.tsx";
 
 let mobileBackHandler: (() => void) | null = null;
 export function setMobileBackHandler(fn: () => void) { mobileBackHandler = fn; }
@@ -109,6 +110,7 @@ export function CenterWindow() {
         <span id="credits" className="cr" ref={refs.credits} hidden={!parts.credits}>{parts.credits}</span>
         <BrowserButton />
         <span id="bell" className="nt" ref={refs.bell}>{parts.notices}</span>
+        <SyncTopPill />
       </div>
       <div className="cc-box" id="pane-box" hidden={!shown} ref={refs.paneBox} />
     </div>

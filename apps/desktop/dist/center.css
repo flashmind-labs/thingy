@@ -365,7 +365,7 @@ html, body.cbody { background: var(--ink) }
   .cwin.side-collapsed { grid-template-columns: 56px minmax(0, 1fr) }
   .side-collapsed .cc-mark b, .side-collapsed > .cc-grip,
   .side-collapsed .cc-side :is(.cc-bots-grip, .cc-foot, .cc-skel, .tt, .n, kbd, .cc-acts, .cc-chat-bot, .pa, .arc, .cc-bot-twist, .cc-bot-add, .cc-bot-chats, .cc-scroll-top),
-  .side-collapsed .cc-side .cc-grp:not(.cc-nav):not(:has(.cc-list :is(button.cc-si, .cc-chat, .cc-bot-row))) { display: none }
+  .side-collapsed .cc-side .cc-grp:not(.cc-nav):not(:has(.sy-row, .cc-list :is(button.cc-si, .cc-chat, .cc-bot-row))) { display: none }
   :root .cwin.side-collapsed .cc-side .cc-side-list { gap: 0 }
   :root .cwin.side-collapsed .cc-side .cc-grp h3 { min-height: 0; height: 1px; margin: 9px 6px 8px; padding: 0; overflow: hidden; background: var(--border); font-size: 0 }
   :root .cwin.side-collapsed .cc-side .cc-grp h3 > * { display: none }
@@ -375,6 +375,8 @@ html, body.cbody { background: var(--ink) }
   :root .cwin.side-collapsed .cc-side .cc-chat.unread .open::before { position: absolute; left: 0; width: 5px; height: 5px }
   :root .cwin.side-collapsed .cc-side .cc-chat > .cc-run { position: absolute; inset: 3px; box-sizing: border-box; width: 26px; height: 26px; margin: 0; border-color: transparent; border-top-color: var(--accent); pointer-events: none }
   :root .cwin.side-collapsed .cc-side .cc-bot-block:has(.open[aria-current="true"]) .cc-bot-row { background: var(--selected) }
+  :root .cwin.side-collapsed .cc-side .sy-row { width: 32px; height: 32px; padding: 0; justify-content: center }
+  :root .cwin.side-collapsed .cc-side .sy-row > :not(.g) { display: none }
 } }
 /* The title clears the traffic lights, which reach past the rail. */
 .cwin.side-collapsed .cc-top { padding-left: 36px }
@@ -417,6 +419,31 @@ html, body.cbody { background: var(--ink) }
   :root[data-skin|="motion"] .cc-si, :root[data-skin|="motion"] .dchat { transition: background-color .18s, translate .18s }
   :root[data-skin|="motion"] #pane-box .dchat:hover { translate: 3px 0 }
 }
+/* Chat sync status: sidebar row, mobile top-bar pill, and open-chat tail. */
+.sy { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--muted); font-size: 12px; line-height: 16px }
+.sy .g { flex: none; width: 16px; height: 16px; display: grid; place-items: center }
+.sy .g svg { width: 16px; height: 16px; display: block }
+.sy .track { stroke: var(--border-hi) }
+.sy .arc-p { stroke: var(--accent); transition: stroke-dashoffset .4s var(--ease) }
+.sy .spin { transform-origin: 8px 8px; animation: sy-turn .9s linear infinite }
+.sy .pc { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--fg) }
+.sy.done .g { color: var(--ok) }
+.sy.paused .g { color: var(--warn) }
+.sy-row { padding: 6px 8px; margin: 0 0 2px }
+.sy-row .tx { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.sy-pill { display: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); height: 30px; padding: 0 12px 0 8px; gap: 8px; border-radius: 15px; background: var(--surface); box-shadow: 0 0 0 1px var(--hairline, var(--border)); white-space: nowrap }
+.sy-pill.icon { padding: 0 7px }
+.sy-pill.beside { position: static; transform: none; margin-left: auto; flex: none; order: 1 }
+.cc-main > .cc-top { position: relative }
+.sy-new { display: grid; gap: 10px; margin: 22px 0 8px }
+.sy-new i { display: block; height: 11px; border-radius: 6px; background: var(--elev); animation: sy-breathe 1.6s ease-in-out infinite }
+.sy-new i:nth-of-type(1) { width: 82% }
+.sy-new i:nth-of-type(2) { width: 64%; animation-delay: .15s }
+.sy-new .sy { margin-top: 2px }
+@keyframes sy-turn { to { transform: rotate(1turn) } }
+@keyframes sy-breathe { 50% { opacity: .45 } }
+@media (prefers-reduced-motion: reduce) { .sy .spin, .sy-new i { animation: none } }
+
 @keyframes motion-rise { from { opacity: 0; transform: translateY(8px) } }
 @keyframes motion-paper { from { background-color: var(--intro) } 55% { background-color: var(--middle) } to { background-color: var(--ink) } }
 

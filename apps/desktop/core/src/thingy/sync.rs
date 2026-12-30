@@ -7,7 +7,7 @@ use crate::{
     chat::history::{self, ReplyStep, Turn},
     chat::markdown,
     error::Result,
-    events::CoreEvent,
+    events::{CoreEvent, Events},
     state::{LinkState, write},
     thingy::{Field, Thingy},
 };
@@ -37,6 +37,19 @@ const SEARCH_RESULTS: usize = 30;
 /// the first, doubling up to the last. Short, since the user is at this Mac.
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const LAST_RETRY: Duration = Duration::from_secs(2);
+
+/// Whether the local copy of the chats is downloading or catching up with the server.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SyncStatus {
+    /// Caught up, or not syncing.
+    #[default]
+    Idle,
+    /// First download (or after a reset): `percent` is 0..=100 from cursor against newest.
+    Downloading { percent: u8 },
+    /// Catching up after already having a local copy.
+    Syncing,
+}
 
 /// The chats the server has sent, by id, and the last update applied.
 pub struct Chats {
@@ -77,6 +90,8 @@ struct Synced {
     pins: HashMap<Uuid, PendingPin>,
     /// The ticket of the newest pin.
     last_pin: u64,
+    /// What the UI shows while the copy downloads or catches up.
+    status: SyncStatus,
 }
 
 /// A pin or unpin on its way to the server.
@@ -167,6 +182,37 @@ impl Chats {
 
     pub fn last(&self) -> i64 {
         self.synced().last
+    }
+
+    /// Whether the copy is currently downloading or catching up.
+    pub fn sync_status(&self) -> SyncStatus {
+        self.synced().status
+    }
+
+    /// Updates the sync status and notifies listeners if it changed.
+    pub fn set_sync_status(&self, status: SyncStatus, events: &Events) {
+        let changed = {
+            let mut synced = self.synced();
+            let prev = mem::replace(&mut synced.status, status);
+            prev != status
+        };
+
+        if changed {
+            events.send(CoreEvent::SyncStatus(status));
+        }
+    }
+
+    /// Status for an active catch-up toward `target` update id.
+    fn status_for(&self, target: i64) -> SyncStatus {
+        let synced = self.synced();
+
+        if !synced.ready || synced.outdated {
+            SyncStatus::Downloading {
+                percent: sync_progress(synced.last, target),
+            }
+        } else {
+            SyncStatus::Syncing
+        }
     }
 
     /// How often the copy was dropped, for `apply_since`.
@@ -834,6 +880,16 @@ impl OpenTurn {
     }
 }
 
+/// Percentage (0..=99) of `cursor` toward `target` while more pages remain.
+fn sync_progress(cursor: i64, target: i64) -> u8 {
+    if target <= 0 || cursor <= 0 {
+        return 0;
+    }
+
+    let ratio = (cursor.min(target) as u128 * 100) / (target as u128);
+    ratio.min(99) as u8
+}
+
 /// Keeps the copy current for the app's life: catches up whenever the
 /// server says its log moved, and tells the windows which chats changed.
 pub async fn follow(thingy: Arc<Thingy>) {
@@ -841,6 +897,9 @@ pub async fn follow(thingy: Arc<Thingy>) {
 
     loop {
         if thingy.link_state() != LinkState::Linked {
+            thingy
+                .chats()
+                .set_sync_status(SyncStatus::Idle, thingy.events());
             thingy.until_linked().await;
             continue;
         }
@@ -863,8 +922,14 @@ async fn follow_once(thingy: &Thingy) -> Result<()> {
         let last = *newest.borrow_and_update();
 
         match last {
-            Some(last) if last != thingy.chats().last() => catch_up(thingy).await?,
-            Some(_) => {}
+            Some(last) if last != thingy.chats().last() => {
+                catch_up(thingy, last, &newest).await?
+            }
+            Some(_) => {
+                thingy
+                    .chats()
+                    .set_sync_status(SyncStatus::Idle, thingy.events());
+            }
             None => return Ok(()),
         }
     }
@@ -874,9 +939,17 @@ async fn follow_once(thingy: &Thingy) -> Result<()> {
 
 /// Asks for pages until the copy holds every update, then says the chats
 /// changed when a session did.
-async fn catch_up(thingy: &Thingy) -> Result<()> {
+async fn catch_up(
+    thingy: &Thingy,
+    mut target: i64,
+    newest: &tokio::sync::watch::Receiver<Option<i64>>,
+) -> Result<()> {
     let mut sessions_changed = false;
     let mut alert_changed = false;
+    thingy.chats().set_sync_status(
+        thingy.chats().status_for(target),
+        thingy.events(),
+    );
 
     loop {
         let since = thingy.chats().cleared();
@@ -884,6 +957,9 @@ async fn catch_up(thingy: &Thingy) -> Result<()> {
         let page = thingy.call(GetUpdates { after, slim: true }).await?;
         let more = page.more;
         let Some(changed) = thingy.chats().apply_since(since, page) else {
+            thingy
+                .chats()
+                .set_sync_status(SyncStatus::Idle, thingy.events());
             return Ok(());
         };
 
@@ -895,6 +971,10 @@ async fn catch_up(thingy: &Thingy) -> Result<()> {
         }
 
         if !more {
+            thingy
+                .chats()
+                .set_sync_status(SyncStatus::Idle, thingy.events());
+
             if alert_changed {
                 thingy.refresh_alerts().await;
             }
@@ -905,6 +985,16 @@ async fn catch_up(thingy: &Thingy) -> Result<()> {
 
             return Ok(());
         }
+
+        target = newest
+            .borrow()
+            .unwrap_or(target)
+            .max(target)
+            .max(thingy.chats().last());
+        thingy.chats().set_sync_status(
+            thingy.chats().status_for(target),
+            thingy.events(),
+        );
     }
 }
 

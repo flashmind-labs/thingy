@@ -299,6 +299,7 @@ pub fn run_with(context: tauri::Context) {
             chat::sessions::delete_session,
             chat::sessions::delete_turns_from,
             chat::sessions::follow_run,
+            chat::sessions::chat_sync_status,
             chat::sessions::list_sessions,
             chat::sessions::new_chat,
             chat::sessions::open_session,

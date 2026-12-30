@@ -5,6 +5,7 @@ use crate::{
     chat::alerts::AlertView,
     meeting::MeetingView,
     state::LinkState,
+    thingy::SyncStatus,
     voice::{LiveEvent, NoticeCard},
 };
 use tokio::sync::broadcast;
@@ -44,6 +45,8 @@ pub enum CoreEvent {
     /// The copy of the chats caught up and some session changed, for what
     /// lists the chats outside the windows, such as the tray's Recent.
     ChatsSynced,
+    /// Whether the local copy of the chats is downloading or catching up.
+    SyncStatus(SyncStatus),
     /// An app the assistant asked for finished signing in, by slug.
     AppConnected(String),
     /// An MCP server's sign-in came back: None when it connected, or why it

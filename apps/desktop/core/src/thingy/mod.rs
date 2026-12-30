@@ -14,7 +14,7 @@ pub use run::{
     Asking, BarEvent, DataImage, Decision, Failure, Field, FileUpload, Listener, LiveAsk, Retried,
     RunSink, SavedPrompt, Sent, chat_id, image_uris, session_uuid, uploads,
 };
-pub use sync::{Changed, Chats, ToolDetails, follow};
+pub use sync::{Changed, Chats, SyncStatus, ToolDetails, follow};
 
 use std::time::SystemTime;
 

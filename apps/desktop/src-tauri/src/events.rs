@@ -82,6 +82,7 @@ fn message(event: CoreEvent) -> Option<Message> {
         CoreEvent::Alerts(alerts) => (To::Every, "alerts", json(alerts)),
         CoreEvent::PaletteChanged => (To::Every, "palette-changed", Value::Null),
         CoreEvent::ChatsSynced => return None,
+        CoreEvent::SyncStatus(status) => (To::Every, "chat-sync-status", json(status)),
         CoreEvent::AppConnected(slug) => (
             To::Only(&[bar::LABEL]),
             "app-connected",

@@ -902,6 +902,9 @@ export async function webInvoke<T = unknown>(
       return reconnecting as T;
     }
 
+    case "chat_sync_status":
+      return { kind: "idle" } as T;
+
     case "sign_in": {
       signedOut = false;
       await client.ensureConnected();

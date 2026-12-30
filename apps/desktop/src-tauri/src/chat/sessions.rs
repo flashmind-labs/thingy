@@ -12,7 +12,7 @@ use crate::{
 };
 use std::collections::HashMap;
 use tauri::{Manager, State, WebviewWindow, ipc::Channel};
-use thingy_desktop_core::thingy::{image_uris, uploads};
+use thingy_desktop_core::thingy::{SyncStatus, image_uris, uploads};
 use thingy_proto::{
     ApiError, ArchiveSession, CancelRun, Chart, ChartRange, ChatPick, ContextUsage, DeleteSession,
     DeleteTurnsFrom, DistanceTo, DropSteer, DropSteerWith, FindPicture, GetChatPick,
@@ -112,6 +112,11 @@ pub async fn delete_turns_from(thingy: Service<'_>, session: String, timestamp: 
             timestamp,
         })
         .await
+}
+
+#[tauri::command]
+pub fn chat_sync_status(thingy: Service<'_>) -> SyncStatus {
+    thingy.chats().sync_status()
 }
 
 /// A prompt the bar has just sent as cleaned HTML, drawn as a reply is but

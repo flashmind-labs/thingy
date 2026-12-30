@@ -21,6 +21,7 @@ import { createElement, type ReactNode } from "react";
 import { placeWindowParts } from "./window-root.ts";
 import { closeDrawer, windowHost } from "./window-shell.tsx";
 import { SidebarShell, SidebarItem, SidebarGroup as SidebarGroupView, type SideFooter, type SideLink } from "./sidebar-shell.tsx";
+import { SyncSidebarRow } from "./sync-status.tsx";
 import { SidebarBotGroup, SidebarChatRow } from "./sidebar-rows.tsx";
 import { splitChatsByBot, type Bot } from "../lists/bots-state.ts";
 import { findCachedBot, loadBotsCache, onBotsChanged, openBotSheet } from "../lists/bots.ts";
@@ -89,7 +90,7 @@ export function drawSide() {
   for (const [name, g] of [...groups].sort((a, b) => a[1].order - b[1].order)) {
     // Rows that fill in once the server answers, never an empty sidebar.
     if (name === "chats" && g.items == null && state.subscribed) {
-      side.push(createElement("div", { className: "cc-grp", key: name }, createElement("h3", null, "Chats"), ...[70, 55, 62].map((width, index) => createElement("div", { className: "cc-skel", style: { width: `${width}%` }, key: index }))));
+      side.push(createElement("div", { className: "cc-grp chats", key: name }, createElement("h3", null, "Chats"), createElement(SyncSidebarRow), ...[70, 55, 62].map((width, index) => createElement("div", { className: "cc-skel", style: { width: `${width}%` }, key: index }))));
     }
 
     if (g.items != null) {

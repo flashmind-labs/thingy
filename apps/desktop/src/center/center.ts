@@ -23,6 +23,7 @@ import { reloadGroup, paneOn, reloadChats, archiveOpenChat, newBot, sidebarChats
 import { openNewWindow, readPending, showPending } from "./pane.ts";
 import { openSettings, closeSettings } from "../settings/sheet.ts";
 import { mountServerConnection } from "../ui/server-connection.tsx";
+import { followChatSync, resetChatSync } from "./sync-status.tsx";
 import { followSkin } from "../ui/skin.ts";
 import { openReport } from "../report/report.ts";
 import { openGivenLink } from "../share/incoming-view.tsx";
@@ -43,6 +44,7 @@ initTouch();
 followSkin();
 guardClicks();
 mountServerConnection();
+followChatSync();
 mountNotices();
 mountShares();
 mountCredits();
@@ -150,6 +152,7 @@ listen<LinkState>("link-state", e => linkChanged(e.payload));
 function linkChanged(link: LinkState) {
   S.link = link;
   const now = link === "linked";
+  if (!now) resetChatSync();
   if (now === state.subscribed) return;
   state.subscribed = now;
   for (const name of ["dashboards", "chats", "bots", "views"]) reloadGroup(name);

@@ -6,6 +6,7 @@ import type { GroupSlot } from "./state.ts";
 import { scrollEdges, type ScrollEdges } from "./sidebar-scroll-state.ts";
 import { useTickScroll } from "../ui/tick-scroll.ts";
 import { BotsGrip } from "./bots-height.tsx";
+import { SyncSidebarRow } from "./sync-status.tsx";
 
 export interface SideLink { label: string; svg: string; current: boolean; shortcut: string; className: string; open(): void }
 export interface SideFooter { text: string; dot: "off" | "bad" | "on"; action: "signin" | null }
@@ -45,6 +46,7 @@ export function SidebarGroup({ name, group }: { name: string; group: GroupSlot<u
       {head.onTitle ? <button type="button" className="cc-gt" onClick={head.onTitle}>{head.back && "‹ "}{head.title}</button> : head.title}
       {head.actions.length > 0 && <span className="cc-acts">{head.actions.map(action => <button key={action.label} type="button" aria-label={action.label} title={action.label} aria-pressed={action.icon === "archive" ? action.pressed : undefined} onClick={event => { event.stopPropagation(); action.run(); }}>{action.icon === "new" ? <span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: IC.plus }} /> : <Icon name={action.icon} size={13} />}</button>)}</span>}
     </h3>
+    {name === "chats" && <SyncSidebarRow />}
     <div key={head.title} className={`cc-list ${slide}`}>
       {!items.length && none && <span className="cc-si none">{none}</span>}
       {name === "chats" ? <ChatScroll>{rows}</ChatScroll> : name === "bots" ? <BotScroll>{rows}</BotScroll> : rows}

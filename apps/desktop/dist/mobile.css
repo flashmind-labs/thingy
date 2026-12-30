@@ -107,6 +107,9 @@
   .cc-main > .cc-top h2 { font-size: 16px }
   .cc-main > .cc-top .chat-title-input { width: min(240px, 52vw) }
   .cc-main > .cc-top small { display: none }
+  .cc-main > .cc-top > .sy-pill { display: flex }
+  .cc-main > .cc-top:has(.sy-pill.beside) > .cc-top-act { order: 2; margin-left: 0 }
+  .cc-main > .cc-top:has(.sy-pill.beside) > #bell { order: 3; margin-left: 0 }
 
   /* Chat & welcome spacing tailored for phone screens */
   #pane-box > .dbar[data-view="chat"] {
@@ -222,6 +225,9 @@ html[data-mobile="1"] #pane-box .mg-tabs button { min-height: 34px; padding: 0 1
 html[data-mobile="1"] :is(#pane-box, .cc-set) .dchip { min-height: 34px }
 /* The routine card spans the screen under the header, not from its button, which can sit far left. */
 html[data-mobile="1"] .cc-main > .cc-top { position: relative }
+html[data-mobile="1"] .cc-main > .cc-top > .sy-pill { display: flex }
+html[data-mobile="1"] .cc-main > .cc-top:has(.sy-pill.beside) > .cc-top-act { order: 2; margin-left: 0 }
+html[data-mobile="1"] .cc-main > .cc-top:has(.sy-pill.beside) > #bell { order: 3; margin-left: 0 }
 html[data-mobile="1"] .rt { position: static }
 html[data-mobile="1"] .rt-pop { left: 8px; right: 8px; width: auto; max-width: 420px; margin-left: auto; top: 100% }
 html[data-mobile="1"] .cc-grp h3 button { min-width: 36px; min-height: 36px; margin: -8px 0; place-items: center }
