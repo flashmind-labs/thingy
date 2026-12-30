@@ -172,6 +172,7 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
     migration!(166, "chat picks", "0166_chat_picks"),
     migration!(167, "webhook calls", "0167_webhook_calls"),
     migration!(168, "message mentions", "0168_message_mentions"),
+    migration!(169, "webhook call payload", "0169_webhook_call_payload"),
 ];
 
 /// The last migration before the transcript backfill runs.

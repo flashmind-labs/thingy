@@ -59,6 +59,7 @@ pub struct WebhookCallView {
     pub agent: Option<String>,
     pub event: Option<String>,
     pub outcome: WebhookCallOutcome,
+    pub payload: Option<String>,
 }
 
 impl From<WebhookCall> for WebhookCallView {
@@ -70,6 +71,7 @@ impl From<WebhookCall> for WebhookCallView {
             agent: call.agent,
             event: call.event,
             outcome: call.outcome,
+            payload: call.payload,
         }
     }
 }

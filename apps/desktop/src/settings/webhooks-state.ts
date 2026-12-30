@@ -36,6 +36,7 @@ export interface WebhookCall {
   agent: string | null;
   event: string | null;
   outcome: CallOutcome;
+  payload: string | null;
 }
 
 /// A page of a webhook's log, newest first.

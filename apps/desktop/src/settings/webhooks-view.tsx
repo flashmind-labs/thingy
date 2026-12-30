@@ -189,7 +189,7 @@ function WebhookRow({ webhook, bots, update }: { webhook: Webhook; bots: Bot[]; 
         <button type="button" className="dswitch" role="switch" aria-label={`Use ${webhook.name}`} aria-checked={webhook.enabled} disabled={busy} onClick={() => void send(enabledRequest(webhook, !webhook.enabled))} />
       </>}
     </div>
-    {mode.kind !== "edit" && webhook.prompt !== null && <div className="dmuted dsecret-under">{webhook.prompt}</div>}
+    {mode.kind !== "edit" && webhook.prompt !== null && <div className="dmuted dsecret-under dhook-prompt" title={webhook.prompt}>{webhook.prompt}</div>}
     {(mode.kind === "view" || mode.kind === "log") && error && <div className="derr dsecret-under" role="alert">{error.message}</div>}
     {mode.kind === "log" && <CallsLog id={webhook.id} />}
     {mode.kind === "edit" && <form className="dsecret-edit" aria-label={`Edit ${webhook.name}`} onSubmit={e => { e.preventDefault(); save(mode.draft); }}>
@@ -210,6 +210,7 @@ function WebhookRow({ webhook, bots, update }: { webhook: Webhook; bots: Bot[]; 
 function CallsLog({ id }: { id: string }) {
   const [log, setLog] = useState<CallLog>({ kind: "loading" });
   const [older, setOlder] = useState<{ busy: boolean; error: string }>({ busy: false, error: "" });
+  const [open, setOpen] = useState<number | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -237,11 +238,24 @@ function CallsLog({ id }: { id: string }) {
   if (last === undefined) return <div className="dmuted dsecret-under">No calls in the last 7 days.</div>;
 
   return <div className="dhook-calls">
-    <ul aria-label="Calls in the last 7 days">{log.calls.map(call => <li key={call.id}>
-      <time dateTime={new Date(call.at).toISOString()}>{formatTime(call.at)}</time>
-      <span><b className="dmono">{call.address ?? "Unknown address"}</b><small>{[call.event, call.agent].filter(part => part !== null).join(" · ")}</small></span>
-      <span className={call.outcome === "accepted" ? "dmuted" : "derr"}>{outcomeText(call.outcome)}</span>
-    </li>)}</ul>
+    <ul aria-label="Calls in the last 7 days">{log.calls.map(call => {
+      const expanded = open === call.id;
+      const details = [call.event, call.agent].filter(part => part !== null).join(" · ");
+      const cells = <>
+        <time dateTime={new Date(call.at).toISOString()}>{formatTime(call.at)}</time>
+        <span><b className="dmono">{call.address ?? "Unknown address"}</b>{details && <small>{details}</small>}</span>
+        <span className={call.outcome === "accepted" ? "dhook-outcome dmuted" : "dhook-outcome derr"}>
+          {outcomeText(call.outcome)}
+          {call.payload !== null && <Icon name={expanded ? "caretUp" : "caretDown"} size={13} />}
+        </span>
+      </>;
+      return <li key={call.id}>
+        {call.payload !== null
+          ? <button type="button" className="dhook-call-row" aria-expanded={expanded} onClick={() => setOpen(expanded ? null : call.id)}>{cells}</button>
+          : <div className="dhook-call-row">{cells}</div>}
+        {expanded && call.payload !== null && <pre className="dhook-payload dmono">{formatPayload(call.payload)}</pre>}
+      </li>;
+    })}</ul>
     <div className="dhook-end">
       <span className={older.error ? "derr" : "dmuted"} role={older.error ? "alert" : undefined}>{older.error || "Calls are kept for 7 days."}</span>
       {log.more && <button type="button" className="dbtn quiet small" disabled={older.busy} onClick={() => void showOlder(last.id)}>{older.busy ? "Reading…" : "Show older"}</button>}
@@ -294,4 +308,9 @@ function formatDate(ms: number): string {
 
 function formatTime(ms: number): string {
   return new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
+}
+
+function formatPayload(raw: string): string {
+  try { return JSON.stringify(JSON.parse(raw), null, 2); }
+  catch { return raw; }
 }

@@ -78,7 +78,7 @@ pub(crate) async fn receive(
         json!({ "text": text })
     });
     let event_name = event_name(&headers, &raw);
-    let logged = |outcome| {
+    let logged = |outcome, payload: Option<&str>| {
         log_call(
             &app,
             &webhook,
@@ -86,18 +86,19 @@ pub(crate) async fn receive(
             &headers,
             event_name.as_deref(),
             outcome,
+            payload,
         )
     };
 
     if !webhook.enabled {
-        logged(WebhookCallOutcome::Off).await;
+        logged(WebhookCallOutcome::Off, None).await;
         return not_found();
     }
 
     if let Some(secret) = webhook.secret.as_deref()
         && !verify_secret(secret, &headers, &body)
     {
-        logged(WebhookCallOutcome::BadSignature).await;
+        logged(WebhookCallOutcome::BadSignature, None).await;
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid webhook signature or secret" })),
@@ -171,7 +172,9 @@ pub(crate) async fn receive(
         submit(&app, &webhook.user_id, event).await;
     }
 
-    logged(outcome).await;
+    let stored_payload = (outcome == WebhookCallOutcome::Accepted && !body.is_empty())
+        .then(|| String::from_utf8_lossy(&body).into_owned());
+    logged(outcome, stored_payload.as_deref()).await;
 
     (
         StatusCode::ACCEPTED,
@@ -199,12 +202,14 @@ async fn log_call(
     headers: &HeaderMap,
     event: Option<&str>,
     outcome: WebhookCallOutcome,
+    payload: Option<&str>,
 ) {
     let address = caller.map(|ip| ip.to_canonical().to_string());
     let agent =
         header_str(headers, header::USER_AGENT.as_str()).map(|agent| clip(agent, LOGGED_CHARS));
     // Postgres keeps no NUL in a text, and JSON can hold one.
     let event = event.map(|event| clip(&event.replace('\0', ""), LOGGED_CHARS));
+    let payload = payload.map(|text| clip(&text.replace('\0', ""), WAKE_PAYLOAD_CHARS));
 
     let call = NewWebhookCall {
         webhook_id: &webhook.id,
@@ -212,6 +217,7 @@ async fn log_call(
         agent: agent.as_deref(),
         event: event.as_deref(),
         outcome,
+        payload: payload.as_deref(),
     };
     if let Err(error) = app.store.add_webhook_call(call).await {
         log::warn!(

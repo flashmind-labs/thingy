@@ -481,6 +481,12 @@ async fn a_webhook_logs_its_calls_for_seven_days() {
         assert_eq!(call.agent.as_deref(), Some("Deployer/1.0"));
         assert_eq!(call.event.as_deref(), Some("deploy.failed"));
     }
+    assert_eq!(log.calls[0].payload, None);
+    assert_eq!(
+        log.calls[1].payload.as_deref(),
+        Some(r#"{"type": "deploy.failed"}"#)
+    );
+    assert_eq!(log.calls[2].payload, None);
 
     // Another account does not read it.
     let others = h.app.store.webhook_calls("bob", &made.id, None).await;

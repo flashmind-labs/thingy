@@ -989,9 +989,7 @@ async fn follow_once(thingy: &Thingy) -> Result<()> {
         let last = *newest.borrow_and_update();
 
         match last {
-            Some(last) if last != thingy.chats().last() => {
-                catch_up(thingy, last, &newest).await?
-            }
+            Some(last) if last != thingy.chats().last() => catch_up(thingy, last, &newest).await?,
             Some(_) => {
                 thingy
                     .chats()
@@ -1013,10 +1011,9 @@ async fn catch_up(
 ) -> Result<()> {
     let mut sessions_changed = false;
     let mut alert_changed = false;
-    thingy.chats().set_sync_status(
-        thingy.chats().status_for(target),
-        thingy.events(),
-    );
+    thingy
+        .chats()
+        .set_sync_status(thingy.chats().status_for(target), thingy.events());
 
     loop {
         let since = thingy.chats().cleared();
@@ -1058,10 +1055,9 @@ async fn catch_up(
             .unwrap_or(target)
             .max(target)
             .max(thingy.chats().last());
-        thingy.chats().set_sync_status(
-            thingy.chats().status_for(target),
-            thingy.events(),
-        );
+        thingy
+            .chats()
+            .set_sync_status(thingy.chats().status_for(target), thingy.events());
     }
 }
 

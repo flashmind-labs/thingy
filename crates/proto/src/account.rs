@@ -376,6 +376,9 @@ ffi_structs! {
         /// What the caller named the event.
         pub event: Option<String>,
         pub outcome: WebhookCallOutcome,
+        /// Clipped request body for accepted calls; `None` for refused calls or older servers.
+        #[serde(default)]
+        pub payload: Option<String>,
     }
 
     /// One page of a webhook's log, newest first.

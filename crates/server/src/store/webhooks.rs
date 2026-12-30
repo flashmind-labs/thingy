@@ -63,6 +63,7 @@ pub struct NewWebhookCall<'a> {
     pub agent: Option<&'a str>,
     pub event: Option<&'a str>,
     pub outcome: WebhookCallOutcome,
+    pub payload: Option<&'a str>,
 }
 
 fn decode_row(row: sqlx::postgres::PgRow) -> Result<WebhookRow> {
@@ -220,14 +221,15 @@ impl Store {
     /// Puts a call in its webhook's log.
     pub async fn add_webhook_call(&self, call: NewWebhookCall<'_>) -> Result<()> {
         sqlx::query(
-            "INSERT INTO webhook_calls (webhook_id, address, agent, event, outcome)
-             VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO webhook_calls (webhook_id, address, agent, event, outcome, payload)
+             VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(call.webhook_id)
         .bind(call.address)
         .bind(call.agent)
         .bind(call.event)
         .bind(<&str>::from(call.outcome))
+        .bind(call.payload)
         .execute(&self.pool)
         .await?;
 
@@ -247,7 +249,7 @@ impl Store {
         }
 
         let rows = sqlx::query(
-            "SELECT id, at, address, agent, event, outcome FROM webhook_calls
+            "SELECT id, at, address, agent, event, outcome, payload FROM webhook_calls
              WHERE webhook_id = $1 AND ($2::bigint IS NULL OR id < $2)
                AND at > now() - make_interval(days => $3)
              ORDER BY id DESC LIMIT $4",
@@ -272,6 +274,7 @@ impl Store {
                     agent: row.try_get("agent")?,
                     event: row.try_get("event")?,
                     outcome: row.try_get::<&str, _>("outcome")?.parse()?,
+                    payload: row.try_get("payload")?,
                 })
             })
             .collect::<Result<_>>()?;

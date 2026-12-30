@@ -1484,7 +1484,7 @@ export async function webInvoke<T = unknown>(
       return (await client.call("DeleteWebhook", { id: strArg(args, "id") })) as T;
     case "list_webhook_calls": {
       const page = await client.call<WireWebhookCalls>("ListWebhookCalls", { webhook: strArg(args, "id"), before: typeof args.before === "number" ? args.before : null });
-      return { ...page, calls: page.calls.map(call => ({ ...call, at: call.at.secs_since_epoch * 1000 })) } as T;
+      return { ...page, calls: page.calls.map(call => ({ ...call, at: call.at.secs_since_epoch * 1000, payload: call.payload ?? null })) } as T;
     }
 
     case "list_people":

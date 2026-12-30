@@ -15,8 +15,8 @@ async function openWebhooks(page: Page) {
   return sheet;
 }
 
-const accepted = { id: 60, at, address: "203.0.113.7", agent: "TwilioProxy/1.1", event: "message.received", outcome: "accepted" };
-const refused = { id: 11, at: at - 60_000, address: null, agent: null, event: null, outcome: "bad_signature" };
+const accepted = { id: 60, at, address: "203.0.113.7", agent: "TwilioProxy/1.1", event: "message.received", outcome: "accepted", payload: '{"type":"message.received","body":"hello"}' };
+const refused = { id: 11, at: at - 60_000, address: null, agent: null, event: null, outcome: "bad_signature", payload: null };
 
 const calls = (page: Page, command: string) => page.evaluate(name => window.__navigation.calls().filter(c => c.command === name).map(c => c.args), command);
 
@@ -58,6 +58,8 @@ test("a webhook shows who called it, a page at a time", async ({ page }) => {
   await expect(log).toContainText("203.0.113.7");
   await expect(log).toContainText("message.received · TwilioProxy/1.1");
   await expect(log).toContainText("Accepted");
+  await log.first().getByRole("button").click();
+  await expect(log.first()).toContainText('"body": "hello"');
 
   await page.evaluate(value => window.__navigation.respond("list_webhook_calls", value), { calls: [refused], more: false });
   await row.getByRole("button", { name: "Show older" }).click();
