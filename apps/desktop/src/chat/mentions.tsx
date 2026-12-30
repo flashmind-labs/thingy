@@ -13,6 +13,7 @@ import { Icon, type IconName } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
 import { appLogo } from "./approvals.ts";
 import { insert } from "./compose.ts";
+import { chatPictureMentionItems } from "./image-edit-view.tsx";
 import { found, matchAt, MENTION_KINDS, Picks, typedMention, type Mention, type MentionItem, type MentionKind, type MentionSpan, type Typed } from "./mentions-state.ts";
 
 const picks = new Picks();
@@ -23,12 +24,16 @@ export const mentionsIn = (text: string): Mention[] => picks.in(text);
 /// Every picked `@Name` in `text`, with its range in `text`.
 export const mentionSpans = (text: string): MentionSpan[] => picks.spans(text);
 
+/// Registers a kept picture in `picks` and returns its `@Name` tag for a prompt.
+export const pickPictureMention = (id: string, name: string): string => `@${picks.add({ kind: "picture", id, name, note: "Picture in this chat" })}`;
+
 const KINDS: Record<MentionKind, string> = {
   person: "People",
   app: "Apps",
   chat: "Chats",
   routine: "Routines",
   skill: "Skills",
+  picture: "Pictures",
 };
 
 interface MenuItem extends MentionItem {
@@ -82,7 +87,10 @@ function readLists(changed: () => void) {
   }
 }
 
-const allItems = () => Object.keys(SOURCES).flatMap(command => lists.get(command) ?? []).filter(item => item.kind !== "chat" || item.id !== S.session);
+const allItems = (): MenuItem[] => [
+  ...Object.keys(SOURCES).flatMap(command => lists.get(command) ?? []).filter(item => item.kind !== "chat" || item.id !== S.session),
+  ...chatPictureMentionItems().map(({ id, name, note }) => ({ kind: "picture" as const, id, name, note, icon: "image" as const, logo: null })),
+];
 
 /// The item's logo when it has one and it loads, otherwise its fallback icon.
 function MentionIcon({ item }: { item: MenuItem }) {

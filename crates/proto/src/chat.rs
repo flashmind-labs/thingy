@@ -33,6 +33,8 @@ pub enum MentionKind {
     Routine,
     /// `id` is a `Skill::id`.
     Skill,
+    /// `id` is a picture `FileRef::id` or `ImageRef::id` kept in the chat.
+    Picture,
     /// A kind this build does not know; the server ignores it.
     #[serde(other)]
     Unknown,

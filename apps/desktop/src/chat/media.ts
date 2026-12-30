@@ -23,9 +23,12 @@ export interface SentFile {
   size: number;
 }
 
-/// A picture Thingy sent with `send_image` (`SentImage`): an https image on
-/// the web, or one kept with the chat.
-export type SentImage = ({ url: string; file?: undefined } | { file: SentFile; url?: undefined }) & { caption: string };
+/// A picture Thingy sent with `send_image` or `image_gen` (`SentImage`): an
+/// https image on the web, or one kept with the chat.
+export type SentImage = ({ url: string; file?: undefined } | { file: SentFile; url?: undefined }) & {
+  caption: string;
+  generated?: unknown;
+};
 
 /// A picture someone sent, kept on the server (`ImageRef`).
 export interface ImageRef {
@@ -99,8 +102,13 @@ export function loadPic(id: string, mime: string) {
   return Promise.resolve(got);
 }
 
+export interface ViewerOpenOptions {
+  editing?: boolean;
+  rootKey?: string | null;
+}
+
 /// The pictures the viewer goes through, and the one it shows.
-export const V: { pics: ViewerPic[]; at: number } = { pics: [], at: 0 };
+export const V: { pics: ViewerPic[]; at: number; editing: boolean; rootKey: string | null } = { pics: [], at: 0, editing: false, rootKey: null };
 let viewerFocus: HTMLElement | null = null;
 /// The viewer and its notes, drawn at the end of the element they cover.
 const overlays = createDocumentScope<"viewer" | "notice">();
@@ -115,11 +123,12 @@ function disposeViewer() {
 }
 
 /// Opens `pics` at picture `at`: in the window's side panel, or over the bar where there is none.
-export function openViewer(pics: ViewerPic[], at: number) {
-  if (openPanel({ kind: "pictures", pictures: pics, at })) return;
+export function openViewer(pics: ViewerPic[], at: number, options: ViewerOpenOptions = {}) {
+  const editing = options.editing === true, rootKey = options.rootKey ?? null;
+  if (openPanel({ kind: "pictures", pictures: pics, at, editing, rootKey })) return;
   viewerFocus = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
   disposeViewer();
-  Object.assign(V, { pics, at });
+  Object.assign(V, { pics, at, editing, rootKey });
   $("#keys")?.remove();
   drawViewer();
   leaveViewer = pushLayer(() => closeViewer());
@@ -136,7 +145,7 @@ type ViewerAct = "prev" | "next" | "close" | "save" | "copy" | "open";
 /// The open picture over the whole bar, with arrows when there are more.
 export function drawViewer() {
   viewerOpen = true;
-  overlays.set([{ slot: "viewer", host: bar, content: createElement(Viewer, { pictures: V.pics, at: V.at }) }]);
+  overlays.set([{ slot: "viewer", host: bar, content: createElement(Viewer, { pictures: V.pics, at: V.at, initialEditing: V.editing, rootKey: V.rootKey }) }]);
 }
 
 export function viewerAct(a: ViewerAct) {

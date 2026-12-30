@@ -352,7 +352,7 @@ html, body.cbody { background: var(--ink) }
 .cc-beside-text { flex: 1; min-height: 0; margin: 0; padding: 16px 18px; overflow: auto; font: 12.5px/20px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; cursor: auto; outline: 0 }
 .cc-beside .dreader { flex: 1; min-height: 0; display: flex; flex-direction: column }
 .cc-beside-pictures { flex: 1; min-height: 0; display: flex; flex-direction: column }
-.cc-beside-picture { flex: 1; min-height: 0; display: grid; place-items: center; padding: 16px; overflow: hidden }
+.cc-beside-picture { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; padding: 16px; overflow: hidden }
 .cc-beside-picture img { max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; transform-origin: 0 0; touch-action: none }
 .cc-beside-caption { flex: none; margin: 0; padding: 0 18px 12px; text-align: center; font-size: 13px; color: var(--muted) }
 .cc-beside-turn { flex: none; display: flex; justify-content: center; gap: 8px; padding: 0 18px 14px }

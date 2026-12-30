@@ -23,6 +23,7 @@ import { reloadGroup, paneOn, reloadChats, archiveOpenChat, newBot, sidebarChats
 import { openNewWindow, readPending, showPending } from "./pane.ts";
 import { openSettings, closeSettings } from "../settings/sheet.ts";
 import { selectPage } from "../settings/settings-nav.ts";
+import { openChatPicture } from "../chat/image-edit-view.tsx";
 import { placeOf } from "../settings/settings-index.ts";
 import { askRoutines } from "../lists/routines.ts";
 import { askSkill } from "../lists/skills.ts";
@@ -122,6 +123,7 @@ pane.connect({
       case "skill": askSkill(mention.id); return go("skills");
       case "app": return openSettings(placeOf(selectPage("apps"), mention.name ? [mention.name] : []));
       case "person": return go("profile");
+      case "picture": return openChatPicture(mention.id);
     }
   },
   sidebarChats,

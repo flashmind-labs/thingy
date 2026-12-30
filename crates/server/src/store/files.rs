@@ -67,7 +67,7 @@ impl Store {
         Ok(id)
     }
 
-    /// File `id` that Thingy kept in `user`'s chat `chat`, while it lasts.
+    /// File `id` kept in `user`'s chat `chat`: one Thingy made (while it lasts) or one the user sent.
     pub(crate) async fn kept_file(
         &self,
         user: &UserKey,
@@ -76,8 +76,8 @@ impl Store {
     ) -> Result<Option<FileRef>> {
         let row = sqlx::query(
             "SELECT id, name, mime, size FROM files
-             WHERE id = $1 AND user_id = $2 AND chat_id = $3 AND message_id IS NULL
-             AND created_at >= now() - make_interval(secs => $4)",
+             WHERE id = $1 AND user_id = $2 AND chat_id = $3
+             AND (message_id IS NOT NULL OR created_at >= now() - make_interval(secs => $4))",
         )
         .bind(id)
         .bind(user.as_ref())
@@ -136,8 +136,8 @@ impl Store {
             let id = Uuid::new_v4().simple().to_string();
             sqlx::query(
                 "INSERT INTO files (id, user_id, chat_id, name, mime, data,
-                                    position, width, height)
-                 VALUES ($1, $2, $3, $4, $5, '', $6, $7, $8)",
+                                    position, width, height, size)
+                 VALUES ($1, $2, $3, $4, $5, '', $6, $7, $8, $9)",
             )
             .bind(&id)
             .bind(user.as_ref())
@@ -147,6 +147,7 @@ impl Store {
             .bind(i32::try_from(position)?)
             .bind(i32::try_from(picture.width)?)
             .bind(i32::try_from(picture.height)?)
+            .bind(i64::try_from(picture.data.len())?)
             .execute(&self.pool)
             .await?;
             staged.push(id.clone());

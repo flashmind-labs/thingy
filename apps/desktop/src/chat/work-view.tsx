@@ -28,7 +28,10 @@ import { AgentsCard, useArrival, WorkStepRow, WorkStepsRow } from "./step-rows.t
 import { ChartView } from "./chart-view.tsx";
 import { AudioPlayer, VideoPlayer } from "./player.tsx";
 import { playableAs } from "./panel-state.ts";
-import { fileKind, fileSize, GONE, GONE_PIC, loadPic, openFile, openViewer, pictures, savePic, saveSentFile, type PicRef, type ProductCard, type SentFile, type SentImage } from "./media.ts";
+import { fileKind, fileSize, GONE, GONE_PIC, loadPic, openFile, openViewer, pictures, savePic, saveSentFile, type PicRef, type ProductCard, type SentFile, type SentImage, type ViewerPic } from "./media.ts";
+import { findIterationByKey, shortModelLabel, userPictureKey } from "./image-edits-state.ts";
+import { isTransientGuidePicture, openChatPicture, openPictureWithIterations, useIterationAnalysis, useIterationGroups } from "./image-edit-view.tsx";
+import { turnState } from "./turn-state.ts";
 import { VOICE_ICON } from "../bar/live.ts";
 import { windowHooks } from "../bar/core.ts";
 import { mentionSpansIn, type Mention } from "./mentions-state.ts";
@@ -69,7 +72,7 @@ export function TranscriptView({ store, body }: { store: StoreApi<TranscriptStat
   // A prompt cannot be edited while the chat answers or waits on a card.
   const locked = turns.some(view => view.work?.running || view.approval);
   const lastCopied = turns.findLastIndex(view => view.copied);
-  return <Session value={session}>{turns.map((view, index) => <Fragment key={view.turn.key}><TurnRow view={view} locked={locked} docked={view === waiting} shared={shared} />{index === lastCopied && <div className="dshared-end" role="separator" aria-label={SHARED_END}>{SHARED_END}</div>}</Fragment>)}{dock && <DockedApproval value={waiting?.approval ?? null} host={dock} />}{background && <div className="dworkq dgrid8"><BackgroundView value={background} /></div>}<SyncChatTail session={session} hasTurns={turns.length > 0} locked={locked} /></Session>;
+  return <Session value={session}>{turns.map((view, index) => <Fragment key={view.turn.key}><TurnRow view={view} turnIndex={index} locked={locked} docked={view === waiting} shared={shared} />{index === lastCopied && <div className="dshared-end" role="separator" aria-label={SHARED_END}>{SHARED_END}</div>}</Fragment>)}{dock && <DockedApproval value={waiting?.approval ?? null} host={dock} />}{background && <div className="dworkq dgrid8"><BackgroundView value={background} /></div>}<SyncChatTail session={session} hasTurns={turns.length > 0} locked={locked} /></Session>;
 }
 
 /// The ID of the chat a part is drawn in.
@@ -85,19 +88,20 @@ function useHeldFile(file: { id: string } | null): boolean {
 
 const SHARED_END = "The shared chat ends here. Your own messages start below.";
 
-const TurnRow = memo(function TurnRow({ view, locked, docked, shared }: { view: TurnView; locked: boolean; docked: boolean; shared: boolean }) {
+const TurnRow = memo(function TurnRow({ view, turnIndex, locked, docked, shared }: { view: TurnView; turnIndex: number; locked: boolean; docked: boolean; shared: boolean }) {
   const { turn, copied } = view;
   const origin: TextOrigin = copied ? "shared" : shared ? "beside_shared" : "own", replyOrigin = origin === "own" && view.readShared ? "beside_shared" : origin;
   // What comes after the turn was seen running arrives; a turn read back is there at once.
   const live = useRef(false);
   live.current ||= !!view.work?.running;
   const actions = view.actions && <Arriving live={live.current} className="dreplyacts"><ReplyActionsView value={view.actions} /></Arriving>;
+  const promptText = turnState(turn).question ?? "";
 
   return <div className={`turn dcoderlog${copied ? " copied" : ""}`} data-at={view.at ?? undefined} ref={element => placeTurnElement(turn, element)}>
     {view.system !== null && <div className="dsystem" role="separator">{view.system}</div>}
     {view.prompt !== null && <Prompt turn={turn} html={view.prompt} mentions={view.mentions} origin={origin} fresh={view.fresh} locked={locked} onShown={() => setView(turn, { fresh: false })} />}
     {view.steered && <div className="dmuted dsteered">Sent during the reply</div>}
-    {view.pictures && <div className="dpics"><PromptPictures images={view.pictures} /></div>}
+    {view.pictures && <PromptPictures images={view.pictures} turnIndex={turnIndex} promptText={promptText} />}
     {view.files && <div className="dachips"><Files files={view.files} /></div>}
     {view.at !== null && <MessageTime at={view.at} />}
     {view.work && <WorkFlow value={view.work} origin={replyOrigin} />}
@@ -194,12 +198,27 @@ function markMentions(html: string, mentions: readonly Mention[]): string {
 function openMention(mention: Mention) {
   if (windowHooks) return windowHooks.openMention(mention);
   if (mention.kind === "chat") void openSession(mention.id);
+  else if (mention.kind === "picture") openChatPicture(mention.id);
+}
+
+/// Strips machine-only `image_gen` directives and raw `[ymin, xmin, ymax, xmax]` coordinates
+/// from a user prompt's rendered HTML while keeping the underlying turn text intact.
+function cleanEditDirectivesHtml(html: string): string {
+  if (!html.includes("image 1") && !html.includes("box [")) return html;
+  return html
+    .replace(/\s*\[\d{1,4},\s*\d{1,4},\s*\d{1,4},\s*\d{1,4}\]/g, "")
+    .replace(/(?:<br\s*\/?>|\n|<\/p>\s*<p>)?(?:Use image 1 \(the clean @picture|Edit image 1 \(the @picture)[\s\S]*?(?=<\/p>|$)/i, "");
 }
 
 /// What the user said, or the person who shared the chat. A prompt sent just now fades in once.
 /// Edit opens the user's own as a field in its place.
 function Prompt({ turn, html, mentions, origin, fresh, locked, onShown }: { turn: Turn; html: string; mentions: readonly Mention[]; origin: TextOrigin; fresh: boolean; locked: boolean; onShown(): void }) {
-  const box = useArrival<HTMLDivElement>(fresh), safe = useMemo(() => markMentions(promptLinks(drawnHtml(html, origin)), mentions), [html, origin, mentions]), shown = useHeld(safe, box);
+  const box = useArrival<HTMLDivElement>(fresh);
+  const safe = useMemo(
+    () => markMentions(promptLinks(cleanEditDirectivesHtml(drawnHtml(html, origin))), mentions),
+    [html, origin, mentions],
+  );
+  const shown = useHeld(safe, box);
   const theirs = origin === "shared";
   const [editing, setEditing] = useState(false);
   if (editing) return <PromptEditor turn={turn} locked={locked} close={() => setEditing(false)} />;
@@ -556,20 +575,47 @@ function Product({ card }: { card: ProductCard }) {
 }
 function ReplyPicture({ image, images, index }: { image: SentImage; images: readonly SentImage[]; index: number }) {
   const file = image.file, held = useHeldFile(file ?? null), place = useHeldPicture(file ? null : image.url, image.caption);
+  const groups = useIterationGroups();
+  const hit = file && !held ? findIterationByKey(groups, `file:${file.id}`) : null;
+  const activeIteration = hit ? hit.group.iterations[hit.index] : null;
+  const isFollowupIteration = hit !== null && hit.index > 0;
+  const totalVersions = hit && hit.group.iterations.length > 1 ? hit.group.iterations.length : 0;
+
   const [src, setSrc] = useState<string | null>(file ? null : image.url);
   const [gone, setGone] = useState(false), [waiting, setWaiting] = useState(true);
   useEffect(() => {
-    if (!file) return;
+    if (!file || isFollowupIteration) return;
     let active = true;
     void loadPic(file.id, file.mime).then(url => { if (active) { if (url) setSrc(url); else setGone(true); } });
     return () => { active = false; };
-  }, [file?.id, file?.mime]);
+  }, [file?.id, file?.mime, isFollowupIteration]);
+
+  // Follow-up edits update the right-panel studio instead of repeating full image cards in chat.
+  if (isFollowupIteration && file && activeIteration) {
+    const model = shortModelLabel(activeIteration.model);
+    return <span className="diter-update">
+      <i className="diter-dot" aria-hidden="true" />
+      <span>
+        Updated image to <b>{activeIteration.badge}</b>
+        {model ? ` · ${model}` : ""}
+        {activeIteration.lockedPixels ? " · Locked pixels" : ""}
+      </span>
+      <button type="button" className="diter-link" onClick={() => openChatPicture(file.id, false)}>{`View ${activeIteration.badge}`}</button>
+      <button type="button" className="diter-link" onClick={() => openChatPicture(file.id, true)}>Edit</button>
+    </span>;
+  }
+
   if (place) return place;
   if (gone) return <span className="drpic gone">{GONE_PIC}</span>;
   const name = file?.name ?? "";
-  // The viewer goes on to no picture that still waits.
-  const open = () => held ? openViewer([image], 0) : openViewer([...images], index);
-  return <span className={`drpic${waiting ? " wait" : ""}`}><button className="pic" aria-label={image.caption || name || "Picture"} onClick={open}>{src && <img alt="" src={src} referrerPolicy={held ? "no-referrer" : undefined} onLoad={() => setWaiting(false)} onError={() => setGone(true)} />}</button>{file && <button className="save" aria-label={`Save ${name}`} title="Save to Downloads" onClick={() => void savePic(file)} dangerouslySetInnerHTML={{ __html: ICON.save }} />}</span>;
+  const open = () => held ? openViewer([image], 0) : openPictureWithIterations(images, index, false, true);
+  const edit = () => openPictureWithIterations(images, index, true, true);
+  return <span className={`drpic${waiting ? " wait" : ""}`}>
+    <button className="pic" aria-label={image.caption || name || "Picture"} onClick={open}>{src && <img alt="" src={src} referrerPolicy={held ? "no-referrer" : undefined} onLoad={() => setWaiting(false)} onError={() => setGone(true)} />}</button>
+    {totalVersions > 1 && <button type="button" className="iter-badge" aria-label={`${totalVersions} versions`} title="Open stored versions" onClick={open}>{`${totalVersions} versions`}</button>}
+    {!held && <button type="button" className="edit edit-cta" aria-label={name ? `Edit ${name}` : "Edit picture"} title="Edit in side panel" onClick={edit}><Icon name="edit" size={12} /><span>Edit</span></button>}
+    {file && <button className="save" aria-label={`Save ${name}`} title="Save to Downloads" onClick={() => void savePic(file)} dangerouslySetInnerHTML={{ __html: ICON.save }} />}
+  </span>;
 }
 const ReplyPictures = memo(function ReplyPictures({ images }: { images: readonly SentImage[] }) {
   return <>{images.map((image, index) => <ReplyPicture key={index} image={image} images={images} index={index} />)}</>;
@@ -598,7 +644,7 @@ function DocumentCard({ file, held }: { file: SentFile; held: boolean }) {
   if (gone) return card;
   return <span className="dfilerow">{card}<button className="dfsave" aria-label={`Save ${file.name}`} title="Save to Downloads" onClick={() => void saveSentFile(file)} dangerouslySetInnerHTML={{ __html: ICON.save }} /></span>;
 }
-function Picture({ image, open }: { image: PicRef; open: () => void }) {
+function Picture({ image, versionCount, open, edit }: { image: PicRef; versionCount: number; open: () => void; edit: () => void }) {
   const id = "id" in image ? image.id : null;
   const mime = "id" in image ? image.mime : null;
   const cached = "url" in image ? image.url : pictures.get(image.id);
@@ -609,19 +655,45 @@ function Picture({ image, open }: { image: PicRef; open: () => void }) {
     void loadPic(id, mime).then(url => { if (active) setLoaded(url); });
     return () => { active = false; };
   }, [id, mime]);
-  if (typeof loaded === "string") return <button className="dpicbtn" aria-label="Open picture" onClick={open}><img className="dpic" src={loaded} alt="" /></button>;
+  if (typeof loaded === "string") {
+    return <span className="dpicwrap">
+      <button className="dpicbtn" aria-label="Open picture" onClick={open}><img className="dpic" src={loaded} alt="" /></button>
+      {versionCount > 1 && <button type="button" className="iter-badge" aria-label={`${versionCount} versions`} title="Open stored versions" onClick={open}>{`${versionCount} versions`}</button>}
+      <button type="button" className="edit edit-cta" aria-label="Edit picture" title="Edit in side panel" onClick={edit}><Icon name="edit" size={11} /><span>Edit</span></button>
+    </span>;
+  }
   if (loaded === null) return <span className="dpic gone">{GONE_PIC}</span>;
   return <span className="dpic wait" data-id={id} data-mime={mime} />;
 }
-const PromptPictures = memo(function PromptPictures({ images }: { images: readonly PicRef[] }) {
-  // Opens the viewer on picture `at`, with every picture of the prompt that has loaded.
-  const open = (at: number) => {
-    const urls = images.map(image => "url" in image ? image.url : pictures.get(image.id));
-    const shown = urls.flatMap((url, i) => typeof url === "string" ? [{ url, i }] : []);
-    const index = shown.findIndex(pic => pic.i === at);
-    if (index >= 0) openViewer(shown.map(pic => ({ url: pic.url, saves: true })), index);
+const PromptPictures = memo(function PromptPictures({ images, turnIndex, promptText }: { images: readonly PicRef[]; turnIndex: number; promptText: string }) {
+  const { groups, guideKeys } = useIterationAnalysis();
+  const visible = images
+    .map((image, i) => ({ image, place: i + 1 }))
+    .filter(({ image, place }) => !isTransientGuidePicture(image, turnIndex, place, guideKeys, promptText));
+
+  if (visible.length === 0) return null;
+
+  const open = (place: number, editing: boolean) => {
+    const shown: { viewerPic: ViewerPic; place: number }[] = [];
+    for (const item of visible) {
+      const image = item.image;
+      if ("url" in image) {
+        shown.push({ viewerPic: { url: image.url, saves: true, name: `picture-${item.place}` }, place: item.place });
+      } else if (typeof pictures.get(image.id) === "string") {
+        shown.push({ viewerPic: { file: { id: image.id, name: `picture-${item.place}`, mime: image.mime } }, place: item.place });
+      }
+    }
+
+    const index = shown.findIndex(pic => pic.place === place);
+    if (index >= 0) openPictureWithIterations(shown.map(pic => pic.viewerPic), index, editing, true);
   };
-  return <>{images.map((image, i) => <Picture key={i} image={image} open={() => open(i)} />)}</>;
+
+  return <div className="dpics">{visible.map(({ image, place }) => {
+    const fileId = "id" in image ? image.id : null;
+    const hit = findIterationByKey(groups, userPictureKey(fileId, turnIndex, place));
+    const versionCount = hit ? hit.group.iterations.length : 0;
+    return <Picture key={place} image={image} versionCount={versionCount} open={() => open(place, false)} edit={() => open(place, true)} />;
+  })}</div>;
 });
 const FileChip = memo(function FileChip({ file }: { file: AskFile }) {
   const [error, setError] = useState<string | null>(null);

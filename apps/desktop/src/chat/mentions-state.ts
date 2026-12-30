@@ -1,6 +1,6 @@
 // What the `@` menu of the chat's prompt finds, and which picks a message holds.
 
-export const MENTION_KINDS = ["person", "app", "chat", "routine", "skill"] as const;
+export const MENTION_KINDS = ["person", "app", "chat", "routine", "skill", "picture"] as const;
 export type MentionKind = (typeof MENTION_KINDS)[number];
 
 /// A pick as the server takes it (`Mention`).

@@ -1263,7 +1263,7 @@ impl App {
             tokio::join!(
                 building_context,
                 reading_linked,
-                mentions::read(user, &message.mentions)
+                mentions::read(user, chat, &message.mentions)
             )
         };
         let Some((context, linked_page, mentioned)) = cancel.run_until_cancelled(preparing).await
@@ -1308,6 +1308,7 @@ impl App {
             app: self,
             user,
             model: &model,
+            chat,
         };
         let reading = reader.read(&message.message, &message.images, &message.files);
         let Some(Reading {

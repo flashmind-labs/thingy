@@ -6,6 +6,7 @@ use crate::{
     agent::shared_chat::SHARED_TITLE,
     apps::{catalog_app, toolkit_name, valid_slug},
     protocol::{Mention, MentionKind, PersonProfile, Session},
+    tools::files::is_picture,
 };
 use anyhow::Result;
 use flashmind::types::ContentPart;
@@ -13,11 +14,11 @@ use uuid::Uuid;
 
 /// The part of a message that says what `mentions` are. One that is gone, or not the user's,
 /// is left out; `None` when none is left.
-pub(super) async fn read(user: &User, mentions: &[Mention]) -> Option<ContentPart> {
+pub(super) async fn read(user: &User, chat: Uuid, mentions: &[Mention]) -> Option<ContentPart> {
     let mut lines = Vec::with_capacity(mentions.len());
 
     for mention in mentions {
-        match line(user, mention).await {
+        match line(user, chat, mention).await {
             Ok(Some(line)) => lines.push(line),
             Ok(None) => log::info!("mention: nothing to point at; kind={:?}", mention.kind),
             Err(error) => {
@@ -39,7 +40,7 @@ pub(super) async fn read(user: &User, mentions: &[Mention]) -> Option<ContentPar
     })
 }
 
-async fn line(user: &User, mention: &Mention) -> Result<Option<String>> {
+async fn line(user: &User, chat: Uuid, mention: &Mention) -> Result<Option<String>> {
     let id = mention.id.as_str();
 
     Ok(match mention.kind {
@@ -80,6 +81,25 @@ async fn line(user: &User, mention: &Mention) -> Result<Option<String>> {
                     )
                 })
         }
+        MentionKind::Picture => user
+            .kept_file(chat, id)
+            .await?
+            .filter(|file| is_picture(&file.mime))
+            .map(|file| {
+                let label = if mention.name.is_empty() {
+                    file.name.as_str()
+                } else {
+                    mention.name.as_str()
+                };
+                format!(
+                    "- Picture {label:?}: file_id {:?} kept in this chat. Pass \
+                     {{\"file_id\": {:?}}} first in image_gen's images (`image 1`); if the user \
+                     also attached a color-marked guide picture, pass {{\"attached\": 1}} second \
+                     (`image 2`), name the marked objects from `image 2` in prompt, and pass \
+                     `edit_boxes` when locking unmarked pixels.",
+                    file.id, file.id
+                )
+            }),
         MentionKind::Unknown => None,
     })
 }

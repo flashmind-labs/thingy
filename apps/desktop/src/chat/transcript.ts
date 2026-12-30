@@ -229,6 +229,7 @@ export function batchViews<T>(change: () => T): T {
 
 /// The turns `body` shows, in order.
 export const turnsOf = (body: ChatBody): readonly Turn[] => transcript(body).store.getState().turns.map(view => view.turn);
+export const peekTranscriptStore = (body: ChatBody | null): StoreApi<TranscriptState> | null => body ? transcripts.get(body)?.store ?? null : null;
 /// Whether `turn` is still in its chat.
 export const shownTurn = (turn: Turn) => turnsOf(turn.body).includes(turn);
 

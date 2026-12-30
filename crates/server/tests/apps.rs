@@ -1565,6 +1565,133 @@ async fn picks_of_the_at_menu_reach_the_model_and_only_the_users_own() {
             .iter()
             .any(|m| m.kind == MentionKind::Chat && m.id == own && m.name == "Trip plan")
     );
+
+    // A picture sent in this chat can be picked with `@picture` in a later turn, while one from
+    // another chat is ignored.
+    let tiny_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let other_chat = Uuid::new_v4();
+    for target_chat in [session, other_chat] {
+        let mut pic_turn = c
+            .stream(&Chat {
+                mentions: Vec::new(),
+                browser: false,
+                trips: false,
+                openui: false,
+                session_id: target_chat,
+                request_id: Uuid::new_v4(),
+                message: "Here is a photo".into(),
+                images: vec![tiny_png.into()],
+                model: None,
+                thinking: None,
+                platform: None,
+                files: Vec::new(),
+                research: false,
+                voice: None,
+                spoken: false,
+                screen: None,
+                progress: false,
+                secrets: false,
+                choices: false,
+                agents: false,
+                read_shared: false,
+                tool_arguments: false,
+                thinking_pick: None,
+                model_pick: None,
+                bot_id: None,
+            })
+            .await
+            .unwrap();
+        let finished = drain(&mut pic_turn).await;
+        assert!(matches!(
+            finished.last(),
+            Some(RunEvent::RunFinished { .. })
+        ));
+    }
+
+    let updates = c
+        .call(&GetUpdates {
+            after: 0,
+            slim: false,
+        })
+        .await
+        .unwrap()
+        .updates;
+    let kept_id = |target_chat: Uuid| -> String {
+        updates
+            .iter()
+            .rev()
+            .find_map(|update| match update {
+                Update::Message {
+                    chat_id, message, ..
+                } if *chat_id == target_chat => match &message.body {
+                    MessageBody::User { images, .. } if !images.is_empty() => {
+                        Some(images[0].id.clone())
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("saved user picture")
+    };
+    let own_pic = kept_id(session);
+    let foreign_pic = kept_id(other_chat);
+
+    let mut edit_replies = c
+        .stream(&Chat {
+            mentions: vec![
+                mention(MentionKind::Picture, &own_pic, "cabin.png"),
+                mention(MentionKind::Picture, &foreign_pic, "other.png"),
+            ],
+            browser: false,
+            trips: false,
+            openui: false,
+            session_id: session,
+            request_id: Uuid::new_v4(),
+            message: "Edit @cabin.png".into(),
+            images: Vec::new(),
+            model: None,
+            thinking: None,
+            platform: None,
+            files: Vec::new(),
+            research: false,
+            voice: None,
+            spoken: false,
+            screen: None,
+            progress: false,
+            secrets: false,
+            choices: false,
+            agents: false,
+            read_shared: false,
+            tool_arguments: false,
+            thinking_pick: None,
+            model_pick: None,
+            bot_id: None,
+        })
+        .await
+        .unwrap();
+    let edit_events = drain(&mut edit_replies).await;
+    assert!(matches!(
+        edit_events.last(),
+        Some(RunEvent::RunFinished { .. })
+    ));
+
+    let pic_parts = h.provider.parts.lock().unwrap().clone();
+    let pic_note = pic_parts
+        .iter()
+        .rev()
+        .find_map(|part| match part {
+            ContentPart::Text { text } if text.contains("picked these by name") => Some(text),
+            _ => None,
+        })
+        .expect("the model reads the picture mention");
+    assert!(
+        pic_note.contains(&own_pic),
+        "missing own picture: {pic_note}"
+    );
+    assert!(
+        !pic_note.contains(&foreign_pic),
+        "leaked another chat's picture: {pic_note}"
+    );
 }
 
 #[tokio::test]

@@ -418,13 +418,36 @@ pub struct SentFile {
     pub opens: bool,
 }
 
-/// A picture Thingy sent with `send_image`.
+/// How an `image_gen` call named an input picture.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageInputRef {
+    Attached(usize),
+    FileId(String),
+}
+
+/// Prompt, model and input lineage of a picture `image_gen` made.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GeneratedImage {
+    #[serde(default)]
+    pub prompt: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub locked_pixels: bool,
+    #[serde(default)]
+    pub sources: Vec<ImageInputRef>,
+}
+
+/// A picture Thingy sent with `send_image` or made with `image_gen`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SentImage {
     #[serde(flatten)]
     pub source: ImageSource,
     #[serde(default)]
     pub caption: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated: Option<GeneratedImage>,
 }
 
 /// Where a sent picture comes from.
@@ -694,7 +717,12 @@ pub fn slim_step(
     arguments: &str,
     output: Option<&str>,
 ) -> ToolStep {
-    let step = tool_step(name, call_id, output.unwrap_or_default(), success);
+    let mut step = tool_step(name, call_id, output.unwrap_or_default(), success);
+
+    if !arguments.is_empty() {
+        fill_image_gen_arguments(&mut step, arguments);
+    }
+
     ToolStep {
         label: (!label.is_empty()).then(|| label.to_owned()).or(step.label),
         unloaded: output.is_none().then_some(message),
@@ -760,6 +788,24 @@ fn sent_file(name: &str, output: &str) -> Option<SentFile> {
 #[derive(Deserialize)]
 struct ImagesOutput {
     images: Vec<SentImage>,
+    #[serde(default)]
+    prompt: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    locked_pixels: bool,
+    #[serde(default)]
+    sources: Vec<ImageInputRef>,
+}
+
+#[derive(Deserialize)]
+struct ImageGenArgs {
+    #[serde(default)]
+    prompt: String,
+    #[serde(default)]
+    model: String,
+    #[serde(default)]
+    images: Vec<ImageInputRef>,
 }
 
 /// The pictures a `send_image`, `image_gen`, `send_file`, `attach_file` or a Meshy
@@ -769,9 +815,56 @@ fn sent_images(name: &str, output: &str) -> Vec<SentImage> {
         return Vec::new();
     }
 
-    serde_json::from_str::<ImagesOutput>(output)
-        .map(|o| o.images)
-        .unwrap_or_default()
+    let Ok(parsed) = serde_json::from_str::<ImagesOutput>(output) else {
+        return Vec::new();
+    };
+
+    if name != IMAGE_GEN {
+        return parsed.images;
+    }
+
+    let generated = GeneratedImage {
+        prompt: parsed.prompt.unwrap_or_default(),
+        model: parsed.model.unwrap_or_default(),
+        locked_pixels: parsed.locked_pixels,
+        sources: parsed.sources,
+    };
+    parsed
+        .images
+        .into_iter()
+        .map(|mut image| {
+            image.generated = Some(generated.clone());
+            image
+        })
+        .collect()
+}
+
+/// Fills missing `image_gen` lineage fields from the saved tool call arguments
+/// for turns recorded before `image_gen` echoed `prompt` and `sources`.
+fn fill_image_gen_arguments(step: &mut ToolStep, arguments: &str) {
+    if step.name != IMAGE_GEN || step.images.is_empty() {
+        return;
+    }
+
+    let Ok(args) = serde_json::from_str::<ImageGenArgs>(arguments) else {
+        return;
+    };
+
+    for image in &mut step.images {
+        let generated = image.generated.get_or_insert_with(GeneratedImage::default);
+
+        if generated.prompt.is_empty() && !args.prompt.is_empty() {
+            generated.prompt.clone_from(&args.prompt);
+        }
+
+        if generated.model.is_empty() && !args.model.is_empty() {
+            generated.model.clone_from(&args.model);
+        }
+
+        if generated.sources.is_empty() && !args.images.is_empty() {
+            generated.sources.clone_from(&args.images);
+        }
+    }
 }
 
 /// A choice card and its answer, as an `ask_user` result keeps them.
@@ -865,9 +958,10 @@ fn with_arguments(mut turns: Vec<Turn>, mut arguments: HashMap<String, String>) 
 
         for step in steps {
             if let ReplyStep::Tool(step) = step
-                && let Some(arguments) = arguments.remove(&step.call_id)
+                && let Some(raw) = arguments.remove(&step.call_id)
             {
-                step.arguments = Some(arguments);
+                fill_image_gen_arguments(step, &raw);
+                step.arguments = Some(raw);
             }
         }
     }

@@ -14,6 +14,8 @@ import { offersImages, readerDate, type EmailRef } from "./reader-state.ts";
 import { pictureName, ViewerImage } from "./viewer-view.tsx";
 import { annotateSourceFor } from "./annotate-state.ts";
 import { AnnotateOverlay } from "./annotate-view.tsx";
+import { EMPTY_HIGHLIGHTS, type HighlightHistory } from "./image-edits-state.ts";
+import { ImageEditBar, ImageHighlightOverlay, IterationsStrip, useLiveIterations } from "./image-edit-view.tsx";
 
 const PdfPages = lazy(() => import("./pdf-view.tsx"));
 const SheetPages = lazy(() => import("./sheet-view.tsx"));
@@ -50,7 +52,7 @@ export function SidePanel({ content, identity, leaving, show, close }: Props) {
 function Page({ content, show, close }: Pick<Props, "content" | "show" | "close">) {
   switch (content.kind) {
     case "file": return <FilePage file={content.file} preview={content.preview} quiet={content.quiet} held={content.held} close={close} />;
-    case "pictures": return <PicturesPage pictures={content.pictures} at={content.at} turn={at => show({ ...content, at })} close={close} />;
+    case "pictures": return <PicturesPage pictures={content.pictures} at={content.at} initialEditing={content.editing === true} rootKey={content.rootKey ?? null} turn={at => show({ ...content, at, editing: false })} close={close} />;
     case "browser": return <BrowserPanel quiet={content.quiet} close={close} />;
     case "email": return <EmailPanel email={content.email} title={content.title} close={close} />;
   }
@@ -213,33 +215,99 @@ function WebPage({ file, bytes }: { file: SentFile; bytes: Uint8Array<ArrayBuffe
 
 // ---------- Pictures ----------
 
-function PicturesPage({ pictures, at, turn, close }: { pictures: ViewerPic[]; at: number; turn(at: number): void; close(): void }) {
-  const picture = pictures[at], many = pictures.length > 1;
+function PicturesPage({
+  pictures: initialPictures,
+  at: initialAt,
+  initialEditing,
+  rootKey,
+  turn,
+  close,
+}: {
+  pictures: ViewerPic[];
+  at: number;
+  initialEditing: boolean;
+  rootKey: string | null;
+  turn(at: number): void;
+  close(): void;
+}) {
+  const live = useLiveIterations(initialPictures, initialAt, rootKey, turn);
+  const { pictures, at } = live;
+  const picture = pictures[at] ?? initialPictures[0], many = pictures.length > 1;
+  const hasIterations = live.group !== null && live.group.iterations.length > 1;
   const [annotating, setAnnotating] = useState(false);
+  const [editing, setEditing] = useState(initialEditing);
+  const [comparing, setComparing] = useState(false);
+  const [highlights, setHighlights] = useState<HighlightHistory>(EMPTY_HIGHLIGHTS);
+  const [focusedRegionId, setFocusedRegionId] = useState<string | null>(null);
   const body = useRef<HTMLDivElement>(null);
-  useEffect(() => { setAnnotating(false); }, [at]);
-  const about = [many ? `${at + 1} of ${pictures.length}` : "", picture.file ? [fileKind(picture.file), picture.file.size ? fileSize(picture.file.size) : ""].filter(Boolean).join(", ") : ""].filter(Boolean).join(" · ");
+
+  useEffect(() => { setEditing(initialEditing); }, [initialEditing]);
+  useEffect(() => {
+    setAnnotating(false);
+    setComparing(false);
+    setHighlights(EMPTY_HIGHLIGHTS);
+    setFocusedRegionId(null);
+  }, [at, live.activeIteration?.key]);
+
+  const shownPic = comparing && live.compareIteration ? live.compareIteration.viewerPic : picture;
+  const versionPart = live.activeIteration && hasIterations
+    ? `${live.activeIteration.badge} (${at + 1} of ${pictures.length})`
+    : (many ? `${at + 1} of ${pictures.length}` : "");
+  const about = [versionPart, picture.file ? [fileKind(picture.file), picture.file.size ? fileSize(picture.file.size) : ""].filter(Boolean).join(", ") : ""].filter(Boolean).join(" · ");
   const save = () => { if (picture.file) void savePic(picture.file); else void saveUrl(picture.url, picture.name || "image"); };
   const copy = () => { if (picture.file) void copyPic(picture.file); else void copyUrl(picture.url); };
-  const move = (by: 1 | -1) => { if (at + by >= 0 && at + by < pictures.length) turn(at + by); };
+  const move = (by: 1 | -1) => { if (at + by >= 0 && at + by < pictures.length) live.selectIndex(at + by); };
+  const toggleEdit = () => {
+    setComparing(false);
+    setAnnotating(false);
+    setEditing(on => !on);
+  };
+  const toggleAnnotate = () => {
+    setComparing(false);
+    setEditing(false);
+    setAnnotating(on => !on);
+  };
 
   return <div className="cc-beside-pictures" onKeyDown={event => {
-    if (annotating) return;
+    if (annotating || editing) return;
     if (event.key === "ArrowLeft") move(-1);
     else if (event.key === "ArrowRight") move(1);
   }}>
     <Head title={pictureName(picture)} about={about} close={close}>
-      <Act label="Annotate" pressed={annotating} run={() => setAnnotating(on => !on)}><AnnotateIcon /></Act>
+      <Act label="Edit picture" pressed={editing} run={toggleEdit}><Icon name="highlight" size={14} /></Act>
+      <Act label="Annotate" pressed={annotating} run={toggleAnnotate}><AnnotateIcon /></Act>
       {picture.file || picture.saves
         ? <><Act label="Copy" run={copy}><Icon name="copy" /></Act><Act label="Save to Downloads" run={save}><Icon name="save" /></Act></>
         : !picture.url.startsWith("data:") && <Act label="Open in browser" run={() => void invoke("open_url", { url: picture.url }).catch(() => {})}><OutIcon /></Act>}
     </Head>
     <div ref={body} className="cc-beside-body">
-      <div className="cc-beside-picture"><ViewerImage key={at} picture={picture} /></div>
+      <div className="cc-beside-picture">
+        <ViewerImage key={comparing && live.compareIteration ? `cmp:${live.compareIteration.key}` : `${at}:${live.activeIteration?.key ?? ""}`} picture={shownPic} />
+        {comparing && live.compareIteration && <span className="cc-cmp-pill" role="status">{`Comparing: ${live.compareIteration.badge}`}</span>}
+      </div>
+      {editing && <ImageHighlightOverlay container={body} history={highlights} setHistory={setHighlights} onFocusRegion={setFocusedRegionId} onClose={() => setEditing(false)} />}
       {annotating && <AnnotateOverlay container={body} source={{ kind: "picture", name: pictureName(picture) }} onClose={() => setAnnotating(false)} />}
     </div>
-    {picture.caption && <p className="cc-beside-caption">{picture.caption}</p>}
-    {many && <div className="cc-beside-turn">
+    {editing && <ImageEditBar
+      container={body}
+      picture={picture}
+      iteration={live.activeIteration}
+      history={highlights}
+      setHistory={setHighlights}
+      focusedRegionId={focusedRegionId}
+      onSent={() => live.markWaitingForNext()}
+      onAdded={() => setEditing(false)}
+    />}
+    {!hasIterations && picture.caption && <p className="cc-beside-caption">{picture.caption}</p>}
+    {hasIterations && live.group && <IterationsStrip
+      group={live.group}
+      at={at}
+      comparing={comparing}
+      setComparing={on => { if (on) setEditing(false); setComparing(on); }}
+      compareTarget={live.compareIteration}
+      onSelect={index => live.selectIndex(index)}
+    />}
+    {!hasIterations && many && <div className="cc-beside-turn">
       <button type="button" className="dbtn" disabled={at === 0} onClick={() => move(-1)}>Previous</button>
       <button type="button" className="dbtn" disabled={at === pictures.length - 1} onClick={() => move(1)}>Next</button>
     </div>}

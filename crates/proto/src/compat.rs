@@ -106,7 +106,7 @@ sample_values! {
     LiveEngine => [LiveEngine::ElevenLabs, LiveEngine::OpenaiRealtime, LiveEngine::Unknown]
     LiveSource => [LiveSource::Screen, LiveSource::Camera, LiveSource::Unknown]
     MentionKind => [MentionKind::Person, MentionKind::App, MentionKind::Chat, MentionKind::Routine,
-        MentionKind::Skill, MentionKind::Unknown]
+        MentionKind::Skill, MentionKind::Picture, MentionKind::Unknown]
     Speaker => [Speaker::User, Speaker::Assistant]
     ShareState => [ShareState::Open, ShareState::Bound, ShareState::Delivered,
         ShareState::Cancelled, ShareState::Expired, ShareState::Unknown]

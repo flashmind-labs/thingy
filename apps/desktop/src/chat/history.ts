@@ -15,7 +15,7 @@ import type { ToolOutput } from "./turns.ts";
 import { answerHtml } from "./turnrows.ts";
 import { changed, live, queued, S } from "../bar/core.ts";
 import type { AskFile } from "./attach.ts";
-import type { ImageRef } from "./media.ts";
+import { pictures as pictureCache, type ImageRef, type PicRef } from "./media.ts";
 import type { Mention } from "./mentions-state.ts";
 import { replyActs, stoppedRow, stoppedView } from "./rerun.ts";
 import { QUIET_TOOLS, stepLabel } from "./tools.ts";
@@ -435,6 +435,20 @@ function sameTurn(old: Turn, fresh: Turn) {
 /// unchanged part does not draw again.
 const changedPart = <T>(was: T, next: T) => JSON.stringify(was) === JSON.stringify(next) ? was : next;
 
+function mergedPictures(was: readonly PicRef[] | null, next: readonly PicRef[] | null): readonly PicRef[] | null {
+  if (!was) return next;
+  if (!next || next.length !== was.length || !next.every(pic => "id" in pic)) return was;
+
+  for (let i = 0; i < next.length; i++) {
+    const local = was[i], saved = next[i];
+    if ("url" in local && "id" in saved && !pictureCache.has(saved.id)) {
+      pictureCache.set(saved.id, local.url);
+    }
+  }
+
+  return changedPart(was, next);
+}
+
 /// Takes the server's copy of a turn, `fresh`, into `old` on screen. The
 /// prompt with its pictures and files stays as it is; the reply takes the
 /// server's text; follow-ups and the approval card are only what the server
@@ -459,7 +473,7 @@ function mergeTurn(old: Turn, fresh: Turn) {
     readShared: turnState(old).readShared || next.readShared,
     system: next.system === null ? was.system : changedPart(was.system, next.system),
     prompt: was.prompt ?? next.prompt,
-    pictures: was.pictures ?? next.pictures,
+    pictures: mergedPictures(was.pictures, next.pictures),
     files: was.files ?? next.files,
 
     sent: next.sent ? changedPart(was.sent, next.sent) : was.sent,

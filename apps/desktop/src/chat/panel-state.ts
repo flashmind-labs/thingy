@@ -12,7 +12,7 @@ export type PanelContent =
   /// `preview` is null for a held file that the panel cannot draw.
   | { kind: "file"; file: SentFile; preview: FilePreview; quiet: boolean; held: false }
   | { kind: "file"; file: SentFile; preview: FilePreview | null; quiet: boolean; held: true }
-  | { kind: "pictures"; pictures: ViewerPic[]; at: number }
+  | { kind: "pictures"; pictures: ViewerPic[]; at: number; editing?: boolean; rootKey?: string | null }
   | { kind: "email"; email: EmailRef; title: string }
   /// The server's browser, live.
   | { kind: "browser"; quiet: boolean };
@@ -90,7 +90,7 @@ const untyped = (mime: string) => mime === "" || mime === "application/octet-str
 export function panelIdentity(content: PanelContent): string {
   switch (content.kind) {
     case "file": return `file:${content.file.id}${content.held ? ":held" : ""}`;
-    case "pictures": return `pictures:${content.pictures.map(picture => picture.file ? picture.file.id : picture.url).join(" ")}`;
+    case "pictures": return content.rootKey ? `pictures:group:${content.rootKey}` : `pictures:${content.pictures.map(picture => picture.file ? picture.file.id : picture.url).join(" ")}`;
     case "browser": return "browser";
     case "email": return `email:${content.email.app}:${content.email.id}:${content.email.account ?? ""}`;
   }

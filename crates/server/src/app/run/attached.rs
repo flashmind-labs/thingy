@@ -15,6 +15,7 @@ use crate::{
 use flashmind::types::{ContentPart, Model};
 use futures::future::join_all;
 use tokio_util::task::AbortOnDropHandle;
+use uuid::Uuid;
 
 /// Descriptions on their way for pictures the model already sees and audio it
 /// already hears, which take their place once the turn is saved.
@@ -36,6 +37,7 @@ pub(super) struct Reader<'a> {
     pub(super) app: &'a App,
     pub(super) user: &'a User,
     pub(super) model: &'a Model,
+    pub(super) chat: Uuid,
 }
 
 impl Reader<'_> {

@@ -110,4 +110,174 @@ test.describe("on a phone", () => {
   });
 });
 
+test("iterative image editing shows only the first image card in chat and sends multi-region edits from the side panel", async ({ page }) => {
+  const errors = pageErrors(page);
+  const svg320 = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#4f7754"/></svg>`;
+  const dataPng = `data:image/svg+xml;base64,${Buffer.from(svg320).toString("base64")}`;
+  const history = [
+    {
+      role: "user",
+      text: "Retouch this cabin photo with a sunset sky",
+      at: 1,
+      images: [{ id: "pic-orig", mime: "image/png", width: 64, height: 64 }],
+      mentions: [],
+      model: "",
+      thinking: "",
+    },
+    {
+      role: "assistant",
+      steps: [
+        {
+          kind: "tool",
+          name: "image_gen",
+          label: "Making a picture",
+          success: true,
+          route: null,
+          shown: null,
+          file: null,
+          images: [{
+            file: {
+              id: "pic-v1",
+              name: "cabin-sunset.png",
+              mime: "image/png",
+              size: 512,
+            },
+            caption: "",
+            generated: {
+              prompt: "Warm sunset sky",
+              model: "fal:alibaba/qwen-image-3.5/edit",
+              locked_pixels: false,
+              sources: [{ file_id: "pic-orig" }],
+            },
+          }],
+          products: null,
+          cards: null,
+          chart: null,
+          agent: null,
+          output: "",
+          arguments: null,
+        },
+        { kind: "text", html: "<p>Added a warm sunset sky.</p>" },
+      ],
+      replies: [],
+      model: "",
+    },
+    {
+      role: "user",
+      text: "Edit @cabin-sunset.png\n- Red box [580, 390, 720, 610]: Warm golden light inside the windows\nUse image 1 (the clean @picture file_id) as the base image and image 2 to locate the colored boxes and highlights.",
+      at: 2,
+      images: [{ id: "pic-guide-1", mime: "image/jpeg", width: 64, height: 64 }],
+      mentions: [{ kind: "picture", id: "pic-v1", name: "cabin-sunset.png" }],
+      model: "",
+      thinking: "",
+    },
+    {
+      role: "assistant",
+      steps: [
+        {
+          kind: "tool",
+          name: "image_gen",
+          label: "Making a picture",
+          success: true,
+          route: null,
+          shown: null,
+          file: null,
+          images: [{
+            file: {
+              id: "pic-v2",
+              name: "cabin-windows.png",
+              mime: "image/png",
+              size: 512,
+            },
+            caption: "",
+            generated: {
+              prompt: "Lit cabin windows",
+              model: "fal:alibaba/qwen-image-3.5/edit",
+              locked_pixels: true,
+              sources: [{ file_id: "pic-v1" }, { attached: 1 }],
+            },
+          }],
+          products: null,
+          cards: null,
+          chart: null,
+          agent: null,
+          output: "",
+          arguments: null,
+        },
+      ],
+      replies: [],
+      model: "",
+    },
+  ];
+
+  await openDesktop(page, {
+    ...responses,
+    open_session: history,
+    picture: dataPng,
+    provider_auth: {
+      can_change: true,
+      needs_setup: false,
+      chatgpt_connected: false,
+      chatgpt_email: null,
+      chatgpt_plan: null,
+      chatgpt_usage_url: "",
+      openrouter_connected: true,
+      openrouter_source: "oauth",
+      embeddings_enabled: false,
+      openrouter_chat: true,
+      can_connect_chatgpt: true,
+    },
+    server_keys: {
+      can_change: true,
+      keys: [{ service: "fal", configured: true, source: "saved", last4: "1234" }],
+    },
+  }, "simple");
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-one" } }));
+
+  // Only the first user picture card shows in chat (guide image and duplicate v1/v2 cards do not).
+  await expect(page.locator(".dpicwrap")).toHaveCount(1);
+  await expect(page.locator(".drpic")).toHaveCount(0);
+  await expect(page.locator(".dpicwrap .iter-badge")).toHaveText("3 versions");
+  await expect(page.locator(".diter-update")).toHaveCount(2);
+  await expect(page.locator(".diter-update").nth(1)).toContainText("v2");
+  await expect(page.locator(".diter-update").nth(1)).toContainText("Locked pixels");
+
+  // Clicking Edit on the first image opens the side panel on the newest version (v2).
+  await page.locator(".dpicwrap .edit-cta").click();
+  const side = page.locator("#side-panel");
+  await expect(side).toBeVisible();
+  await expect(side.locator(".cc-iters")).toContainText("v2");
+  await expect(side.getByRole("tab")).toHaveCount(3);
+
+  // Select Qwen-Image-3.5 (fal) and drop two color-coded region boxes (Red and Blue).
+  await side.getByLabel("Image editing model").selectOption("fal:alibaba/qwen-image-3.5/edit");
+  const canvas = side.getByLabel("Highlight canvas");
+  await expect(canvas).toBeVisible();
+  const box1 = await canvas.boundingBox();
+  if (!box1) throw new Error("No highlight canvas");
+  await page.mouse.click(box1.x + box1.width * 0.3, box1.y + box1.height * 0.4);
+  await side.getByLabel("Red box modification").fill("Add warm lantern glow");
+
+  const box2 = await canvas.boundingBox();
+  if (!box2) throw new Error("No highlight canvas after first region");
+  await page.mouse.click(box2.x + box2.width * 0.75, box2.y + box2.height * 0.65);
+  await side.getByLabel("Blue box modification").fill("Add pine tree");
+
+  await expect(side.getByLabel("Lock unmarked pixels")).toBeChecked();
+  await side.getByRole("button", { name: "Apply edit" }).click();
+
+  await expect.poll(async () => (await sent(page)).length).toBe(1);
+  const payload = (await sent(page))[0];
+  expect(payload).toMatchObject({
+    mentions: [{ kind: "picture", id: "pic-v2", name: "cabin-windows.png" }],
+    images: [expect.stringMatching(/^data:image\/jpeg;base64,/)],
+  });
+  expect(String(payload.message)).toContain("fal:alibaba/qwen-image-3.5/edit");
+  expect(String(payload.message)).toContain("Add warm lantern glow");
+  expect(String(payload.message)).toContain("Add pine tree");
+  expect(String(payload.message)).toContain("edit_boxes");
+  expect(errors).toEqual([]);
+});
+
+
 

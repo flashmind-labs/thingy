@@ -261,7 +261,7 @@ fn usual_extension(mime: &str) -> Option<&'static str> {
 }
 
 /// Whether `mime` is a type the apps draw as a picture.
-pub(super) fn is_picture(mime: &str) -> bool {
+pub(crate) fn is_picture(mime: &str) -> bool {
     matches!(
         mime,
         "image/png" | "image/jpeg" | "image/gif" | "image/webp"
@@ -330,13 +330,22 @@ pub(super) async fn kept(
         return Err(format!("The file is larger than {} MiB.", max >> 20));
     }
 
+    let read_len = if file.size == 0 {
+        max.saturating_add(1)
+    } else {
+        file.size
+    };
     let part = user
-        .file_part(file_id, 0, file.size)
+        .file_part(file_id, 0, read_len)
         .await
         .map_err(unread)?
         .ok_or_else(gone)?;
 
-    if part.data.len() as u64 != file.size {
+    if part.data.len() as u64 > max {
+        return Err(format!("The file is larger than {} MiB.", max >> 20));
+    }
+
+    if file.size > 0 && part.data.len() as u64 != file.size {
         return Err(format!("Could not read all of {file_id}."));
     }
 

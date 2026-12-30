@@ -274,8 +274,9 @@ impl MeshyTool {
             }
             FileKind::Image => {
                 let picture: Picture = serde_json::from_value(named.clone()).map_err(unread)?;
-                let url = input::load(&shared.user, shared.chat, &shared.sent, &picture).await?;
-                let (mime, data) = url
+                let loaded = input::load(&shared.user, shared.chat, &shared.sent, &picture).await?;
+                let (mime, data) = loaded
+                    .url
                     .strip_prefix("data:")
                     .and_then(|rest| rest.split_once(";base64,"))
                     .ok_or("The picture could not be read.")?;
