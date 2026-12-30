@@ -28,6 +28,7 @@ export interface Cron {
   next_run_at: string | null;
   chat_id: string | null;
   bot_id?: string | null;
+  fresh_thread?: boolean;
 }
 
 type RoutineMode = "list" | "actions" | "delete";
@@ -59,6 +60,7 @@ export interface RoutineForm extends ScheduleFields {
   label: string;
   prompt: string;
   botId: string | null;
+  thread: { kind: "fresh" } | { kind: "existing"; chat: string } | null;
   /// "prompt" when the prompt is missing, else what to show.
   error: string;
   busy: boolean;
@@ -72,7 +74,7 @@ export interface RoutineForm extends ScheduleFields {
 export type SuggestState = { kind: "idle" } | { kind: "busy" } | { kind: "failed"; message: string };
 
 const IDLE: SuggestState = { kind: "idle" };
-export const NR: RoutineForm = { edit: null, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", date: "", cron: "", botId: null, error: "", busy: false, suggest: IDLE, labelKey: 0 };
+export const NR: RoutineForm = { edit: null, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", date: "", cron: "", botId: null, thread: null, error: "", busy: false, suggest: IDLE, labelKey: 0 };
 /// Called when editing finishes or cancels; null returns to Routines.
 let formDone: (() => void) | null = null;
 
@@ -219,7 +221,7 @@ export const routineSchedule = () => scheduleOf(NR);
 export function renderRoutineNew(edit: Cron | null = null, fields: Partial<RoutineForm> = {}, onDone: (() => void) | null = null) {
   S.view = "rnew";
   formDone = onDone;
-  Object.assign(NR, { edit, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", cron: "", botId: null, error: "", busy: false, suggest: IDLE, date: dateValue(new Date()) }, fields);
+  Object.assign(NR, { edit, label: "", prompt: "", repeat: "day", days: [1], time: "08:00", cron: "", botId: null, thread: null, error: "", busy: false, suggest: IDLE, date: dateValue(new Date()) }, fields);
   drawRoutineNew();
   void loadBotsCache().then(() => { if (S.view === "rnew") drawRoutineNew(); });
   $$("#nrlabel").focus();
@@ -242,9 +244,14 @@ export function drawRoutineNew() {
   const go = NR.edit ? "Save" : "Create";
   const root = routinePage();
   flushSync(() => root.show({ view: "routine-editor", props: {
+    threads: S.cache.filter(chat => NR.botId && !chat.archived && chat.bot_id === NR.botId),
     form: NR, bots: cachedBots(), hints: hintModel([["tab", "next field"], [`⌘${ICON.ret}`, go.toLowerCase()], ["esc", "cancel"]]),
     input: (key: "label" | "prompt" | "time" | "date" | "cron", value: string) => { NR[key] = value; if (key === "cron") drawRoutineNew(); },
-    bot: (botId: string | null) => { NR.botId = botId; drawRoutineNew(); },
+    bot: (botId: string | null) => { NR.botId = botId; NR.thread = null; drawRoutineNew(); },
+    thread: (value: string) => {
+      NR.thread = !value ? null : value === "fresh" ? { kind: "fresh" } : { kind: "existing", chat: value };
+      drawRoutineNew();
+    },
     repeat: (repeat: Repeat) => { NR.repeat = repeat; drawRoutineNew(); },
     day: (d: number) => { NR.days = NR.days.includes(d) ? NR.days.filter(x => x !== d) : [...NR.days, d]; drawRoutineNew(); },
     suggest: () => void suggestRoutineName(),
@@ -275,7 +282,7 @@ export async function createRoutine() {
   NR.error = !prompt ? "prompt" : !schedule ? scheduleMissing() : "";
   if (NR.error) return drawRoutineNew();
   NR.busy = true;
-  return submitForm(invoke("create_cron", { label: NR.label.trim() || prompt.slice(0, 40), prompt, schedule, botId: NR.botId }));
+  return submitForm(invoke("create_cron", { label: NR.label.trim() || prompt.slice(0, 40), prompt, schedule, thread: NR.thread, botId: NR.botId }));
 }
 
 /// Asks the server for a name for the routine being edited and puts it in
@@ -320,10 +327,11 @@ export async function saveRoutine() {
   const changed = {
     label: label && label !== c.label ? label : null,
     schedule: sameSchedule(schedule, c.schedule) ? null : schedule,
-    botId: botChanged ? NR.botId : null,
+    thread: NR.thread,
+    botId: botChanged || NR.thread ? NR.botId : null,
     clearBot: botChanged && NR.botId === null,
   };
-  if (changed.label == null && changed.schedule == null && !botChanged) return cancelRoutineForm();
+  if (changed.label == null && changed.schedule == null && !botChanged && !NR.thread) return cancelRoutineForm();
   NR.busy = true;
   return submitForm(invoke("update_cron", { id: c.id, ...changed }));
 }

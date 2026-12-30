@@ -97,7 +97,7 @@ pub(crate) use bots::AVATAR_COLORS;
 pub use bots::{BotRow, BotTool, NewBot, UpdateBot};
 pub use credentials::{CredentialRow, GitHubAccountRow, NewCredential, NewGitHubAccount};
 pub(crate) use cron_jobs::{ArmedCronJob, decode_schedule};
-pub(crate) use crons::{CronRun, LabelSource, RoutineName, UnnamedRoutine};
+pub(crate) use crons::{CronRun, LabelSource, RoutineName, RoutineUpdate, UnnamedRoutine};
 use dashboard_folders::DashboardFolders;
 pub use dashboards::{DashboardQuery, DashboardRow, SaveDashboard};
 pub use devices::{PushDevice, PushService, PushToken};

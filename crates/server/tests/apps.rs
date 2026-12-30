@@ -33,20 +33,21 @@ use thingy_server::{
     browser::BrowserHost,
     memory::starters::Generator,
     protocol::{
-        AddHighlight, AddMcpServer, AgentName, ApiError, AppEvent, BrowserEvent, BrowserInput,
-        CancelRun, Chat, CreateCron, DeleteLocation, DeletePlace, DeleteTurnsFrom, DeviceKind,
-        DeviceQuery, DistanceTo, Event, ExistingSessions, FindPicture, GetAgents,
-        GetCustomInstructions, GetEvents, GetKitesurf, GetOnePassword, GetRun, GetSession,
-        GetSessionAgents, GetSessionFiles, GetSessionImages, GetSessionMemories, GetToolOutput,
-        GetUpdates, GetUsageBreakdown, Health, Highlight, HistoryEntry, InviteDevice,
-        KitesurfState, LinkDevice, ListCrons, ListDevices, ListHighlights, ListMcpServers,
-        ListPlaces, ListSecrets, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES, MeetingHeard,
-        MeetingLine, MeetingName, MemorySource, Mention, MentionKind, MessageBody, Notice,
-        PeekInvite, PinSession, PreviewMemories, RefreshOnePassword, RemoveDevice, RemoveHighlight,
-        ReorderPinnedSessions, RunEvent, SecretText, Session, SetAgents, SetCustomInstructions,
-        SetKitesurf, SetOnePassword, SpokenTurns, SteerRunWith, Steered, SuggestPrompts,
-        TranscribeMeeting, Update, UpdateLocation, UpdateMemory, UpdatePlace, Upload,
-        UpsertPersonProfile, UsageGroup, UsageSubject, WatchBrowser,
+        AddHighlight, AddMcpServer, AgentName, ApiError, AppEvent, BotMemoryEdit, BrowserEvent,
+        BrowserInput, CancelRun, Chat, CreateBot, CreateCron, DeleteLocation, DeletePlace,
+        DeleteTurnsFrom, DeviceKind, DeviceQuery, DistanceTo, Event, ExistingSessions, FindPicture,
+        GetAgents, GetCustomInstructions, GetEvents, GetKitesurf, GetOnePassword, GetRun,
+        GetSession, GetSessionAgents, GetSessionFiles, GetSessionImages, GetSessionMemories,
+        GetToolOutput, GetUpdates, GetUsageBreakdown, Health, Highlight, HistoryEntry,
+        InviteDevice, KitesurfState, LinkDevice, ListBots, ListCrons, ListDevices, ListHighlights,
+        ListMcpServers, ListPlaces, ListSecrets, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES,
+        MeetingHeard, MeetingLine, MeetingName, MemorySource, Mention, MentionKind, MessageBody,
+        Notice, PeekInvite, PinSession, PreviewMemories, RefreshOnePassword, RemoveDevice,
+        RemoveHighlight, ReorderPinnedSessions, RoutineThread, RunCron, RunEvent, SecretText,
+        Session, SetAgents, SetCustomInstructions, SetKitesurf, SetOnePassword, SpokenTurns,
+        SteerRunWith, Steered, SuggestPrompts, TranscribeMeeting, Update, UpdateBot, UpdateCron,
+        UpdateLocation, UpdateMemory, UpdatePlace, Upload, UpsertPersonProfile, UsageGroup,
+        UsageSubject, WatchBrowser,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
         http as wire,
@@ -198,13 +199,26 @@ impl LlmProvider for ProviderStub {
                 .join("\n");
         }
 
-        // The arguments for `memory`, as the test writes them.
-        let memory = request
+        let (memory_tool, memory) = request
             .messages
             .iter()
             .rfind(|m| m.role == Role::User)
-            .and_then(|m| m.content.strip_prefix("Memory ").map(str::to_owned))
-            .unwrap_or_else(|| json!({"action":"store","content":"Prefers tea"}).to_string());
+            .and_then(|m| {
+                m.content
+                    .strip_prefix("Private ")
+                    .map(|args| ("bot_memory", args.to_owned()))
+                    .or_else(|| {
+                        m.content
+                            .strip_prefix("Memory ")
+                            .map(|args| ("memory", args.to_owned()))
+                    })
+            })
+            .unwrap_or_else(|| {
+                (
+                    "memory",
+                    json!({"action":"store","content":"Prefers tea"}).to_string(),
+                )
+            });
         // The place a "Find ..." or "Where is ..." message looks for on the map.
         let place = request
             .messages
@@ -279,7 +293,7 @@ impl LlmProvider for ProviderStub {
                 yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
                 return;
             } else if !is_tool_result {
-                yield Ok(StreamEvent::ToolCallStart { index: 0, id: Uuid::new_v4().to_string(), name: "memory".into() });
+                yield Ok(StreamEvent::ToolCallStart { index: 0, id: Uuid::new_v4().to_string(), name: memory_tool.into() });
                 yield Ok(StreamEvent::ToolCallDelta { index: 0, arguments: memory });
                 yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
                 return;
@@ -1011,6 +1025,16 @@ async fn memory(c: &Client, arguments: serde_json::Value) -> String {
 }
 
 async fn memory_in(c: &Client, session_id: Uuid, arguments: serde_json::Value) -> String {
+    memory_call(c, session_id, None, "Memory", arguments).await
+}
+
+async fn memory_call(
+    c: &Client,
+    session_id: Uuid,
+    bot_id: Option<String>,
+    prefix: &str,
+    arguments: Value,
+) -> String {
     let chat = Chat {
         mentions: Vec::new(),
         browser: false,
@@ -1018,7 +1042,7 @@ async fn memory_in(c: &Client, session_id: Uuid, arguments: serde_json::Value) -
         openui: false,
         session_id,
         request_id: Uuid::new_v4(),
-        message: format!("Memory {arguments}"),
+        message: format!("{prefix} {arguments}"),
         images: Vec::new(),
         model: None,
         thinking: None,
@@ -1036,17 +1060,157 @@ async fn memory_in(c: &Client, session_id: Uuid, arguments: serde_json::Value) -
         tool_arguments: false,
         thinking_pick: None,
         model_pick: None,
-        bot_id: None,
+        bot_id,
     };
     let mut replies = c.stream(&chat).await.unwrap();
     drain(&mut replies)
         .await
         .into_iter()
         .find_map(|event| match event {
-            RunEvent::ToolResult { name, output, .. } if name == "memory" => Some(output),
+            RunEvent::ToolResult { name, output, .. }
+                if name == "memory" || name == "bot_memory" =>
+            {
+                Some(output)
+            }
             _ => None,
         })
         .expect("the memory tool runs")
+}
+
+fn custom_bot(name: &str) -> CreateBot {
+    CreateBot {
+        name: name.into(),
+        description: String::new(),
+        instructions: String::new(),
+        avatar_color: None,
+        model: None,
+        apps: vec![],
+        mcp_servers: vec![],
+        builtin_tools: vec!["memory".into()],
+    }
+}
+
+#[tokio::test]
+async fn bot_memory_routines_use_only_the_chosen_bots_threads() {
+    let h = Harness::new().await;
+    let c = h.client().await;
+    let bot = c.call(&custom_bot("Planner")).await.unwrap();
+    let other = c.call(&custom_bot("Reviewer")).await.unwrap();
+    let chat = Uuid::new_v4();
+    memory_call(
+        &c,
+        chat,
+        Some(bot.id.clone()),
+        "Private",
+        json!({"topic":"format","note":"Use lists"}),
+    )
+    .await;
+    let create = |id| CreateCron {
+        thread: Some(RoutineThread::Existing { chat }),
+        label: "Daily review".into(),
+        prompt: "Review plans".into(),
+        schedule: "0 8 * * *".into(),
+        bot_id: Some(id),
+    };
+    assert!(c.call(&create(other.id)).await.is_err());
+    let id = c.call(&create(bot.id.clone())).await.unwrap();
+    let run = RunCron { id: id.clone() };
+    assert_eq!(c.call(&run).await.unwrap(), chat.to_string());
+    c.call(&UpdateCron {
+        id,
+        enabled: None,
+        label: None,
+        schedule: None,
+        bot_id: Some(bot.id.clone()),
+        clear_bot: false,
+        thread: Some(RoutineThread::Fresh),
+    })
+    .await
+    .unwrap();
+    let next = c.call(&run).await.unwrap();
+    let last = c.call(&run).await.unwrap();
+    assert_ne!(next, chat.to_string());
+    assert_ne!(next, last);
+    let list = c.call(&ListCrons {}).await.unwrap();
+    assert!(list[0].fresh_thread);
+    assert_eq!(list[0].chat_id.as_ref(), Some(&last));
+    assert_eq!(list[0].bot_id, Some(bot.id));
+}
+
+#[tokio::test]
+async fn bot_memory_is_private_across_threads_and_assistant_memory_is_read_only() {
+    let h = Harness::new().await;
+    let c = h.client().await;
+    let first = c.call(&custom_bot("Planner")).await.unwrap();
+    let second = c.call(&custom_bot("Reviewer")).await.unwrap();
+    let note = json!({"topic":"format","note":"Use compact timelines"});
+    let saved = memory_call(&c, Uuid::new_v4(), Some(first.id.clone()), "Private", note).await;
+    assert!(saved.contains("Updated this bot"), "{saved}");
+
+    for bot in [first.id.clone(), second.id.clone()] {
+        let own = bot != second.id;
+        let result = memory_call(
+            &c,
+            Uuid::new_v4(),
+            Some(bot),
+            "Memory",
+            json!({"action":"store","content":"global change"}),
+        )
+        .await;
+        assert!(result.contains("not available"), "{result}");
+        assert_eq!(
+            h.provider
+                .context
+                .lock()
+                .unwrap()
+                .contains("Use compact timelines"),
+            own
+        );
+    }
+    let saved = c.call(&ListBots {}).await.unwrap().remove(0);
+    assert_eq!(saved.memories["format"], "Use compact timelines");
+    let edit = |previous, notes| UpdateBot {
+        id: first.id.clone(),
+        name: None,
+        description: None,
+        instructions: None,
+        avatar_color: None,
+        model: None,
+        clear_model: false,
+        apps: None,
+        mcp_servers: None,
+        builtin_tools: Some(vec![]),
+        enabled: None,
+        memory_edit: Some(BotMemoryEdit { previous, notes }),
+    };
+    let mut notes = saved.memories.clone();
+    notes.insert("format".into(), "Use tables".into());
+    let change = edit(saved.memories, notes.clone());
+    let updated = c.call(&change).await.unwrap();
+    assert_eq!(updated.memories, notes);
+    assert!(updated.builtin_tools.is_empty());
+    assert!(c.call(&change).await.is_err());
+    let cleared = c.call(&edit(notes, Default::default())).await.unwrap();
+    assert!(cleared.memories.is_empty());
+
+    let saved = memory_call(
+        &c,
+        Uuid::new_v4(),
+        Some(first.id),
+        "Private",
+        json!({"topic":"format","note":"Use lists"}),
+    )
+    .await;
+    assert!(saved.contains("Updated this bot"), "{saved}");
+    assert!(
+        !h.provider
+            .tools
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|name| name == "memory")
+    );
+    assert!(!h.provider.context.lock().unwrap().contains("Use tables"));
 }
 
 #[tokio::test]
@@ -1580,6 +1744,7 @@ async fn picks_of_the_at_menu_reach_the_model_and_only_the_users_own() {
         .unwrap();
     let routine = c
         .call(&CreateCron {
+            thread: None,
             label: "Morning summary".into(),
             prompt: "Sum up my mail".into(),
             schedule: "0 8 * * *".into(),
@@ -2503,6 +2668,7 @@ async fn arriving_at_a_place_starts_its_routine_once() {
         .unwrap();
     let id = gym.id.to_string();
     c.call(&CreateCron {
+        thread: None,
         label: "Log my weights".into(),
         prompt: "Remind me to log weights".into(),
         schedule: format!("arrive:{id}:daily"),

@@ -319,21 +319,25 @@ pub(crate) async fn submit(
     // Run in the chat the routine was set up from, so its reply lands
     // there. A routine made outside a chat gets a chat on its first run and
     // keeps replying in it.
-    let origin = match job
-        .metadata
-        .get("session_id")
-        .and_then(|v| v.as_str())
-        .and_then(|v| v.parse::<Uuid>().ok())
-    {
-        Some(id) => Some(id),
-        None => {
-            let claimed = app.store.claim_cron_session(job.id, Uuid::new_v4()).await?;
+    let origin = if job.metadata["fresh_thread"] == true {
+        Some(Uuid::new_v4())
+    } else {
+        match job
+            .metadata
+            .get("session_id")
+            .and_then(|v| v.as_str())
+            .and_then(|v| v.parse::<Uuid>().ok())
+        {
+            Some(id) => Some(id),
+            None => {
+                let claimed = app.store.claim_cron_session(job.id, Uuid::new_v4()).await?;
 
-            if claimed.is_some() {
-                app.store.notify_crons_changed();
+                if claimed.is_some() {
+                    app.store.notify_crons_changed();
+                }
+
+                claimed
             }
-
-            claimed
         }
     };
     let chat = origin.unwrap_or_else(Uuid::new_v4);
@@ -919,12 +923,13 @@ pub fn register_tools(
     store: Store,
     user: Arc<User>,
     session_id: Option<&str>,
+    bot_id: Option<&str>,
     timezone: Option<&str>,
 ) {
     let user_id = user.id().to_owned();
     let cron_store = Arc::new(ThingyCronStore::for_user(store, &user_id));
     let cron_registry = Arc::new(CronRegistry::new(cron_store));
-    let mut metadata = json!({"user_id": user_id});
+    let mut metadata = json!({"user_id": user_id, "bot_id": bot_id});
 
     if let Some(chat) = session_id.and_then(|id| Uuid::parse_str(id).ok()) {
         metadata["session_id"] = json!(chat.to_string());

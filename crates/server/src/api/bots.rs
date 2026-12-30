@@ -4,7 +4,7 @@ use super::{Reply, found};
 use crate::{
     api::router::Cx,
     protocol::*,
-    store::{BotTool, NewBot, UpdateBot as StoreUpdateBot},
+    store::{NewBot, UpdateBot as StoreUpdateBot},
 };
 
 pub(super) async fn list_bots(cx: Cx, _: ListBots) -> Reply<Vec<Bot>> {
@@ -23,16 +23,6 @@ pub(super) async fn create_bot(cx: Cx, req: CreateBot) -> Reply<Bot> {
         return Err(ApiError::bad_request(format!("unknown model '{model}'")));
     }
 
-    let builtin_tools =
-        if req.builtin_tools.is_empty() && req.apps.is_empty() && req.mcp_servers.is_empty() {
-            BotTool::DEFAULTS
-                .iter()
-                .map(|t| t.as_ref().to_owned())
-                .collect()
-        } else {
-            req.builtin_tools
-        };
-
     let row = cx
         .user
         .create_bot(NewBot {
@@ -43,7 +33,7 @@ pub(super) async fn create_bot(cx: Cx, req: CreateBot) -> Reply<Bot> {
             model: req.model.as_deref(),
             apps: &req.apps,
             mcp_servers: &req.mcp_servers,
-            builtin_tools: &builtin_tools,
+            builtin_tools: &req.builtin_tools,
         })
         .await
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
@@ -73,6 +63,7 @@ pub(super) async fn update_bot(cx: Cx, req: UpdateBot) -> Reply<Bot> {
         .update_bot(
             req.id.trim(),
             StoreUpdateBot {
+                memory_edit: req.memory_edit.as_ref(),
                 name: req.name.as_deref(),
                 description: req.description.as_deref(),
                 instructions: req.instructions.as_deref(),

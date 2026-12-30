@@ -249,7 +249,7 @@ impl Harness {
         let reminder = crons.iter().find(|cron| cron.prompt == task).unwrap();
         let past = Some("2020-01-01T09:00:00+00:00");
         let user = &self.user;
-        let changed = user.update_cron_with_bot(&reminder.id, None, None, past, None);
+        let changed = user.update_cron_with_bot(&reminder.id, None, None, past, None, None);
         assert!(changed.await.unwrap());
     }
 

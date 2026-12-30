@@ -139,10 +139,14 @@ impl App {
         }
 
         let chat = Uuid::parse_str(&run.session_id)?;
-        let bot: Option<BotRow> = match message.bot_id.as_deref() {
-            Some(id) => user.get_bot(id).await?,
-            None => user.chat_bot(chat).await?,
-        };
+        let bot: Option<BotRow> = user.chat_bot(chat).await?;
+
+        if let Some(requested) = &message.bot_id
+            && bot.as_ref().is_none_or(|bound| bound.id != *requested)
+        {
+            bail!("The requested bot does not own this chat.");
+        }
+
         let bot_model = bot
             .as_ref()
             .and_then(|b| b.model.as_deref())
@@ -311,6 +315,7 @@ impl App {
             run,
             user,
             tools::Caller {
+                bot_id: bot.as_ref().map(|bot| bot.id.as_str()),
                 recalled: tool_memories.clone(),
                 timezone: timezone.as_deref(),
                 origin: message.origin,
@@ -322,8 +327,15 @@ impl App {
         let allow_builtin = |tool: BotTool| bot.as_ref().is_none_or(|b| b.has_builtin(tool));
 
         if let Some(bot) = &bot {
-            if !bot.has_builtin(BotTool::Memory) {
-                registry.remove("memory");
+            registry.remove("memory");
+            if bot.has_builtin(BotTool::Memory) {
+                registry.register(tools::recall_tool(user));
+            }
+            if !untrusted && !background {
+                registry.register(Arc::new(tools::bots::BotMemoryTool {
+                    user: user.clone(),
+                    bot_id: bot.id.clone(),
+                }));
             }
             if !bot.has_builtin(BotTool::Routines) {
                 cron::remove_changing_tools(&mut registry);
@@ -991,7 +1003,6 @@ impl App {
         // A turn nobody watches, or one on untrusted text, spawns none.
         let toolkit = (!background && !untrusted).then(|| {
             let mut plain: Vec<Arc<dyn Tool>> = vec![
-                tools::recall_tool(user),
                 tools::time_tool(),
                 Arc::new(tools::SendImageTool),
                 Arc::new(tools::ReadFileTool::new(
@@ -1001,6 +1012,10 @@ impl App {
                     describer.clone(),
                 )),
             ];
+
+            if allow_builtin(BotTool::Memory) {
+                plain.push(tools::recall_tool(user));
+            }
 
             if let Some(search) = &web.search {
                 plain.push(search.clone());
@@ -1336,6 +1351,7 @@ impl App {
         let mut recalled = if allow_builtin(BotTool::Memory) {
             saved_memories(user, &mut conversation, None).await
         } else {
+            memory_context::discard_saved(&mut conversation);
             Vec::new()
         };
         let query = if !allow_builtin(BotTool::Memory) {
@@ -1786,7 +1802,7 @@ impl App {
         let mut memory_score = None;
         // Whether the user corrected the last turn's approach, worth a skill review now.
         let mut corrected = false;
-        let keeps_memory = !untrusted && (!background || answer.is_some());
+        let keeps_memory = bot.is_none() && !untrusted && (!background || answer.is_some());
         // A chat's first turn sets where its memory starts, even when it is not captured now.
         let session = SessionRef {
             user: user.id().to_owned(),
@@ -1860,7 +1876,7 @@ impl App {
             let follow_up_state = follow_up_input.to_string();
 
             let scoring = async {
-                if user.decision().is_none() {
+                if bot.is_some() || user.decision().is_none() {
                     return TurnScores::default();
                 }
 
@@ -2268,7 +2284,7 @@ impl App {
         }
 
         // A routine's turns were written once, not asked, so they teach no skill.
-        if status == RunStatus::Completed && !background {
+        if status == RunStatus::Completed && !background && bot.is_none() {
             let calls = crate::memory::skills::tool_calls(
                 conversation
                     .entries()

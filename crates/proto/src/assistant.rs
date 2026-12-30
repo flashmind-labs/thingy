@@ -1,7 +1,22 @@
 //! What the assistant keeps for the user: what Thingy remembers about them,
 //! the skills it learns, and crons with the places they can start on.
 
+use std::collections::BTreeMap;
 use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RoutineThread {
+    Fresh,
+    Existing { chat: Uuid },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BotMemoryEdit {
+    pub previous: BTreeMap<String, String>,
+    pub notes: BTreeMap<String, String>,
+}
 
 #[derive(
     Debug,
@@ -319,6 +334,8 @@ ffi_structs! {
     }
 
     pub struct Cron {
+        #[serde(default)]
+        pub fresh_thread: bool,
         pub id: String,
         pub label: String,
         pub prompt: String,
@@ -340,6 +357,8 @@ ffi_structs! {
 
     /// A user-defined custom bot with its own persona, goal, and scoped tools.
     pub struct Bot {
+        #[serde(default)]
+        pub memories: BTreeMap<String, String>,
         pub id: String,
         pub name: String,
         pub description: String,

@@ -200,3 +200,77 @@ test("running a routine on an open chat shows the separator and live progress im
   expect(errors).toEqual([]);
 });
 
+
+const botSettings = { list_grants: [], list_apps: [], list_mcp_servers: [], owner_models: { choices: [], jobs: [], chat: { model: "example" }, suggested: [] }, list_crons: [] };
+
+const planner = {
+  id: "planner", name: "Planner", enabled: true, avatar_color: "mint",
+  description: "", instructions: "", model: null, apps: [], mcp_servers: [], builtin_tools: ["memory"],
+  memories: {},
+};
+
+test("bot settings start with assistant memory on and let the user opt out", async ({ page }) => {
+  const errors = pageErrors(page);
+  await openDesktop(page, { ...botSettings, create_bot: { id: "planner", name: "Planner", builtin_tools: ["web"] } }, "simple");
+  await page.getByRole("button", { name: "New bot", exact: true }).click();
+  const access = page.getByRole("checkbox", { name: "Read assistant memory" });
+  await expect(access).toBeChecked();
+  await access.uncheck();
+  await page.getByLabel("Bot name").fill("Planner");
+  await page.getByRole("button", { name: /^Create/ }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls()
+    .find(call => call.command === "create_bot")?.args.builtinTools)).toEqual(["web"]);
+  expect(errors).toEqual([]);
+});
+
+test("bot settings save private notes and limit routine threads to this bot", async ({ page }) => {
+  const errors = pageErrors(page);
+  const bot = { ...planner, memories: { format: "Use lists", day: "Friday" } };
+  const chat = { id: "week", title: "Weekly plan", bot_id: bot.id, updated_at: 1, pinned: true };
+  await openDesktop(page, {
+    ...botSettings, list_bots: [bot], update_bot: bot, open_session: [],
+    session_agents: [], session_files: [], session_sources: [],
+    list_sessions: [chat, { ...chat, id: "other", title: "Other chat", bot_id: "other" }],
+  }, "simple");
+  await page.locator(".cc-bot-open").click();
+  await page.getByRole("button", { name: "Configure" }).click();
+  await page.getByText("Private memories (2)").click();
+  await page.getByLabel("format", { exact: true }).fill("Use tables");
+  await page.getByRole("button", { name: "Delete memory day" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls()
+    .find(call => call.command === "update_bot")?.args.memoryEdit))
+    .toEqual({ previous: bot.memories, notes: { format: "Use tables" } });
+
+  await page.getByRole("button", { name: "Configure" }).click();
+  await page.getByText("More options", { exact: true }).click();
+  await page.getByRole("button", { name: "+ Add routine" }).click();
+  const threads = page.getByRole("combobox", { name: "Thread" });
+  await expect(threads.locator("option")).toHaveText(["One dedicated thread", "New thread every run", "Weekly plan"]);
+  await threads.selectOption(chat.id);
+  await page.locator("#nrprompt").fill("Review plans");
+  await page.getByRole("button", { name: /^Create/ }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls()
+    .find(call => call.command === "create_cron")?.args.thread)).toEqual({ kind: "existing", chat: chat.id });
+  expect(errors).toEqual([]);
+});
+
+test("an existing bot routine can start a new thread on every run", async ({ page }) => {
+  const errors = pageErrors(page);
+  await openDesktop(page, {
+    list_sessions: [{ ...uploadSession, bot_id: planner.id }],
+    open_session: sessionHistory, session_agents: [], session_files: [], session_sources: [],
+    ...botSettings, list_bots: [planner], list_crons: [{ ...hourlyRoutine, bot_id: planner.id }],
+    update_cron: null,
+  });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-upload" } }));
+  await page.getByRole("button", { name: "Configure" }).click();
+  await page.getByText("More options", { exact: true }).click();
+  await page.locator(".bot-routine-row").getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("combobox", { name: "Thread" }).selectOption("fresh");
+  await page.getByRole("button", { name: /^Save/ }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls()
+    .find(call => call.command === "update_cron")?.args))
+    .toMatchObject({ id: hourlyRoutine.id, botId: planner.id, thread: { kind: "fresh" } });
+  expect(errors).toEqual([]);
+});

@@ -28,7 +28,7 @@ impl Store {
     pub(crate) async fn watched_chats(&self, since: DateTime<Utc>) -> Result<Vec<ChatActivity>> {
         let rows = sqlx::query(&format!(
             "SELECT {ACTIVITY} FROM chats c JOIN chat_members m ON m.chat_id = c.id
-             WHERE c.kind = 'session' AND c.updated_at >= $1
+             WHERE c.kind = 'session' AND c.bot_id IS NULL AND c.updated_at >= $1
              ORDER BY c.updated_at"
         ))
         .bind(since)
@@ -45,7 +45,7 @@ impl Store {
     ) -> Result<Option<ChatActivity>> {
         let row = sqlx::query(&format!(
             "SELECT {ACTIVITY} FROM chats c JOIN chat_members m ON m.chat_id = c.id
-             WHERE c.kind = 'session' AND m.user_id = $1 AND c.id = $2"
+             WHERE c.kind = 'session' AND c.bot_id IS NULL AND m.user_id = $1 AND c.id = $2"
         ))
         .bind(user)
         .bind(chat)

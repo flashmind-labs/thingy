@@ -57,6 +57,7 @@ pub async fn update_bot(
     mcp_servers: Option<Vec<String>>,
     builtin_tools: Option<Vec<String>>,
     enabled: Option<bool>,
+    memory_edit: Option<thingy_proto::BotMemoryEdit>,
 ) -> Result<Bot> {
     plain(
         thingy
@@ -72,6 +73,7 @@ pub async fn update_bot(
                 mcp_servers,
                 builtin_tools,
                 enabled,
+                memory_edit,
             })
             .await,
         "bot",

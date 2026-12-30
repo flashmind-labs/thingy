@@ -85,6 +85,9 @@ macro_rules! sample_values {
 }
 
 sample_values! {
+    RoutineThread => [RoutineThread::Fresh, RoutineThread::Existing { chat: Uuid::nil() }]
+    BTreeMap<String, String> => [BTreeMap::from([("topic".to_owned(), "note".to_owned())])]
+    BotMemoryEdit => [BotMemoryEdit { previous: BTreeMap::new(), notes: BTreeMap::new() }]
     () => [()]
     bool => [true, false]
     u8 => [7]

@@ -1215,7 +1215,11 @@ impl Tool for CallBotTool {
         };
 
         let today = turn.user.today().await;
-        let mut bot_context = format!("Today is {today}.\nBot name: {}", bot.name);
+        let mut bot_context = format!(
+            "Today is {today}.\nBot name: {}\n{}",
+            bot.name,
+            bot.memory_context()
+        );
         if !bot.description.trim().is_empty() {
             bot_context.push_str("\nGoal: ");
             bot_context.push_str(bot.description.trim());

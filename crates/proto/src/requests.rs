@@ -155,11 +155,11 @@ requests! {
     /// `leave:<place id>` starts it on arriving at or leaving a saved place
     /// instead of at a time; ending it in `:daily` runs it once a day at most,
     /// and in `:once` only the next time.
-    15 CreateCron { label: String, prompt: String, schedule: String, #[serde(default)] bot_id: Option<String> } => Call<String>
+    15 CreateCron { #[serde(default)] thread: Option<RoutineThread>, label: String, prompt: String, schedule: String, #[serde(default)] bot_id: Option<String> } => Call<String>
     /// Returns whether the cron is now enabled.
     16 ToggleCron { id: String } => Call<bool>
     17 DeleteCron { id: String } => Call<()>
-    18 UpdateCron { id: String, enabled: Option<bool>, label: Option<String>, schedule: Option<String>, #[serde(default)] bot_id: Option<String>, #[serde(default)] clear_bot: bool } => Call<()>
+    18 UpdateCron { #[serde(default)] thread: Option<RoutineThread>, id: String, enabled: Option<bool>, label: Option<String>, schedule: Option<String>, #[serde(default)] bot_id: Option<String>, #[serde(default)] clear_bot: bool } => Call<()>
     /// `fcm_token` is the push token: Firebase's, or with `apns` set, the
     /// one Apple gave an iPhone for that environment.
     19 RegisterDevice {
@@ -1705,6 +1705,8 @@ requests! {
     } => Call<Bot>
     /// Updates a custom bot owned by the caller.
     494 UpdateBot {
+        #[serde(default)]
+        memory_edit: Option<BotMemoryEdit>,
         id: String,
         #[serde(default)]
         name: Option<String>,

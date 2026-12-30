@@ -46,4 +46,22 @@ impl User {
 
         Ok(deleted)
     }
+
+    pub(crate) async fn save_bot_memory(&self, bot: &str, topic: &str, note: &str) -> Result<bool> {
+        // Apply one key at a time so concurrent threads can update different topics.
+        let result = sqlx::query(
+            "UPDATE bots SET memories = CASE WHEN $4::text = '' THEN memories - $3::text
+             ELSE memories || jsonb_build_object($3::text, $4::text) END
+             WHERE user_id = $1 AND id = $2 AND ($4 = '' OR
+             length((memories || jsonb_build_object($3::text, $4::text))::text) <= 4000)",
+        )
+        .bind(self.id())
+        .bind(bot)
+        .bind(topic)
+        .bind(note)
+        .execute(self.store.pool())
+        .await?;
+
+        Ok(result.rows_affected() == 1)
+    }
 }

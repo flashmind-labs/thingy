@@ -24,6 +24,7 @@ const MAX_TASK: usize = 4000;
 const MAX_TOOL_NAME: usize = 128;
 
 pub(crate) struct EventRoutineTool {
+    pub bot_id: Option<String>,
     pub user: Arc<User>,
     /// The chat it is asked for in.
     pub chat: Option<Uuid>,
@@ -97,8 +98,13 @@ impl Tool for EventRoutineTool {
         let schedule = EventTrigger(topic).to_string();
 
         let (label, task) = (&args.label, args.task.trim());
-        let created = match self.chat {
-            Some(chat) if topic == Topic::Listeners => {
+        let created = match (&self.bot_id, self.chat) {
+            (Some(bot), _) => {
+                self.user
+                    .create_cron_for_bot(label, &schedule, task, Some(bot), None)
+                    .await
+            }
+            (None, Some(chat)) if topic == Topic::Listeners => {
                 self.user
                     .create_cron_in_chat(label, &schedule, task, chat)
                     .await

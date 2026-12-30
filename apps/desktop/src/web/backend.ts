@@ -1427,9 +1427,15 @@ export async function webInvoke<T = unknown>(
     case "list_crons":
       return (await client.call("ListCrons", {})) as T;
     case "create_cron":
-      return (await client.call("CreateCron", args)) as T;
+      return (await client.call("CreateCron", {
+        label: args.label, prompt: args.prompt, schedule: args.schedule,
+        bot_id: args.botId, thread: args.thread,
+      })) as T;
     case "update_cron":
-      return (await client.call("UpdateCron", args)) as T;
+      return (await client.call("UpdateCron", {
+        id: args.id, label: args.label, schedule: args.schedule, enabled: args.enabled,
+        bot_id: args.botId, clear_bot: args.clearBot ?? false, thread: args.thread,
+      })) as T;
     case "delete_cron":
       return (await client.call("DeleteCron", { id: strArg(args, "id") })) as T;
     case "toggle_cron":
@@ -1451,9 +1457,18 @@ export async function webInvoke<T = unknown>(
     case "list_bots":
       return (await client.call("ListBots", {})) as T;
     case "create_bot":
-      return (await client.call("CreateBot", args)) as T;
-    case "update_bot":
-      return (await client.call("UpdateBot", args)) as T;
+    case "update_bot": {
+      const fields = {
+        name: args.name, description: args.description, instructions: args.instructions,
+        model: args.model, apps: args.apps, builtin_tools: args.builtinTools,
+        mcp_servers: args.mcpServers, avatar_color: args.avatarColor,
+      };
+      if (cmd === "create_bot") return (await client.call("CreateBot", fields)) as T;
+      return (await client.call("UpdateBot", {
+        ...fields, id: args.id, enabled: args.enabled, memory_edit: args.memoryEdit,
+        clear_model: args.clearModel ?? false,
+      })) as T;
+    }
     case "delete_bot":
       return (await client.call("DeleteBot", { id: strArg(args, "id") })) as T;
 

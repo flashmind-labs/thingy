@@ -13,6 +13,7 @@ export type BotToolGroup =
   | "screen";
 
 export interface Bot {
+  memories: Record<string, string>;
   id: string;
   name: string;
   description: string;
@@ -49,7 +50,6 @@ export interface BotToolOption {
 }
 
 export const BOT_TOOL_GROUPS: readonly BotToolOption[] = [
-  { id: "memory", label: "Memory", detail: "Share and search your Thingy memories" },
   { id: "web", label: "Web search & browse", detail: "Search the web and read pages" },
   { id: "files", label: "Files & images", detail: "Read, send, and generate files or images" },
   { id: "shell", label: "Shell commands", detail: "Run commands on the server or linked Mac" },
@@ -72,6 +72,7 @@ export function changesBots(tool: string, success: boolean): boolean {
 }
 
 export interface BotDraft {
+  memories: Record<string, string>;
   name: string;
   description: string;
   instructions: string;
@@ -109,6 +110,7 @@ export function normalizeBotColor(raw: string | null | undefined): BotColor {
 
 export function emptyBotDraft(): BotDraft {
   return {
+    memories: {},
     name: "",
     description: "",
     instructions: "",
@@ -123,6 +125,7 @@ export function emptyBotDraft(): BotDraft {
 
 export function botDraftFrom(bot: Bot): BotDraft {
   return {
+    memories: bot.memories ?? {},
     name: bot.name,
     description: bot.description,
     instructions: bot.instructions,

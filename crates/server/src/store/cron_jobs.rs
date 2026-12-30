@@ -14,7 +14,7 @@ use sqlx::{Row, postgres::PgRow, types::Json};
 use uuid::Uuid;
 
 pub(super) const COLUMNS: &str = "id, user_id, label, prompt, schedule, enabled, run_once, created_at, \
-    last_run_at, chat_id::text AS session_id, kind, bot_id";
+    last_run_at, chat_id::text AS session_id, kind, bot_id, fresh_thread";
 
 /// A recurring cron job together with when its active schedule was last armed.
 #[derive(Debug, Clone)]
@@ -39,7 +39,7 @@ pub(super) fn job_from(row: &PgRow) -> Result<CronJob> {
         task: row.try_get("prompt")?,
         enabled: row.try_get("enabled")?,
         once: row.try_get("run_once")?,
-        metadata: json!({"user_id": user_id, "label": label, "session_id": session_id, "kind": kind, "bot_id": bot_id}),
+        metadata: json!({"user_id": user_id, "label": label, "session_id": session_id, "kind": kind, "bot_id": bot_id, "fresh_thread": row.try_get::<bool, _>("fresh_thread")?}),
         created_at: row.try_get("created_at")?,
         last_run: row.try_get("last_run_at")?,
     })

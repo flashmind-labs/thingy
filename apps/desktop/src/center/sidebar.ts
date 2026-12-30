@@ -579,7 +579,8 @@ function botReact(bot: Bot) {
     onOpenBot: () => {
       expandedBots.add(bot.id);
       saveExpandedBots();
-      if (chats.length > 0) go({ chat: { session: chats[0].id } });
+      const main = openChats().find(chat => chat.pinned && chat.bot_id === bot.id) ?? chats[0];
+      if (main) go({ chat: { session: main.id } });
       else go({ chat: { session: null, botId: bot.id } });
     },
     onNewChat: () => {

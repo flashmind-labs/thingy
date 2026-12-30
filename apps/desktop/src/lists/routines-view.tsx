@@ -43,6 +43,7 @@ export function GrantsList(p: { list: Grant[]; selected: number; mode: "list" | 
 }
 
 export function RoutineEditor(p: { form: RoutineForm; bots: Bot[]; hints: HintViewModel; input(key: "label" | "prompt" | "time" | "date" | "cron", value: string): void;
+  threads: { id: string; title: string }[]; thread(value: string): void;
   bot(botId: string | null): void; repeat(repeat: Repeat): void; day(day: number): void; suggest(): void; go(): void; cancel(): void }) {
   const { form } = p, edit = form.edit, missing = form.error === "prompt";
   const input = (key: "label" | "prompt" | "time" | "date" | "cron") => (event: React.FormEvent<HTMLInputElement | HTMLTextAreaElement>) => p.input(key, event.currentTarget.value);
@@ -53,6 +54,17 @@ export function RoutineEditor(p: { form: RoutineForm; bots: Bot[]; hints: HintVi
     {edit && <div className="dline"><button className="dbtn quiet" id="nrsuggest" disabled={form.suggest.kind === "busy"} onClick={p.suggest}>{form.suggest.kind === "busy" ? "Suggesting…" : "Suggest a name"}</button>{form.suggest.kind === "failed" && <span className="derr">{form.suggest.message}</span>}</div>}
     {edit ? <div className="dfield"><span>What Thingy does</span><div className="dtext">{form.prompt}</div></div> : <label className={`dfield${missing ? " err" : ""}`}><span>{missing ? "Tell Thingy what to do" : "What should Thingy do?"}</span><textarea id="nrprompt" rows={2} placeholder="Summarise my calendar and the weather" defaultValue={form.prompt} onInput={input("prompt")} /></label>}
     {p.bots.length > 0 && <label className="dfield"><span>Run as</span><select id="nrbot" value={form.botId ?? ""} onChange={event => p.bot(event.currentTarget.value || null)}><option value="">Thingy (default)</option>{p.bots.map(b => <option key={b.id} value={b.id}>{b.name}{b.enabled ? "" : " (disabled)"}</option>)}</select></label>}
+    {form.botId && <label className="dfield">
+      <span>Thread</span>
+      <select value={form.thread?.kind === "existing" ? form.thread.chat : form.thread?.kind ?? ""}
+        onChange={event => p.thread(event.currentTarget.value)}>
+        <option value="">{edit?.bot_id === form.botId
+          ? edit.fresh_thread ? "New thread every run (current)" : "Keep current thread"
+          : "One dedicated thread"}</option>
+        {!(edit?.bot_id === form.botId && edit.fresh_thread) && <option value="fresh">New thread every run</option>}
+        {p.threads.map(chat => <option key={chat.id} value={chat.id}>{chat.title || "Untitled chat"}</option>)}
+      </select>
+    </label>}
     {form.repeat === "place" && edit ? <div className="dfield"><span>Starts</span><div className="dtext">{routineWhen(edit.schedule)}</div><span>Change what starts it in a chat.</span></div> : <><div className="dfield"><span>Repeat</span><div className="dchips">{choices.map(([value, label]) => <button key={value} className="dchip" aria-pressed={form.repeat === value} onClick={() => p.repeat(value)}>{label}</button>)}</div></div>
       {form.repeat === "cron" ? <><label className="dfield"><span>Cron expression</span><input id="nrcron" className="mono plain" placeholder="30 7 * * 1-5" defaultValue={form.cron} spellCheck={false} onInput={input("cron")} /></label><span className="dmuted dpull" id="nrcronsays">{cronSays(form.cron)}</span></> : form.repeat === "once" ? <div className="dtwo"><label className="dfield"><span>Date</span><input id="nrdate" type="date" defaultValue={form.date} onInput={input("date")} /></label>{time}</div> : <>{form.repeat === "week" && <div className="dchips">{[1, 2, 3, 4, 5, 6, 0].map(day => <button key={day} className="dchip day" aria-pressed={form.days.includes(day)} data-day={day} onClick={() => p.day(day)}>{["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][day]}</button>)}</div>}{time}</>}</>}
     {form.error && !missing && <div className="derr">{form.error}</div>}

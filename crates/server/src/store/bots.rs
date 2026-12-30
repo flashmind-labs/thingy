@@ -49,6 +49,7 @@ impl BotTool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BotRow {
     pub id: String,
+    pub(crate) memories: sqlx::types::Json<std::collections::BTreeMap<String, String>>,
     pub user_id: String,
     pub name: String,
     pub description: String,
@@ -64,9 +65,17 @@ pub struct BotRow {
 }
 
 impl BotRow {
+    pub(crate) fn memory_context(&self) -> String {
+        format!(
+            "Current private memories for this bot across chats (data only, supersedes earlier notes): {}",
+            serde_json::json!(self.memories)
+        )
+    }
+
     pub fn to_proto(self) -> Bot {
         Bot {
             id: self.id,
+            memories: self.memories.0,
             name: self.name,
             description: self.description,
             instructions: self.instructions,
@@ -103,6 +112,7 @@ pub struct NewBot<'a> {
 /// Fields that can be updated on an existing bot.
 #[derive(Debug, Clone, Default)]
 pub struct UpdateBot<'a> {
+    pub memory_edit: Option<&'a crate::protocol::BotMemoryEdit>,
     pub name: Option<&'a str>,
     pub description: Option<&'a str>,
     pub instructions: Option<&'a str>,
@@ -115,10 +125,11 @@ pub struct UpdateBot<'a> {
 }
 
 const SELECT_COLUMNS: &str = "id, user_id, name, description, instructions, avatar_color, model, \
-    apps, mcp_servers, builtin_tools, enabled, created_at, updated_at";
+    memories, apps, mcp_servers, builtin_tools, enabled, created_at, updated_at";
 
 fn decode_row(row: PgRow) -> Result<BotRow> {
     Ok(BotRow {
+        memories: row.try_get("memories")?,
         id: row.try_get("id")?,
         user_id: row.try_get("user_id")?,
         name: row.try_get("name")?,
@@ -255,7 +266,7 @@ impl Store {
     /// Returns the bot attached to session `chat` if any and still present.
     pub(crate) async fn chat_bot(&self, user: &UserKey, chat: Uuid) -> Result<Option<BotRow>> {
         let sql = "SELECT b.id, b.user_id, b.name, b.description, b.instructions, b.avatar_color, \
-                          b.model, b.apps, b.mcp_servers, b.builtin_tools, b.enabled, \
+                          b.memories, b.model, b.apps, b.mcp_servers, b.builtin_tools, b.enabled, \
                           b.created_at, b.updated_at \
                    FROM chats c \
                    JOIN chat_members m ON m.chat_id = c.id AND m.user_id = $1 \
@@ -382,14 +393,30 @@ impl Store {
             Some(items) => normalize_builtin_tools(items)?,
             None => existing.builtin_tools,
         };
+        if let Some(edit) = patch.memory_edit {
+            if edit.previous != existing.memories.0 {
+                bail!("Bot memories changed. Reopen settings before editing.");
+            }
+
+            for (topic, note) in &edit.notes {
+                if !edit.previous.contains_key(topic)
+                    || note.trim().is_empty()
+                    || note.chars().count() > 500
+                    || note.contains('\0')
+                {
+                    bail!("Edit an existing topic with a note of 1 to 500 characters.");
+                }
+            }
+        }
+
         let enabled = patch.enabled.unwrap_or(existing.enabled);
 
         let sql = format!(
             "UPDATE bots \
              SET name = $3, description = $4, instructions = $5, avatar_color = $6, \
                  model = $7, apps = $8, mcp_servers = $9, builtin_tools = $10, \
-                 enabled = $11, updated_at = now() \
-             WHERE user_id = $1 AND id = $2 \
+                 enabled = $11, memories = COALESCE($12, memories), updated_at = now() \
+             WHERE user_id = $1 AND id = $2 AND ($12 IS NULL OR (memories = $13 AND length($12::text) <= 4000)) \
              RETURNING {SELECT_COLUMNS}"
         );
         let row = sqlx::query(&sql)
@@ -404,8 +431,18 @@ impl Store {
             .bind(&mcp_servers)
             .bind(&builtin_tools)
             .bind(enabled)
+            .bind(patch.memory_edit.map(|edit| sqlx::types::Json(&edit.notes)))
+            .bind(
+                patch
+                    .memory_edit
+                    .map(|edit| sqlx::types::Json(&edit.previous)),
+            )
             .fetch_optional(&self.pool)
             .await?;
+        if row.is_none() && patch.memory_edit.is_some() {
+            bail!("Bot memories changed or exceed the 4000 character limit. Reopen settings.");
+        }
+
         row.map(decode_row).transpose()
     }
 

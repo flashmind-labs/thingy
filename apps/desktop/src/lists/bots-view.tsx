@@ -145,7 +145,6 @@ export function BotsList(p: {
 }
 
 const COMPACT_TOOL_LABELS: Record<string, string> = {
-  memory: "Memory",
   web: "Web",
   files: "Files",
   shell: "Shell",
@@ -171,6 +170,7 @@ export function BotSheetView(p: {
   onSave(): void;
   onCancel(): void;
   onAddRoutine(): void;
+  onEditRoutine(routine: Cron): void;
   onOpenRoutineChat(routine: Cron): void;
 }) {
   const { draft, editing } = p;
@@ -271,6 +271,37 @@ export function BotSheetView(p: {
         </div>
       )}
 
+      <div className="bot-field">
+        <label>
+          <input type="checkbox" checked={draft.builtin_tools.includes("memory")}
+            disabled={p.busy} onChange={() => p.onToggleTool("memory")} />
+          Read assistant memory
+        </label>
+        <small>This bot keeps private memories across chats. You can also let it read your assistant’s memories.</small>
+      </div>
+
+      {editing && <details className="bot-more">
+        <summary>Private memories ({Object.keys(draft.memories).length})</summary>
+        <div className="bot-more-body">
+          {Object.keys(draft.memories).length === 0 && <small>Ask this bot to remember something in any of its chats.</small>}
+          {Object.entries(draft.memories).map(([topic, note], index) => (
+            <div className="bot-field" key={topic}>
+              <div className="bot-sec-row">
+                <label htmlFor={`bot-memory-${index}`}>{topic}</label>
+                <button type="button" className="dbtn warn" disabled={p.busy} aria-label={`Delete memory ${topic}`} onClick={() => {
+                  const memories = { ...draft.memories };
+                  delete memories[topic];
+                  p.onChange({ memories });
+                }}>Delete</button>
+              </div>
+              <textarea id={`bot-memory-${index}`} className="ip-field bot-textarea" rows={2} maxLength={500}
+                required disabled={p.busy} value={note}
+                onChange={event => p.onChange({ memories: { ...draft.memories, [topic]: event.currentTarget.value } })} />
+            </div>
+          ))}
+        </div>
+      </details>}
+
       <details className="bot-more">
         <summary>More options</summary>
         <div className="bot-more-body">
@@ -336,6 +367,7 @@ export function BotSheetView(p: {
                         <b>{r.label || "Routine"}</b>
                         <small>{r.schedule}</small>
                       </span>
+                      <button type="button" className="dbtn small" onClick={() => p.onEditRoutine(r)}>Edit</button>
                       <button type="button" className="dbtn small" onClick={() => p.onOpenRoutineChat(r)}>
                         Open chat
                       </button>

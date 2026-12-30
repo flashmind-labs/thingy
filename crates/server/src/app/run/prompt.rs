@@ -245,6 +245,8 @@ fn bot_identity(bot: &BotRow) -> String {
 
     out.push_str(
         "\n\n## Core rules\n\n\
+         - Use bot_memory when available for user corrections and preferences that apply across your chats. \
+           Only your private notes can change. Assistant memory is read-only.\n\
          - Stay in role and follow your bot instructions above.\n\
          - What you can do this turn is strictly the tools offered to you. Never claim abilities \
            or apps you do not have.\n\

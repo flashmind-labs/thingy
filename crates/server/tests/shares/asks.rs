@@ -945,7 +945,7 @@ async fn a_reminder_that_a_stopping_server_saves_again_asks_after_the_restart() 
         let past = Some("2020-01-01T09:00:00+00:00");
         let due = h
             .user
-            .update_cron_with_bot(&reminder.id, None, None, past, None);
+            .update_cron_with_bot(&reminder.id, None, None, past, None, None);
         assert!(due.await.expect("changed"));
         let runner = cron::start(h.app.clone(), logs.path());
         tokio::spawn(async move { runner.start().await });

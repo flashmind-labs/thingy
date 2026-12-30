@@ -138,13 +138,13 @@ impl App {
             ephemeral.push(wake::woken_context(woken));
         }
 
-        let bots = if input.bot.is_none() {
+        let bots = if let Some(bot) = input.bot {
+            Some(bot.memory_context())
+        } else {
             user.list_bots()
                 .await
                 .ok()
                 .and_then(|list| bots_block(&list))
-        } else {
-            None
         };
 
         let (spoken, custom) = tokio::join!(user.spoken_languages(), user.custom_instructions());

@@ -30,6 +30,7 @@ pub(super) async fn create_cron(cx: Cx, req: CreateCron) -> Reply<String> {
             &req.schedule,
             &req.prompt,
             req.bot_id.as_deref(),
+            req.thread,
         )
         .await
         .map_err(|e| ApiError::bad_request(e.to_string()))
@@ -56,7 +57,7 @@ pub(super) async fn update_cron(cx: Cx, req: UpdateCron) -> Reply<()> {
     };
     let updated = cx
         .user
-        .update_cron_with_bot(&req.id, req.enabled, label, schedule, bot)
+        .update_cron_with_bot(&req.id, req.enabled, label, schedule, bot, req.thread)
         .await
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
     found(updated)

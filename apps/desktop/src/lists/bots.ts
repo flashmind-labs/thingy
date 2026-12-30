@@ -18,7 +18,7 @@ import {
   type BotDraft,
 } from "./bots-state.ts";
 import { BotSheetView, type BotAppChoice, type BotMcpChoice, type BotModelChoice } from "./bots-view.tsx";
-import { renderRoutineNew, type Cron } from "./routines.ts";
+import { renderRoutineEdit, renderRoutineNew, type Cron } from "./routines.ts";
 
 let botsCache: Bot[] = [];
 const listeners: Array<() => void> = [];
@@ -238,6 +238,10 @@ export function openBotSheet(bot: Bot | null, options: BotSheetOptions = {}) {
         shut();
         renderRoutineNew(null, { botId });
       },
+      onEditRoutine: (routine: Cron) => {
+        shut();
+        renderRoutineEdit(routine);
+      },
       onOpenRoutineChat: (r: Cron) => {
         shut();
         void invoke<string>("open_cron_chat", { id: r.id }).then(session => openRecent(session));
@@ -263,6 +267,9 @@ export function openBotSheet(bot: Bot | null, options: BotSheetOptions = {}) {
       if (state.editing) {
         saved = await invoke<Bot>("update_bot", {
           id: state.editing.id,
+          memoryEdit: state.draft.memories === state.editing.memories ? null : {
+            previous: state.editing.memories ?? {}, notes: state.draft.memories,
+          },
           name: checked.name,
           description: checked.description,
           instructions: checked.instructions,
@@ -309,9 +316,15 @@ export function openBotSheet(bot: Bot | null, options: BotSheetOptions = {}) {
     invoke<Array<{ slug: string; name: string; connected: boolean }>>("list_apps").catch(() => []),
     invoke<Array<{ id: string; name: string; ready?: boolean }>>("list_mcp_servers").catch(() => []),
     invoke<{ choices?: Array<{ id: string; name: string }> }>("owner_models").catch(() => ({ choices: [] })),
+    bot ? loadBotsCache() : Promise.resolve<Bot[]>([]),
     bot ? invoke<Cron[]>("list_crons").catch((): Cron[] => []) : Promise.resolve<Cron[]>([]),
-  ]).then(([appsRes, mcpsRes, modelsRes, cronsRes]) => {
+  ]).then(([appsRes, mcpsRes, modelsRes, bots, cronsRes]) => {
     if (!state.open) return;
+    const latest = bots.find(item => item.id === bot?.id);
+    if (latest && state.draft.memories === bot?.memories) {
+      state.editing = latest;
+      state.draft.memories = latest.memories ?? {};
+    }
     state.apps = appsRes.map(a => ({ slug: a.slug, name: a.name, connected: a.connected }));
     state.mcps = mcpsRes.map(m => ({ id: m.id, name: m.name }));
     state.models = (modelsRes.choices ?? []).map(m => ({ id: m.id, name: m.name }));

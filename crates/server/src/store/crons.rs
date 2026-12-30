@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     account::user::UserKey,
-    protocol::Cron,
+    protocol::{Cron, RoutineThread},
     routines::{
         events::EventTrigger,
         places::{PlaceRepeat, PlaceTrigger},
@@ -23,6 +23,14 @@ use sqlx::{Postgres, Row, Transaction};
 use std::time::Duration;
 use strum::{AsRefStr, EnumString};
 use uuid::Uuid;
+
+pub(crate) struct RoutineUpdate<'a> {
+    pub enabled: Option<bool>,
+    pub label: Option<&'a str>,
+    pub schedule: Option<&'a str>,
+    pub bot: Option<Option<&'a str>>,
+    pub thread: Option<RoutineThread>,
+}
 
 /// How many recorded runs are kept per routine for inspection.
 const MAX_CRON_RUNS: i64 = 20;
@@ -114,7 +122,7 @@ fn place_once(schedule: &str) -> Option<bool> {
 impl Store {
     pub(crate) async fn list_crons(&self, user: &UserKey) -> Result<Vec<Cron>> {
         let rows = sqlx::query(
-            "SELECT id, label, prompt, schedule, enabled, created_at, run_once, last_run_at, chat_id, bot_id
+            "SELECT id, label, prompt, schedule, enabled, created_at, run_once, last_run_at, chat_id, bot_id, fresh_thread
              FROM crons WHERE user_id=$1 AND group_id IS NULL ORDER BY created_at DESC",
         )
         .bind(user.as_ref())
@@ -134,6 +142,7 @@ impl Store {
                     next_run_at: None,
                     chat_id: r.try_get::<Option<Uuid>, _>(8)?.map(|id| id.to_string()),
                     bot_id: r.try_get(9)?,
+                    fresh_thread: r.try_get(10)?,
                 })
             })
             .collect()
@@ -146,7 +155,7 @@ impl Store {
         schedule: &str,
         prompt: &str,
     ) -> Result<String> {
-        self.insert_cron(user, label, schedule, prompt, None, Uuid::new_v4())
+        self.insert_cron(user, label, schedule, prompt, None, (Uuid::new_v4(), false))
             .await
     }
 
@@ -159,7 +168,7 @@ impl Store {
         prompt: &str,
         chat: Uuid,
     ) -> Result<String> {
-        self.insert_cron(user, label, schedule, prompt, None, chat)
+        self.insert_cron(user, label, schedule, prompt, None, (chat, false))
             .await
     }
 
@@ -170,9 +179,35 @@ impl Store {
         schedule: &str,
         prompt: &str,
         bot_id: Option<&str>,
+        thread: Option<crate::protocol::RoutineThread>,
     ) -> Result<String> {
-        self.insert_cron(user, label, schedule, prompt, bot_id, Uuid::new_v4())
+        let destination = self.routine_destination(user, bot_id, thread).await?;
+        self.insert_cron(user, label, schedule, prompt, bot_id, destination)
             .await
+    }
+
+    async fn routine_destination(
+        &self,
+        user: &UserKey,
+        bot: Option<&str>,
+        thread: Option<RoutineThread>,
+    ) -> Result<(Uuid, bool)> {
+        match (bot, thread) {
+            (_, None) => Ok((Uuid::new_v4(), false)),
+            (None, _) => bail!("Choose a bot for this thread."),
+            (Some(_), Some(RoutineThread::Fresh)) => Ok((Uuid::new_v4(), true)),
+            (Some(id), Some(RoutineThread::Existing { chat })) => {
+                if self
+                    .chat_bot(user, chat)
+                    .await?
+                    .is_none_or(|owner| owner.id != id)
+                {
+                    bail!("Choose an existing chat belonging to this bot.");
+                }
+
+                Ok((chat, false))
+            }
+        }
     }
 
     async fn insert_cron(
@@ -182,7 +217,7 @@ impl Store {
         schedule: &str,
         prompt: &str,
         bot_id: Option<&str>,
-        chat_id: Uuid,
+        (chat_id, fresh_thread): (Uuid, bool),
     ) -> Result<String> {
         // Stored trimmed, so the generated place_id sees a place trigger.
         let schedule = schedule.trim();
@@ -205,8 +240,8 @@ impl Store {
 
         let id = Uuid::new_v4().to_string();
         sqlx::query(
-            "INSERT INTO crons (user_id, id, label, prompt, schedule, run_once, chat_id, label_source, bot_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            "INSERT INTO crons (user_id, id, label, prompt, schedule, run_once, chat_id, label_source, bot_id, fresh_thread)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(user.as_ref())
         .bind(&id)
@@ -217,6 +252,7 @@ impl Store {
         .bind(chat_id)
         .bind(source.as_ref())
         .bind(bot_id)
+        .bind(fresh_thread)
         .execute(&self.pool)
         .await?;
         self.notify_crons_changed();
@@ -244,11 +280,16 @@ impl Store {
         &self,
         user: &UserKey,
         id: &str,
-        enabled: Option<bool>,
-        label: Option<&str>,
-        schedule: Option<&str>,
-        bot: Option<Option<&str>>,
+        update: RoutineUpdate<'_>,
     ) -> Result<bool> {
+        let RoutineUpdate {
+            enabled,
+            label,
+            schedule,
+            bot,
+            thread,
+        } = update;
+
         if let Some(label) = label {
             check_label(label)?;
         }
@@ -263,6 +304,12 @@ impl Store {
         let set_bot = bot.is_some();
         let bot_value = self.checked_bot(user, bot.flatten()).await?;
 
+        // A different bot must never inherit the old thread's conversation.
+        let destination = if set_bot || thread.is_some() {
+            Some(self.routine_destination(user, bot_value, thread).await?)
+        } else {
+            None
+        };
         let mut tx = self.pool.begin().await?;
         let changed = sqlx::query(
             "UPDATE crons SET enabled=COALESCE($1, enabled), label=COALESCE($2, label),
@@ -274,7 +321,8 @@ impl Store {
                  armed_at=CASE WHEN (NOT enabled AND COALESCE($1, enabled))
                      OR ($3 IS NOT NULL AND schedule IS DISTINCT FROM $3)
                      THEN now() ELSE armed_at END,
-                 bot_id=CASE WHEN $7 THEN $8 ELSE bot_id END
+                 bot_id=CASE WHEN $7 THEN $8 ELSE bot_id END,
+                 chat_id=COALESCE($9, chat_id), fresh_thread=COALESCE($10, fresh_thread)
              WHERE user_id=$4 AND id=$5 AND group_id IS NULL
                AND ($1 IS NOT NULL OR $2 IS NOT NULL OR $3 IS NOT NULL OR $7)",
         )
@@ -286,42 +334,17 @@ impl Store {
         .bind(schedule.and_then(place_once))
         .bind(set_bot)
         .bind(bot_value)
+        .bind(destination.map(|(chat, _)| chat))
+        .bind(destination.map(|(_, fresh)| fresh))
         .execute(&mut *tx)
         .await?
         .rows_affected();
         // Chats named after the routine follow a new label.
-        let mut bumped = if changed > 0 && label.is_some() {
+        let bumped = if changed > 0 && label.is_some() {
             follow_routine_label(&mut tx, user.as_ref(), id).await?
         } else {
             Vec::new()
         };
-
-        if changed > 0 && set_bot {
-            let routine_chat: Option<Uuid> = sqlx::query_scalar(
-                "SELECT chat_id FROM crons WHERE user_id=$1 AND id=$2 AND group_id IS NULL",
-            )
-            .bind(user.as_ref())
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .flatten();
-
-            if let Some(chat) = routine_chat {
-                let chat_updated =
-                    sqlx::query("UPDATE chats SET bot_id = $2 WHERE id = $1 AND kind = 'session'")
-                        .bind(chat)
-                        .bind(bot_value)
-                        .execute(&mut *tx)
-                        .await?
-                        .rows_affected();
-                if chat_updated > 0 {
-                    bumped.extend(
-                        log_chat(&mut tx, chat, UpdateOp::Chat, Readers::User(user.as_ref()))
-                            .await?,
-                    );
-                }
-            }
-        }
 
         tx.commit().await?;
         self.announce(&bumped);
@@ -570,6 +593,10 @@ impl Store {
         .rows_affected();
 
         if inserted > 0 {
+            sqlx::query("UPDATE crons c SET chat_id = r.chat_id FROM runs r
+                WHERE c.id = $1 AND c.user_id = $2 AND c.fresh_thread AND r.id = $3 AND r.user_id = c.user_id")
+                .bind(cron_id).bind(user.as_ref()).bind(run_id).execute(&mut *tx).await?;
+
             sqlx::query(
                 "DELETE FROM cron_runs
                  WHERE user_id = $1 AND cron_id = $2 AND id NOT IN (

@@ -651,6 +651,7 @@ impl App {
             &run,
             user,
             tools::Caller {
+                bot_id: None,
                 recalled: tools::memory::Recalled::default(),
                 timezone: timezone.as_deref(),
                 origin: DeviceKind::Desktop {},

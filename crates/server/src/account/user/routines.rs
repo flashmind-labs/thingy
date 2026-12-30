@@ -7,7 +7,7 @@ use crate::{
         source_check::{CheckState, SourceCheck},
         waits::WaitFor,
     },
-    store::{CronRun, GrantRow, NewGrant, RoutineWait},
+    store::{CronRun, GrantRow, NewGrant, RoutineUpdate, RoutineWait},
 };
 use anyhow::Result;
 use flashmind::cron::CronJob;
@@ -46,9 +46,10 @@ impl User {
         schedule: &str,
         prompt: &str,
         bot_id: Option<&str>,
+        thread: Option<crate::protocol::RoutineThread>,
     ) -> Result<String> {
         self.store
-            .create_cron_for_bot(&self.key, label, schedule, prompt, bot_id)
+            .create_cron_for_bot(&self.key, label, schedule, prompt, bot_id, thread)
             .await
     }
 
@@ -60,9 +61,20 @@ impl User {
         label: Option<&str>,
         schedule: Option<&str>,
         bot: Option<Option<&str>>,
+        thread: Option<crate::protocol::RoutineThread>,
     ) -> Result<bool> {
         self.store
-            .update_cron_with_bot(&self.key, id, enabled, label, schedule, bot)
+            .update_cron_with_bot(
+                &self.key,
+                id,
+                RoutineUpdate {
+                    enabled,
+                    label,
+                    schedule,
+                    bot,
+                    thread,
+                },
+            )
             .await
     }
 

@@ -274,6 +274,16 @@ impl App {
     }
 
     async fn keep_now(&self, user: &Arc<User>, capture: Capture) {
+        // Compaction and voice can also submit a chat to the assistant's keeper.
+        match user.chat_bot(capture.chat).await {
+            Ok(None) => {}
+            Ok(Some(_)) => return,
+            Err(error) => {
+                log::warn!("unable to check memory ownership: {error:#}");
+                return;
+            }
+        }
+
         // The keeper annotates what it stores; what it left is indexed once it is done.
         let _hold = user.hold_indexing();
         // Waits for a free slot rather than drop the turn.

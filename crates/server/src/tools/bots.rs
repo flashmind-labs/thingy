@@ -374,6 +374,7 @@ impl Tool for UpdateBotTool {
             .update_bot(
                 &existing.id,
                 UpdateBot {
+                    memory_edit: None,
                     name: args.name.as_deref(),
                     description: args.description.as_deref(),
                     instructions: args.instructions.as_deref(),
@@ -453,6 +454,72 @@ impl Tool for DeleteBotTool {
         Ok(ToolResult::success(
             ctx.tool_call_id,
             format!("Deleted bot {} (`{}`).", existing.name, existing.id),
+        ))
+    }
+}
+
+pub(crate) struct BotMemoryTool {
+    pub user: Arc<User>,
+    pub bot_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BotMemory {
+    topic: String,
+    note: String,
+}
+
+#[async_trait]
+impl Tool for BotMemoryTool {
+    fn name(&self) -> &str {
+        "bot_memory"
+    }
+
+    fn description(&self) -> &str {
+        "Save a lasting preference or correction from the user for this bot across its chats. Use a short stable topic. Replace its note or pass an empty note to forget it. Never save secrets or copy assistant memories. The assistant memory tool is read-only."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({"type":"object","additionalProperties":false,"required":["topic","note"],
+            "properties":{"topic":{"type":"string","minLength":1,"maxLength":60},
+            "note":{"type":"string","maxLength":500}}})
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
+        let call = ctx.tool_call_id;
+        let Ok(input) = serde_json::from_value::<BotMemory>(ctx.args.clone()) else {
+            return Ok(ToolResult::failure(
+                call,
+                "Supply only topic and note as text.",
+            ));
+        };
+        let topic = input.topic.trim();
+        let note = input.note.trim();
+
+        if topic.is_empty()
+            || input.topic.chars().count() > 60
+            || input.note.chars().count() > 500
+            || topic.contains('\0')
+            || note.contains('\0')
+            || (note.is_empty() && !input.note.is_empty())
+        {
+            return Ok(ToolResult::failure(
+                call,
+                "Use a topic of 1-60 characters and a note of up to 500 characters. Use an empty string to forget.",
+            ));
+        }
+
+        if !self.user.save_bot_memory(&self.bot_id, topic, note).await? {
+            return Ok(ToolResult::failure(
+                call,
+                "Bot unavailable or memory full. Shorten existing notes.",
+            ));
+        }
+
+        Ok(ToolResult::success(
+            call,
+            "Updated this bot's private memory.",
         ))
     }
 }

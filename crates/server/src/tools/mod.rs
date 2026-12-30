@@ -95,6 +95,7 @@ fn device_result(call_id: &str, answer: anyhow::Result<DeviceAnswer>) -> ToolRes
 
 /// Where a turn was started, and what the app that started it can show.
 pub struct Caller<'a> {
+    pub(crate) bot_id: Option<&'a str>,
     pub(crate) recalled: memory::Recalled,
     pub timezone: Option<&'a str>,
     pub origin: DeviceKind,
@@ -104,6 +105,7 @@ pub struct Caller<'a> {
 
 pub fn registry(app: Arc<App>, run: &Run, user: &Arc<User>, caller: Caller<'_>) -> ToolRegistry {
     let Caller {
+        bot_id,
         recalled,
         timezone,
         origin,
@@ -155,6 +157,7 @@ pub fn registry(app: Arc<App>, run: &Run, user: &Arc<User>, caller: Caller<'_>) 
         app.store.clone(),
         user.clone(),
         Some(run.session_id.as_str()),
+        bot_id,
         timezone,
     );
     registry.register(Arc::new(location::GetLocationTool { user: user.clone() }));
@@ -169,6 +172,7 @@ pub fn registry(app: Arc<App>, run: &Run, user: &Arc<User>, caller: Caller<'_>) 
     }
 
     registry.register(Arc::new(routines::EventRoutineTool {
+        bot_id: bot_id.map(str::to_owned),
         user: user.clone(),
         chat: run.session_id.parse().ok(),
     }));
