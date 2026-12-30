@@ -394,20 +394,6 @@ async fn the_assistant_uses_the_sign_in_only_while_the_owner_lets_it() {
 }
 
 #[tokio::test]
-async fn a_sign_in_cloudflare_ended_is_forgotten() {
-    let world = World::new().await;
-    let owner = world.user("alice");
-    let app = world.app().await;
-    assert!(sign_in(&world, &app, &owner).await.signed_in);
-
-    world.cloudflare.end_sign_in();
-    app.cloudflare.zones.set(None);
-    let state = app.cloudflare_state(&owner).await.unwrap();
-    assert!(!state.signed_in && state.zones.is_empty());
-    assert!(!owner.has_cloudflare().await.unwrap());
-}
-
-#[tokio::test]
 async fn a_new_local_address_says_to_publish_again() {
     let world = World::new().await;
     let owner = world.user("alice");

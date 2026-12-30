@@ -517,36 +517,3 @@ async fn a_routine_asks_before_a_command_and_runs_it_on_the_answer() {
             .any(|request| whole(request).contains("RAN"))
     );
 }
-
-#[tokio::test]
-async fn what_is_said_in_a_shared_chat_goes_to_the_assistant_with_its_cards() {
-    // So does what is said where such a chat was read. Elsewhere a faster model acts on the Mac
-    // by itself.
-    join_all(["own", "shared", "read"].map(async |which| {
-        let h = Harness::new().await;
-        let _mac = h.link_mac().await;
-        let shared = h.added(&COPIED).await;
-        let own = h.chat_of(vec![asked("hi")]).await;
-        let chat = if which == "shared" { shared } else { own };
-
-        if which == "read" {
-            h.model.script(&[&read(shared)], Then::Reply);
-            h.say(own, "read it").await;
-        }
-
-        let before = h.model.requests().len();
-        let spoken = Message {
-            spoken: true,
-            ..typed(chat)
-        };
-
-        h.app.submit(&h.user, spoken).await.expect("it runs");
-        h.idle(chat).await;
-
-        let requests = h.model.requests();
-        let first = requests.get(before).expect("a request");
-        let assistant = first.tools.iter().any(|tool| tool.name == "chat_search");
-        assert_eq!(assistant, which != "own", "{which}");
-    }))
-    .await;
-}

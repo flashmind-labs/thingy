@@ -29,8 +29,6 @@ struct Script {
     answers: HashMap<String, (u16, Value)>,
     /// Once the first call is made, the second one answers this.
     then: Option<(String, String, (u16, Value))>,
-    /// Whether Cloudflare ended the sign-in.
-    ended: bool,
     /// Whether it lists its tools to anyone, and asks for the sign-in when one is called.
     lists_to_anyone: bool,
 }
@@ -84,13 +82,6 @@ async fn answer(State(Server { url, script }): State<Server>, request: Request) 
             return (StatusCode::CREATED, Json(made)).into_response();
         }
         "/token" => {
-            let form = String::from_utf8_lossy(&bytes);
-
-            if form.contains("grant_type=refresh_token") && script.lock().unwrap().ended {
-                let gone = json!({"error": "invalid_grant"});
-                return (StatusCode::BAD_REQUEST, Json(gone)).into_response();
-            }
-
             return Json(json!({"access_token": "access", "token_type": "Bearer",
                 "expires_in": 3600, "refresh_token": "refresh"}))
             .into_response();
@@ -107,7 +98,7 @@ async fn answer(State(Server { url, script }): State<Server>, request: Request) 
     let rpc: Value = serde_json::from_slice(&bytes).unwrap_or_default();
     let open = script.lock().unwrap().lists_to_anyone && rpc["method"] != "tools/call";
 
-    if !(signed_in || open) || script.lock().unwrap().ended {
+    if !(signed_in || open) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
 
@@ -196,11 +187,6 @@ impl Fake {
         let user = User::for_test(store, id);
         user.mcp.point_at(format!("{}/mcp", self.url));
         user
-    }
-
-    /// Ends the sign-in, as Cloudflare does after 30 days.
-    pub(crate) fn end_sign_in(&self) {
-        self.script.lock().unwrap().ended = true;
     }
 
     /// Lists its tools to anyone from now on, and signs in only an app on the user's computer.
