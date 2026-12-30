@@ -1433,22 +1433,23 @@ async fn picks_of_the_at_menu_reach_the_model_and_only_the_users_own() {
         })
         .await
         .unwrap();
-    let mention = |kind, id: &str| Mention {
+    let mention = |kind, id: &str, name: &str| Mention {
         kind,
         id: id.to_owned(),
+        name: name.to_owned(),
     };
     let session = Uuid::new_v4();
     let text = "Ask @Ana Example about @Trip plan";
     let mut replies = c
         .stream(&Chat {
             mentions: vec![
-                mention(MentionKind::Person, &person.id),
-                mention(MentionKind::App, "gmail"),
-                mention(MentionKind::Chat, &own),
-                mention(MentionKind::Chat, &others),
-                mention(MentionKind::Routine, &routine),
-                mention(MentionKind::Skill, "gone"),
-                mention(MentionKind::Unknown, "anything"),
+                mention(MentionKind::Person, &person.id, "Ana Example"),
+                mention(MentionKind::App, "gmail", "Gmail"),
+                mention(MentionKind::Chat, &own, "Trip plan"),
+                mention(MentionKind::Chat, &others, "Secret"),
+                mention(MentionKind::Routine, &routine, "Morning summary"),
+                mention(MentionKind::Skill, "gone", "Gone"),
+                mention(MentionKind::Unknown, "anything", "Anything"),
             ],
             browser: false,
             trips: false,
@@ -1494,7 +1495,7 @@ async fn picks_of_the_at_menu_reach_the_model_and_only_the_users_own() {
     assert!(!note.contains(&others), "another user's chat: {note}");
     assert_eq!(note.matches("\n- ").count(), 4, "{note}");
 
-    // The chat shows the message as it was typed.
+    // The chat shows the message as it was typed, and keeps its mentions on the saved message.
     let history = c
         .call(&GetSession {
             id: session.to_string(),
@@ -1503,6 +1504,35 @@ async fn picks_of_the_at_menu_reach_the_model_and_only_the_users_own() {
         .await
         .unwrap();
     assert!(matches!(&history[0], HistoryEntry::User { content, .. } if content == text));
+
+    let page = c
+        .call(&GetUpdates {
+            after: 0,
+            slim: false,
+        })
+        .await
+        .unwrap();
+    let user_msg = page
+        .updates
+        .iter()
+        .rev()
+        .find_map(|update| match update {
+            Update::Message {
+                chat_id, message, ..
+            } if *chat_id == session
+                && matches!(&message.body, MessageBody::User { content, .. } if content == text) =>
+            {
+                Some(message)
+            }
+            _ => None,
+        })
+        .expect("saved user message");
+    assert!(
+        user_msg
+            .mentions
+            .iter()
+            .any(|m| m.kind == MentionKind::Chat && m.id == own && m.name == "Trip plan")
+    );
 }
 
 #[tokio::test]

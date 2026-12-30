@@ -80,6 +80,9 @@ pub enum Turn {
         thinking: String,
         /// Another person wrote it: it came with a chat they shared.
         copied: bool,
+        /// `@` picks sent with the prompt, in order.
+        #[serde(default)]
+        mentions: Vec<thingy_proto::Mention>,
     },
     /// What Thingy did in one turn, step by step in order.
     Assistant {
@@ -964,6 +967,7 @@ fn turn(entry: HistoryEntry, pictures: &mut Pictures, whose: &Whose) -> Turn {
                 .map(|pick| pick.thinking.to_string())
                 .unwrap_or_default(),
             copied,
+            mentions: Vec::new(),
         },
         HistoryEntry::Assistant {
             content,

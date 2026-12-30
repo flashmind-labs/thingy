@@ -4,10 +4,34 @@ export const MENTION_KINDS = ["person", "app", "chat", "routine", "skill"] as co
 export type MentionKind = (typeof MENTION_KINDS)[number];
 
 /// A pick as the server takes it (`Mention`).
-export interface Mention { kind: MentionKind; id: string }
+export interface Mention { kind: MentionKind; id: string; name: string }
 
 /// A picked `@Name` in a prompt's text, `start` to `end`.
 export interface MentionSpan { start: number; end: number; mention: Mention }
+
+/// A saved `@Name` matched inside a text fragment, with its index in the message's `mentions`.
+export interface MentionMatch extends MentionSpan { index: number }
+
+/// Every `@Name` from `mentions` that appears in `text`, in order, longest name first.
+export function mentionSpansIn(text: string, mentions: readonly Mention[]): MentionMatch[] {
+  const named = mentions.map((mention, index) => ({ mention, index })).filter(entry => entry.mention.name.length > 0)
+    .sort((a, b) => b.mention.name.length - a.mention.name.length);
+  if (!named.length) return [];
+
+  const matches: MentionMatch[] = [];
+
+  for (let at = text.indexOf("@"); at >= 0; at = text.indexOf("@", at + 1)) {
+    if (at > 0 && !/[\s([{"'“‘]/.test(text[at - 1])) continue;
+    const rest = text.slice(at + 1);
+    const hit = named.find(({ mention }) => rest.startsWith(mention.name) && !/^[\p{L}\p{N}]/u.test(rest.slice(mention.name.length)));
+    if (hit) {
+      matches.push({ start: at, end: at + 1 + hit.mention.name.length, index: hit.index, mention: hit.mention });
+      at += hit.mention.name.length;
+    }
+  }
+
+  return matches;
+}
 
 /// Something the menu lists: `note` tells it from others of its name.
 export interface MentionItem extends Mention { name: string; note: string }
@@ -56,7 +80,7 @@ export class Picks {
       const label = count === 1 ? name : `${name} (${count})`;
       const taken = this.byName.get(label);
       if (taken && (taken.kind !== kind || taken.id !== id)) continue;
-      this.byName.set(label, { kind, id });
+      this.byName.set(label, { kind, id, name: label });
       return label;
     }
   }

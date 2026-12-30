@@ -29,6 +29,9 @@ import { AudioPlayer, VideoPlayer } from "./player.tsx";
 import { playableAs } from "./panel-state.ts";
 import { fileKind, fileSize, GONE, GONE_PIC, loadPic, openFile, openViewer, pictures, savePic, saveSentFile, type PicRef, type ProductCard, type SentFile, type SentImage } from "./media.ts";
 import { VOICE_ICON } from "../bar/live.ts";
+import { windowHooks } from "../bar/core.ts";
+import { mentionSpansIn, type Mention } from "./mentions-state.ts";
+import { openSession } from "./history.ts";
 import { drawOpenUi, dropOpenUi } from "../ui/openui.tsx";
 import { paneShown } from "../ui/active.ts";
 import { isHeldFile, noteFile } from "../share/held-files.ts";
@@ -90,7 +93,7 @@ const TurnRow = memo(function TurnRow({ view, locked, docked, shared }: { view: 
 
   return <div className={`turn dcoderlog${copied ? " copied" : ""}`} data-at={view.at ?? undefined} ref={element => placeTurnElement(turn, element)}>
     {view.system !== null && <div className="dsystem" role="separator">{view.system}</div>}
-    {view.prompt !== null && <Prompt turn={turn} html={view.prompt} origin={origin} fresh={view.fresh} locked={locked} onShown={() => setView(turn, { fresh: false })} />}
+    {view.prompt !== null && <Prompt turn={turn} html={view.prompt} mentions={view.mentions} origin={origin} fresh={view.fresh} locked={locked} onShown={() => setView(turn, { fresh: false })} />}
     {view.steered && <div className="dmuted dsteered">Sent during the reply</div>}
     {view.pictures && <div className="dpics"><PromptPictures images={view.pictures} /></div>}
     {view.files && <div className="dachips"><Files files={view.files} /></div>}
@@ -146,14 +149,64 @@ function selecting(node: HTMLElement | null) {
   return !!node && !!selection && !selection.isCollapsed && selection.containsNode(node, true);
 }
 
+/// Wraps each picked `@Name` in `html` as a clickable reference button, skipping code and links.
+function markMentions(html: string, mentions: readonly Mention[]): string {
+  if (!mentions.length || !mentions.some(mention => mention.name)) return html;
+
+  const tpl = document.createElement("template");
+  tpl.innerHTML = html;
+  const walker = document.createTreeWalker(tpl.content, NodeFilter.SHOW_TEXT);
+  const nodes: Text[] = [];
+  let node: Node | null;
+  while ((node = walker.nextNode())) {
+    if (!node.parentElement?.closest("code, pre, a, button")) nodes.push(node as Text);
+  }
+
+  for (const textNode of nodes) {
+    const text = textNode.nodeValue ?? "";
+    const matches = mentionSpansIn(text, mentions);
+    if (!matches.length) continue;
+
+    const fragment = document.createDocumentFragment();
+    let at = 0;
+
+    for (const match of matches) {
+      if (match.start > at) fragment.append(text.slice(at, match.start));
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "dmention-ref";
+      button.dataset.mention = String(match.index);
+      button.dataset.kind = match.mention.kind;
+      button.textContent = text.slice(match.start, match.end);
+      fragment.append(button);
+      at = match.end;
+    }
+
+    if (at < text.length) fragment.append(text.slice(at));
+    textNode.replaceWith(fragment);
+  }
+
+  return tpl.innerHTML;
+}
+
+function openMention(mention: Mention) {
+  if (windowHooks) return windowHooks.openMention(mention);
+  if (mention.kind === "chat") void openSession(mention.id);
+}
+
 /// What the user said, or the person who shared the chat. A prompt sent just now fades in once.
 /// Edit opens the user's own as a field in its place.
-function Prompt({ turn, html, origin, fresh, locked, onShown }: { turn: Turn; html: string; origin: TextOrigin; fresh: boolean; locked: boolean; onShown(): void }) {
-  const box = useArrival<HTMLDivElement>(fresh), safe = useMemo(() => drawnHtml(html, origin), [html, origin]), shown = useHeld(safe, box);
+function Prompt({ turn, html, mentions, origin, fresh, locked, onShown }: { turn: Turn; html: string; mentions: readonly Mention[]; origin: TextOrigin; fresh: boolean; locked: boolean; onShown(): void }) {
+  const box = useArrival<HTMLDivElement>(fresh), safe = useMemo(() => markMentions(drawnHtml(html, origin), mentions), [html, origin, mentions]), shown = useHeld(safe, box);
   const theirs = origin === "shared";
   const [editing, setEditing] = useState(false);
   if (editing) return <PromptEditor turn={turn} locked={locked} close={() => setEditing(false)} />;
-  return <div className={`dcoderen user md${fresh ? " fresh" : ""}`} ref={box} onAnimationEnd={event => { if (fresh && event.target === event.currentTarget) onShown(); }}><b>{theirs ? "Them" : "You"}</b><div className="said" dangerouslySetInnerHTML={{ __html: shown }} />{!locked && !theirs && <button type="button" className="dcopy dprompt-edit-open" data-act="editPrompt" aria-label="Edit message" title="Edit" onClick={() => setEditing(true)}><Icon name="edit" /></button>}</div>;
+  return <div className={`dcoderen user md${fresh ? " fresh" : ""}`} ref={box} onAnimationEnd={event => { if (fresh && event.target === event.currentTarget) onShown(); }} onClick={event => {
+    const ref = (event.target as Element | null)?.closest<HTMLElement>(".dmention-ref");
+    if (!ref) return;
+    const mention = mentions[Number(ref.dataset.mention)];
+    if (mention) openMention(mention);
+  }}><b>{theirs ? "Them" : "You"}</b><div className="said" dangerouslySetInnerHTML={{ __html: shown }} />{!locked && !theirs && <button type="button" className="dcopy dprompt-edit-open" data-act="editPrompt" aria-label="Edit message" title="Edit" onClick={() => setEditing(true)}><Icon name="edit" /></button>}</div>;
 }
 
 /// What the turn did and wrote, in order: boxes of thoughts and tool calls

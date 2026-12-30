@@ -327,6 +327,7 @@ fn released_apps_read_messages_and_turns_that_say_they_are_copied() {
             content: "hi".to_owned(),
         },
         copied: true,
+        mentions: Vec::new(),
     };
     let read: ReleasedMessage = http::decode(&http::encode(&message).unwrap()).unwrap();
     assert_eq!((read.id, read.body), (1, message.body));
@@ -393,6 +394,7 @@ fn released_apps_read_turns_that_say_they_read_a_shared_chat() {
             turn,
         },
         copied: false,
+        mentions: Vec::new(),
     };
     let read: ReleasedMessage = http::decode(&http::encode(&message).unwrap()).unwrap();
     let (_, content, _, turn) = read.body;

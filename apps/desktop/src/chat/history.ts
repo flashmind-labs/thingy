@@ -16,6 +16,7 @@ import { answerHtml } from "./turnrows.ts";
 import { changed, live, queued, S } from "../bar/core.ts";
 import type { AskFile } from "./attach.ts";
 import type { ImageRef } from "./media.ts";
+import type { Mention } from "./mentions-state.ts";
 import { replyActs, stoppedRow, stoppedView } from "./rerun.ts";
 import { QUIET_TOOLS, stepLabel } from "./tools.ts";
 import { isReading, leaveReadMode } from "./read-mode.ts";
@@ -101,7 +102,7 @@ const stoppedSaid: Record<StoppedWhy, string | null> = { stopped: null, cut_off:
 
 /// One message of a chat, as `open_session` lists it (`Turn`).
 export type HistoryTurn =
-  | { role: "user"; text: string; html: string; at: number; images: ImageRef[]; model: string; thinking: string; copied: boolean }
+  | { role: "user"; text: string; html: string; at: number; images: ImageRef[]; model: string; thinking: string; copied: boolean; mentions?: Mention[] }
   /// `cut_short`: it ended before its reply did, so its last call stays in view.
   /// `stopped`: the user stopped it or a restart cut it off.
   /// `copied`, here and above: it came with a chat that another person shared.
@@ -335,8 +336,8 @@ const loadSides = (id: string, b: ChatBody) => { loadAskFiles(id, b); loadAgents
 /// and the reply whose follow-ups show.
 function buildTurns(id: string, b: ChatBody, turns: HistoryTurn[]) {
   const drawn: Turn[] = [];
-  const drawTurn = (question: string, images?: ImageRef[]) => {
-    const turn = makeTurn(b, question, images);
+  const drawTurn = (question: string, images?: ImageRef[], mentions?: readonly Mention[]) => {
+    const turn = makeTurn(b, question, images, undefined, mentions);
     drawn.push(turn);
     return turn;
   };
@@ -344,7 +345,7 @@ function buildTurns(id: string, b: ChatBody, turns: HistoryTurn[]) {
 
   for (const t of turns) {
     if (t.role === "user") {
-      turn = drawTurn(t.text, t.images);
+      turn = drawTurn(t.text, t.images, t.mentions);
       turnState(turn).user = true;
       turnState(turn).messageAt = t.at;
       setView(turn, { at: t.at, copied: t.copied === true, ...t.text && t.html ? { prompt: t.html } : {} });

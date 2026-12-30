@@ -257,6 +257,16 @@ impl User {
         self.store.mark_spoken(&self.key, of).await
     }
 
+    /// Keeps `@` mentions picked with a user message so clients can highlight and open them.
+    pub(crate) async fn save_mentions(
+        &self,
+        chat: Uuid,
+        message_id: i64,
+        mentions: &[crate::protocol::Mention],
+    ) -> Result<()> {
+        self.store.save_mentions(chat, message_id, mentions).await
+    }
+
     /// When each spoken prompt of a session was sent.
     pub(crate) async fn spoken_turns(&self, session_id: Uuid) -> Result<Vec<i64>> {
         self.store.spoken_turns(&self.key, session_id).await

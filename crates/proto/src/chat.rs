@@ -44,6 +44,9 @@ ffi_structs! {
     pub struct Mention {
         pub kind: MentionKind,
         pub id: String,
+        /// The label inserted after `@` in the message text; empty from older apps.
+        #[serde(default)]
+        pub name: String,
     }
 
     /// Something from one of the user's apps worth knowing, as `ListUpdates`
@@ -647,6 +650,9 @@ ffi_structs! {
         /// As `SyncedTurn::copied`.
         #[serde(default)]
         pub copied: bool,
+        /// `@` picks attached to this message, in order; empty on non-user messages or older servers.
+        #[serde(default)]
+        pub mentions: Vec<Mention>,
     }
 
     /// What a turn ran with. It sits on the message that opened the turn and

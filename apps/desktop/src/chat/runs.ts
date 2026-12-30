@@ -220,7 +220,7 @@ export function follow(id: string | null, first: Turn) {
   const later = () => { frame ||= requestAnimationFrame(flush); };
   const moveOn = (prompt: QueuedPrompt) => {
     flush();
-    const was = turn, next = turnIn(was.body, prompt.text, prompt.pics.map(url => ({ url })), [...prompt.files]);
+    const was = turn, next = turnIn(was.body, prompt.text, prompt.pics.map(url => ({ url })), [...prompt.files], mentionsIn(prompt.text));
     turnState(was).done = true;
     turnState(was).ended = Date.now();
     endThought(was);
@@ -468,7 +468,8 @@ export async function sendPrompt(prompt: QueuedPrompt) {
   removeChatSuggestions(body()!);
   leaveReadMode();
 
-  const turn = newTurn(message, pics.map(url => ({ url })), [...files]);
+  const mentions = mentionsIn(message);
+  const turn = newTurn(message, pics.map(url => ({ url })), [...files], mentions);
   turnState(turn).user = true;
   turnState(turn).unsent = true;
   if (useReconnecting.getState()) turnState(turn).holdups = heldUp(noHoldups(), { kind: "connection", reach: "lost" }, Date.now());
@@ -478,7 +479,7 @@ export async function sendPrompt(prompt: QueuedPrompt) {
   scrollDown();
   await stopping.get(id);
   const uploads = files.map(({ name, mime, data }) => ({ name, mime, data }));
-  await runTurn(id, turn, invoke("send_prompt", { session: id, message, images: pics, files: uploads, mentions: mentionsIn(message), thinking, model, botId: S.botId ?? null, onEvent: follow(id, turn) }));
+  await runTurn(id, turn, invoke("send_prompt", { session: id, message, images: pics, files: uploads, mentions, thinking, model, botId: S.botId ?? null, onEvent: follow(id, turn) }));
 }
 
 // Chats whose run, started on another device, the bar is looking up or following.

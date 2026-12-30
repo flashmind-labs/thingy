@@ -8,6 +8,7 @@ import { type Chart } from "./charts.ts";
 import type { AnsweredChoice } from "./choice-cards-state.ts";
 
 import { picMime, type PicRef, type ProductCard, type SentFile, type SentImage } from "./media.ts";
+import type { Mention } from "./mentions-state.ts";
 import { stepRow, stepsRow } from "./step-rows-state.ts";
 import { endLive, trackLive } from "./thoughtlive.ts";
 import { turnHeading } from "./turn-heading-view.tsx";
@@ -42,15 +43,15 @@ export interface ToolOutput {
 
 /// A turn for `question` at the end of the open chat. Its prompt shows as
 /// typed until the desktop draws its Markdown, as it draws a reply's.
-export function newTurn(question: string, images?: PicRef[], files?: AskFile[]) {
+export function newTurn(question: string, images?: PicRef[], files?: AskFile[], mentions?: readonly Mention[]) {
   const owner = body();
   if (!owner) throw new Error("Cannot create a chat turn without a body");
-  return turnIn(owner, question, images, files);
+  return turnIn(owner, question, images, files, mentions);
 }
 
 /// A turn for `question` at the end of chat body `owner`, which need not be on screen.
-export function turnIn(owner: ChatBody, question: string, images?: PicRef[], files?: AskFile[]) {
-  const turn = makeTurn(owner, question, images, files);
+export function turnIn(owner: ChatBody, question: string, images?: PicRef[], files?: AskFile[], mentions?: readonly Mention[]) {
+  const turn = makeTurn(owner, question, images, files, mentions);
   if (question || images?.length || files?.length) setView(turn, { fresh: !!question, at: Date.now() });
   appendTurn(turn);
   if (question) void drawPrompt(turn, question);
@@ -58,9 +59,10 @@ export function turnIn(owner: ChatBody, question: string, images?: PicRef[], fil
 }
 
 /// A turn of `owner` for `question`, not yet in its chat.
-export function makeTurn(owner: ChatBody, question: string, images?: PicRef[], files?: AskFile[]) {
+export function makeTurn(owner: ChatBody, question: string, images?: PicRef[], files?: AskFile[], mentions?: readonly Mention[]) {
   const turn = createTurn(owner, {
     prompt: question ? typedHtml(question) : null,
+    mentions: mentions?.length ? [...mentions] : [],
     pictures: images?.length ? images : null,
     files: files?.length ? files : null,
   });

@@ -2196,6 +2196,19 @@ impl App {
                 message: message_id,
             };
             attached::keep(user, run, of, &message.images, &message.files).await;
+
+            if !message.mentions.is_empty() {
+                match user
+                    .save_mentions(chat, message_id, &message.mentions)
+                    .await
+                {
+                    Ok(()) => user.changed(&run.session_id),
+                    Err(error) => log::warn!(
+                        "unable to keep the message's mentions: {error:#}; run_id={}",
+                        run.id
+                    ),
+                }
+            }
         }
 
         // Each message sent into the turn keeps its own.
@@ -2208,6 +2221,16 @@ impl App {
                     message: *message_id,
                 };
                 attached::keep(user, run, of, &taken.images, &taken.files).await;
+
+                if !taken.mentions.is_empty() {
+                    match user.save_mentions(chat, *message_id, &taken.mentions).await {
+                        Ok(()) => user.changed(&run.session_id),
+                        Err(error) => log::warn!(
+                            "unable to keep the steered message's mentions: {error:#}; run_id={}",
+                            run.id
+                        ),
+                    }
+                }
             }
         }
 

@@ -248,7 +248,9 @@ test("@ picks people, apps, chats, routines and skills, and the message carries 
   await expect(menu).toBeVisible();
   await page.locator("#sendAsk").click();
   await expect(menu).toHaveCount(0);
-  await expect.poll(() => sent("send_prompt")).toEqual([["Hi @Gmail and @an", [{ kind: "app", id: "gmail" }]]]);
+  await expect.poll(() => sent("send_prompt")).toEqual([["Hi @Gmail and @an", [{ kind: "app", id: "gmail", name: "Gmail" }]]]);
+  // The sent message bubble keeps the picked mention as a clickable reference.
+  await expect(page.locator(".dcoderen.user .dmention-ref")).toHaveText(["@Gmail"]);
 
   const reply = await startReply(page, "Hello");
   await reply({ kind: "started", run_id: "run-1", session_id: "live-chat" });
@@ -289,9 +291,12 @@ test("@ picks people, apps, chats, routines and skills, and the message carries 
   await expect(page.locator(".cx-layer .cx-mention")).toHaveText(["@Ana Example", "@Trip plan"]);
   expect(await sent("steer_run")).toEqual([]);
 
-  const mentions = [{ kind: "person", id: "person-1" }, { kind: "chat", id: "trip" }], message = "Ask @Ana Example about @Trip plan";
+  const mentions = [{ kind: "person", id: "person-1", name: "Ana Example" }, { kind: "chat", id: "trip", name: "Trip plan" }], message = "Ask @Ana Example about @Trip plan";
   await ask.press("Enter");
   await expect.poll(() => sent("steer_run")).toEqual([[message, mentions]]);
+  await expect(page.locator(".dcoderen.user .dmention-ref").filter({ hasText: "@Trip plan" })).toBeVisible();
+  await page.locator(".dcoderen.user .dmention-ref", { hasText: "@Trip plan" }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "open_session").map(call => call.args.id))).toContain("trip");
 
   // The next message can start with a pick too.
   for (let picked = 0; picked < 2; picked++) {

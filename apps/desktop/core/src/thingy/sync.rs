@@ -753,6 +753,7 @@ fn turns<'a>(
                         .map(|pick| pick.thinking.to_string())
                         .unwrap_or_default(),
                     copied: message.copied,
+                    mentions: message.mentions.clone(),
                 });
             }
             MessageBody::Scheduled { label, turn } => {

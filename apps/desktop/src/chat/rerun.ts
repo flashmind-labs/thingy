@@ -60,15 +60,16 @@ export async function rerun(turn: Turn) {
     return;
   }
 
+  const mentions = mentionsIn(question);
   dropFrom(turn);
-  const fresh = newTurn(question);
+  const fresh = newTurn(question, undefined, undefined, mentions);
   turnState(fresh).user = true;
   startRun(id, fresh, null);
   refreshHints();
   scrollDown();
   await stopping.get(id);
   let refused = false;
-  await runTurn(id, fresh, invoke("rerun_prompt", { session: id, at, text: question, mentions: mentionsIn(question), thinking: thinkingToSend(id, false), model: modelToSend(id, false), onEvent: follow(id, fresh) }).catch((error: unknown) => { refused = true; throw error; }));
+  await runTurn(id, fresh, invoke("rerun_prompt", { session: id, at, text: question, mentions, thinking: thinkingToSend(id, false), model: modelToSend(id, false), onEvent: follow(id, fresh) }).catch((error: unknown) => { refused = true; throw error; }));
   // The server can refuse to drop the turn, as for one that came with a shared chat: what it
   // still has comes back, with the reason under the prompt.
   if (refused && S.session === id && S.view === "chat") await refreshSession(id);

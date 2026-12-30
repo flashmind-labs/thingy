@@ -22,6 +22,10 @@ import { currentLocation, go, goHistory, goHome } from "./views.ts";
 import { reloadGroup, paneOn, reloadChats, archiveOpenChat, newBot, sidebarChats } from "./sidebar.ts";
 import { openNewWindow, readPending, showPending } from "./pane.ts";
 import { openSettings, closeSettings } from "../settings/sheet.ts";
+import { selectPage } from "../settings/settings-nav.ts";
+import { placeOf } from "../settings/settings-index.ts";
+import { askRoutines } from "../lists/routines.ts";
+import { askSkill } from "../lists/skills.ts";
 import { mountServerConnection } from "../ui/server-connection.tsx";
 import { followChatSync, resetChatSync } from "./sync-status.tsx";
 import { followSkin } from "../ui/skin.ts";
@@ -110,6 +114,15 @@ pane.connect({
   },
   openChat(id) {
     go({ chat: { session: id } });
+  },
+  openMention(mention) {
+    switch (mention.kind) {
+      case "chat": return go({ chat: { session: mention.id } });
+      case "routine": askRoutines({ kind: "row", id: mention.id }); return go("routines");
+      case "skill": askSkill(mention.id); return go("skills");
+      case "app": return openSettings(placeOf(selectPage("apps"), mention.name ? [mention.name] : []));
+      case "person": return go("profile");
+    }
   },
   sidebarChats,
   escapeAtRoot() {

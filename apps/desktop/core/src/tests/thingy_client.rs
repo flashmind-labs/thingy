@@ -34,6 +34,7 @@ fn keep_a_chat(chats: &Chats) -> Uuid {
             timestamp: message_id,
             body,
             copied: false,
+            mentions: Vec::new(),
         },
     };
     chats.apply(UpdatePage {

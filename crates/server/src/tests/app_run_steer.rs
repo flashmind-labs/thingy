@@ -144,6 +144,7 @@ async fn a_message_sent_during_a_run_reaches_the_model_after_its_tool_calls() {
         mentions: vec![Mention {
             kind: MentionKind::App,
             id: "gmail".into(),
+            name: "Gmail".into(),
         }],
         ..SteerMessage::default()
     });

@@ -13,6 +13,7 @@ import type { BackgroundQuestions } from "./background-view.tsx";
 import type { Chart } from "./charts.ts";
 import type { Source } from "./sources-view.tsx";
 import type { PicRef, SentCards, SentFile, SentImage } from "./media.ts";
+import type { Mention } from "./mentions-state.ts";
 import type { WorkStep, WorkStepGroup } from "./step-rows-state.ts";
 import type { LiveLine } from "./turn-steps-state.ts";
 import type { TurnHeading } from "./turn-heading-view.tsx";
@@ -76,6 +77,8 @@ export interface TurnView {
   system: string | null;
   /// The prompt, as HTML.
   prompt: string | null;
+  /// `@` picks sent with the prompt, highlighted and clickable in the sent bubble.
+  mentions: readonly Mention[];
   /// Whether the user sent the prompt just now, so its bubble pops up once.
   /// A turn read back from history is never fresh.
   fresh: boolean;
@@ -163,7 +166,7 @@ function update(body: ChatBody, change: (state: TranscriptState) => Partial<Tran
 export function createTurn(body: ChatBody, view: Partial<Omit<TurnView, "turn">> = {}): Turn {
   const turn: Turn = { key: ++nextKey, body };
   views.set(turn, {
-    turn, copied: false, readShared: false, at: null, system: null, prompt: null, fresh: false, steered: false, pictures: null, files: null, work: null,
+    turn, copied: false, readShared: false, at: null, system: null, prompt: null, mentions: [], fresh: false, steered: false, pictures: null, files: null, work: null,
     sent: null, sources: [], approval: null, answered: null, secret: null, choice: null, error: null, stopped: null, actions: null, replies: null, ...view,
   });
   return turn;

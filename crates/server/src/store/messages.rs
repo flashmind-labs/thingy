@@ -8,8 +8,9 @@ use crate::{
     account::user::UserKey,
     agent::steps::{self, Detail, brief_arguments, leaves_output},
     protocol::{
-        Approval, ApprovalField, AutoPick, ChatMessage, ImageRef, MessageBody, SessionPage,
-        SyncSession, SyncedTurn, ToolArguments, ToolLabel, TurnInfo, TurnRevision, TurnThought,
+        Approval, ApprovalField, AutoPick, ChatMessage, ImageRef, Mention, MessageBody,
+        SessionPage, SyncSession, SyncedTurn, ToolArguments, ToolLabel, TurnInfo, TurnRevision,
+        TurnThought,
     },
 };
 use anyhow::{Context, Result, anyhow};
@@ -227,6 +228,8 @@ pub struct StoredMessage {
     pub body: StoredBody,
     /// The pictures sent with it, in order.
     pub images: Vec<ImageRef>,
+    /// `@` picks sent with it, in order.
+    pub mentions: Vec<Mention>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -356,6 +359,7 @@ impl StoredMessage {
             turn_id: self.turn_id,
             timestamp: self.timestamp(),
             copied: self.copied,
+            mentions: self.mentions.clone(),
             body,
         }
     }
@@ -365,7 +369,7 @@ impl StoredMessage {
 const COLUMNS: &str = "m.id, m.chat_id, m.turn_id, m.sent_at, m.author_id, m.author_name,
     m.role::text, m.content, t.model, t.auto_thinking::text, t.reasoning, t.memory_score,
     c.call_id, c.name, c.output, c.success, a.query_id, a.app, a.action,
-    c.description, t.thoughts, a.arguments, c.arguments, m.copied, t.read_shared";
+    c.description, t.thoughts, a.arguments, c.arguments, m.copied, t.read_shared, m.mentions";
 
 const JOINS: &str = "messages m
     LEFT JOIN turns t ON t.message_id = m.id
@@ -398,6 +402,26 @@ fn thoughts_value(thoughts: &[TurnThought]) -> Result<serde_json::Value> {
 
 /// The thoughts a `turns.thoughts` value lists; none when it is unreadable.
 fn read_thoughts(value: Option<serde_json::Value>) -> Vec<TurnThought> {
+    value
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default()
+}
+
+/// `mentions` as `messages.mentions` keeps them.
+fn mentions_value(mentions: &[Mention]) -> Result<serde_json::Value> {
+    let kept: Vec<Mention> = mentions
+        .iter()
+        .map(|mention| Mention {
+            kind: mention.kind,
+            id: pg_text(&mention.id).into_owned(),
+            name: pg_text(&mention.name).into_owned(),
+        })
+        .collect();
+    Ok(serde_json::to_value(kept)?)
+}
+
+/// The `@` picks a `messages.mentions` value lists; none when it is unreadable.
+fn read_mentions(value: Option<serde_json::Value>) -> Vec<Mention> {
     value
         .and_then(|value| serde_json::from_value(value).ok())
         .unwrap_or_default()
@@ -451,6 +475,7 @@ fn stored(row: &PgRow) -> Result<StoredMessage> {
         copied: row.try_get(23)?,
         body,
         images: Vec::new(),
+        mentions: read_mentions(row.try_get(25)?),
     })
 }
 
@@ -1090,6 +1115,37 @@ impl Store {
         }
 
         Ok(messages)
+    }
+
+    /// Saves `mentions` on `message_id` in `chat` and logs the update for synced clients.
+    pub async fn save_mentions(
+        &self,
+        chat: Uuid,
+        message_id: i64,
+        mentions: &[Mention],
+    ) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let updated =
+            sqlx::query("UPDATE messages SET mentions = $3 WHERE id = $1 AND chat_id = $2")
+                .bind(message_id)
+                .bind(chat)
+                .bind(mentions_value(mentions)?)
+                .execute(&mut *tx)
+                .await?;
+
+        if updated.rows_affected() > 0 {
+            log_messages(
+                &mut tx,
+                chat,
+                &[message_id],
+                UpdateOp::Message,
+                Readers::Members,
+            )
+            .await?;
+        }
+
+        tx.commit().await?;
+        Ok(())
     }
 }
 

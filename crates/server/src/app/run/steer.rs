@@ -8,7 +8,10 @@ use super::{
     attached::{Describing, Reader, Reading},
     mentions,
 };
-use crate::{agent::live::LiveRun, protocol::Upload};
+use crate::{
+    agent::live::LiveRun,
+    protocol::{Mention, Upload},
+};
 use anyhow::anyhow;
 use chrono::{DateTime, TimeDelta, Utc};
 use flashmind::{
@@ -43,6 +46,7 @@ pub(super) struct Taken {
     pub(super) at: DateTime<Utc>,
     pub(super) images: Vec<String>,
     pub(super) files: Vec<Upload>,
+    pub(super) mentions: Vec<Mention>,
     pub(super) describing: Option<Describing>,
 }
 
@@ -295,6 +299,7 @@ async fn take(
             at: entry.timestamp,
             images: message.images,
             files: message.files,
+            mentions: message.mentions,
             describing: reading.describing,
         });
         conversation.add(entry);

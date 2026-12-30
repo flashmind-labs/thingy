@@ -2,6 +2,7 @@
 
 
 import type { ChatQueue } from "../chat/queue-state.ts";
+import type { Mention } from "../chat/mentions-state.ts";
 import type { PanePage } from "./pane.ts";
 import type { ChatBody } from "../ui/turn.ts";
 import type { Turn } from "../chat/transcript.ts";
@@ -187,6 +188,8 @@ export interface WindowHooks {
   settingsAway(view: PanePage | null): void;
   /// ⌘1 to ⌘9 in the pane's chat: the window goes to chat `id`, as a click in its sidebar does.
   openChat(id: string): void;
+  /// A click on a `@` reference in a sent message opens what it points at.
+  openMention(mention: Mention): void;
   /// The chats in the window's sidebar, in its order: pinned first. Ctrl+Tab steps through them.
   sidebarChats(): readonly string[];
   /// Escape on the pane's first page: the window goes back a page, or closes
