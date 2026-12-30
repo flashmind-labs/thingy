@@ -7,7 +7,9 @@ export const runSchema = z.object({
   source_reads: z.number(), source_unavailable: z.boolean(),
   status: z.enum(["queued", "running", "pausing", "paused", "completed", "failed", "unknown"]),
   started: z.string(), updated: z.string(), batches: z.number(),
-  total: z.number(), relations: z.number(), observations: z.number(), skipped: z.number(),
+  total: z.number(), relations: z.number(), observations: z.number(),
+  folded: z.number().default(0), pruned: z.number().default(0), skipped: z.number(),
+  can_undo: z.boolean().default(false), undone: z.boolean().default(false),
   activity: z.array(z.object({ at: z.string(), message: z.string(), memory_id: z.string().nullable() })),
 });
 export type Run = z.infer<typeof runSchema>;
@@ -22,5 +24,5 @@ export function active(run: Run) {
 }
 
 export function progress(run: Run) {
-  return run.relations + run.observations + run.skipped;
+  return run.relations + run.observations + run.folded + run.pruned + run.skipped;
 }

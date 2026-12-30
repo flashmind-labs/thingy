@@ -14,8 +14,10 @@ use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fmt::Write, sync::Mutex};
 use uuid::Uuid;
 
+mod compact;
 mod evidence;
 mod tools;
+pub(crate) use compact::{ClusterItem, CompactOp, compact_tools};
 pub(crate) use evidence::lookups;
 pub(crate) use tools::{batch_tools, keeper_tools, relation_tools};
 
@@ -41,20 +43,31 @@ pub(crate) enum Kind {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Entity<I> {
-    id: I,
-    kind: Kind,
-    name: String,
+pub(super) struct Entity<I> {
+    pub(super) id: I,
+    pub(super) kind: Kind,
+    pub(super) name: String,
     #[serde(default)]
-    aliases: Vec<String>,
+    pub(super) aliases: Vec<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub(crate) struct Observation<I = Uuid> {
-    subject: Option<Entity<I>>,
-    predicate: String,
-    object: Option<Entity<I>>,
+    pub(super) subject: Option<Entity<I>>,
+    pub(super) predicate: String,
+    pub(super) object: Option<Entity<I>>,
 }
+
+impl<I: PartialEq> PartialEq for Entity<I> {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.kind == other.kind
+            && self.name == other.name
+            && self.aliases == other.aliases
+    }
+}
+
+impl<I: Eq> Eq for Entity<I> {}
 
 impl From<Entity<Uuid>> for MemoryEntity {
     fn from(entity: Entity<Uuid>) -> Self {
@@ -151,7 +164,7 @@ impl Observation {
         self.predicate = predicate.to_owned();
     }
 
-    fn entities(&self) -> impl Iterator<Item = &Entity<Uuid>> {
+    pub(super) fn entities(&self) -> impl Iterator<Item = &Entity<Uuid>> {
         self.subject.iter().chain(&self.object)
     }
 
@@ -193,14 +206,14 @@ impl Observation {
 }
 
 #[derive(Clone)]
-struct Identity {
-    id: Uuid,
-    kind: Kind,
-    names: Vec<String>,
+pub(super) struct Identity {
+    pub(super) id: Uuid,
+    pub(super) kind: Kind,
+    pub(super) names: Vec<String>,
 }
 
 impl<I> Entity<I> {
-    fn names(&self) -> impl Iterator<Item = String> + '_ {
+    pub(super) fn names(&self) -> impl Iterator<Item = String> + '_ {
         std::iter::once(&self.name)
             .chain(&self.aliases)
             .map(|name| name.to_lowercase())
@@ -247,7 +260,11 @@ impl Entity<i32> {
 }
 
 impl Observation<i32> {
-    fn resolve(self, content: &str, ids: &mut HashMap<i32, Identity>) -> Result<Observation> {
+    pub(super) fn resolve(
+        self,
+        content: &str,
+        ids: &mut HashMap<i32, Identity>,
+    ) -> Result<Observation> {
         let predicate = self.predicate.trim();
         ensure!(
             !predicate.is_empty()
@@ -270,6 +287,8 @@ impl Observation<i32> {
 struct State {
     ids: HashMap<i32, Identity>,
     edits: HashMap<String, Option<Observation>>,
+    compactions: Vec<CompactOp>,
+    claimed: std::collections::HashSet<String>,
     activity: Vec<ImprovementEvent>,
     lookups: usize,
     prepared: Option<ImprovementEvent>,
@@ -374,5 +393,25 @@ impl Batch {
             .iter()
             .filter_map(|row| state.edits.remove(&row.id).map(|item| (row.clone(), item)))
             .collect()
+    }
+
+    pub(crate) fn for_compaction(
+        items: Vec<ClusterItem>,
+        known: Vec<Observation>,
+        today: chrono::NaiveDate,
+        zone: chrono_tz::Tz,
+    ) -> Result<Self> {
+        let mut state = State::default();
+        let task = compact::format_cluster_task(&items, &known, today, zone, &mut state.ids)?;
+        let rows = items.into_iter().map(|item| item.row).collect();
+        Ok(Self {
+            rows,
+            state: Mutex::new(state),
+            task,
+        })
+    }
+
+    pub(crate) fn take_compactions(&self) -> Vec<CompactOp> {
+        std::mem::take(&mut lock(&self.state).compactions)
     }
 }

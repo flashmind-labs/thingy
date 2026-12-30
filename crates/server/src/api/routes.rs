@@ -20,7 +20,7 @@ use super::{
         list_memory_history, list_memory_improvements, list_memory_reads, list_memory_scopes,
         list_skills, merge_memory_entities, pause_memory_improvement, preview_memories,
         retry_embedding_move, review_memory, set_embedding_model, start_memory_improvement,
-        undo_skill, update_memory, update_memory_relation, update_skill,
+        undo_memory_improvement, undo_skill, update_memory, update_memory_relation, update_skill,
     },
     secrets,
     sessions::{
@@ -259,6 +259,7 @@ pub fn router() -> Router {
         .call(list_memory_improvements)
         .call(start_memory_improvement)
         .call(pause_memory_improvement)
+        .call(undo_memory_improvement)
         .call(read_email)
         .call(get_email_attachment)
         .duplex(transcribe::transcribe)

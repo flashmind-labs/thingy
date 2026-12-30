@@ -87,7 +87,7 @@ fn tools(access: Access, ops: &[Operation]) -> Vec<Arc<dyn Tool>> {
         .collect()
 }
 
-fn entity_schema() -> Value {
+pub(super) fn entity_schema() -> Value {
     let name = json!({"type":"string","minLength":1,"maxLength":MAX_ENTITY});
     json!({
         "type":"object","additionalProperties":false,

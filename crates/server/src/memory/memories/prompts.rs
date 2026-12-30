@@ -1,10 +1,7 @@
-//! The prompts that learn memories from a reading and curate them.
+//! The prompts that learn memories from a reading and merge finished task logs.
 
-use super::{Hit, curation::current, days};
-use crate::{
-    protocol::MemorySource,
-    store::{MemoryRef, MemoryRow, Scope},
-};
+use super::{Hit, days};
+use crate::{protocol::MemorySource, store::MemoryRef};
 use chrono::{DateTime, NaiveDate, Utc};
 use std::fmt::Write;
 
@@ -97,13 +94,14 @@ payments and statements, events and episodes that only mattered at the time, pla
 today, guesses (nothing \"likely\" or \"probably\"), general knowledge, or secrets and numbers such as \
 passwords, codes, tokens, card, account, contract or ID numbers.
 Known memories are listed with their ids. If a fact is already known, even in other words (the same address \
-written another way), do nothing. If the text shows a known \
-fact changed or extends it, update it by id with the full new text. Forget a memory by id only when the text \
-shows it is no longer true; never because the text does not mention it. Otherwise add it.
+written another way), do nothing. If a known memory is already about the same person, project, place, or topic, \
+fold the new detail into it (or update outdated wording) by id with the complete revised text, keeping every \
+still-true detail instead of adding another fragment row. Forget a memory by id only when the text \
+shows it is no longer true; never because the text does not mention it. Otherwise add one concise subject memory.
 A fact that only holds for a while (a trip, a visit, a stay, an appointment, a temporary job) gets valid_from \
 and/or valid_until as YYYY-MM-DD, worked out from the date the text was written. Lasting facts leave both out.
-Write each memory as one short self-contained sentence about the user in third person that names its subject, \
-like \"Has a dog named Rex.\" or \"Works at Acme as a designer.\", in the language most known memories are in, \
+Write each memory as a concise self-contained third-person card (1 to 2 short sentences) about the user or subject, \
+like \"Has a dog named Rex.\" or \"Works at Acme as a designer in Lisbon.\", in the language most known memories are in, \
 English when there are none. Never translate a known memory.
 Reply with only JSON: {\"ops\": [{\"op\": \"add\" | \"update\" | \"forget\", \"id\": string, \"content\": string, \
 \"valid_from\": string, \"valid_until\": string, \"quote\": string}]}. \
@@ -115,114 +113,6 @@ pub(crate) fn reading_prompt(known: &[Hit], reading: &Reading) -> String {
     let _ = writeln!(text, "Today: {}", Utc::now().format("%A %Y-%m-%d"));
     write_known(&mut text, known);
     let _ = writeln!(text, "\n{}", reading.text);
-    text
-}
-
-/// What curation is told the memories are about.
-pub(super) fn curated_subject(scope: &Scope) -> &'static str {
-    match scope {
-        Scope::User => "one user",
-        Scope::Machine(_) => "one of the user's machines",
-        Scope::Project(_) => "one of the user's projects",
-        Scope::Account(_) => "one of the user's accounts",
-    }
-}
-
-pub(super) const CURATE_RULES: &str = "Source \"user\" means the user said it or asked Thingy to remember it; \"learned\" \
-means Thingy picked it up from a chat; \"email\" means Thingy read it in the user's email; \"slack\" means Thingy \
-read it in the user's Slack.
-Clean it up:
-- Keep one independently useful fact per memory, with enough context to identify its subject. Split a memory \
-that contains distinct facts into separate self-contained sentences. Keep dates and qualifications; only split \
-when all resulting facts have the same days as the original. Do not invent facts.
-- Merge memories that say the same fact with the same meaning, even in other words or with more or less detail, \
-like one address written several ways: the merge keeps every detail and the others are kept as its history. A \
-shared subject or topic is not enough, and facts with different days are not the same fact. Keep each distinct \
-detail in its own memory.
-- When two memories clearly contradict each other, keep the newer one and supersede the older with it, unless the older \
-was said by the user and the newer was only learned; then keep both. \
-A superseded memory is kept as the newer one's history; never forget the losing side of a contradiction. \
-Differences in time or context may explain both statements; when unsure, keep both. Where the user lives and \
-where they are for a while are different facts: a stay elsewhere does not contradict their home, but it does \
-contradict a memory without days about where they are now or are not, like \"is not in Europe\"; supersede that \
-one with the stay.
-- Forget memories that are trivial, a one-off task, general knowledge rather than about what these memories \
-are about, or a secret such as a password or code. Never forget a memory said by the user unless its days are over.
-- A memory marked over has passed. When it still says something lasting, like a place the user went, \
-someone they met or a job they did, update it into a lasting fact in the past tense that names the month and year, \
-like \"Went to Lisbon in October 2026.\", with no days. Forget it when nothing about it lasts, like an \
-appointment or a deadline.
-- Fix a memory that is unclear without context so it names its subject.
-Leave everything else alone; most memories need nothing. Each id may appear in at most one op.
-";
-
-pub(super) const CURATE_PROFILE: &str = "Then pick the profile: the ids of at most 15 memories that matter in nearly every chat, such as the user's \
-name, how they want Thingy to answer, their closest people, where they live and work, and their job, mostly from \
-identity, people, preference and work. Not projects, \
-passing interests or anything with days. Never pick a memory that one marked \"holds now\" contradicts; a \
-fact that holds now is shown beside the profile anyway. Memories marked core are in it now; keep it stable and change it only \
-for a better pick. A merged memory is named by any of its ids.
-";
-
-pub(super) const CURATE_REPLY: &str = "Write memories as one short self-contained sentence in third person. Never translate: keep a memory in the \
-language it is already in, and write a merge in the language most of its memories are in, English when unsure.
-Reply with only JSON: {\"ops\": [{\"op\": \"merge\", \"ids\": [string], \"content\": string, \
-\"valid_from\": string, \"valid_until\": string} | {\"op\": \"update\", \"id\": string, \"content\": string, \
-\"valid_from\": string, \"valid_until\": string} | {\"op\": \"split\", \"id\": string, \"contents\": [string]} | \
-{\"op\": \"supersede\", \"id\": string, \"by\": string} | \
-{\"op\": \"forget\", \"id\": string}]}. \
-Leave out days for lasting facts. \
-At most 40 ops, [] when nothing needs doing.";
-
-/// The curation instructions for `scope`; only the user's own scope picks the profile.
-pub(crate) fn curate_system(scope: &Scope) -> String {
-    let mut text = format!(
-        "You tidy the long-term memory of Thingy, a personal assistant app. \
-You get every memory about {} with its id, category, source, last change date and, for facts that only \
-hold for a while, their days. {CURATE_RULES}",
-        curated_subject(scope)
-    );
-
-    if *scope == Scope::User {
-        text.push_str(CURATE_PROFILE);
-    }
-
-    text.push_str(CURATE_REPLY);
-
-    if *scope == Scope::User {
-        text.push_str(" Add \"core\": [string], the profile's ids, next to \"ops\".");
-    }
-
-    text
-}
-
-pub(crate) fn curate_prompt(rows: &[MemoryRow], today: NaiveDate) -> String {
-    let mut text = String::new();
-    let _ = writeln!(text, "Today: {}\n\nMemories:", today.format("%Y-%m-%d"));
-    let mut rows: Vec<&MemoryRow> = rows.iter().collect();
-    rows.sort_by(|a, b| a.category.cmp(&b.category));
-
-    for row in rows {
-        let ended = if row.valid.ended(today) {
-            ", over"
-        } else if current(&row.valid, today) {
-            ", holds now"
-        } else {
-            ""
-        };
-        let core = if row.core { ", core" } else { "" };
-        let _ = writeln!(
-            text,
-            "- {} [{}, {}, {}]{}{ended}{core}: {}",
-            row.id,
-            row.category,
-            row.source.as_ref(),
-            row.updated(),
-            days(&row.valid),
-            row.content
-        );
-    }
-
     text
 }
 

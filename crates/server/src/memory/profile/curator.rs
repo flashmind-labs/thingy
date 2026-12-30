@@ -276,22 +276,22 @@ async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Resu
         },
     );
 
-    // Stage 1, on manual trigger: tidy overlapping user memories and index pending relations
+    // Stage 1, on manual trigger: consolidate overlapping user memories and index pending relations
     // so the profile curator sees an up-to-date memory graph. A sweep leaves indexing to
     // the pass that follows each write.
     if mode == CurateMode::Manual {
         record_event(user.id(), "index", "Checking user memories for duplicates");
-        let llm = app.background_llm(user.id());
-        let curating = user.curate_scope(app.generator_at(user.id(), &llm), &Scope::User);
-        match for_job(TurnKind::Background.into(), curating).await {
+        match user.compact_scope(app, &Scope::User).await {
             Ok(0) => {}
             Ok(changed) => record_event(
                 user.id(),
                 "index",
-                format!("Tidied {changed} overlapping user memories"),
+                format!("Consolidated {changed} overlapping user memories"),
             ),
             Err(error) => {
-                log::warn!("profile pre-curation memory tidy skipped: {error:#}; user={user}");
+                log::warn!(
+                    "profile pre-curation memory consolidation skipped: {error:#}; user={user}"
+                );
             }
         }
 

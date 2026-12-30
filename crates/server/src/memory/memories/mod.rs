@@ -3,13 +3,8 @@
 
 mod curation;
 mod prompts;
-pub(crate) use curation::{
-    CurateOp, LearnKind, LearnOp, Step, core_ids, current, languages, parse_curation,
-    parse_learn_ops, plan_curation, profile,
-};
-pub(crate) use prompts::{
-    LEARN_RULES, LOG_MERGE_SYSTEM, curate_prompt, curate_system, log_merge_prompt, reading_prompt,
-};
+pub(crate) use curation::{LearnKind, LearnOp, current, languages, parse_learn_ops, profile};
+pub(crate) use prompts::{LEARN_RULES, LOG_MERGE_SYSTEM, log_merge_prompt, reading_prompt};
 pub use prompts::{Reading, ReadingKind};
 
 pub mod embeddings;
@@ -45,9 +40,6 @@ use uuid::Uuid;
 
 /// Mail and Slack sync run in the background, so a slow model can take its time.
 pub(crate) const READING_LEARN_TIMEOUT: Duration = Duration::from_secs(90);
-pub(crate) const CURATE_TIMEOUT: Duration = Duration::from_secs(90);
-/// Room for a curation answer: up to `MAX_CURATE_OPS` ops over a full batch, with merged text.
-pub(crate) const CURATE_MAX_TOKENS: u32 = 16_000;
 // Memory store scores are `1 - distance / 2` over unit vectors, plus up to
 // 0.3 for shared words in a search. Their thresholds are per embedding
 // model, in `embeddings`.
@@ -55,37 +47,24 @@ const MAX_LEARN_OPS: usize = 5;
 const MAX_TURN_CHARS: usize = 1500;
 /// Earlier turns the extractor sees to resolve "she" or "that place".
 pub const LEARN_CONTEXT_TURNS: usize = 3;
-/// How often each user's memories are filed into categories.
-pub(crate) const FILE_SWEEP: Duration = Duration::from_secs(60 * 60);
-/// How often each user's memories are checked for curation needs.
-pub(crate) const CURATE_SWEEP: Duration = Duration::from_secs(12 * 60 * 60);
-/// How often each user's finished task logs are merged into summaries.
-pub(crate) const LOG_MERGE_SWEEP: Duration = Duration::from_secs(24 * 60 * 60);
-/// When to look again after a pass was skipped because background calls are paused.
-pub(crate) const LOG_MERGE_PAUSED: Duration = Duration::from_secs(60 * 60);
+/// How often each user's memories are checked for background consolidation.
+pub(crate) const COMPACT_SWEEP: Duration = Duration::from_secs(6 * 60 * 60);
+/// How often each user's structured profile and people cards are checked for curation.
+pub(crate) const PROFILE_SWEEP: Duration = Duration::from_secs(12 * 60 * 60);
 /// How long a chat's logs of a day stay unchanged before the task is taken as over.
 pub(crate) const LOG_IDLE: Duration = Duration::from_secs(3 * 60 * 60);
-/// How recent a chat's logs must be for the sweep to merge them; `admin memories merge-logs`
-/// merges older ones.
-pub(crate) const LOG_SWEPT: Duration = Duration::from_secs(2 * 24 * 60 * 60);
 /// How often memories whose days ended are deleted.
 const PURGE_SWEEP: Duration = Duration::from_secs(60 * 60);
 
 /// A learned skill nobody loaded for this long is switched off.
 pub const SKILL_IDLE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-/// Most memories one curation pass reads.
+/// Most memories one bounded scope compaction pass reads.
 pub(crate) const MAX_CURATED: usize = 200;
 /// How many of them, those waiting longest, are read beside their closest memories.
 pub(crate) const CURATED_SEEDS: usize = 50;
 /// Closest memories read beside each of those.
 pub(crate) const CLOSEST_PER_SEED: usize = 2;
-const MAX_CURATE_OPS: usize = 40;
-/// Most memories curation may put in the profile.
-const MAX_CORE: usize = 15;
 
-/// Most memories one hourly sweep files, and how many it asks Jev about at once.
-pub(crate) const MAX_FILED: usize = 200;
-pub(crate) const FILE_CONCURRENCY: usize = 8;
 pub(crate) const FILE_QUESTION: &str = "Which category does this memory about the user belong in? Pick the one a search for it would look in.";
 /// `FILE_QUESTION` for one of several numbered memories filed together.
 pub(crate) fn file_question_for(number: &str) -> String {

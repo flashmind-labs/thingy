@@ -28,8 +28,8 @@ mod starters;
 mod tailscale;
 
 use crate::{
-    agent::{decision::DecisionTool, metering::for_job},
-    app::{App, TurnKind, UserNotice},
+    agent::decision::DecisionTool,
+    app::{App, UserNotice},
     apps::feeds::{self, SYNC_SWEEP},
     apps::{
         Composio,
@@ -41,11 +41,8 @@ use crate::{
         tailscale::{Install as TailscaleInstall, Tailscale},
     },
     cached::Cached,
-    memory::memories::{
-        CURATE_SWEEP, FILE_SWEEP, LOG_IDLE, LOG_MERGE_PAUSED, LOG_MERGE_SWEEP, LOG_SWEPT,
-    },
+    memory::memories::{COMPACT_SWEEP, PROFILE_SWEEP},
     memory::starters::Cached as CachedStarters,
-    memory::starters::background_paused,
     protocol::SharedUse,
     store::{Account, Feed, Store},
     tools::{search::SearchTool, server_shell},
@@ -59,14 +56,14 @@ use std::{
     sync::{Arc, Mutex, PoisonError, RwLock, Weak},
 };
 use tokio::{
-    sync::{Notify, OnceCell, broadcast},
+    sync::{Notify, OnceCell, Semaphore, broadcast},
     time::{Instant as TokioInstant, Interval, MissedTickBehavior, interval, interval_at},
 };
 
 pub use apps::AppTools;
 pub use events::Topics;
 pub use mcp::ServerTools;
-pub(crate) use memories::{Merge, Merged, Recall};
+pub(crate) use memories::{Merge, Recall, compaction_change_count};
 
 /// Proof that a store call is made for one user. Only `User` makes one.
 #[derive(Clone)]
@@ -127,6 +124,7 @@ pub struct User {
     pub(crate) starters: Mutex<Option<CachedStarters>>,
     /// Feeds being synced, so two syncs never read the same feed at once.
     syncing: Mutex<HashSet<Feed>>,
+    improve_step: Semaphore,
     improvement_ready: Notify,
     index_queue: Mutex<memories::IndexQueue>,
     improvement_batch: Mutex<Option<(uuid::Uuid, Weak<crate::memory::memories::graph::Batch>)>>,
@@ -191,6 +189,7 @@ impl User {
             notifications: shared.notifications.clone(),
             starters: Mutex::new(None),
             syncing: Mutex::new(HashSet::new()),
+            improve_step: Semaphore::new(1),
             improvement_ready: Notify::new(),
             index_queue: Mutex::default(),
             improvement_batch: Mutex::default(),
@@ -403,73 +402,36 @@ impl User {
             }
         });
 
-        let user = self.clone();
-        tokio::spawn(async move {
-            let mut ticks = interval(FILE_SWEEP);
-
-            while user.tick(&mut ticks).await {
-                match user.file_memories().await {
-                    Ok(0) => {}
-                    Ok(filed) => log::info!("filed {filed} memories; user={user}"),
-                    Err(error) => log::warn!("unable to file memories: {error}; user={user}"),
-                }
-            }
-        });
-
         let (graph_app, user) = (app.clone(), self.clone());
         tokio::spawn(async move {
             // Once at start: a job a restart cut off, and vectors of an older model.
             user.refresh_index();
+            let mut sweep = interval_at(TokioInstant::now() + COMPACT_SWEEP, COMPACT_SWEEP);
+            sweep.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
             while !user.stopped.is_cancelled() {
                 if let Err(error) = user.improve_next(&graph_app).await {
-                    log::warn!("unable to index memory relationships: {error}; user={user}");
+                    log::warn!("unable to consolidate memories: {error}; user={user}");
                 }
 
                 tokio::select! {
                     _ = user.stopped.cancelled() => break,
                     _ = user.improvement_ready.notified() => {}
-                }
-            }
-        });
-
-        let (merge_app, user) = (app.clone(), self.clone());
-        tokio::spawn(async move {
-            let mut ticks = interval(LOG_MERGE_SWEEP);
-            ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
-
-            while user.tick(&mut ticks).await {
-                if background_paused() {
-                    // Waiting a day would leave logs older than `LOG_SWEPT`.
-                    ticks.reset_after(LOG_MERGE_PAUSED);
-                    continue;
-                }
-
-                let llm = merge_app.background_llm(user.id());
-                let generator = merge_app.generator_at(user.id(), &llm);
-                let merging = user.merge_logs(Merge::Apply(generator), LOG_IDLE, Some(LOG_SWEPT));
-
-                match for_job(TurnKind::Background.into(), merging).await {
-                    Ok(Merged { summaries: 0, .. }) => {}
-                    Ok(merged) => log::info!(
-                        "merged {} memory logs into {} summaries; user={user}",
-                        merged.logs,
-                        merged.summaries
-                    ),
-                    Err(error) => log::warn!("unable to merge memory logs: {error}; user={user}"),
+                    _ = sweep.tick() => {
+                        if let Err(error) = user.sweep_compactions().await {
+                            log::warn!("unable to queue memory compaction sweep: {error}; user={user}");
+                        }
+                    }
                 }
             }
         });
 
         let (app, user) = (app.clone(), self.clone());
         tokio::spawn(async move {
-            let mut ticks = interval(CURATE_SWEEP);
+            let mut ticks = interval(PROFILE_SWEEP);
             ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
             while user.tick(&mut ticks).await {
-                let llm = app.background_llm(user.id());
-                let curating = user.curate_if_needed(app.generator_at(user.id(), &llm));
-                for_job(TurnKind::Background.into(), curating).await;
                 crate::memory::profile::curator::curate_if_needed(&app, &user).await;
             }
         });

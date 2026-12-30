@@ -340,3 +340,10 @@ pub(super) async fn pause_memory_improvement(
 ) -> Reply<MemoryImprovement> {
     cx.user.pause_improvement(req.id, req.paused).await
 }
+
+pub(super) async fn undo_memory_improvement(
+    cx: Cx,
+    UndoMemoryImprovement { id }: UndoMemoryImprovement,
+) -> Reply<MemoryImprovement> {
+    cx.user.undo_improvement(id).await
+}

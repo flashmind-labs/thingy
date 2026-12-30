@@ -128,14 +128,15 @@ impl Store {
         .await
     }
 
-    /// Keeps `row` as it was, superseded by the memory `by`, and why when `reason` says.
+    /// Keeps `row` as it was, superseded by the memory `by`, and why when `reason` says;
+    /// returns the inserted history entry id.
     pub(super) async fn supersede(
         &self,
         user: &UserKey,
         row: &MemoryRow,
         by: &str,
         reason: Option<&str>,
-    ) -> Result<()> {
+    ) -> Result<String> {
         let mut pairs = history_pairs(user, row, by, &now_text());
 
         if let Some(reason) = reason.map(str::trim).filter(|reason| !reason.is_empty()) {
@@ -145,9 +146,11 @@ impl Store {
             ));
         }
 
-        self.insert_memory(user, &row.content, Some(history_expiry()), &pairs)
+        let entry_id = self
+            .insert_memory(user, &row.content, Some(history_expiry()), &pairs)
             .await?;
-        self.trim_history(user, by).await
+        self.trim_history(user, by).await?;
+        Ok(entry_id)
     }
 
     /// Turns memory `id`, covered by `by`, into history of `by` with its own history; returns whether it existed.

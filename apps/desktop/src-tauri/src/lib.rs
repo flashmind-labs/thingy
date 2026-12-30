@@ -423,6 +423,7 @@ pub fn run_with(context: tauri::Context) {
             settings::memories::list_memory_improvements,
             settings::memories::start_memory_improvement,
             settings::memories::pause_memory_improvement,
+            settings::memories::undo_memory_improvement,
             settings::memories::update_memory_relation,
             settings::memories::merge_memory_entities,
             settings::memories::list_memory_reads,

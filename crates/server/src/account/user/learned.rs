@@ -4,10 +4,8 @@ use super::{User, UserKey};
 use crate::{
     agent::metering::CallUsage,
     memory::memories::{
-        Change, FILE_CONCURRENCY, FILE_QUESTION, FILING, Learned, MAX_FILED, file_question_for,
-        languages, profile,
+        Change, FILE_QUESTION, FILING, Learned, file_question_for, languages, profile,
     },
-    memory::starters::background_paused,
     protocol::{
         AgentAction, AgentName, CompactionSettings, LanguageChoice, Memory, ModelUse,
         SpeakingLanguages,
@@ -20,7 +18,6 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use flashmind::llm::openrouter::JevUsage;
 use flashmind::types::TokenUsage;
-use futures::{StreamExt, stream};
 use std::fmt::Write;
 use std::path::Path;
 use uuid::Uuid;
@@ -172,40 +169,6 @@ impl User {
                 None
             }
         }
-    }
-
-    /// Files unfiled or stale-category memories a few at a time; returns how many.
-    pub(crate) async fn file_memories(&self) -> Result<usize> {
-        if self.decision().is_none() || background_paused() {
-            return Ok(0);
-        }
-
-        let mut rows = self.picked_memories(Pick::Unfiled).await?;
-        rows.truncate(MAX_FILED);
-        let filed: Vec<(String, &str)> = stream::iter(rows)
-            .map(|row| async move { self.file(&row.content).await.map(|c| (row.id, c)) })
-            .buffer_unordered(FILE_CONCURRENCY)
-            .filter_map(|filed| async move { filed })
-            .collect()
-            .await;
-        let mut changed = 0;
-
-        for (id, category) in filed {
-            changed += usize::from(self.store.set_category(&self.key, &id, category).await?);
-        }
-
-        if changed > 0 {
-            let detail = format!("{changed} filed");
-            self.note(
-                AgentName::CategoryFiler,
-                AgentAction::MemoriesFiled,
-                None,
-                Some(&detail),
-            )
-            .await;
-        }
-
-        Ok(changed)
     }
 
     /// Every memory of the user, most recently changed first.

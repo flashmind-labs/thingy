@@ -82,8 +82,13 @@ pub enum AdminCommand {
 pub enum MemoriesCommand {
     /// Read mailboxes and calendars into memories again
     Rescan { user: Option<String> },
-    /// Review one user's memories in batches
-    Split { user: String },
+    /// Consolidate related memories, prune clutter, and link relations in one undoable run
+    Compact { user: String },
+    /// Undo a consolidation run (defaults to the latest undoable run)
+    Undo {
+        user: String,
+        run: Option<uuid::Uuid>,
+    },
     /// Merge duplicates and drop stale facts, then pick the profile again
     Tidy { user: String },
     /// Count the logs of finished tasks that can become one summary each

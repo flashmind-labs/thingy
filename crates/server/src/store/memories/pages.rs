@@ -4,7 +4,7 @@
 use super::{CATEGORY, SCOPE, Scope, UPDATED, USER, VALID_UNTIL};
 use crate::{
     account::user::UserKey,
-    store::{MEMORY_CATEGORIES, MemoryRow, Store},
+    store::{MemoryRow, Store},
 };
 use anyhow::Result;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -23,12 +23,10 @@ pub(crate) enum Pick {
     Lasting,
     /// Logs no summary covers yet.
     UnmergedLogs,
-    /// In no category, or in one that is gone.
-    Unfiled,
 }
 
 impl Pick {
-    /// The condition on memory `m`; `$4` is the categories there are.
+    /// The condition on memory `m`.
     fn condition(self) -> &'static str {
         match self {
             Self::All => "true",
@@ -46,10 +44,6 @@ impl Pick {
                      AND x.key = 'kind' AND x.value = 'action')
                  AND NOT EXISTS (SELECT FROM memory_meta x WHERE x.memory_id = m.id
                      AND x.key = 'merged_into')"
-            }
-            Self::Unfiled => {
-                "NOT EXISTS (SELECT FROM memory_meta x WHERE x.memory_id = m.id
-                     AND x.key = 'category' AND x.value = ANY($4))"
             }
         }
     }
@@ -69,7 +63,6 @@ impl Store {
         .bind(USER)
         .bind(user.as_ref())
         .bind(UPDATED)
-        .bind(MEMORY_CATEGORIES)
         .fetch_all(&self.pool)
         .await?;
         self.rows_in_order(user, &ids).await
@@ -131,7 +124,6 @@ impl Store {
         .bind(USER)
         .bind(user.as_ref())
         .bind(UPDATED)
-        .bind(MEMORY_CATEGORIES)
         .fetch_all(&self.pool)
         .await?;
         Ok(changed

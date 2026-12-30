@@ -1396,6 +1396,10 @@ export async function webInvoke<T = unknown>(
         id: strArg(args, "id"),
         paused: boolArg(args, "paused"),
       })) as T;
+    case "undo_memory_improvement":
+      return (await client.call("UndoMemoryImprovement", {
+        id: strArg(args, "id"),
+      })) as T;
     case "update_memory":
       return (await client.call("UpdateMemory", {
         id: strArg(args, "id"),

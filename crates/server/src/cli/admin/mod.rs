@@ -33,7 +33,12 @@ pub fn run(command: AdminCommand) -> Result<()> {
 fn line(command: &MemoriesCommand) -> String {
     match command {
         MemoriesCommand::Rescan { user } => for_users("rescan", user.as_deref()),
-        MemoriesCommand::Split { user } => format!("split-memories {user}"),
+        MemoriesCommand::Compact { user } => format!("compact-memories {user}"),
+        MemoriesCommand::Undo {
+            user,
+            run: Some(run),
+        } => format!("undo-memories {user} {run}"),
+        MemoriesCommand::Undo { user, run: None } => format!("undo-memories {user}"),
         MemoriesCommand::Tidy { user } => format!("tidy-memories {user}"),
         MemoriesCommand::MergeLogs { user, apply: false } => format!("merge-logs {user}"),
         MemoriesCommand::MergeLogs { user, apply: true } => format!("merge-logs {user} apply"),

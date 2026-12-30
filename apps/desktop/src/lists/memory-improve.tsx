@@ -22,6 +22,7 @@ function useRunStatus(busy: boolean, revision: number) {
   const offline = useReconnecting();
   const received = useRef(false);
   const lost = useRef(false);
+  const wasActive = useRef(false);
   const [connection, setConnection] = useState<Connection>("checking");
 
   useEffect(() => {
@@ -57,11 +58,13 @@ function useRunStatus(busy: boolean, revision: number) {
           delay = 15000;
         } else {
           received.current = true;
+          const nowActive = result.data.some(active);
           setRuns(result.data);
           setConnection("live");
-          if (lost.current) void loadMemories();
+          if (lost.current || (wasActive.current && !nowActive)) void loadMemories();
+          wasActive.current = nowActive;
           lost.current = false;
-          delay = result.data.some(active) ? 2000 : 15000;
+          delay = nowActive ? 2000 : 15000;
         }
       } catch (reason) {
         if (disposed) return;
@@ -120,7 +123,7 @@ export default function MemoryImprove({ tabs, all, memories, filtered, loaded, e
   }
 
   const reviewed = useMemo(() => new Set(audit?.reviewed), [audit]);
-  const ids = memories.filter(m => !reviewed.has(m.id) && m.kind !== "action" && m.kind !== "event").map(m => m.id);
+  const ids = memories.filter(m => !reviewed.has(m.id)).map(m => m.id);
   const facts = useMemo(() => {
     const links = new Map(audit?.links.map(link => [link.id, link]));
     return new Map(all.map(m => {
@@ -146,9 +149,24 @@ export default function MemoryImprove({ tabs, all, memories, filtered, loaded, e
     }
   }
 
+  async function undo(run: Run) {
+    setBusy(true);
+    setProblem("");
+    try {
+      const result = runSchema.parse(await invoke("undo_memory_improvement", { id: run.id }));
+      setRuns(previous => previous.map(item => item.id === result.id ? result : item));
+      void loadMemories();
+      refresh(previous => previous + 1);
+    } catch (e) {
+      setProblem(e instanceof z.ZodError ? "Update the server to undo memory runs." : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function report(run: Run) {
     return <RunReport key={run.id} run={run} facts={facts} change={() => void change(run)}
-      live={live} disabled={busy || !live || (!!current && current !== run)} />;
+      undo={() => void undo(run)} live={live} disabled={busy || !live || (!!current && current !== run)} />;
   }
 
   return <>
@@ -172,7 +190,7 @@ export default function MemoryImprove({ tabs, all, memories, filtered, loaded, e
             <strong>{ids.length} {filtered ? "matching" : "eligible"} {ids.length === 1 ? "memory" : "memories"}</strong>
             <button className="dbtn pri" disabled={busy || auditFailed || !!error || !ids.length} onClick={() => void change(null)}>Improve memories</button>
           </div>
-          <div className="dmuted">{ids.length ? "Find relationships and add search topics. Original text and manual corrections stay intact." : "No eligible memories in this list. Reviewed memories and activity logs are excluded."}</div>
+          <div className="dmuted">{ids.length ? "Consolidate related memories, prune stale clutter, and link relationships. Earlier versions stay in history and runs can be undone." : "No eligible memories in this list. Reviewed memories are excluded."}</div>
           {ids.length > 0 && <label><input type="checkbox" checked={sources} onChange={event => allowSources(event.currentTarget.checked)} />
             Check connected email and Slack
           </label>}
@@ -187,20 +205,28 @@ export default function MemoryImprove({ tabs, all, memories, filtered, loaded, e
 
 const when = (value: string) => new Date(value).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-function RunReport({ run, facts, change, disabled, live }: { live: boolean; run: Run; facts: Map<string, string>; change(): void; disabled: boolean }) {
+function RunReport({ run, facts, change, undo, disabled, live }: { live: boolean; run: Run; facts: Map<string, string>; change(): void; undo(): void; disabled: boolean }) {
   const action = { queued: "Pause", running: "Pause after batch", paused: "Resume", failed: "Retry remaining",
     completed: null, pausing: null, unknown: null }[run.status];
   const count = progress(run);
   const source = run.sources ? `${run.source_reads} connected ${run.source_reads === 1 ? "search" : "searches"}` : "Memories only";
+  const summary = [
+    run.folded > 0 ? `${run.folded} folded` : null,
+    run.pruned > 0 ? `${run.pruned} pruned` : null,
+    `${run.relations} ${run.relations === 1 ? "relationship" : "relationships"}`,
+    `${run.observations} ${run.observations === 1 ? "search topic" : "search topics"}`,
+    `${run.skipped} skipped`,
+  ].filter(Boolean).join(" · ");
   return <section className="mi-report">
     <div className="mi-line">
       <strong role="status" data-status={live ? run.status : "saved"}>{live ? labels[run.status] : active(run) ? "Saved progress" : "Last known · " + labels[run.status]}</strong>
-      <span className="dmuted">{run.automatic ? "Automatic" : "Manual"} · {source}</span>
+      <span className="dmuted">{run.automatic ? "Automatic" : "Manual"} · {source}{run.undone ? " · Undone" : ""}</span>
       {!run.automatic && action && <button className="dbtn" disabled={disabled} onClick={change}>{action}</button>}
+      {live && !active(run) && run.can_undo && !run.undone && <button className="dbtn" disabled={disabled} onClick={undo}>Undo</button>}
     </div>
     <div className="mi-line"><span>{count} of {run.total} processed</span><span className="dmuted">Updated {when(run.updated)}</span></div>
     <progress aria-label="Memories processed" max={run.total} value={count} />
-    <div className="dmuted">{run.relations} {run.relations === 1 ? "relationship" : "relationships"} · {run.observations} {run.observations === 1 ? "search topic" : "search topics"} · {run.skipped} skipped</div>
+    <div className="dmuted">{summary}</div>
     {run.source_unavailable && <div>Some connected sources were unavailable. The agent used the evidence it could read.</div>}
     {live && (active(run) || run.status === "failed") && <div>{run.activity.at(-1)?.message}</div>}
     {run.activity.length > 0 && <details>

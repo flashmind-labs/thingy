@@ -11,7 +11,7 @@ use chrono::{Days, Utc};
 use flashmind::cron::{CronJob, CronRegistry, JobSchedule};
 use flashmind::types::{
     AgentLlmConfig, CompletionRequest, CompletionStream, ContentPart, FinishReason, LlmProvider,
-    Provider, ReasoningLevel, Role, StreamEvent, SttRequest, TokenUsage,
+    Provider, Role, StreamEvent, SttRequest, TokenUsage,
 };
 use futures::StreamExt;
 use iroh::{EndpointId, SecretKey};
@@ -31,7 +31,6 @@ use thingy_server::{
     api::http,
     app::{App, Reach, ServerTools, UserNotice, admin},
     browser::BrowserHost,
-    memory::starters::Generator,
     protocol::{
         AddHighlight, AddMcpServer, AgentName, ApiError, AppEvent, BotMemoryEdit, BrowserEvent,
         BrowserInput, CancelRun, Chat, ChatLive, CreateBot, CreateCron, DeleteLocation,
@@ -39,15 +38,17 @@ use thingy_server::{
         FindPicture, GetAgents, GetCustomInstructions, GetEvents, GetFile, GetKitesurf,
         GetOnePassword, GetRun, GetSession, GetSessionAgents, GetSessionFiles, GetSessionImages,
         GetSessionMemories, GetToolOutput, GetUpdates, GetUsageBreakdown, Health, Highlight,
-        HistoryEntry, InviteDevice, KitesurfState, LinkDevice, ListBots, ListCrons, ListDevices,
-        ListHighlights, ListMcpServers, ListPlaces, ListSecrets, ListSessions, LiveFrame,
-        LiveSource, MAX_CUSTOM_INSTRUCTIONS_BYTES, MeetingHeard, MeetingLine, MeetingName,
-        MemorySource, Mention, MentionKind, MessageBody, Notice, PeekInvite, PinSession,
-        PreviewMemories, RefreshOnePassword, RemoveDevice, RemoveHighlight, ReorderPinnedSessions,
-        RoutineThread, RunCron, RunEvent, SecretText, Session, SetAgents, SetCustomInstructions,
-        SetKitesurf, SetOnePassword, SpokenTurns, SteerRunWith, Steered, SuggestPrompts,
-        TranscribeMeeting, Update, UpdateBot, UpdateCron, UpdateLocation, UpdateMemory,
-        UpdatePlace, Upload, UpsertPersonProfile, UsageGroup, UsageSubject, WatchBrowser,
+        HistoryEntry, ImprovementStatus, InviteDevice, KitesurfState, LinkDevice, ListBots,
+        ListCrons, ListDevices, ListHighlights, ListMcpServers, ListMemories, ListMemoryGraph,
+        ListMemoryImprovements, ListPlaces, ListSecrets, ListSessions, LiveFrame, LiveSource,
+        MAX_CUSTOM_INSTRUCTIONS_BYTES, MeetingHeard, MeetingLine, MeetingName, MemorySource,
+        Mention, MentionKind, MessageBody, Notice, PeekInvite, PinSession, PreviewMemories,
+        RefreshOnePassword, RemoveDevice, RemoveHighlight, ReorderPinnedSessions, RoutineThread,
+        RunCron, RunEvent, SecretText, Session, SetAgents, SetCustomInstructions, SetKitesurf,
+        SetOnePassword, SpokenTurns, StartMemoryImprovement, SteerRunWith, Steered, SuggestPrompts,
+        TranscribeMeeting, UndoMemoryImprovement, Update, UpdateBot, UpdateCron, UpdateLocation,
+        UpdateMemory, UpdatePlace, Upload, UpsertPersonProfile, UsageGroup, UsageSubject,
+        WatchBrowser,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
         http as wire,
@@ -124,16 +125,128 @@ impl LlmProvider for ProviderStub {
             })
             .collect();
 
-        // Forgets all it is shown but what the user said themselves.
-        if system.starts_with("You tidy the long-term memory") {
-            let ops: Vec<_> = listed
+        // Forgets all non-user memories unless consolidating a Carla subject cluster.
+        if system.starts_with("You consolidate and clean the memories") {
+            let automatic = request
+                .messages
                 .iter()
-                .filter(|(_, line)| !line.contains(", user, "))
-                .map(|(id, _)| json!({"op": "forget", "id": id}))
-                .collect();
+                .any(|m| m.content.contains("Mode: automatic incremental pass."));
+            let done = request.messages.iter().any(|m| m.role == Role::Tool);
+
             return Box::pin(async_stream::stream! {
-                yield Ok(StreamEvent::ContentDelta(json!({"ops": ops}).to_string()));
-                yield Ok(StreamEvent::Finished(FinishReason::Stop));
+                if automatic || done {
+                    yield Ok(StreamEvent::ContentDelta("Done.".into()));
+                    yield Ok(StreamEvent::Finished(FinishReason::Stop));
+                    return;
+                }
+
+                let mut index = 0usize;
+                let mut emit = |name: &str, args: serde_json::Value| {
+                    let call_index = index;
+                    index += 1;
+                    (
+                        StreamEvent::ToolCallStart {
+                            index: call_index,
+                            id: Uuid::new_v4().to_string(),
+                            name: name.into(),
+                        },
+                        StreamEvent::ToolCallDelta {
+                            index: call_index,
+                            arguments: args.to_string(),
+                        },
+                    )
+                };
+
+                let carla_ids: Vec<String> = listed
+                    .iter()
+                    .filter(|(_, line)| line.contains("Carla"))
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                let mut handled: std::collections::HashSet<String> =
+                    std::collections::HashSet::new();
+
+                if carla_ids.len() >= 2 {
+                    for id in &carla_ids {
+                        handled.insert(id.clone());
+                    }
+                    let (start, delta) = emit(
+                        "fold_memories",
+                        json!({
+                            "keep_id": carla_ids[0],
+                            "drop_ids": &carla_ids[1..],
+                            "content": "Sister Carla lives in Bilbao and works as an architect.",
+                            "category": "people",
+                            "core": true,
+                            "predicate": "lives in",
+                            "subject": {
+                                "id": -1,
+                                "kind": "person",
+                                "name": "Carla"
+                            },
+                            "object": {
+                                "id": -2,
+                                "kind": "place",
+                                "name": "Bilbao"
+                            }
+                        }),
+                    );
+                    yield Ok(start);
+                    yield Ok(delta);
+                }
+
+                let mut prune_ids = Vec::new();
+                let mut unchanged_ids = Vec::new();
+
+                for (id, line) in &listed {
+                    if handled.contains(id) {
+                        continue;
+                    }
+                    if !line.contains(", user, saved ") {
+                        prune_ids.push(id.clone());
+                    } else if line.contains(", unfiled, ") {
+                        let (start, delta) = emit(
+                            "keep_memory",
+                            json!({
+                                "id": id,
+                                "category": "work"
+                            }),
+                        );
+                        yield Ok(start);
+                        yield Ok(delta);
+                    } else {
+                        unchanged_ids.push(id.clone());
+                    }
+                }
+
+                if !prune_ids.is_empty() {
+                    let (start, delta) = emit(
+                        "prune_memories",
+                        json!({
+                            "ids": prune_ids,
+                            "reason": "Low-value learned noise"
+                        }),
+                    );
+                    yield Ok(start);
+                    yield Ok(delta);
+                }
+
+                if !unchanged_ids.is_empty() {
+                    let (start, delta) = emit(
+                        "keep_unchanged",
+                        json!({
+                            "ids": unchanged_ids
+                        }),
+                    );
+                    yield Ok(start);
+                    yield Ok(delta);
+                }
+
+                if index == 0 {
+                    yield Ok(StreamEvent::ContentDelta("Done.".into()));
+                    yield Ok(StreamEvent::Finished(FinishReason::Stop));
+                } else {
+                    yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
+                }
             });
         }
 
@@ -1486,13 +1599,6 @@ async fn cleanup_reaches_old_memories_and_reads_past_ten_thousand() {
         .unwrap();
     assert_eq!(user.memory_rows().await.unwrap().len(), 10_305);
 
-    let llm = AgentLlmConfig::new("openai:test".parse().unwrap());
-    let generator = Generator {
-        provider: &*h.provider,
-        llm: &llm,
-        user: &h.alice_id,
-        reasoning: ReasoningLevel::Off,
-    };
     let learned = async || {
         let mut left: Vec<String> = user
             .memory_rows()
@@ -1507,12 +1613,207 @@ async fn cleanup_reaches_old_memories_and_reads_past_ten_thousand() {
     };
 
     // The first pass reads the profile, and the old memories closest to the new one.
-    user.curate_scope(generator, &Scope::User).await.unwrap();
+    user.compact_scope(&h.app, &Scope::User).await.unwrap();
     assert_eq!(learned().await, ["Plays chess"]);
 
     // The next one starts with what no pass has read.
-    user.curate_scope(generator, &Scope::User).await.unwrap();
+    user.compact_scope(&h.app, &Scope::User).await.unwrap();
     assert!(learned().await.is_empty());
+}
+
+#[tokio::test]
+async fn memory_improvement_consolidates_cards_prunes_clutter_and_undoes() {
+    let h = Harness::new().await;
+    let c = h.client().await;
+    let user = h.app.user(&h.alice_id).unwrap();
+
+    let carla_a = user
+        .add_memory(Fact {
+            content: "Has a sister named Carla",
+            category: Some("people"),
+            source: MemorySource::User {},
+            valid: None,
+            origin: None,
+            scope: None,
+            at: None,
+            kind: None,
+            refs: Vec::new(),
+        })
+        .await
+        .unwrap();
+    let carla_b = user
+        .add_memory(Fact {
+            content: "Carla lives in Bilbao and works as an architect",
+            category: Some("people"),
+            source: MemorySource::User {},
+            valid: None,
+            origin: None,
+            scope: None,
+            at: None,
+            kind: None,
+            refs: Vec::new(),
+        })
+        .await
+        .unwrap();
+    let coffee = user
+        .add_memory(Fact {
+            content: "Prefers dark roast coffee",
+            category: Some("preference"),
+            source: MemorySource::User {},
+            valid: None,
+            origin: None,
+            scope: None,
+            at: None,
+            kind: None,
+            refs: Vec::new(),
+        })
+        .await
+        .unwrap();
+    let noise = user
+        .add_memory(Fact {
+            content: "Checked Tuesday weather forecast",
+            category: Some("plan"),
+            source: MemorySource::Learned {},
+            valid: None,
+            origin: None,
+            scope: None,
+            at: None,
+            kind: None,
+            refs: Vec::new(),
+        })
+        .await
+        .unwrap();
+
+    let started = c
+        .call(&StartMemoryImprovement {
+            ids: vec![
+                carla_a.clone(),
+                carla_b.clone(),
+                coffee.clone(),
+                noise.clone(),
+            ],
+            sources: false,
+        })
+        .await
+        .unwrap();
+
+    let finished = tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let runs = c.call(&ListMemoryImprovements {}).await.unwrap();
+            let run = runs.into_iter().find(|r| r.id == started.id).unwrap();
+            if run.status == ImprovementStatus::Completed || run.status == ImprovementStatus::Failed
+            {
+                break run;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(
+        finished.status,
+        ImprovementStatus::Completed,
+        "{finished:?}"
+    );
+    assert_eq!(finished.folded, 1);
+    assert_eq!(finished.pruned, 1);
+    assert_eq!(finished.relations, 1);
+    assert!(finished.can_undo);
+    assert!(!finished.undone);
+
+    let after = c.call(&ListMemories {}).await.unwrap();
+    let contents: Vec<&str> = after.iter().map(|m| m.content.as_str()).collect();
+    assert_eq!(after.len(), 2, "{contents:?}");
+    assert!(
+        contents.contains(&"Sister Carla lives in Bilbao and works as an architect."),
+        "{contents:?}"
+    );
+    assert!(
+        contents.contains(&"Prefers dark roast coffee"),
+        "{contents:?}"
+    );
+
+    let links = c.call(&ListMemoryGraph {}).await.unwrap();
+    assert_eq!(links.len(), 1);
+    assert_eq!(
+        links[0].subject.as_ref().map(|e| e.name.as_str()),
+        Some("Carla")
+    );
+
+    // Undo restores both the folded fragment and the pruned memory cleanly.
+    let undone = c
+        .call(&UndoMemoryImprovement { id: finished.id })
+        .await
+        .unwrap();
+    assert!(undone.undone);
+    assert!(!undone.can_undo);
+
+    let restored = c.call(&ListMemories {}).await.unwrap();
+    let mut restored_texts: Vec<&str> = restored.iter().map(|m| m.content.as_str()).collect();
+    restored_texts.sort_unstable();
+    assert_eq!(
+        restored_texts,
+        [
+            "Carla lives in Bilbao and works as an architect",
+            "Checked Tuesday weather forecast",
+            "Has a sister named Carla",
+            "Prefers dark roast coffee",
+        ]
+    );
+
+    // Re-run compaction, manually edit the consolidated card, then undo: user edit stays intact.
+    let second = c
+        .call(&StartMemoryImprovement {
+            ids: vec![carla_a.clone(), carla_b.clone(), noise.clone()],
+            sources: false,
+        })
+        .await
+        .unwrap();
+    let second_done = tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let runs = c.call(&ListMemoryImprovements {}).await.unwrap();
+            let run = runs.into_iter().find(|r| r.id == second.id).unwrap();
+            if run.status == ImprovementStatus::Completed || run.status == ImprovementStatus::Failed
+            {
+                break run;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(second_done.status, ImprovementStatus::Completed);
+
+    let kept_card = c
+        .call(&ListMemories {})
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|m| m.content.contains("Sister Carla"))
+        .unwrap();
+    c.call(&UpdateMemory {
+        id: kept_card.id.clone(),
+        content: "Sister Carla lives in Bilbao and runs her own studio.".into(),
+    })
+    .await
+    .unwrap();
+
+    c.call(&UndoMemoryImprovement { id: second_done.id })
+        .await
+        .unwrap();
+    let final_memories = c.call(&ListMemories {}).await.unwrap();
+    let final_texts: Vec<&str> = final_memories.iter().map(|m| m.content.as_str()).collect();
+    assert!(
+        final_texts.contains(&"Sister Carla lives in Bilbao and runs her own studio."),
+        "{final_texts:?}"
+    );
+    assert!(
+        final_texts.contains(&"Checked Tuesday weather forecast"),
+        "{final_texts:?}"
+    );
+
+    h.app.shutdown().await;
 }
 
 #[tokio::test]

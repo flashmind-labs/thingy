@@ -1,8 +1,9 @@
 //! Admin commands over a local Unix socket (`thingy-server admin`): one command line in, reply lines out.
 //!
-//! `rescan [USER_ID]` rereads mailboxes and calendars into memories; `split-memories USER_ID`
-//! reviews one user's memories in batches; `tidy-memories USER_ID` merges duplicates and
-//! drops stale facts across all of one user's memories, then picks their profile again;
+//! `rescan [USER_ID]` rereads mailboxes and calendars into memories; `compact-memories USER_ID`
+//! consolidates related memories, prunes clutter, and links relations in one reversible run;
+//! `undo-memories USER_ID [RUN_ID]` reverses a consolidation run; `tidy-memories USER_ID` runs
+//! full consolidation across all of one user's memories;
 //! `merge-logs USER_ID [apply]` counts, or with `apply` merges, the logs of finished tasks into
 //! one summary each.
 //! `sort-memories USER_ID [apply]` says, or with `apply` changes, what kind of memory each older
@@ -14,9 +15,14 @@
 //! ending with the Markdown report (see `run::eval`).
 
 use super::{App, run::History};
-use crate::{account::user::Merge, memory::memories::LOG_IDLE, memory::profile};
+use crate::{
+    account::user::{Merge, compaction_change_count},
+    memory::memories::LOG_IDLE,
+    memory::profile,
+};
+use uuid::Uuid;
 
-const USAGE: &str = "usage: rescan [USER_ID] | split-memories USER_ID | tidy-memories USER_ID | merge-logs USER_ID [apply] | sort-memories USER_ID [apply] | reembed-memories [USER_ID] | eval-models JSON";
+const USAGE: &str = "usage: rescan [USER_ID] | compact-memories USER_ID | undo-memories USER_ID [RUN_ID] | tidy-memories USER_ID | merge-logs USER_ID [apply] | sort-memories USER_ID [apply] | reembed-memories [USER_ID] | eval-models JSON";
 /// The admin command that runs an [`EvalModels`].
 pub const EVAL_MODELS: &str = "eval-models";
 use anyhow::{Context, Result};
@@ -86,7 +92,9 @@ async fn answer(app: &Arc<App>, stream: UnixStream) -> Result<()> {
     let reply = match words.as_slice() {
         ["rescan"] => rescan(app, None).await,
         ["rescan", user] => rescan(app, Some(user)).await,
-        ["split-memories", user] => split_memories(app, user).await,
+        ["compact-memories", user] => compact_memories(app, user).await,
+        ["undo-memories", user] => undo_memories(app, user, None).await,
+        ["undo-memories", user, run] => undo_memories(app, user, Some(run)).await,
         ["tidy-memories", user] => tidy_memories(app, user).await,
         ["merge-logs", user] => merge_logs(app, user, false).await,
         ["merge-logs", user, "apply"] => merge_logs(app, user, true).await,
@@ -250,25 +258,49 @@ async fn write_event(write: &mut OwnedWriteHalf, event: &EvalEvent) -> Result<()
     Ok(())
 }
 
-async fn split_memories(app: &Arc<App>, id: &str) -> Result<Vec<String>> {
+async fn compact_memories(app: &Arc<App>, id: &str) -> Result<Vec<String>> {
     let Some(user) = app.users().into_iter().find(|user| user.id() == id) else {
         return Ok(vec!["no such user".to_owned()]);
     };
-    let llm = app.background_llm(user.id());
-    let changed = user
-        .split_existing_memories(app.generator_at(user.id(), &llm))
-        .await?;
-    Ok(vec![format!("split memories: {changed} changes")])
+    let report = user.compact_all_memories(app).await?;
+    Ok(vec![format!(
+        "compacted memories (run {}): {} folded, {} pruned, {} relations, {} topics, {} unchanged",
+        report.id,
+        report.folded,
+        report.pruned,
+        report.relations,
+        report.observations,
+        report.skipped
+    )])
+}
+
+async fn undo_memories(app: &Arc<App>, id: &str, run: Option<&str>) -> Result<Vec<String>> {
+    let Some(user) = app.users().into_iter().find(|user| user.id() == id) else {
+        return Ok(vec!["no such user".to_owned()]);
+    };
+    let run_id = match run {
+        Some(raw) => raw.parse::<Uuid>().context("invalid run uuid")?,
+        None => {
+            let runs = user.memory_improvements().await?;
+            let Some(found) = runs.into_iter().find(|r| r.can_undo && !r.undone) else {
+                return Ok(vec!["no undoable memory run".to_owned()]);
+            };
+            found.id
+        }
+    };
+    let report = user
+        .undo_improvement(run_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    Ok(vec![format!("undid memory run {}", report.id)])
 }
 
 async fn tidy_memories(app: &Arc<App>, id: &str) -> Result<Vec<String>> {
     let Some(user) = app.users().into_iter().find(|user| user.id() == id) else {
         return Ok(vec!["no such user".to_owned()]);
     };
-    let llm = app.background_llm(user.id());
-    let changed = user
-        .tidy_memories(app.generator_at(user.id(), &llm))
-        .await?;
+    let report = user.compact_all_memories(app).await?;
+    let changed = compaction_change_count(&report);
     Ok(vec![format!("tidied memories: {changed} changes")])
 }
 

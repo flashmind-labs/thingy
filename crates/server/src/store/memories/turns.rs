@@ -8,6 +8,7 @@ use crate::{
 use anyhow::Result;
 use chrono::Utc;
 use sqlx::{PgConnection, PgPool, Row};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 /// Flashmind creates the memories table after the application migrations.
@@ -104,5 +105,26 @@ impl Store {
         }
 
         Ok(turns)
+    }
+
+    /// How many turns recalled each of `ids`, `0` when omitted from the returned map.
+    pub(crate) async fn recall_counts(&self, ids: &[String]) -> Result<HashMap<String, u64>> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT memory_id, count(*)::bigint
+             FROM turn_memories
+             WHERE memory_id = ANY($1)
+             GROUP BY memory_id",
+        )
+        .bind(ids)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, n)| (id, u64::try_from(n).unwrap_or(0)))
+            .collect())
     }
 }

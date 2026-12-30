@@ -70,12 +70,23 @@ test("improvement excludes reviews, requires source opt-in and follows a backgro
   await expect(page.getByRole("button", { name: "Resume" })).toBeVisible();
   expect(await page.evaluate(() => window.__navigation.calls().find(c => c.command === "pause_memory_improvement")?.args)).toEqual({ id: "run", paused: true });
   await page.getByRole("button", { name: "List", exact: true }).click();
-  const completed = { ...run, status: "completed", observations: 1, skipped: 1, activity: run.activity.slice(0, 1) };
+  const completed = { ...run, status: "completed", folded: 1, pruned: 1, relations: 1, observations: 0, skipped: 0, can_undo: true, undone: false, activity: run.activity.slice(0, 1) };
   await page.evaluate(value => window.__navigation.respond("list_memory_improvements", [value]), completed);
   await improve.click();
   await expect(page.getByText("Completed", { exact: true })).toBeVisible();
   await expect(page.getByText("3 of 3 processed")).toBeVisible();
+  await expect(page.getByText(/1 folded · 1 pruned/)).toBeVisible();
   await page.getByText("View activity").click();
+
+  const undone = { ...completed, can_undo: false, undone: true };
+  await page.evaluate(value => {
+    window.__navigation.respond("undo_memory_improvement", value);
+    window.__navigation.respond("list_memory_improvements", [value]);
+  }, undone);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  expect(await page.evaluate(() => window.__navigation.calls().find(c => c.command === "undo_memory_improvement")?.args)).toEqual({ id: "run" });
+  await expect(page.getByText(/Manual · 1 connected search · Undone/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Undo", exact: true })).toHaveCount(0);
 });
 
 test("memories groups scopes and imports into compact dropdowns and keeps the graph readable", async ({ page }) => {

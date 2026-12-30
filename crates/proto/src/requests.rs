@@ -2175,6 +2175,9 @@ requests! {
     651 PreviewMemories { draft: String } => Call<Vec<String>>
     /// Memories in each reply's context, for the session owner only.
     652 GetSessionMemories { session_id: Uuid } => Call<Vec<TurnMemories>>
+    /// Reverses the memory folds, prunes and edits made by improvement run `id`,
+    /// restoring earlier versions that have not been changed since.
+    653 UndoMemoryImprovement { id: Uuid } => Call<MemoryImprovement>
     /// Whether the assistant's browser on the server connects over CDP to Kitesurf
     /// instead of local Chrome. Servers from before it do not answer it.
     660 GetKitesurf {} => Call<KitesurfState>

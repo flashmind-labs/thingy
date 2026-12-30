@@ -10,7 +10,7 @@ mod checks;
 mod graph;
 mod improvements;
 mod pages;
-pub(crate) use improvements::Improvement;
+pub(crate) use improvements::{Improvement, UndoOutcome};
 pub(crate) use pages::Pick;
 mod search;
 mod turns;
@@ -388,20 +388,7 @@ impl Store {
         Ok(Some(before))
     }
 
-    /// Replaces a memory's text (and days when given); a stated memory stays stated. Returns whether it exists.
-    pub(crate) async fn update_memory(
-        &self,
-        user: &UserKey,
-        id: &str,
-        fact: Fact<'_>,
-    ) -> Result<bool> {
-        self.embedding_for(user, async {
-            Ok(self.revise(user, id, fact).await?.is_some())
-        })
-        .await
-    }
-
-    /// `update_memory` that returns the memory as it was.
+    /// Replaces a memory's text (and days when given), returning the memory as it was.
     async fn revise(&self, user: &UserKey, id: &str, fact: Fact<'_>) -> Result<Option<MemoryRow>> {
         let category = fact
             .category
@@ -499,22 +486,6 @@ impl Store {
             }
         })
         .await
-    }
-
-    /// Puts a memory in or out of the profile, keeping its change date; returns whether it changed.
-    pub(crate) async fn set_core(&self, user: &UserKey, id: &str, core: bool) -> Result<bool> {
-        self.retag(user, id, |row| row.core = core).await
-    }
-
-    /// Recategorizes a memory, keeping its change date; returns whether it changed.
-    pub(crate) async fn set_category(
-        &self,
-        user: &UserKey,
-        id: &str,
-        category: &str,
-    ) -> Result<bool> {
-        let category = validate_category(Some(category))?;
-        self.retag(user, id, |row| row.category = category).await
     }
 
     /// Changes a memory's metadata only; returns whether anything changed.

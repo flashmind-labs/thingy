@@ -134,6 +134,14 @@ ffi_structs! {
         pub relations: u32,
         pub observations: u32,
         pub skipped: u32,
+        #[serde(default)]
+        pub folded: u32,
+        #[serde(default)]
+        pub pruned: u32,
+        #[serde(default)]
+        pub can_undo: bool,
+        #[serde(default)]
+        pub undone: bool,
         pub batches: u32,
         pub activity: Vec<ImprovementEvent>,
     }

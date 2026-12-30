@@ -18,7 +18,7 @@ use thingy_proto::{
     ClearMemories, DeleteMemory, ListMemoryAudit, ListMemoryGraph, ListMemoryHistory,
     ListMemoryImprovements, ListMemoryReads, MemoryAudit, MemoryImprovement, MemoryLink,
     MemoryRead, MemoryVersion, MergeMemoryEntities, PauseMemoryImprovement, PreviewMemories,
-    StartMemoryImprovement, UpdateMemory, UpdateMemoryRelation,
+    StartMemoryImprovement, UndoMemoryImprovement, UpdateMemory, UpdateMemoryRelation,
 };
 use uuid::Uuid;
 
@@ -216,6 +216,18 @@ pub async fn pause_memory_improvement(
 ) -> Result<MemoryImprovement> {
     let scope = progress_scope(&thingy);
     let run = thingy.call(PauseMemoryImprovement { id, paused }).await?;
+    remember_change(&views, &thingy, scope, &run);
+    Ok(run)
+}
+
+#[tauri::command]
+pub async fn undo_memory_improvement(
+    thingy: Service<'_>,
+    views: State<'_, Arc<ViewCache>>,
+    id: Uuid,
+) -> Result<MemoryImprovement> {
+    let scope = progress_scope(&thingy);
+    let run = thingy.call(UndoMemoryImprovement { id }).await?;
     remember_change(&views, &thingy, scope, &run);
     Ok(run)
 }
