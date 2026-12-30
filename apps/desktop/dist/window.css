@@ -81,7 +81,7 @@ html, body.cbody { background: var(--ink) }
 @container (min-width: 800px) {
   :root:not([data-mobile="1"]) #pane-box > .dbar[data-view="chat"] .dcoderen.agent { max-width: 720px }
   :root:not([data-mobile="1"]) #pane-box > .dbar[data-view="chat"] .turn > :not(.dcoderen, .dsystem, .dpics, .dachips, .dmessage-time) { max-width: 680px }
-  :root:not([data-mobile="1"]) #pane-box > .dbar[data-view="chat"] .turn + .turn { margin-top: 32px }
+  :root:not([data-mobile="1"], [data-detail="simple"]) #pane-box > .dbar[data-view="chat"] .turn + .turn { margin-top: 18px }
 }
 
 /* ---------- New chat: the greeting, the prompt and the starters as one centred group ---------- */
@@ -216,7 +216,7 @@ html, body.cbody { background: var(--ink) }
 @keyframes dblock-in { from { opacity: 0 } }
 
 #pane-box .dreplies { gap: 8px }
-#pane-box .dreplies .dbtn { min-height: 32px; padding: 0 14px; border-radius: 999px; background: transparent; font-size: 13px; color: var(--muted) }
+#pane-box .dreplies .dbtn { min-height: 32px; border-color: var(--border); padding: 0 14px; border-radius: 999px; background: transparent; font-size: 13px; color: var(--muted) }
 #pane-box .dreplies .dbtn:hover { background: var(--hover); color: var(--fg) }
 /* What waits for an answer is a raised sheet. */
 #pane-box .dcard { border-radius: 16px; box-shadow: var(--shadow-card) }
@@ -235,7 +235,6 @@ html, body.cbody { background: var(--ink) }
 #pane-box .dcard .dshow-all { margin: 12px 16px 0 }
 
 /* ---------- Buttons and switches ---------- */
-#pane-box .dbtn:not(.pri, .quiet):hover, .cc-set .dbtn:not(.pri, .quiet):hover { background: color-mix(in srgb, var(--fg) 6%, var(--elev)) }
 :is(#pane-box, .cc-set) .dswitch { width: 34px; height: 20px; border-radius: 999px; background: color-mix(in srgb, var(--fg) 20%, transparent); transition: background-color 60ms }
 :is(#pane-box, .cc-set) .dswitch::after { width: 16px; height: 16px; background: #fff; box-shadow: 0 1px 2px #0004 }
 :is(#pane-box, .cc-set) .dswitch[aria-checked="true"] { background: var(--accent) }

@@ -85,6 +85,8 @@ const TurnRow = memo(function TurnRow({ view, locked, docked, shared }: { view: 
   // What comes after the turn was seen running arrives; a turn read back is there at once.
   const live = useRef(false);
   live.current ||= !!view.work?.running;
+  const actions = view.actions && <Arriving live={live.current} className="dreplyacts"><ReplyActionsView value={view.actions} /></Arriving>;
+
   return <div className={`turn dcoderlog${copied ? " copied" : ""}`} data-at={view.at ?? undefined} ref={element => placeTurnElement(turn, element)}>
     {view.system !== null && <div className="dsystem" role="separator">{view.system}</div>}
     {view.prompt !== null && <Prompt turn={turn} html={view.prompt} origin={origin} fresh={view.fresh} locked={locked} onShown={() => setView(turn, { fresh: false })} />}
@@ -100,9 +102,8 @@ const TurnRow = memo(function TurnRow({ view, locked, docked, shared }: { view: 
     {view.secret && <SecretCard value={view.secret} />}
     {view.choice && <ChoiceCard value={view.choice} />}
     {view.error !== null && <Arriving live={live.current} className="derrcard"><b>The turn did not finish</b><span>{view.error}</span></Arriving>}
-    {view.stopped && <Stopped value={copied ? { ...view.stopped, retry: null } : view.stopped} />}
     {view.replies && <Arriving live={live.current} className="dreplies"><Suggestions replies={view.replies.list} send={view.replies.send} /></Arriving>}
-    {view.actions && <Arriving live={live.current} className="dreplyacts"><ReplyActionsView value={view.actions} /></Arriving>}
+    {view.stopped ? <div className="dstoprow"><Stopped value={copied ? { ...view.stopped, retry: null } : view.stopped} />{actions}</div> : actions}
   </div>;
 });
 
@@ -450,7 +451,9 @@ function LocationAsk() {
 }
 
 function Stopped({ value }: { value: StoppedView }) {
-  return <div className="dmuted dstopped">{value.message}{value.retry && <button className="dbtn" data-act="retry" onClick={event => { event.stopPropagation(); value.retry?.(); }}>Retry</button>}</div>;
+  if (value.message === null && !value.retry) return null;
+
+  return <div className="dmuted dstopped">{value.message}{value.retry && <button type="button" className="dbtn quiet small" data-act="retry" aria-label="Retry" title="Retry" onClick={event => { event.stopPropagation(); value.retry?.(); }}><Icon name="sync" /></button>}</div>;
 }
 
 // ---------- Parts ----------

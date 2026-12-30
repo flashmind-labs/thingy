@@ -96,7 +96,7 @@ export function agentState(agent: SpawnedAgent): Step["state"] {
 export type StoppedWhy = "stopped" | "cut_off";
 
 /// What the row under a stopped turn says, as it did live.
-const stoppedSaid: Record<StoppedWhy, string> = { stopped: "Stopped", cut_off: "Cut off by a server restart" };
+const stoppedSaid: Record<StoppedWhy, string | null> = { stopped: null, cut_off: "Cut off by a server restart" };
 
 /// One message of a chat, as `open_session` lists it (`Turn`).
 export type HistoryTurn =

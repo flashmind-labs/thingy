@@ -48,7 +48,7 @@ export interface SecretView { ask: SecretAsk; phase: SecretPhase; answer: (answe
 /// option (sending it, or ticking it on a card that takes several).
 export interface ChoiceView { ask: ChoiceAsk; phase: ChoicePhase; press: (index: number) => void; answer: (reply: ChoiceReply) => void }
 export interface Replies { list: readonly string[]; send(text: string): void }
-export interface StoppedView { message: string; retry: (() => void) | null }
+export interface StoppedView { message: string | null; retry: (() => void) | null }
 
 /// What a tool sent under the reply, besides pictures.
 export type SentItem =

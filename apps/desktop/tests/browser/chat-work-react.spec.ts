@@ -45,6 +45,17 @@ test("a saved turn a restart cut off says so under it, with Retry", async ({ pag
   expect(pageErrors(page)).toEqual([]);
 });
 
+test("a saved turn the user stopped shows only Retry", async ({ page }) => {
+  const history = [{ role: "user", text: "Find tea", html: "<p>Find tea</p>", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "text", html: "<p>Looking.</p>" }], replies: [], model: "", cut_short: true, stopped: "stopped" }];
+  await openDesktop(page, { open_session: history, session_agents: [], session_files: [], session_sources: [] });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+
+  const stopped = page.locator("#body .dstopped");
+  await expect(stopped.getByRole("button", { name: "Retry" })).toBeVisible();
+  await expect(stopped).toHaveText("");
+  expect(pageErrors(page)).toEqual([]);
+});
+
 test("agents show as one card with their model, and stop from it", async ({ page }) => {
   await openDesktop(page, { open_session: [], session_agents: [], session_files: [], session_sources: [] });
   const send = await startReply(page, "Compare two things");

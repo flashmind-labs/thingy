@@ -20,14 +20,13 @@ import type { Attachment, QueuedPrompt } from "./queue-state.ts";
 // ---------- Reply actions ----------
 
 /// The stopped row view for `turn`, bound to `turn` itself so Retry drops it.
-export function stoppedView(turn: Turn, said = "Stopped"): StoppedView {
+export function stoppedView(turn: Turn, said: string | null = null): StoppedView {
   return { message: said, retry: turnState(turn).user ? () => void rerun(turn) : null };
 }
 
-/// "Stopped" under a reply the user or another device stopped, or `said`
-/// for one a server restart cut off, with Retry, which sends the prompt
-/// again, for a prompt sent from this chat.
-export function stoppedRow(turn: Turn, said = "Stopped") {
+/// Retry under a reply that stopped, which sends the prompt again, for a
+/// prompt sent from this chat. `said` is why, when the user did not stop it.
+export function stoppedRow(turn: Turn, said: string | null = null) {
   setView(turn, { stopped: stoppedView(turn, said) });
 }
 
