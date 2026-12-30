@@ -11,7 +11,7 @@ import { commandKey } from "../ui/platform.ts";
 import { invoke } from "../ui/tauri.ts";
 import { fitSize, type Rect } from "./annotate-state.ts";
 import type { AttachmentEdit } from "./panel-state.ts";
-import { MAX_IMAGES, PIC_SIDE, attachError, attachPicture, attachedCount, canvasJpeg } from "./attach.ts";
+import { MAX_IMAGES, PIC_SIDE, attachError, attached, attachPicture, attachedCount, canvasJpeg, drawAttached } from "./attach.ts";
 import { body, focusAsk } from "./chat.ts";
 import { chatAsk } from "./chat-shell.tsx";
 import {
@@ -872,7 +872,7 @@ export function ImageHighlightOverlay({
     </div>)}
 
     {!anyMarks && !draftMark && !draftBox && <div className="cc-iedit-hint" role="status">
-      Click or drag to mark an area.
+      Tap or drag to mark an area.
     </div>}
   </div>;
 }
@@ -881,6 +881,7 @@ export function ImageHighlightOverlay({
 
 export function ImageEditBar({
   draft = null,
+  attachedAt = null,
   container,
   picture,
   iteration,
@@ -893,6 +894,7 @@ export function ImageEditBar({
   container: RefObject<HTMLDivElement | null>;
   picture: ViewerPic;
   draft?: AttachmentEdit | null;
+  attachedAt?: number | null;
   iteration: ImageIteration | null;
   history: HighlightHistory;
   setHistory(next: HighlightHistory | ((prev: HighlightHistory) => HighlightHistory)): void;
@@ -905,7 +907,7 @@ export function ImageEditBar({
   const selectedModel = pickedModel ?? recent ?? "";
   const [customModel, setCustomModel] = useState<string>("");
   const [lockPixels, setLockPixels] = useState<boolean>(true);
-  const [overallNote, setOverallNote] = useState<string>("");
+  const [overallNote, setOverallNote] = useState<string>(() => attachedAt !== null ? (chatAsk.current?.value ?? "") : "");
   const [error, setError] = useState<string | null>(null);
   const overallRef = useRef<HTMLInputElement>(null);
   const regionInputs = useRef<Map<string, HTMLInputElement>>(new Map());
@@ -959,7 +961,9 @@ export function ImageEditBar({
 
     const fileId = iteration?.fileId ?? picture.file?.id ?? null;
     const targetName = picture.file?.name ?? iteration?.name ?? pictureName(picture);
-    const neededPics = (fileId === null ? 1 : 0) + (hasMarks ? 1 : 0);
+    const inPlace = attachedAt !== null && fileId === null
+      && attachedAt >= 0 && attachedAt < attached.pics.length;
+    const neededPics = (fileId === null && !inPlace ? 1 : 0) + (hasMarks ? 1 : 0);
 
     if (attachedCount() + neededPics > MAX_IMAGES) {
       const msg = `Up to ${MAX_IMAGES} attachments in one message`;
@@ -970,8 +974,10 @@ export function ImageEditBar({
 
     let cleanUrl: string | null = null;
     if (fileId === null) {
-      cleanUrl = renderPictureFromStage(container.current, null)
-        ?? (!picture.file && picture.url.startsWith("data:") ? picture.url : null);
+      cleanUrl = inPlace && !picture.file
+        ? picture.url
+        : (renderPictureFromStage(container.current, null)
+          ?? (!picture.file && picture.url.startsWith("data:") ? picture.url : null));
       if (!cleanUrl) {
         setError("Wait for the picture to load before editing.");
         return;
@@ -998,10 +1004,16 @@ export function ImageEditBar({
       lockPixels: lockPixels && hasMarks,
     });
 
-    if (cleanUrl) attachPicture(cleanUrl);
-    if (guideUrl) attachPicture(guideUrl);
+    if (inPlace && cleanUrl) {
+      const rest = attached.pics.filter((_, index) => index !== attachedAt);
+      attached.pics = [cleanUrl, ...(guideUrl ? [guideUrl] : []), ...rest];
+      drawAttached();
+    } else {
+      if (cleanUrl) attachPicture(cleanUrl);
+      if (guideUrl) attachPicture(guideUrl);
+    }
 
-    const existing = chatAsk.current?.value ?? "";
+    const existing = inPlace ? "" : (chatAsk.current?.value ?? "");
     const combined = [existing, formatted].filter(part => part.trim().length > 0).join("\n\n");
 
     setOverallNote("");

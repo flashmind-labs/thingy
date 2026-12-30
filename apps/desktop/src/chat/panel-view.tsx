@@ -52,7 +52,7 @@ export function SidePanel({ content, identity, leaving, show, close }: Props) {
 function Page({ content, show, close }: Pick<Props, "content" | "show" | "close">) {
   switch (content.kind) {
     case "file": return <FilePage file={content.file} preview={content.preview} quiet={content.quiet} held={content.held} close={close} />;
-    case "pictures": return <PicturesPage draft={content.draft ?? null} pictures={content.pictures} at={content.at} initialEditing={content.editing === true} rootKey={content.rootKey ?? null} turn={at => show({ ...content, at, editing: false })} close={close} />;
+    case "pictures": return <PicturesPage draft={content.draft ?? null} attachedAt={content.attachedAt ?? null} pictures={content.pictures} at={content.at} initialEditing={content.editing === true} rootKey={content.rootKey ?? null} turn={at => show({ ...content, at, editing: false })} close={close} />;
     case "browser": return <BrowserPanel quiet={content.quiet} close={close} />;
     case "email": return <EmailPanel email={content.email} title={content.title} close={close} />;
   }
@@ -217,6 +217,7 @@ function WebPage({ file, bytes }: { file: SentFile; bytes: Uint8Array<ArrayBuffe
 
 function PicturesPage({
   draft,
+  attachedAt,
   pictures: initialPictures,
   at: initialAt,
   initialEditing,
@@ -225,6 +226,7 @@ function PicturesPage({
   close,
 }: {
   draft: AttachmentEdit | null;
+  attachedAt: number | null;
   pictures: ViewerPic[];
   at: number;
   initialEditing: boolean;
@@ -276,7 +278,7 @@ function PicturesPage({
     else if (event.key === "ArrowRight") move(1);
   }}>
     <Head title={pictureName(picture)} about={about} close={close}>
-      {!draft && <><Act label="Edit picture" pressed={editing} run={toggleEdit}><Icon name="highlight" size={14} /></Act>
+      {!draft && attachedAt === null && <><Act label="Edit picture" pressed={editing} run={toggleEdit}><Icon name="highlight" size={14} /></Act>
       <Act label="Annotate" pressed={annotating} run={toggleAnnotate}><AnnotateIcon /></Act></>}
       {picture.file || picture.saves
         ? <><Act label="Copy" run={copy}><Icon name="copy" /></Act><Act label="Save to Downloads" run={save}><Icon name="save" /></Act></>
@@ -287,18 +289,19 @@ function PicturesPage({
         <ViewerImage key={comparing && live.compareIteration ? `cmp:${live.compareIteration.key}` : `${at}:${live.activeIteration?.key ?? ""}`} picture={shownPic} />
         {comparing && live.compareIteration && <span className="cc-cmp-pill" role="status">{`Comparing: ${live.compareIteration.badge}`}</span>}
       </div>
-      {editing && <ImageHighlightOverlay container={body} history={highlights} setHistory={setHighlights} onFocusRegion={setFocusedRegionId} onClose={draft ? close : () => setEditing(false)} />}
+      {editing && <ImageHighlightOverlay container={body} history={highlights} setHistory={setHighlights} onFocusRegion={setFocusedRegionId} onClose={draft || attachedAt !== null ? close : () => setEditing(false)} />}
       {annotating && <AnnotateOverlay container={body} source={{ kind: "picture", name: pictureName(picture) }} onClose={() => setAnnotating(false)} />}
     </div>
     {editing && <ImageEditBar draft={draft}
+      attachedAt={attachedAt}
       container={body}
       picture={picture}
       iteration={live.activeIteration}
       history={highlights}
       setHistory={setHighlights}
       focusedRegionId={focusedRegionId}
-      onSent={() => live.markWaitingForNext()}
-      onAdded={() => setEditing(false)}
+      onSent={attachedAt !== null ? close : () => { if (MOBILE) close(); else live.markWaitingForNext(); }}
+      onAdded={attachedAt !== null ? close : () => { if (MOBILE) close(); else setEditing(false); }}
     />}
     {!hasIterations && picture.caption && <p className="cc-beside-caption">{picture.caption}</p>}
     {hasIterations && live.group && <IterationsStrip

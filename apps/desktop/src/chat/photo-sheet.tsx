@@ -2,7 +2,8 @@
 // A tap opens one over the whole screen, to look at closely or to take a photo.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { MAX_IMAGES, PIC_SIDE, attachedCount, attachPicture, attachError, canvasJpeg } from "./attach.ts";
+import { MAX_IMAGES, PIC_SIDE, attached, attachedCount, attachPicture, attachError, canvasJpeg } from "./attach.ts";
+import { openPanel } from "./panel.ts";
 import { usePinchZoom } from "./pinch-zoom.ts";
 import { pinchStep, type Touches } from "./viewer-state.ts";
 import { pushLayer } from "../ui/escape.ts";
@@ -72,6 +73,22 @@ function PhotoSheet({ close, pickOthers }: { close(): void; pickOthers(): void }
     if (room < 1) attachError(`Up to ${MAX_IMAGES} attachments in one message`);
     else attachPicture(picture);
   };
+  const editOne = async (photo: Photo) => {
+    if (adding) return;
+    if (room < 1) { close(); attachError(`Up to ${MAX_IMAGES} attachments in one message`); return; }
+    setAdding(true);
+    try {
+      const url = await readPhoto(photo, PIC_SIDE);
+      if (!mounted.current) return;
+      close();
+      attachPicture(url);
+      openPanel({ kind: "pictures", pictures: [{ url, name: "Attached image" }], at: 0, editing: true, attachedAt: attached.pics.length - 1 });
+    } catch {
+      if (!mounted.current) return;
+      close();
+      attachError("A picture could not be read");
+    }
+  };
 
   return <>
     <header className="dw-head">
@@ -102,7 +119,10 @@ function PhotoSheet({ close, pickOthers }: { close(): void; pickOthers(): void }
     {open?.kind === "photo" && <Full label="Picture" from={open.from} back={() => setOpen(null)}
       mark={<PickMark at={picked.findIndex(one => one.id === open.photo.id)} pick={() => toggle(open.photo)} />}>
       <Closer photo={open.photo} />
-      <footer className="dw-foot"><button type="button" className="dbtn pri" disabled={adding} onClick={() => void add(picked.some(one => one.id === open.photo.id) ? picked : [...picked, open.photo])}>Add to message</button></footer>
+      <footer className="dw-foot">
+        {picked.length === 0 && <button type="button" className="dbtn" disabled={adding} onClick={() => void editOne(open.photo)}>Edit</button>}
+        <button type="button" className="dbtn pri" disabled={adding} onClick={() => void add(picked.some(one => one.id === open.photo.id) ? picked : [...picked, open.photo])}>Add to message</button>
+      </footer>
     </Full>}
   </>;
 }

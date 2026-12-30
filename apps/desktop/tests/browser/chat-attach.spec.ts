@@ -107,6 +107,28 @@ test.describe("on a phone", () => {
     await page.goBack();
     await expect(sheet).toHaveCount(0);
     await expect(page.locator(".dreplytext").first()).toBeVisible();
+
+    // Tapping the pencil on an attached photo opens the full-screen editor and sends in place.
+    await page.locator("#ask").fill("Make this warmer");
+    await page.getByRole("button", { name: "Edit image 1" }).tap();
+    const side = page.locator("#side-panel");
+    await expect(side).toBeVisible();
+    await expect(side.locator(".cc-iedit-input")).toHaveValue("Make this warmer");
+    const canvas = side.getByLabel("Highlight canvas");
+    await expect(canvas).toBeVisible();
+    await canvas.tap();
+    await side.getByLabel("Red box modification").fill("Brighten the center");
+    await side.getByRole("button", { name: "Apply edit" }).tap();
+
+    await expect(side).toHaveCount(0);
+    await expect.poll(async () => (await sent(page)).length).toBe(1);
+    const mobilePayload = (await sent(page))[0];
+    expect(mobilePayload).toMatchObject({
+      images: [expect.stringMatching(/^data:image\/jpeg;base64,/), expect.stringMatching(/^data:image\/jpeg;base64,/)],
+    });
+    expect(String(mobilePayload.message)).toContain("Make this warmer");
+    expect(String(mobilePayload.message)).toContain("Brighten the center");
+    expect(String(mobilePayload.message)).toContain("edit_boxes");
   });
 });
 

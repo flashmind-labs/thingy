@@ -213,10 +213,14 @@ export function ChatShell({ body, session, hints, running, approval, steerable, 
   }, [draft, attachments]);
   const greets = !draft && !followUp && !running;
   usePromptSlide(greets);
-  return <>{(attachments.pics.length > 0 || attachments.files.length > 0 || attachments.error) && <div className="dthumbs" id="thumbs">{attachments.pics.map((url, index) => <span className="dthumb" key={`${url}:${index}`}><img src={url} alt={`Image ${index + 1}`} />{DOCKS && <button
+  return <>{(attachments.pics.length > 0 || attachments.files.length > 0 || attachments.error) && <div className="dthumbs" id="thumbs">{attachments.pics.map((url, index) => <span className="dthumb" key={`${url}:${index}`}><img src={url} alt={`Image ${index + 1}`} />{PANE && <button
     title="Edit image" aria-label={`Edit image ${index + 1}`} aria-pressed={draft?.url === url}
     style={{ top: "auto", bottom: -4, width: 22, height: 22 }}
     onClick={() => {
+      if (MOBILE) {
+        openPanel({ kind: "pictures", pictures: [{ url, name: "Attached image" }], at: 0, editing: true, attachedAt: index });
+        return;
+      }
       if (draft?.url === url) closePanel();
       else openPanel({ kind: "pictures", pictures: [{ url, name: "Attached image" }], at: 0, editing: true, draft: { url, prepare: null } });
       focusAsk();
