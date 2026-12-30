@@ -6,7 +6,7 @@ import { turnAt } from "./jump-state.ts";
 import { askText, drawWork, failed, makeTurn, newTurn, suggestions, toolOutput } from "./turns.ts";
 import { mergeSteps, savedSteps, type SavedStep } from "./turn-steps-state.ts";
 import { answeredTurns, approvalCard, dropAnsweredCard } from "./approval-cards.ts";
-import { body, drawLatest, forgetChat, newChat, renderChat, scrollDown } from "./chat.ts";
+import { body, drawLatest, forgetChat, keepDown, newChat, renderChat, scrollDown } from "./chat.ts";
 import { sendQueued } from "./queue.ts";
 import { markSeen } from "./chats.ts";
 import { watchRun } from "./runs.ts";
@@ -20,9 +20,11 @@ import type { Mention } from "./mentions-state.ts";
 import { replyActs, stoppedRow, stoppedView } from "./rerun.ts";
 import { QUIET_TOOLS, stepLabel } from "./tools.ts";
 import { isReading, leaveReadMode } from "./read-mode.ts";
-import { HISTORY_CHUNK, chatGone, windowStart } from "./history-state.ts";
+import { HISTORY_CHUNK, chatGone, savedTimes, windowStart } from "./history-state.ts";
 import { keepWaitingQuestions } from "../bar/work.ts";
 import { senders } from "../share/shares.ts";
+import type { MemoryReference } from "./sources-view.tsx";
+import { latest, STALE } from "../ui/active.ts";
 import { invoke } from "../ui/tauri.ts";
 import type { AgentRun, ChatBody, Step, StepOutput } from "../ui/turn.ts";
 
@@ -330,7 +332,12 @@ export function drawThrough(b: ChatBody, n: number) {
   while (earlierPrompts(b).length > n && drawEarlier(b));
 }
 
-const loadSides = (id: string, b: ChatBody) => { loadAskFiles(id, b); loadAgents(id, b); loadSources(id, b); };
+function loadSides(id: string, b: ChatBody) {
+  loadAskFiles(id, b);
+  loadAgents(id, b);
+  loadSources(id, b);
+  void loadReplyMemories(id, b);
+}
 
 /// The turns for the server's messages `turns`, built apart from the page,
 /// and the reply whose follow-ups show.
@@ -536,6 +543,52 @@ export function loadSources(id: string, b: ChatBody) {
 export function sourceRow(turn: Turn, sources: WebSource[] | null | undefined) {
   const list = (sources ?? []).map(source => ({ ...source, site: sourceSite(source.url) })).filter(source => source.site);
   setView(turn, { sources: list.length ? changedPart(viewOf(turn).sources, list) : [] });
+}
+
+/// Live prompts have local times until the chat syncs. Match them in order,
+/// since the same question can appear more than once.
+export async function promptTimes(id: string, b: ChatBody) {
+  const saved = await invoke<{ at: number; text: string }[]>("saved_prompts", { id });
+  const prompts = turnsOf(b).filter(turn => turnState(turn).user);
+  const times = savedTimes(saved, prompts.map(turn => ({ at: turnState(turn).messageAt, text: askText(turn) })));
+
+  return new Map(prompts.map((turn, index) => [turn, times[index]]));
+}
+
+type TurnMemories = { message: number; memories: MemoryReference[] };
+const memoryRead = latest();
+
+/// The last row can belong to an older reply when the new one had no memories.
+async function replyMemories(id: string, b: ChatBody) {
+  const rows = await invoke<TurnMemories[]>("session_memories", { id });
+  const byTime = new Map(rows?.map(row => [row.message, row.memories]));
+  const needsTimes = byTime.size > 0 && turnsOf(b).some(turn => {
+    const state = turnState(turn);
+    return state.user && state.done && !state.cutShort && state.messageAt === null;
+  });
+  const times = needsTimes ? await promptTimes(id, b) : null;
+
+  return { byTime, times };
+}
+
+export async function loadReplyMemories(id: string, b: ChatBody) {
+  if (S.session !== id || body() !== b) return;
+
+  const result = await memoryRead.run(replyMemories(id, b)).catch(() => null);
+  if (!result || result === STALE || S.session !== id || body() !== b) return;
+
+  batchViews(() => {
+    for (const turn of turnsOf(b)) {
+      const state = turnState(turn), view = viewOf(turn);
+      const at = state.messageAt ?? result.times?.get(turn) ?? null;
+      const complete = state.done && !state.cutShort && !view.stopped && !view.approval && !view.copied;
+      const memories = complete && at !== null ? result.byTime.get(at) ?? [] : [];
+
+      if (memories.length || view.memories.length) setView(turn, { memories: changedPart(view.memories, memories) });
+    }
+  });
+
+  keepDown();
 }
 
 /// The agent that answered one turn (`session_agents`).

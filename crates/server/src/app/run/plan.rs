@@ -281,6 +281,7 @@ impl App {
 
         let saved = steps::steps(conversation.entries(), Some(turn_started), &calls, &turns);
         let turn = FinishedTurn {
+            memories: &[],
             context: &conversation,
             prompt_tokens: None,
             steps: &saved.steps,

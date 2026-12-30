@@ -651,13 +651,14 @@ impl App {
             &run,
             user,
             tools::Caller {
+                recalled: tools::memory::Recalled::default(),
                 timezone: timezone.as_deref(),
                 origin: DeviceKind::Desktop {},
                 draws: DRAWS,
                 transitous: self.tools.transitous.clone(),
             },
         );
-        tools::memory::register_before(&mut registry, user, &run.session_id, seen.before);
+        tools::memory::register(&mut registry, user, &run.session_id, seen.before, None);
         registry.register(Arc::new(chat::ChatSearchTool {
             user: user.clone(),
             chat: seen.chat,

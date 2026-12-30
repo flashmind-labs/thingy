@@ -19,7 +19,8 @@ use flashmind::types::{
     tool::{Tool, ToolContext, ToolResult},
 };
 use serde_json::{Value, json};
-use std::sync::Arc;
+use sha2::{Digest, Sha256};
+use std::sync::{Arc, Mutex};
 
 /// Stores and updates in one chat, which becomes the origin of what they write.
 struct MemoryWriter {
@@ -69,25 +70,50 @@ impl Action {
     ];
 }
 
+type RecalledHit = (String, [u8; 32]);
+
+/// Memories returned by this turn's explicit recall calls, including parallel calls.
+#[derive(Clone, Default)]
+pub(crate) struct Recalled(Arc<Mutex<Vec<RecalledHit>>>);
+
+impl Recalled {
+    pub(crate) fn take(&self) -> Vec<RecalledHit> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    fn record(&self, hits: &[Hit]) {
+        const MAX_HITS: usize = 100;
+        let mut saved = self.0.lock().unwrap_or_else(|e| e.into_inner());
+
+        for hit in hits {
+            if saved.len() == MAX_HITS {
+                break;
+            }
+            if !saved.iter().any(|(id, _)| id == &hit.id) {
+                saved.push((
+                    hit.id.clone(),
+                    Sha256::digest(hit.content.as_bytes()).into(),
+                ));
+            }
+        }
+    }
+}
+
 /// `memory`: the user's memories tool; without a writer it only reads.
 struct MemoryTool {
     user: Arc<User>,
     writer: Option<MemoryWriter>,
     /// Reads see only memories last changed before this time.
     before: Option<DateTime<Utc>>,
+    recalled: Option<Recalled>,
 }
 
-/// Registers `memory` on one user's memories, in the chat `session_id`.
-pub fn register(registry: &mut ToolRegistry, user: &Arc<User>, session_id: &str) {
-    register_before(registry, user, session_id, None);
-}
-
-/// [`register`], with reads that see only memories last changed before `before`.
-pub(crate) fn register_before(
+pub(crate) fn register(
     registry: &mut ToolRegistry,
     user: &Arc<User>,
     session_id: &str,
     before: Option<DateTime<Utc>>,
+    recalled: Option<Recalled>,
 ) {
     registry.register(Arc::new(MemoryTool {
         user: user.clone(),
@@ -95,6 +121,7 @@ pub(crate) fn register_before(
             session_id: session_id.to_owned(),
         }),
         before,
+        recalled,
     }));
 }
 
@@ -104,6 +131,7 @@ pub(crate) fn recall_tool(user: &Arc<User>) -> Arc<dyn Tool> {
         user: user.clone(),
         writer: None,
         before: None,
+        recalled: None,
     })
 }
 
@@ -451,7 +479,7 @@ impl MemoryTool {
         if from.is_some() || to.is_some() {
             let mut hits = self.recall_between(query, scope, from, to).await?;
             hits.retain(|h| kept_before(h.changed, self.before));
-            return reply(ctx, format_hits(&hits, &names, zone));
+            return self.recalled_hits(ctx, &hits, &names, zone);
         }
 
         let mut hits = self
@@ -477,7 +505,21 @@ impl MemoryTool {
 
         hits.retain(|h| kept_before(h.changed, self.before));
 
-        reply(ctx, format_hits(&hits, &names, zone))
+        self.recalled_hits(ctx, &hits, &names, zone)
+    }
+
+    fn recalled_hits(
+        &self,
+        ctx: &ToolContext<'_>,
+        hits: &[Hit],
+        names: &ScopeNames,
+        zone: Tz,
+    ) -> Result<ToolResult> {
+        if let Some(recalled) = &self.recalled {
+            recalled.record(hits);
+        }
+
+        reply(ctx, format_hits(hits, names, zone))
     }
 
     /// Memories from `from..to`, those matching `query` first, then the newest.

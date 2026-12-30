@@ -8,7 +8,7 @@ import { attached, drawAttached } from "./attach.ts";
 import { drawChats, loadChats, touch } from "./chats.ts";
 import { changed, entry, here, live, newId, queued, S, stopping } from "../bar/core.ts";
 import { refreshHints } from "../bar/hints.ts";
-import { agentRun, agentState, loadTurnAgent, refreshSession, sourceRow } from "./history.ts";
+import { agentRun, agentState, loadReplyMemories, loadTurnAgent, refreshSession, sourceRow } from "./history.ts";
 import type { SpawnedAgent, WebSource } from "./history.ts";
 import { heard } from "../bar/live.ts";
 import { replyActs, stoppedRow } from "./rerun.ts";
@@ -147,6 +147,8 @@ export function finish(id: string | null, turn: Turn) {
   else if (S.view === "chats") S.chats.mode === "list" ? loadChats(S.chats.query) : drawChats();
   if (shouldRefresh && id && id === S.session && S.view === "chat" && !live.get(id)?.approval && !turnState(turn).stopped) {
     void refreshSession(id).then(() => watchRun(id));
+  } else if (id && turnState(turn).status === "completed" && turnState(turn).user) {
+    void loadReplyMemories(id, turn.body);
   }
   const q = queued.get(id);
 

@@ -58,12 +58,13 @@ use thingy_server::{
     app::{App, ServerTools, ShareTimes, Sharing},
     browser::BrowserHost,
     protocol::{
-        ApiError, Approval, CancelShare, Chat, CopyDigest, DeleteSession, ListShares, MakeShare,
-        OpenShare, PreviewShare, RenameSession, SecretText, ShareAddress, SharePreview,
-        ShareSecret, ShareState, ShareTicket, SharedCopy, Speaker, Upload, client::Client,
+        ApiError, Approval, CancelShare, Chat, CopyDigest, DeleteSession, GetSessionMemories,
+        ListShares, MakeShare, MemorySource, OpenShare, PreviewShare, RenameSession, SecretText,
+        ShareAddress, SharePreview, ShareSecret, ShareState, ShareTicket, SharedCopy, Speaker,
+        Upload, client::Client,
     },
     push::Pulse,
-    store::{CreateRun, FinishedTurn, RunStatus, Step, StepBody, TestDb, TurnRecord},
+    store::{CreateRun, Fact, FinishedTurn, RunStatus, Step, StepBody, TestDb, TurnRecord},
 };
 use tokio::{sync::watch, time::timeout};
 use uuid::Uuid;
@@ -511,6 +512,7 @@ impl Harness {
             })
             .collect();
         let turn = FinishedTurn {
+            memories: &[],
             context: &Conversation::new(),
             prompt_tokens: None,
             steps: &steps,
@@ -613,7 +615,28 @@ async fn a_share_holds_only_text() {
         mime: "text/plain".into(),
         data: b"FILE-CONTENTS".to_vec(),
     };
+    let memory = h
+        .user
+        .add_memory(Fact {
+            content: "Plan the trip by train",
+            category: None,
+            source: MemorySource::User {},
+            valid: None,
+            origin: None,
+            scope: None,
+            at: None,
+            kind: None,
+            refs: Vec::new(),
+        })
+        .await
+        .expect("a private memory");
     h.send(chat, "Plan the trip", vec![notes]).await;
+    let turns = client
+        .call(&GetSessionMemories { session_id: chat })
+        .await
+        .expect("memories");
+    assert_eq!(turns[0].memories[0].id, memory);
+    assert_eq!(h.other().await.session_memories(chat).await.unwrap(), None);
     let rename = RenameSession {
         id: chat.to_string(),
         title: "Trip".into(),

@@ -126,6 +126,16 @@ pub(super) async fn get_context_usage(
         .ok_or(ApiError::NotFound {})
 }
 
+pub(super) async fn get_session_memories(
+    cx: Cx,
+    GetSessionMemories { session_id }: GetSessionMemories,
+) -> Reply<Vec<TurnMemories>> {
+    cx.user
+        .session_memories(session_id)
+        .await?
+        .ok_or(ApiError::NotFound {})
+}
+
 pub(super) async fn get_session_sources(
     cx: Cx,
     GetSessionSources { session_id }: GetSessionSources,

@@ -16,10 +16,11 @@ use thingy_desktop_core::thingy::{SyncStatus, image_uris, uploads};
 use thingy_proto::{
     ApiError, ArchiveSession, CancelRun, Chart, ChartRange, ChatPick, ContextUsage, DeleteSession,
     DeleteTurnsFrom, DistanceTo, DropSteer, DropSteerWith, FindPicture, GetChatPick,
-    GetContextUsage, GetRouteCard, GetSessionAgents, GetSessionFiles, GetSessionSources,
-    GetShownCard, ListActiveRuns, Mention, PinSession, ReadSession, ReasoningLevel, RenameSession,
-    ReorderPinnedSessions, RouteCard, SentFiles, Session, SessionMatch, SetChatPick, ShownCard,
-    SteerRun, SteerRunWith, Steered, StockChart, StopAgent, TurnAgent, TurnSources, UnreadSession,
+    GetContextUsage, GetRouteCard, GetSessionAgents, GetSessionFiles, GetSessionMemories,
+    GetSessionSources, GetShownCard, ListActiveRuns, Mention, PinSession, ReadSession,
+    ReasoningLevel, RenameSession, ReorderPinnedSessions, RouteCard, SentFiles, Session,
+    SessionMatch, SetChatPick, ShownCard, SteerRun, SteerRunWith, Steered, StockChart, StopAgent,
+    TurnAgent, TurnMemories, TurnSources, UnreadSession,
 };
 use uuid::Uuid;
 
@@ -326,6 +327,13 @@ pub async fn tool_output(thingy: Service<'_>, message: i64) -> Result<String> {
 #[tauri::command]
 pub async fn session_files(thingy: Service<'_>, id: String) -> Result<Vec<SentFiles>> {
     thingy.call(GetSessionFiles { session_id: id }).await
+}
+
+#[tauri::command]
+pub async fn session_memories(thingy: Service<'_>, id: String) -> Result<Vec<TurnMemories>> {
+    let session_id =
+        Uuid::parse_str(&id).map_err(|_| DesktopError::BadRequest("not a chat".into()))?;
+    thingy.call(GetSessionMemories { session_id }).await
 }
 
 /// The web pages each turn of a session used, by the `at` of its user

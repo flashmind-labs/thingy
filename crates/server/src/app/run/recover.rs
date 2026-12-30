@@ -229,6 +229,7 @@ impl App {
         };
         let saved = steps::steps(context.entries(), Some(started), &calls, &turns);
         let turn = FinishedTurn {
+            memories: &[],
             context: &context,
             prompt_tokens: None,
             steps: &saved.steps,

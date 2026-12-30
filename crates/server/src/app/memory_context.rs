@@ -8,6 +8,7 @@ use crate::{
 use chrono::NaiveDate;
 use chrono_tz::Tz;
 use flashmind::core::{Conversation, ConversationEntry, EntryKind};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
 const SAVED: &str = "beep_recalled_memory";
@@ -15,6 +16,18 @@ const ACTIVE: &str = "memory";
 /// Most memories one turn adds; what is relevant is decided in `User::prompt_memories`.
 const MAX_HITS: usize = 12;
 pub(super) const MAX_CHARS: usize = 4000;
+
+/// Keep the hash of the original text alongside its formatted prompt entry.
+pub(super) struct Recalled {
+    entry: ConversationEntry,
+    hash: [u8; 32],
+}
+
+impl Recalled {
+    pub(super) fn reference(&self) -> Option<(String, [u8; 32])> {
+        Some((id(&self.entry)?.to_owned(), self.hash))
+    }
+}
 
 /// A memory as the model reads it, its time in the user's `zone`.
 fn content(row: &MemoryRow, zone: Tz) -> String {
@@ -84,21 +97,25 @@ pub(super) fn saved_ids(chat: &Conversation) -> Vec<String> {
 }
 
 /// The ids of recalled `entries`.
-pub(super) fn entry_ids(entries: &[ConversationEntry]) -> Vec<String> {
-    entries.iter().filter_map(id).map(str::to_owned).collect()
+pub(super) fn entry_ids(entries: &[Recalled]) -> Vec<String> {
+    entries
+        .iter()
+        .filter_map(|memory| id(&memory.entry))
+        .map(str::to_owned)
+        .collect()
 }
 
 pub(crate) fn discard_saved(chat: &mut Conversation) {
     chat.entries_mut().retain(|entry| !tagged(entry, SAVED));
 }
 
-fn matches_current(
+fn current<'a>(
     entry: &ConversationEntry,
-    rows: &HashMap<&str, &MemoryRow>,
+    rows: &HashMap<&str, &'a MemoryRow>,
     today: NaiveDate,
     zone: Tz,
-) -> bool {
-    id(entry).and_then(|id| rows.get(id)).is_some_and(|row| {
+) -> Option<&'a MemoryRow> {
+    rows.get(id(entry)?).copied().filter(|row| {
         !row.valid.ended(today)
             && row.valid.from.is_none_or(|from| from <= today)
             && entry.content() == content(row, zone)
@@ -111,7 +128,7 @@ pub(super) fn activate(
     rows: &[MemoryRow],
     today: NaiveDate,
     zone: Tz,
-) -> Vec<ConversationEntry> {
+) -> Vec<Recalled> {
     let rows: HashMap<&str, &MemoryRow> = rows.iter().map(|row| (row.id.as_str(), row)).collect();
     let mut active = Vec::new();
     let mut seen = HashSet::new();
@@ -120,29 +137,32 @@ pub(super) fn activate(
             return true;
         }
 
-        if !matches_current(entry, &rows, today, zone) {
+        let Some(row) = current(entry, &rows, today, zone) else {
             return false;
-        }
+        };
 
-        if !id(entry).is_some_and(|id| seen.insert(id.to_owned())) {
+        if !seen.insert(row.id.as_str()) {
             return false;
         }
 
         set_tag(entry, ACTIVE);
-        active.push(entry.clone());
+        active.push(Recalled {
+            entry: entry.clone(),
+            hash: Sha256::digest(row.content.as_bytes()).into(),
+        });
         true
     });
     active
 }
 
 pub(super) fn retain_current(
-    entries: &mut Vec<ConversationEntry>,
+    entries: &mut Vec<Recalled>,
     rows: &[MemoryRow],
     today: NaiveDate,
     zone: Tz,
 ) {
     let rows: HashMap<&str, &MemoryRow> = rows.iter().map(|row| (row.id.as_str(), row)).collect();
-    entries.retain(|entry| matches_current(entry, &rows, today, zone));
+    entries.retain(|memory| current(&memory.entry, &rows, today, zone).is_some());
 }
 
 /// When `chat` was last compacted: the time of its newest summary; `None` when it never was.
@@ -177,12 +197,12 @@ pub(super) fn recall_query(message: &str, chat: &Conversation) -> String {
 }
 
 /// Select only facts not already in the context, within the per-turn budget.
-pub(super) fn select(
-    found: Vec<Scored>,
-    present: &[ConversationEntry],
-    zone: Tz,
-) -> Vec<ConversationEntry> {
-    let mut ids: HashSet<String> = present.iter().filter_map(id).map(str::to_owned).collect();
+pub(super) fn select(found: Vec<Scored>, present: &[Recalled], zone: Tz) -> Vec<Recalled> {
+    let mut ids: HashSet<String> = present
+        .iter()
+        .filter_map(|memory| id(&memory.entry))
+        .map(str::to_owned)
+        .collect();
     let mut remaining = MAX_CHARS;
     let mut selected = Vec::new();
 
@@ -203,25 +223,25 @@ pub(super) fn select(
         }
         remaining -= size;
         let cosine = 1.0 - 2.0 * (1.0 - found.score).powi(2);
-        selected.push(ConversationEntry::memory(
-            text,
-            found.row.id,
-            f64::from(cosine),
-        ));
+        selected.push(Recalled {
+            entry: ConversationEntry::memory(text, found.row.id, f64::from(cosine)),
+            hash: Sha256::digest(found.row.content.as_bytes()).into(),
+        });
     }
 
     selected
 }
 
 /// Restore entries removed by Flashmind, preserving their position in history.
-pub(crate) fn restore(chat: &mut Conversation, entries: &[ConversationEntry], saved: bool) {
+pub(super) fn restore(chat: &mut Conversation, entries: &[Recalled], saved: bool) {
     let mut ids: HashSet<String> = chat
         .entries()
         .iter()
         .filter_map(id)
         .map(str::to_owned)
         .collect();
-    for entry in entries {
+    for memory in entries {
+        let entry = &memory.entry;
         let Some(id) = id(entry) else {
             continue;
         };

@@ -11,7 +11,7 @@ export function uuidBytes(id: unknown): Uint8Array {
 }
 const optional = (id: unknown) => id === null || id === undefined ? null : uuidBytes(id);
 
-function uuidText(bytes: Uint8Array): string {
+export function uuidText(bytes: Uint8Array): string {
   const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
 }

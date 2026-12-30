@@ -141,6 +141,7 @@ pub async fn test_turn_with(
             user,
             &run,
             Some(FinishedTurn {
+                memories: &[],
                 context: &context,
                 prompt_tokens: Some(0),
                 steps: &steps,

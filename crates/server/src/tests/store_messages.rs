@@ -104,6 +104,7 @@ async fn a_turn_with_nul_bytes_is_saved_whole() {
             &alice,
             &run,
             Some(FinishedTurn {
+                memories: &[],
                 context: &context,
                 prompt_tokens: Some(0),
                 steps: &steps,
@@ -194,6 +195,7 @@ async fn a_step_postgres_refuses_is_saved_bare_with_the_rest() {
             &alice,
             &run,
             Some(FinishedTurn {
+                memories: &[],
                 context: &context,
                 prompt_tokens: Some(0),
                 steps: &steps,

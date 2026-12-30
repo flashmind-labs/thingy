@@ -6,6 +6,7 @@ use super::{
     chat_picks::save_pick,
     chats::{SessionChat, drop_unsaved_session, ensure_session, touch},
     copied_chats::{Others, mark_turns},
+    memories::save_turn_memories,
     messages::{
         Role, Step, StepBody, StepThought, TurnRecord, add_thoughts, drop_approvals, insert_steps,
         latest_turn, patch_turn,
@@ -50,6 +51,8 @@ pub struct NewRun<'a> {
 
 /// What a finished run saves for its session.
 pub struct FinishedTurn<'a> {
+    /// IDs and content hashes of the memories shown during the run.
+    pub memories: &'a [(String, [u8; 32])],
     /// What the model sees next turn.
     pub context: &'a Conversation,
     /// Prompt size of the run's last model call; `None` keeps the chat's count.
@@ -695,6 +698,12 @@ impl Store {
                 .zip(&ids)
                 .find(|(step, _)| step.body.opens_turn())
                 .map(|(_, id)| *id);
+            if let Some(message) = opened.or(carried)
+                && !turn.memories.is_empty()
+            {
+                save_turn_memories(&mut tx, message, turn.memories).await?;
+            }
+
             let prompts = turn
                 .steps
                 .iter()

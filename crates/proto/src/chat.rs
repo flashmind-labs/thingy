@@ -214,6 +214,20 @@ ffi_structs! {
         pub created_at: i64,
     }
 
+    /// A memory included in the model context that still has the same text.
+    pub struct MemoryReference {
+        pub id: String,
+        /// The first 160 characters of the memory.
+        pub content: String,
+    }
+
+    /// The memories included in one turn's context.
+    pub struct TurnMemories {
+        /// The opening message timestamp in milliseconds, as in `TurnSources`.
+        pub message: i64,
+        pub memories: Vec<MemoryReference>,
+    }
+
     /// The web pages one turn used, pages read first, at most `MAX_SOURCES`.
     pub struct TurnSources {
         /// The `HistoryEntry::User` `timestamp` of the turn.

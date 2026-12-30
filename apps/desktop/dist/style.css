@@ -1204,7 +1204,8 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dsrc { display: inline-flex; align-items: center; gap: 6px; height: 24px; max-width: 200px; padding: 0 9px 0 3px; border-radius: 999px; border: 1px solid var(--border); background: var(--elev); color: var(--muted); font-size: 11.5px; font-weight: 500; cursor: pointer }
 .dsrc span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .dsrc i { width: 18px; height: 18px; flex: none; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--fg); display: grid; place-items: center; font-style: normal; font-size: 10px; font-weight: 600 }
-.dsrc.more { padding: 0 9px }
+.dmemories .dsrc { max-width: min(200px, 100%) }
+.dmemories .dsrc, .dsrc.more { padding: 0 9px }
 .dsrc:hover { color: var(--fg); border-color: var(--border-hi) }
 
 /* The same page as a pane in the command center: it fills its column with no

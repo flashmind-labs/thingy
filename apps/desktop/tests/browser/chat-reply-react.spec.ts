@@ -258,3 +258,61 @@ test("Markdown h3 item sections render as an inline dropdown switcher with Find 
   expect(copied).not.toContain("Show all");
   expect(copied).not.toContain("3 of 3");
 });
+
+test("completed replies show their own memory chips and open the selected memory", async ({ page }) => {
+  const prior = { at: 1, text: "Where should I go?" }, current = { at: 3, text: "Where should I go?" };
+  const memories = [
+    "I prefer a quiet cafe with a shaded garden and plenty of outdoor seating.",
+    "I like tea.", "I travel by train.", "I prefer window seats.",
+  ].map((content, index) => ({ id: `memory-${index}`, content }));
+  const history = [
+    { ...prior, role: "user", images: [], model: "", thinking: "" },
+    { role: "assistant", at: 2, steps: [{ kind: "text", html: "<p>Try the park.</p>" }], replies: [], model: "" },
+  ];
+  await openDesktop(page, {
+    open_session: history, session_agents: [], session_files: [], session_sources: [],
+    saved_prompts: [prior, current], session_memories: [],
+    list_memories: memories.map(memory => ({ ...memory, category: "General", source: "user", updated: "2026-01-01" })),
+    list_memory_reads: [], list_memory_scopes: [], list_memory_history: [],
+  }, "simple");
+  const send = await startReply(page, current.text);
+  await send({ kind: "text", segment: 0, html: "<p>Try the cafe.</p>" });
+  const rows = page.getByRole("group", { name: "Memories in context" });
+  await expect(page.getByText("Try the cafe.")).toBeVisible();
+  await expect(rows).toHaveCount(0);
+
+  await page.evaluate(memories => window.__navigation.respond("session_memories", [{ message: 3, memories }]), memories);
+  await send({ kind: "finished", status: "completed" });
+  await expect(rows).toHaveCount(1);
+  const row = page.locator("#body .turn").last().getByRole("group", { name: "Memories in context" });
+  await expect(row.getByText("Memories in context", { exact: true })).toHaveCount(0);
+  const long = row.getByRole("button", { name: memories[0].content });
+  await expect(long).toBeVisible();
+  expect(await long.locator("span").evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === "ellipsis")).toBe(true);
+  const last = row.getByRole("button", { name: memories[3].content });
+  await expect(last).toHaveCount(0);
+  await row.getByRole("button", { name: "Show 1 more memory" }).click();
+  await last.click();
+  await expect(page.getByRole("option", { selected: true })).toContainText(memories[3].content);
+});
+
+test("a reply without memories does not inherit chips from history", async ({ page }) => {
+  const ask = (at: number) => ({ role: "user", text: "Plan a trip", at, images: [], model: "", thinking: "" });
+  const reply = { role: "assistant", steps: [{ kind: "text", html: "<p>Take the train.</p>" }], replies: [], model: "" };
+  const memories = [{ id: "travel", content: "I travel by train." }];
+  await openDesktop(page, {
+    open_session: [ask(1), reply, ask(3), reply, ask(5)], session_agents: [], session_files: [], session_sources: [],
+    saved_prompts: [ask(1), ask(3), ask(5), ask(7)],
+    session_memories: [{ message: 1, memories }, { message: 5, memories }],
+  });
+  const send = await startReply(page, ask(7).text);
+  const rows = page.getByRole("group", { name: "Memories in context" });
+  await expect(page.locator('.turn[data-at="1"]').getByRole("button", { name: memories[0].content })).toBeVisible();
+  await expect(rows).toHaveCount(1);
+
+  await page.evaluate(memories => window.__navigation.respond("session_memories", [{ message: 3, memories }]), memories);
+  await send({ kind: "text", segment: 0, html: "<p>Try the bus.</p>" });
+  await send({ kind: "finished", status: "completed" });
+  await expect(page.locator('.turn[data-at="3"]').getByRole("button", { name: memories[0].content })).toBeVisible();
+  await expect(rows).toHaveCount(1);
+});

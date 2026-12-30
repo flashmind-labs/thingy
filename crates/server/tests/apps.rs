@@ -37,16 +37,16 @@ use thingy_server::{
         CancelRun, Chat, CreateCron, DeleteLocation, DeletePlace, DeleteTurnsFrom, DeviceKind,
         DeviceQuery, DistanceTo, Event, ExistingSessions, FindPicture, GetAgents,
         GetCustomInstructions, GetEvents, GetKitesurf, GetOnePassword, GetRun, GetSession,
-        GetSessionAgents, GetSessionFiles, GetSessionImages, GetToolOutput, GetUpdates,
-        GetUsageBreakdown, Health, Highlight, HistoryEntry, InviteDevice, KitesurfState,
-        LinkDevice, ListCrons, ListDevices, ListHighlights, ListMcpServers, ListPlaces,
-        ListSecrets, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES, MeetingHeard, MeetingLine,
-        MeetingName, MemorySource, Mention, MentionKind, MessageBody, Notice, PeekInvite,
-        PinSession, PreviewMemories, RefreshOnePassword, RemoveDevice, RemoveHighlight,
+        GetSessionAgents, GetSessionFiles, GetSessionImages, GetSessionMemories, GetToolOutput,
+        GetUpdates, GetUsageBreakdown, Health, Highlight, HistoryEntry, InviteDevice,
+        KitesurfState, LinkDevice, ListCrons, ListDevices, ListHighlights, ListMcpServers,
+        ListPlaces, ListSecrets, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES, MeetingHeard,
+        MeetingLine, MeetingName, MemorySource, Mention, MentionKind, MessageBody, Notice,
+        PeekInvite, PinSession, PreviewMemories, RefreshOnePassword, RemoveDevice, RemoveHighlight,
         ReorderPinnedSessions, RunEvent, SecretText, Session, SetAgents, SetCustomInstructions,
         SetKitesurf, SetOnePassword, SpokenTurns, SteerRunWith, Steered, SuggestPrompts,
-        TranscribeMeeting, Update, UpdateLocation, UpdatePlace, Upload, UpsertPersonProfile,
-        UsageGroup, UsageSubject, WatchBrowser,
+        TranscribeMeeting, Update, UpdateLocation, UpdateMemory, UpdatePlace, Upload,
+        UpsertPersonProfile, UsageGroup, UsageSubject, WatchBrowser,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
         http as wire,
@@ -1007,12 +1007,16 @@ async fn crash_recovery_and_memory_updates_are_durable_and_scoped() {
 
 /// Runs one `memory` call in a new chat and returns what it said.
 async fn memory(c: &Client, arguments: serde_json::Value) -> String {
+    memory_in(c, Uuid::new_v4(), arguments).await
+}
+
+async fn memory_in(c: &Client, session_id: Uuid, arguments: serde_json::Value) -> String {
     let chat = Chat {
         mentions: Vec::new(),
         browser: false,
         trips: false,
         openui: false,
-        session_id: Uuid::new_v4(),
+        session_id,
         request_id: Uuid::new_v4(),
         message: format!("Memory {arguments}"),
         images: Vec::new(),
@@ -1043,6 +1047,82 @@ async fn memory(c: &Client, arguments: serde_json::Value) -> String {
             _ => None,
         })
         .expect("the memory tool runs")
+}
+
+#[tokio::test]
+async fn reply_memories_follow_the_context_and_explicit_recall() {
+    let h = Harness::new().await;
+    let client = h.client().await;
+    let user = h.app.user(&h.alice_id).unwrap();
+    let session_id = Uuid::new_v4();
+    let request = GetSessionMemories { session_id };
+    let chess = user.add_memory(memory_fact("Plays chess")).await.unwrap();
+    assert_eq!(
+        api_error(client.call(&request).await.unwrap_err()),
+        ApiError::NotFound {}
+    );
+
+    // A hit from both automatic recall and the tool appears once.
+    memory_in(
+        &client,
+        session_id,
+        json!({"action":"recall","query":"Plays chess"}),
+    )
+    .await;
+    assert!(
+        h.provider
+            .context
+            .lock()
+            .unwrap()
+            .contains("Relevant memory")
+    );
+    let history = client
+        .call(&GetSession {
+            id: session_id.to_string(),
+            slim: true,
+        })
+        .await
+        .unwrap();
+    let HistoryEntry::User { timestamp, .. } = history[0] else {
+        panic!("the user opens the turn");
+    };
+    let turns = client.call(&request).await.unwrap();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].message, timestamp);
+    assert_eq!(turns[0].memories.len(), 1);
+    assert_eq!(turns[0].memories[0].id, chess);
+    assert_eq!(turns[0].memories[0].content, "Plays chess");
+
+    // Empty recall lists a new fact that was absent from the prompt.
+    let prefix = "é".repeat(160);
+    let long = user
+        .add_memory(memory_fact(&format!("{prefix} old")))
+        .await
+        .unwrap();
+    let output = memory_in(&client, session_id, json!({"action":"recall"})).await;
+    assert!(output.contains(&long));
+    assert!(!h.provider.context.lock().unwrap().contains(&prefix));
+    let both = client.call(&request).await.unwrap();
+    assert_eq!(both.len(), 2);
+    assert_eq!(both[0], turns[0]);
+    assert_eq!(both[1].memories.len(), 2);
+    assert_eq!(both[1].memories[0].id, chess);
+    assert_eq!(both[1].memories[1].id, long);
+    assert_eq!(both[1].memories[1].content, prefix);
+
+    // Edits beyond the snippet also hide the reference.
+    client
+        .call(&UpdateMemory {
+            id: long,
+            content: format!("{prefix} new"),
+        })
+        .await
+        .unwrap();
+    let edited = client.call(&request).await.unwrap();
+    assert_eq!(edited[1].memories, turns[0].memories);
+    assert!(user.forget(&chess).await.unwrap());
+    assert!(client.call(&request).await.unwrap().is_empty());
+    h.app.shutdown().await;
 }
 
 /// Sends `command` to the admin socket at `path` and returns the whole reply.

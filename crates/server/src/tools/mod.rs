@@ -95,6 +95,7 @@ fn device_result(call_id: &str, answer: anyhow::Result<DeviceAnswer>) -> ToolRes
 
 /// Where a turn was started, and what the app that started it can show.
 pub struct Caller<'a> {
+    pub(crate) recalled: memory::Recalled,
     pub timezone: Option<&'a str>,
     pub origin: DeviceKind,
     pub draws: Draws,
@@ -103,6 +104,7 @@ pub struct Caller<'a> {
 
 pub fn registry(app: Arc<App>, run: &Run, user: &Arc<User>, caller: Caller<'_>) -> ToolRegistry {
     let Caller {
+        recalled,
         timezone,
         origin,
         draws,
@@ -110,7 +112,7 @@ pub fn registry(app: Arc<App>, run: &Run, user: &Arc<User>, caller: Caller<'_>) 
     } = caller;
     let run_id = run.id.as_str();
     let mut registry = ToolRegistry::new();
-    memory::register(&mut registry, user, &run.session_id);
+    memory::register(&mut registry, user, &run.session_id, None, Some(recalled));
     registry.register(Arc::new(skills::SkillTool {
         store: app.store.clone(),
         owner: user.skill_owner(),

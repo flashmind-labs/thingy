@@ -4,7 +4,7 @@ import QRCode from "qrcode";
 import { encode as mpEncode, decode as mpDecode } from "@msgpack/msgpack";
 import { getIdentity, resetIdentity, signLinkOfferBytes } from "./identity.ts";
 import { renderMarkdownHtml } from "./markdown.ts";
-import { copiedUntil, readShared, shareAnswer, shareFailure, shareRequest, uuidBytes } from "./share-wire.ts";
+import { copiedUntil, readShared, shareAnswer, shareFailure, shareRequest, uuidBytes, uuidText } from "./share-wire.ts";
 import { ThingyWsClient } from "./ws-client.ts";
 import { randomUuid } from "../ui/random-uuid.ts";
 import type { Member, PendingMember, People } from "../settings/people-state.ts";
@@ -1334,13 +1334,24 @@ export async function webInvoke<T = unknown>(
     case "session_files":
       return (await client.call("GetSessionFiles", { session_id: strArg(args, "session") })) as T;
 
+    case "session_memories":
+      return (await client.call("GetSessionMemories", { session_id: uuidBytes(args.id) })) as T;
+
     case "session_sources":
       return (await client.call("GetSessionSources", { session_id: strArg(args, "session") })) as T;
 
     case "session_agents":
       return (await client.call("GetSessionAgents", { session_id: strArg(args, "session") })) as T;
 
-    case "saved_prompts":
+    case "saved_prompts": {
+      const entries = await client.call<unknown[]>("GetSession", { id: strArg(args, "id"), slim: true });
+      return entries.flatMap(entry => {
+        if (!Array.isArray(entry) || entry[0] !== 0) return [];
+        const [, text, at] = entry;
+        return typeof text === "string" && typeof at === "number" ? [{ text, at }] : [];
+      }) as T;
+    }
+
     case "suggest_prompts":
       return (await client.call("SuggestPrompts", { refresh: boolArg(args, "refresh") })) as T;
 
@@ -1349,6 +1360,15 @@ export async function webInvoke<T = unknown>(
       return renderMarkdownHtml(strArg(args, "text"), "other") as T;
 
     // ---------- Lists: Memories, Profile, Routines, Skills, Bots, Dashboards, Webhooks ----------
+    case "list_memories": {
+      const memories = await client.call<{ source: [number]; chat: Uint8Array | null }[]>("ListMemories");
+      const sources = ["user", "learned", "email", "slack"];
+      return memories.map(memory => ({
+        ...memory,
+        source: sources[memory.source[0]],
+        chat: memory.chat ? uuidText(memory.chat) : null,
+      })) as T;
+    }
     case "list_memory_scopes":
       return (await client.call("ListMemoryScopes", {})) as T;
     case "list_memory_graph":

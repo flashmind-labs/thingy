@@ -11,7 +11,7 @@ import type { ApprovalField, Decision } from "./approval-cards.ts";
 import type { AskFile } from "./attach.ts";
 import type { BackgroundQuestions } from "./background-view.tsx";
 import type { Chart } from "./charts.ts";
-import type { Source } from "./sources-view.tsx";
+import type { MemoryReference, Source } from "./sources-view.tsx";
 import type { PicRef, SentCards, SentFile, SentImage } from "./media.ts";
 import type { Mention } from "./mentions-state.ts";
 import type { WorkStep, WorkStepGroup } from "./step-rows-state.ts";
@@ -90,6 +90,7 @@ export interface TurnView {
   work: WorkView | null;
   sent: Sent | null;
   sources: readonly Source[];
+  memories: readonly MemoryReference[];
   approval: ApprovalView | null;
   /// How the approval card was answered, in its place until the row of its
   /// call says it. `call` is `null` for a line that stays.
@@ -167,7 +168,7 @@ export function createTurn(body: ChatBody, view: Partial<Omit<TurnView, "turn">>
   const turn: Turn = { key: ++nextKey, body };
   views.set(turn, {
     turn, copied: false, readShared: false, at: null, system: null, prompt: null, mentions: [], fresh: false, steered: false, pictures: null, files: null, work: null,
-    sent: null, sources: [], approval: null, answered: null, secret: null, choice: null, error: null, stopped: null, actions: null, replies: null, ...view,
+    sent: null, sources: [], memories: [], approval: null, answered: null, secret: null, choice: null, error: null, stopped: null, actions: null, replies: null, ...view,
   });
   return turn;
 }

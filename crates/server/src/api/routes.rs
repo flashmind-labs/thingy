@@ -27,10 +27,11 @@ use super::{
         add_highlight, archive_session, delete_session, delete_sessions, delete_turn,
         delete_turns_from, existing_sessions, get_chat_pick, get_context_usage, get_file,
         get_route, get_route_card, get_session, get_session_agents, get_session_files,
-        get_session_images, get_session_sources, get_shown_card, get_tool_arguments,
-        get_tool_labels, get_tool_output, list_chats, list_highlights, list_sessions, pin_session,
-        read_session, remove_highlight, rename_session, reorder_pinned_sessions, search_chats,
-        search_sessions, set_chat_pick, sync_session, unread_session,
+        get_session_images, get_session_memories, get_session_sources, get_shown_card,
+        get_tool_arguments, get_tool_labels, get_tool_output, list_chats, list_highlights,
+        list_sessions, pin_session, read_session, remove_highlight, rename_session,
+        reorder_pinned_sessions, search_chats, search_sessions, set_chat_pick, sync_session,
+        unread_session,
     },
     settings::{
         add_app_account, add_mcp_server, add_mcp_server_with, connect_app, connect_mcp_server,
@@ -218,6 +219,7 @@ pub fn router() -> Router {
         .call(get_tool_arguments)
         .call(get_tool_output)
         .call(get_session_sources)
+        .call(get_session_memories)
         .call(get_route)
         .call(get_route_card)
         .call(get_shown_card)

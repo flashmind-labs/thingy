@@ -324,6 +324,7 @@ pub fn run_with(context: tauri::Context) {
             chat::sessions::shown_card,
             chat::sessions::session_agents,
             chat::sessions::session_files,
+            chat::sessions::session_memories,
             chat::sessions::session_sources,
             chat::sessions::context_usage,
             chat::sessions::stock_chart,

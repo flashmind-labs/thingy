@@ -305,11 +305,13 @@ impl App {
 
         let timezone = user.get_timezone().await.ok();
         let web = self.web_access(user).await;
+        let tool_memories = tools::memory::Recalled::default();
         let mut registry = tools::registry(
             self.clone(),
             run,
             user,
             tools::Caller {
+                recalled: tool_memories.clone(),
                 timezone: timezone.as_deref(),
                 origin: message.origin,
                 draws: message.draws,
@@ -1380,6 +1382,7 @@ impl App {
         // Prompt size of the last model call, which decides later compaction.
         let mut prompt_tokens = 0;
         let mut was_compacted = false;
+        let mut memories = Vec::new();
         let mut status = if parked.is_some() {
             RunStatus::Waiting
         } else {
@@ -1401,6 +1404,13 @@ impl App {
             let mut checkpoints = (!is_cron && !joined).then(|| {
                 recover::Checkpoints::new(turn_started, model.to_string(), message.thinking)
             });
+
+            // Each pass restores the same memories. Capture them before compaction or edits.
+            memories.extend(
+                recalled
+                    .iter()
+                    .filter_map(memory_context::Recalled::reference),
+            );
 
             loop {
                 // Flashmind removes memory entries after each agent pass.
@@ -2142,7 +2152,10 @@ impl App {
             }
         }
 
+        memories.extend(tool_memories.take());
+
         let turn = FinishedTurn {
+            memories: &memories,
             context: stored.as_ref().unwrap_or(&conversation),
             // Zero means no call measured it, which must not hide the last count.
             prompt_tokens: (stored.is_none() && prompt_tokens > 0).then_some(prompt_tokens),
@@ -2452,6 +2465,7 @@ async fn finish_stopped(
         &TurnsByTime::new(),
     );
     let turn = FinishedTurn {
+        memories: &[],
         context: conversation,
         prompt_tokens: None,
         steps: &saved.steps,
@@ -2680,7 +2694,7 @@ pub(super) async fn recall_for(
     query: &str,
     chat: Uuid,
     before: Option<DateTime<Utc>>,
-    recalled: &mut Vec<ConversationEntry>,
+    recalled: &mut Vec<memory_context::Recalled>,
 ) {
     let zone = user.zone().await;
     // The last turn gives a short follow-up like "and her address?" its subject.
@@ -2720,7 +2734,7 @@ pub(super) async fn saved_memories(
     user: &User,
     conversation: &mut Conversation,
     before: Option<DateTime<Utc>>,
-) -> Vec<ConversationEntry> {
+) -> Vec<memory_context::Recalled> {
     if !memory_context::has_saved(conversation) {
         return Vec::new();
     }

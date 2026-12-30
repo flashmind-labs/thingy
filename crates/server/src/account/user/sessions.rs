@@ -7,7 +7,7 @@ use crate::{
     protocol::{
         AddHighlight, ChatInfo, ChatPick, FilePart, FileRef, Highlight, ImageRef, RouteCard, Run,
         SentFiles, SentImages, Session, SessionPage, ShownCard, SyncSession, ToolArguments,
-        ToolLabel, TurnSources, UpdatePage, Upload, WebSource,
+        ToolLabel, TurnMemories, TurnSources, UpdatePage, Upload, WebSource,
     },
     store::{
         AlertRow, ChatMessageHit, ChatSearchFilter, DeletedTurn, FinishedTurn, FoundSession,
@@ -401,6 +401,15 @@ impl User {
         sources: &[WebSource],
     ) -> Result<()> {
         self.store.save_sources(session, turn, sources).await
+    }
+
+    /// Only the owner can read the memories included in the session.
+    pub async fn session_memories(&self, session: Uuid) -> Result<Option<Vec<TurnMemories>>> {
+        if !self.store.owns_session(&self.key, session).await? {
+            return Ok(None);
+        }
+
+        Ok(Some(self.store.session_memories(&self.key, session).await?))
     }
 
     /// The web pages each turn of the user's session used; `None` for no such session.

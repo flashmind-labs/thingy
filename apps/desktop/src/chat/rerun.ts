@@ -1,6 +1,6 @@
 import { turnState } from "./turn-state.ts";
 import { replyHtml } from "./turn-steps-state.ts";
-import { dropFrom, dropTurns, setView, shownTurn, turnsFrom, turnsOf, viewOf, type StoppedView, type Turn } from "./transcript.ts";
+import { dropFrom, dropTurns, setView, shownTurn, turnsFrom, viewOf, type StoppedView, type Turn } from "./transcript.ts";
 import { askText, newTurn } from "./turns.ts";
 import { body, scrollDown } from "./chat.ts";
 import { follow, runTurn, sendPrompt, startRun } from "./runs.ts";
@@ -11,8 +11,7 @@ import { modelToSend } from "./model.ts";
 import { thinkingToSend } from "./thinking.ts";
 import { mentionsIn } from "./mentions.tsx";
 import type { AskFile } from "./attach.ts";
-import { refreshSession } from "./history.ts";
-import { savedAt } from "./history-state.ts";
+import { promptTimes, refreshSession } from "./history.ts";
 import { loadPic, notice, type PicRef } from "./media.ts";
 import { queueIn } from "./queue.ts";
 import { EDIT_LOCKED } from "./prompt-editor-view.tsx";
@@ -90,7 +89,7 @@ export async function resendEdited(turn: Turn, text: string): Promise<void> {
   await stopping.get(id);
   if (locked(id)) throw new Error(EDIT_LOCKED);
 
-  const at = await promptTime(id, turn);
+  const at = turnState(turn).messageAt ?? (await promptTimes(id, owner)).get(turn) ?? null;
   // Read first: the server deletes them with the prompt.
   const prompt = await withAttachments(id, turn, at, text);
   if (locked(id)) throw new Error(EDIT_LOCKED);
@@ -107,17 +106,6 @@ export async function resendEdited(turn: Turn, text: string): Promise<void> {
   // The user left the chat, or opened it again, meanwhile.
   if (S.session === id && S.view === "chat") await refreshSession(id);
   queueIn(id, prompt);
-}
-
-/// The server's time for the prompt of `turn`, `null` when it never kept it.
-async function promptTime(id: string, turn: Turn): Promise<number | null> {
-  const known = turnState(turn).messageAt;
-  if (known !== null) return known;
-
-  const saved = await invoke<{ at: number; text: string }[]>("saved_prompts", { id });
-  const prompts = turnsOf(turn.body).filter(other => turnState(other).user);
-  const shown = prompts.map(other => ({ at: turnState(other).messageAt, text: askText(other) }));
-  return savedAt(saved, shown, prompts.indexOf(turn));
 }
 
 /// `text` with the pictures and files of `turn`'s prompt, sent at `at`.

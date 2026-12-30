@@ -201,6 +201,7 @@ impl Store {
         memories.adopt_legacy(&pool).await?;
         memories::init_graph(&pool).await?;
         memories::init_checks(&pool).await?;
+        memories::init_turn_memories(&pool).await?;
         memories::backfill_times(&pool).await?;
         let access = Arc::new(Self::load_access(&pool).await?);
         Ok(Self {
