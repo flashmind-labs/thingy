@@ -192,6 +192,7 @@ impl User {
             .set_mcp_address(&self.key, account_id, label.as_deref())
             .await
             .map_err(internal("save Telegram account label"))?;
+        self.queue_profile_scan(&[crate::apps::telegram::TELEGRAM.to_owned()]);
 
         Ok(AppAccount {
             id: account_id.to_owned(),

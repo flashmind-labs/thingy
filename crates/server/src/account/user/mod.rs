@@ -65,6 +65,7 @@ use tokio::{
 
 pub use apps::AppTools;
 pub use events::Topics;
+pub use mcp::ServerTools;
 pub(crate) use memories::{Merge, Merged, Recall};
 
 /// Proof that a store call is made for one user. Only `User` makes one.
@@ -129,6 +130,8 @@ pub struct User {
     improvement_ready: Notify,
     index_queue: Mutex<memories::IndexQueue>,
     improvement_batch: Mutex<Option<(uuid::Uuid, Weak<crate::memory::memories::graph::Batch>)>>,
+    profile_queue: Mutex<Vec<String>>,
+    profile_ready: Notify,
     /// Ends the background loops `start` began, once the account is gone.
     stopped: CancellationToken,
 }
@@ -191,6 +194,8 @@ impl User {
             improvement_ready: Notify::new(),
             index_queue: Mutex::default(),
             improvement_batch: Mutex::default(),
+            profile_queue: Mutex::default(),
+            profile_ready: Notify::new(),
             stopped: CancellationToken::new(),
         })
     }
@@ -347,7 +352,7 @@ impl User {
             }
         });
 
-        let user = self.clone();
+        let (tools_app, user) = (app.clone(), self.clone());
         tokio::spawn(async move {
             // Soon after a start too: a server deployed every day would never get to it.
             let mut ticks = interval_at(
@@ -360,6 +365,30 @@ impl User {
 
                 if let Err(error) = user.update_telegram().await {
                     log::warn!("telegram: update failed: {error:#}");
+                }
+
+                if let Ok(servers) = user.list_custom_mcp().await {
+                    let connected: Vec<String> = servers
+                        .into_iter()
+                        .filter(|server| server.connected)
+                        .map(|server| server.id)
+                        .collect();
+                    crate::memory::profile::spawn(&tools_app, &user, &connected);
+                }
+            }
+        });
+
+        let (scan_app, user) = (app.clone(), self.clone());
+        tokio::spawn(async move {
+            loop {
+                let queued = user.take_profile_queue();
+                if !queued.is_empty() {
+                    crate::memory::profile::spawn(&scan_app, &user, &queued);
+                }
+
+                tokio::select! {
+                    _ = user.stopped.cancelled() => break,
+                    _ = user.profile_ready.notified() => {}
                 }
             }
         });
@@ -461,6 +490,32 @@ impl User {
 
     pub(crate) fn is_stopped(&self) -> bool {
         self.stopped.is_cancelled()
+    }
+
+    /// Queues newly connected apps or custom MCP servers for background profile scanning.
+    pub(crate) fn queue_profile_scan(&self, slugs: &[String]) {
+        if slugs.is_empty() {
+            return;
+        }
+
+        let mut queue = crate::lock(&self.profile_queue);
+        let mut added = false;
+
+        for slug in slugs {
+            if !queue.contains(slug) {
+                queue.push(slug.clone());
+                added = true;
+            }
+        }
+        drop(queue);
+
+        if added {
+            self.profile_ready.notify_one();
+        }
+    }
+
+    fn take_profile_queue(&self) -> Vec<String> {
+        std::mem::take(&mut *crate::lock(&self.profile_queue))
     }
 
     /// Claims `feed` for one sync, or `None` while another sync has it.

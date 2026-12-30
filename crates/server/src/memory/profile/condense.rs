@@ -1,7 +1,7 @@
 //! Condensing a source's notes into facts to remember.
 
 use super::{
-    CONCURRENCY, DOSSIER_SYSTEM, Source, notes::complete_items, pack, parse_day, read_reference,
+    CONCURRENCY, DOSSIER_SYSTEM, notes::complete_items, pack, parse_day, read_reference_key,
 };
 use crate::protocol::{AgentAction, AgentName};
 use crate::{
@@ -29,7 +29,7 @@ pub(super) const DOSSIER_TOKENS: u32 = 6000;
 pub(super) const FACTS_TOKENS: u32 = 16_000;
 
 pub(super) const FACTS_SYSTEM: &str = "You keep the long-term memory of a personal assistant app. You get dossiers \
-on the user built from their mail and calendar, and the memories already kept. Write the facts most worth \
+on the user built from their connected accounts, and the memories already kept. Write the facts most worth \
 knowing to help the user day to day: who they are, where they live, their work, the people close to them, \
 shops, brands, sizes and colors they buy, trips, subscriptions, hobbies, routines and tastes, homes and \
 property, health, beliefs, religion and politics, money (banks, investments, debts), residency and visas. Each fact is one \
@@ -58,13 +58,16 @@ pub(super) struct RawFact {
     pub(super) evidence: Option<String>,
 }
 
-/// Condenses every source's notes into memories tagged with `source`; returns how many were saved.
+/// Condenses uncondensed notes from `note_sources` into memories tagged with `reference_key`
+/// and `memory_source`; returns how many were saved.
 pub(super) async fn condense(
     generator: Generator<'_>,
     user: &User,
-    source: Source,
+    reference_key: &str,
+    memory_source: MemorySource,
+    note_sources: &[&str],
 ) -> Result<usize> {
-    let stored = user.profile_notes().await?;
+    let stored = user.profile_notes_for(note_sources).await?;
 
     if stored.is_empty() {
         return Ok(0);
@@ -111,7 +114,7 @@ pub(super) async fn condense(
         .text_up_to(FACTS_SYSTEM, prompt, FACTS_TOKENS)
         .await?;
     let facts = parse_facts(&answer)?;
-    let read = read_reference(source, Utc::now());
+    let read = read_reference_key(reference_key, Utc::now());
     let mut saved = 0;
 
     for fact in facts.into_iter().take(MAX_FACTS) {
@@ -132,7 +135,7 @@ pub(super) async fn condense(
         let fact = Fact {
             content,
             category: None,
-            source: MemorySource::Email {},
+            source: memory_source,
             valid: Some(valid),
             origin: Some(origin),
             scope: Some(Scope::User),

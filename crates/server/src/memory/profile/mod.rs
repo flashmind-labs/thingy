@@ -1,41 +1,40 @@
-//! The profile pass: reads each connected mailbox and calendar once and builds a profile of the user.
-//! Notes are stored per finished year, so a cut-short pass resumes; content is never logged.
+//! The profile pass: reads each connected mailbox and calendar once, and runs a bounded
+//! read-only scan over newly connected apps and MCP servers that `DecisionTool` judges worth
+//! reading to learn about the user. Content is never logged.
 
+mod calendar;
 mod condense;
 pub mod curator;
+mod mail;
 mod notes;
+mod scan;
 mod source;
 pub mod view;
-use crate::{
-    agent::metering::{as_agent, for_job},
-    protocol::AgentName,
-};
-use condense::condense;
-use notes::{CONCURRENCY, DOSSIER_SYSTEM, extract, pack, parse_day};
-use source::sources;
-pub use source::{Calendar, Source};
-use view::rfc3339;
 
 use crate::{
     account::user::User,
+    agent::metering::{as_agent, for_job},
     app::{App, Reach, TurnKind, UserNotice},
+    apps::feeds::slack::SLACK,
     memory::starters::{Generator, background_paused},
-    protocol::{MemoryRead, Notice},
-    store::{MemoryRow, ProfileRead, READ_PREFIX},
+    protocol::{AgentName, MemoryRead, MemorySource, Notice},
+    store::{McpServerRow, MemoryRow, ProfileRead, READ_PREFIX},
 };
 use anyhow::Result;
+use calendar::read_calendar;
 use chrono::{DateTime, TimeDelta, Utc};
+use condense::condense;
+use mail::read_mail;
+use notes::{CONCURRENCY, DOSSIER_SYSTEM, extract, pack, parse_day};
+use scan::{ScanOutcome, scan_service};
+pub use source::{Calendar, Source, Target};
+use source::{ServiceSlug, source_label, targets};
 use std::{
     collections::{HashMap, HashSet},
     fmt, mem,
     sync::{Arc, LazyLock, Mutex, MutexGuard},
 };
-
-mod calendar;
-mod mail;
-
-use calendar::read_calendar;
-use mail::read_mail;
+use view::rfc3339;
 
 /// How long an unfinished read waits after it last started.
 const RETRY_AFTER: TimeDelta = TimeDelta::days(1);
@@ -43,28 +42,32 @@ const RETRY_AFTER: TimeDelta = TimeDelta::days(1);
 /// People and senders a yearly count note names.
 const TOP_COUNT: usize = 15;
 
-/// Sources being read, by user, so a second request leaves them alone.
-static RUNNING: LazyLock<Mutex<HashSet<(String, Source)>>> = LazyLock::new(Mutex::default);
+/// Targets being read, by user, so a second request leaves them alone.
+static RUNNING: LazyLock<Mutex<HashSet<(String, Target)>>> = LazyLock::new(Mutex::default);
 
-/// A source being read; dropping it frees the source.
+/// A target being read; dropping it frees the target.
 struct Claim {
     user: String,
-    source: Source,
+    target: Target,
 }
 
 impl Claim {
-    fn take(user: &User, source: Source) -> Option<Self> {
+    fn take(user: &User, target: Target) -> Option<Self> {
         let user = user.id().to_owned();
-        let inserted = running().insert((user.clone(), source));
-        inserted.then_some(Claim { user, source })
+        let inserted = running().insert((user.clone(), target.clone()));
+        inserted.then_some(Claim { user, target })
     }
 
-    /// Frees the source and says, under one lock, whether no other source of the user is still read.
-    fn release_last(mut self) -> bool {
+    /// Frees a dedicated mail/calendar target and reports whether no other dedicated source for
+    /// the same user is still running.
+    fn release_last_dedicated(mut self) -> bool {
         let user = mem::take(&mut self.user);
+        let target = mem::replace(&mut self.target, Target::Dedicated(Source::ALL[0]));
         let mut running = running();
-        running.remove(&(user.clone(), self.source));
-        let last = !running.iter().any(|(id, _)| *id == user);
+        running.remove(&(user.clone(), target));
+        let last = !running
+            .iter()
+            .any(|(id, item)| *id == user && matches!(item, Target::Dedicated(_)));
         drop(running);
         // Already freed above.
         mem::forget(self);
@@ -74,43 +77,54 @@ impl Claim {
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        running().remove(&(mem::take(&mut self.user), self.source));
+        if !self.user.is_empty() {
+            let target = mem::replace(&mut self.target, Target::Dedicated(Source::ALL[0]));
+            running().remove(&(mem::take(&mut self.user), target));
+        }
     }
 }
 
-fn running() -> MutexGuard<'static, HashSet<(String, Source)>> {
+fn running() -> MutexGuard<'static, HashSet<(String, Target)>> {
     crate::lock(&RUNNING)
 }
 
-/// Reads, in the background, each unread source behind the connected apps `slugs`.
+/// Reads, in the background, each unread source or service behind the connected `slugs`.
 pub fn spawn(app: &Arc<App>, user: &Arc<User>, slugs: &[String]) {
-    for source in sources(slugs) {
-        let Some(claim) = Claim::take(user, source) else {
+    for target in targets(slugs) {
+        let Some(claim) = Claim::take(user, target.clone()) else {
             continue;
         };
-        let reading = read(app.clone(), user.clone(), source, claim);
+        let reading = read_target(app.clone(), user.clone(), target, claim);
         tokio::spawn(for_job(TurnKind::Background.into(), reading));
     }
 }
 
-/// Rereads each source behind `slugs` from the start, dropping its notes; returns the sources started.
-pub async fn reread(app: &Arc<App>, user: &Arc<User>, slugs: &[String]) -> Result<Vec<Source>> {
+/// Rereads each source or service behind `slugs` from the start, dropping its notes; returns the
+/// targets started.
+pub async fn reread(app: &Arc<App>, user: &Arc<User>, slugs: &[String]) -> Result<Vec<Target>> {
     let mut started = Vec::new();
 
-    for source in sources(slugs) {
-        let Some(claim) = Claim::take(user, source) else {
+    for target in targets(slugs) {
+        let Some(claim) = Claim::take(user, target.clone()) else {
             continue;
         };
-        user.reset_profile_read(source.key()).await?;
-        let reading = read(app.clone(), user.clone(), source, claim);
+        user.reset_profile_read(target.key()).await?;
+        let reading = read_target(app.clone(), user.clone(), target.clone(), claim);
         tokio::spawn(for_job(TurnKind::Background.into(), reading));
-        started.push(source);
+        started.push(target);
     }
 
     Ok(started)
 }
 
-async fn read(app: Arc<App>, user: Arc<User>, source: Source, claim: Claim) {
+async fn read_target(app: Arc<App>, user: Arc<User>, target: Target, claim: Claim) {
+    match target {
+        Target::Dedicated(source) => read_dedicated(app, user, source, claim).await,
+        Target::Service(service) => read_service(app, user, service, claim).await,
+    }
+}
+
+async fn read_dedicated(app: Arc<App>, user: Arc<User>, source: Source, claim: Claim) {
     let llm = app.background_llm(user.id());
     let generator = app.generator_at(user.id(), &llm);
     let state = match user.profile_read(source.key()).await {
@@ -125,6 +139,7 @@ async fn read(app: Arc<App>, user: Arc<User>, source: Source, claim: Claim) {
     if !due(&state, Utc::now()) || background_paused() {
         return;
     }
+
     // Saved before any call, so a restart partway waits like a failure does.
     if let Err(error) = user.start_profile_read(source.key()).await {
         log::warn!("profile: unable to save state: {error:#}; user={user}");
@@ -147,8 +162,19 @@ async fn read(app: Arc<App>, user: Arc<User>, source: Source, claim: Claim) {
         // keep stopping.
         log::warn!("profile: read of {source} stopped: {error:#}; user={user} {summary}");
 
-        if claim.release_last() {
-            condense_left(generator, &user, source).await;
+        if claim.release_last_dedicated() {
+            let learned = condense_notes(
+                generator,
+                &user,
+                source.key(),
+                MemorySource::Email {},
+                &Source::ALL_KEYS,
+            )
+            .await;
+
+            if learned > 0 {
+                curator::spawn_after_read(&app, &user);
+            }
         }
 
         return;
@@ -161,14 +187,91 @@ async fn read(app: Arc<App>, user: Arc<User>, source: Source, claim: Claim) {
 
     log::info!("profile: read {source}; user={user} {summary}");
 
-    if !claim.release_last() {
+    if !claim.release_last_dedicated() {
         return;
     }
 
-    let condensing = condense(generator, &user, source);
+    let condensing = condense(
+        generator,
+        &user,
+        source.key(),
+        MemorySource::Email {},
+        &Source::ALL_KEYS,
+    );
     match as_agent(AgentName::ProfileCurator, condensing).await {
-        Ok(learned) => notify(&user, source, &summary, learned),
+        Ok(learned) => {
+            if learned > 0 {
+                curator::spawn_after_read(&app, &user);
+            }
+            notify_dedicated(&user, source, &summary, learned);
+        }
         Err(error) => log::warn!("profile: condensing stopped: {error:#}; user={user}"),
+    }
+}
+
+async fn read_service(app: Arc<App>, user: Arc<User>, service: ServiceSlug, claim: Claim) {
+    let state = match user.profile_read(service.as_ref()).await {
+        Ok(state) => state,
+        Err(error) => {
+            log::warn!("profile: unable to read state: {error:#}; user={user}");
+            return;
+        }
+    };
+
+    if !due(&state, Utc::now()) || background_paused() {
+        return;
+    }
+
+    let outcome = scan_service(&app, &user, &service).await;
+    drop(claim);
+
+    let llm = app.background_llm(user.id());
+    let generator = app.generator_at(user.id(), &llm);
+    let key = service.as_ref();
+    let memory_source = if key == SLACK {
+        MemorySource::Slack {}
+    } else {
+        MemorySource::Learned {}
+    };
+
+    match outcome {
+        Ok(ScanOutcome::NotReady) => {}
+        Ok(ScanOutcome::Skipped) => {
+            if let Err(error) = user.finish_profile_read(key).await {
+                log::warn!("profile: unable to save state: {error:#}; user={user}");
+            }
+        }
+        Ok(ScanOutcome::Scanned {
+            label,
+            calls,
+            notes,
+        }) => {
+            if let Err(error) = user.finish_profile_read(key).await {
+                log::warn!("profile: unable to save state: {error:#}; user={user}");
+                return;
+            }
+
+            log::info!("profile: scanned {service}; user={user} calls={calls} notes={notes}");
+
+            let sources = [key];
+            let condensing = condense(generator, &user, key, memory_source, &sources);
+            match as_agent(AgentName::ProfileCurator, condensing).await {
+                Ok(0) => {}
+                Ok(learned) => {
+                    curator::spawn_after_read(&app, &user);
+                    notify_service(&user, &label, learned);
+                }
+                Err(error) => log::warn!("profile: condensing stopped: {error:#}; user={user}"),
+            }
+        }
+        Err(error) => {
+            log::warn!("profile: scan of {service} stopped: {error:#}; user={user}");
+            let learned = condense_notes(generator, &user, key, memory_source, &[key]).await;
+
+            if learned > 0 {
+                curator::spawn_after_read(&app, &user);
+            }
+        }
     }
 }
 
@@ -184,17 +287,30 @@ fn due(state: &ProfileRead, now: DateTime<Utc>) -> bool {
         .is_none_or(|attempted| now - attempted >= RETRY_AFTER)
 }
 
-/// Condenses the notes not condensed yet, logging the outcome.
-async fn condense_left(generator: Generator<'_>, user: &User, source: Source) {
-    let condensing = condense(generator, user, source);
+/// Condenses uncondensed notes from `note_sources`, logging the outcome and returning how many
+/// memories were saved.
+async fn condense_notes(
+    generator: Generator<'_>,
+    user: &User,
+    reference_key: &str,
+    memory_source: MemorySource,
+    note_sources: &[&str],
+) -> usize {
+    let condensing = condense(generator, user, reference_key, memory_source, note_sources);
     match as_agent(AgentName::ProfileCurator, condensing).await {
-        Ok(0) => {}
-        Ok(learned) => log::info!("profile: condensed; user={user} learned={learned}"),
-        Err(error) => log::warn!("profile: condensing stopped: {error:#}; user={user}"),
+        Ok(0) => 0,
+        Ok(learned) => {
+            log::info!("profile: condensed; user={user} source={reference_key} learned={learned}");
+            learned
+        }
+        Err(error) => {
+            log::warn!("profile: condensing stopped: {error:#}; user={user}");
+            0
+        }
     }
 }
 
-/// What one source gave.
+/// What one dedicated source gave.
 #[derive(Debug, Default)]
 struct Summary {
     years: u32,
@@ -212,17 +328,30 @@ impl fmt::Display for Summary {
     }
 }
 
-fn notify(user: &User, source: Source, summary: &Summary, learned: usize) {
+fn notify_dedicated(user: &User, source: Source, summary: &Summary, learned: usize) {
     let read = match source {
         Source::Mail(_) if summary.years == 1 => "a year of your mail".to_owned(),
         Source::Mail(_) => format!("{} years of your mail", summary.years),
         Source::Calendar(_) => "your calendar".to_owned(),
     };
+    send_notice(user, &read, learned);
+}
+
+fn notify_service(user: &User, label: &str, learned: usize) {
+    send_notice(user, label, learned);
+}
+
+fn send_notice(user: &User, read: &str, learned: usize) {
+    let things = if learned == 1 {
+        "1 thing".to_owned()
+    } else {
+        format!("{learned} things")
+    };
     let notice = UserNotice {
         user: user.id().to_owned(),
         notice: Notice {
             title: "Thingy got to know you".to_owned(),
-            body: format!("Read {read} and learned {learned} things. See Memories."),
+            body: format!("Read {read} and learned {things}. See Memories."),
             session_id: String::new(),
             app: None,
             approval: None,
@@ -259,12 +388,12 @@ fn address(from: &str) -> String {
 }
 
 /// Marks a memory a read added or confirmed: `read:<source key>:<finished>`.
-fn read_reference(source: Source, finished: DateTime<Utc>) -> String {
-    format!("{READ_PREFIX}{}:{}", source.key(), rfc3339(finished))
+fn read_reference_key(key: &str, finished: DateTime<Utc>) -> String {
+    format!("{READ_PREFIX}{key}:{}", rfc3339(finished))
 }
 
 /// The reads that added or confirmed `rows`, newest first.
-pub fn memory_reads(rows: &[MemoryRow]) -> Vec<MemoryRead> {
+pub fn memory_reads(rows: &[MemoryRow], servers: &[McpServerRow]) -> Vec<MemoryRead> {
     let mut reads: Vec<MemoryRead> = Vec::new();
 
     for row in rows {
@@ -277,7 +406,7 @@ pub fn memory_reads(rows: &[MemoryRow]) -> Vec<MemoryRead> {
         else {
             continue;
         };
-        let Some(source) = Source::ALL.into_iter().find(|source| source.key() == key) else {
+        let Some(source) = source_label(key, servers) else {
             continue;
         };
 
@@ -285,7 +414,7 @@ pub fn memory_reads(rows: &[MemoryRow]) -> Vec<MemoryRead> {
             Some(read) => read.memories.push(row.id.clone()),
             None => reads.push(MemoryRead {
                 id: reference.clone(),
-                source: source.name().to_owned(),
+                source,
                 finished_at: finished_at.to_owned(),
                 memories: vec![row.id.clone()],
             }),

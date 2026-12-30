@@ -31,9 +31,9 @@ Reply with only JSON: {\"notes\": [{\"date\": \"YYYY-MM-DD\", \"note\": string}]
 note is about, left out when there is none. At most 60 notes; {\"notes\": []} when nothing is worth it.";
 
 pub(super) const DOSSIER_SYSTEM: &str = "You help a personal assistant app get to know its user. You get notes \
-taken from their mail and calendar over the years, plus counts, oldest first. Merge them into a dossier on \
+taken from their connected accounts over time, plus counts, oldest first. Merge them into a dossier on \
 the user: identity and languages, home over time, work over time, people and how they relate (and who \
-appears in both mail and calendar), shopping (shops, brands, sizes, colors), travel, subscriptions, hobbies, \
+appears across accounts), shopping (shops, brands, sizes, colors), travel, subscriptions, hobbies, \
 fitness, food, routines and tastes, homes and property, health and insurance, beliefs, religion and politics, \
 money (banks, investments, debts), residency and visas. Keep counts, names, places and dates, and a timeline \
 wherever something changed. Drop repeats. Plain text, at most 1500 words.";

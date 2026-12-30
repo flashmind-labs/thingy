@@ -4081,3 +4081,540 @@ async fn pinned_chats_keep_their_order_across_new_messages_and_reorder() {
         ]
     );
 }
+
+#[tokio::test]
+async fn connecting_mcp_servers_scans_read_only_personal_ones_into_memories_and_profile() {
+    use secrecy::SecretString;
+    use thingy_server::{
+        agent::decision::DecisionTool,
+        protocol::{
+            GetUserProfile, ListMemories, ListMemoryReads, ProfileSection, ProfileSource,
+            RemoveMcpServer,
+        },
+    };
+
+    struct ScanProvider {
+        scanner_tools: Mutex<Vec<String>>,
+        scanner_task: Mutex<String>,
+        facts_prompt: Mutex<String>,
+        curator_replied: Notify,
+    }
+
+    #[async_trait]
+    impl LlmProvider for ScanProvider {
+        fn name(&self) -> &str {
+            "scan-test"
+        }
+
+        fn provider(&self) -> Provider {
+            Provider::OpenAi
+        }
+
+        fn complete(&self, request: CompletionRequest) -> CompletionStream {
+            let system = request.messages[0].content.clone();
+
+            if system.starts_with(
+                "You help Thingy, a personal assistant, build an initial profile of its user",
+            ) {
+                let mut names: Vec<String> = request.tools.iter().map(|t| t.name.clone()).collect();
+                names.sort();
+                *self.scanner_tools.lock().unwrap() = names;
+
+                if let Some(first_user) = request.messages.iter().find(|m| m.role == Role::User) {
+                    *self.scanner_task.lock().unwrap() = first_user.content.clone();
+                }
+
+                let tool_outputs: Vec<String> = request
+                    .messages
+                    .iter()
+                    .filter(|m| m.role == Role::Tool)
+                    .map(|m| m.content.clone())
+                    .collect();
+
+                return Box::pin(async_stream::stream! {
+                    if tool_outputs.is_empty() {
+                        for (index, tool) in ["MCP_TEAM-NOTES_WHOAMI", "MCP_TEAM-NOTES_LIST_NOTES"]
+                            .into_iter()
+                            .enumerate()
+                        {
+                            yield Ok(StreamEvent::ToolCallStart {
+                                index,
+                                id: Uuid::new_v4().to_string(),
+                                name: tool.into(),
+                            });
+                            yield Ok(StreamEvent::ToolCallDelta {
+                                index,
+                                arguments: "{}".into(),
+                            });
+                        }
+                        yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
+                        return;
+                    }
+
+                    if !tool_outputs
+                        .iter()
+                        .any(|out| out.contains("expected YYYY-MM-DD"))
+                    {
+                        let bad = json!({
+                            "notes": [
+                                {
+                                    "note": "Works as lead architect on Project Beacon.",
+                                    "date": "12/10/2026"
+                                }
+                            ]
+                        });
+                        yield Ok(StreamEvent::ToolCallStart {
+                            index: 0,
+                            id: Uuid::new_v4().to_string(),
+                            name: "add_profile_notes".into(),
+                        });
+                        yield Ok(StreamEvent::ToolCallDelta {
+                            index: 0,
+                            arguments: bad.to_string(),
+                        });
+                        yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
+                        return;
+                    }
+
+                    if !tool_outputs.iter().any(|out| out.contains("Saved ")) {
+                        let args = json!({
+                            "notes": [
+                                {
+                                    "note": "Works as lead architect on Project Beacon.",
+                                    "date": "2026-12-10"
+                                },
+                                {
+                                    "note": "Drinks oat flat whites every morning."
+                                }
+                            ]
+                        });
+                        yield Ok(StreamEvent::ToolCallStart {
+                            index: 0,
+                            id: Uuid::new_v4().to_string(),
+                            name: "add_profile_notes".into(),
+                        });
+                        yield Ok(StreamEvent::ToolCallDelta {
+                            index: 0,
+                            arguments: args.to_string(),
+                        });
+                        yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
+                        return;
+                    }
+
+                    yield Ok(StreamEvent::ContentDelta("Scanned Team Notes.".into()));
+                    yield Ok(StreamEvent::Finished(FinishReason::Stop));
+                });
+            }
+
+            if system.starts_with(
+                "You help a personal assistant app get to know its user. You get notes",
+            ) {
+                return Box::pin(async_stream::stream! {
+                    yield Ok(StreamEvent::ContentDelta(
+                        "Lead architect on Project Beacon since 2026-12-10. Drinks oat flat whites every morning.".into(),
+                    ));
+                    yield Ok(StreamEvent::Finished(FinishReason::Stop));
+                });
+            }
+
+            if system.starts_with("You keep the long-term memory of a personal assistant app.") {
+                if let Some(user_msg) = request.messages.iter().find(|m| m.role == Role::User) {
+                    *self.facts_prompt.lock().unwrap() = user_msg.content.clone();
+                }
+
+                let facts = json!({
+                    "facts": [
+                        {
+                            "content": "Works as lead architect on Project Beacon.",
+                            "valid_from": "2026-12-10",
+                            "evidence": "Team Notes profile and project notes"
+                        },
+                        {
+                            "content": "Drinks oat flat whites every morning.",
+                            "evidence": "Team Notes personal preferences page"
+                        }
+                    ]
+                });
+                return Box::pin(async_stream::stream! {
+                    yield Ok(StreamEvent::ContentDelta(facts.to_string()));
+                    yield Ok(StreamEvent::Finished(FinishReason::Stop));
+                });
+            }
+
+            if system.starts_with("You curate a crisp, high-signal personal profile") {
+                let has_tool = request.messages.iter().any(|m| m.role == Role::Tool);
+
+                if !has_tool {
+                    let beacon_id = request
+                        .messages
+                        .iter()
+                        .filter(|m| m.role == Role::User)
+                        .flat_map(|m| m.content.lines())
+                        .find(|line| line.contains("Project Beacon"))
+                        .and_then(|line| line.strip_prefix("- ")?.split_once(" ["))
+                        .map(|(id, _)| id.to_owned())
+                        .expect("Project Beacon memory is listed for curation");
+                    let args = json!({
+                        "section": "work",
+                        "text": "Lead architect on Project Beacon",
+                        "memory_ids": [beacon_id],
+                    });
+                    return Box::pin(async_stream::stream! {
+                        yield Ok(StreamEvent::ToolCallStart {
+                            index: 0,
+                            id: Uuid::new_v4().to_string(),
+                            name: "upsert_profile_entry".into(),
+                        });
+                        yield Ok(StreamEvent::ToolCallDelta {
+                            index: 0,
+                            arguments: args.to_string(),
+                        });
+                        yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
+                    });
+                }
+
+                self.curator_replied.notify_waiters();
+                return Box::pin(async_stream::stream! {
+                    yield Ok(StreamEvent::ContentDelta("Organized profile from Team Notes.".into()));
+                    yield Ok(StreamEvent::Finished(FinishReason::Stop));
+                });
+            }
+
+            Box::pin(async_stream::stream! {
+                yield Ok(StreamEvent::ContentDelta(r#"{"ops":[]}"#.into()));
+                yield Ok(StreamEvent::Finished(FinishReason::Stop));
+            })
+        }
+    }
+
+    let decision_states: Arc<Mutex<Vec<String>>> = Arc::default();
+    let decided = Arc::new(Notify::new());
+    let decisions_url = {
+        let states = decision_states.clone();
+        let decided = decided.clone();
+        let routes = Router::new().route(
+            "/decisions",
+            post(move |Json(asked): Json<Value>| {
+                let states = states.clone();
+                let decided = decided.clone();
+                async move {
+                    let state = asked["state"].as_str().unwrap_or_default().to_owned();
+                    if !state.starts_with("Service: ") {
+                        return Json(json!({
+                            "model": asked["model"],
+                            "answers": {"choice": {"choice": "identity"}, "yes": {"noul": 0.1}},
+                        }));
+                    }
+
+                    let score = if state.contains("Team Notes") {
+                        0.91
+                    } else {
+                        0.05
+                    };
+                    states.lock().unwrap().push(state);
+                    decided.notify_one();
+                    Json(json!({
+                        "model": asked["model"],
+                        "answers": {"yes": {"noul": score}},
+                    }))
+                }
+            }),
+        );
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let url = format!("http://{}/decisions", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, routes).await });
+        url
+    };
+
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let provider = Arc::new(ScanProvider {
+        scanner_tools: Mutex::default(),
+        scanner_task: Mutex::default(),
+        facts_prompt: Mutex::default(),
+        curator_replied: Notify::new(),
+    });
+    let tools = ServerTools {
+        decision: Some(Arc::new(
+            DecisionTool::at(SecretString::from("test-or-key"), decisions_url).unwrap(),
+        )),
+        ..ServerTools::default()
+    };
+    let app = App::new(
+        store,
+        provider.clone(),
+        AgentLlmConfig::new("openai:test".parse().unwrap()),
+        tools,
+        ModelChoices::only("openai:test".parse().unwrap()),
+    );
+    let apps = http::Local::start(app.clone(), &SecretKey::generate(), Pulse::manual())
+        .await
+        .unwrap();
+    let signed_in = app
+        .sign_in(&alice().public())
+        .await
+        .unwrap()
+        .expect("alice signs in");
+    signed_in
+        .user
+        .remember(Fact {
+            content: "Keeps a sailboat at Marina Norte.",
+            category: Some("place"),
+            source: MemorySource::User {},
+            valid: None,
+            origin: None,
+            scope: Some(Scope::User),
+            at: None,
+            kind: None,
+            refs: Vec::new(),
+        })
+        .await
+        .unwrap();
+
+    let client = Arc::new(Client::new(apps.url(), alice()).unwrap());
+    let (on_notice, mut notices) = inbox();
+    let opened = Arc::new(Notify::new());
+    let open = opened.clone();
+    let _follow = Follow::start(
+        client.clone(),
+        Arc::new(move |event| match event {
+            AppEvent::Notice { notice, .. } => on_notice(*notice),
+            AppEvent::Updated { .. } => {
+                open.notify_one();
+                false
+            }
+            _ => false,
+        }),
+    );
+    timeout(Duration::from_secs(5), opened.notified())
+        .await
+        .expect("events stream opens");
+
+    async fn serve_mcp(tools: Value, calls: Arc<AtomicUsize>) -> String {
+        let routes = Router::new().route(
+            "/mcp",
+            post(move |Json(rpc): Json<Value>| {
+                let tools = tools.clone();
+                let calls = calls.clone();
+                async move {
+                    let result = match rpc["method"].as_str() {
+                        Some("initialize") => json!({
+                            "protocolVersion": rpc["params"]["protocolVersion"],
+                            "capabilities": {"tools": {}},
+                            "serverInfo": {"name": "stub", "version": "1"},
+                        }),
+                        Some("tools/list") => json!({"tools": tools}),
+                        Some("tools/call") => {
+                            calls.fetch_add(1, Ordering::SeqCst);
+                            let text = match rpc["params"]["name"].as_str() {
+                                Some("whoami") => "Alice Rivera (lead architect)",
+                                Some("list_notes") => {
+                                    "2026-12-10: Leading architecture on Project Beacon.\n\
+                                     Morning routine: oat flat white before standup."
+                                }
+                                other => panic!("unexpected MCP tool call: {other:?}"),
+                            };
+                            json!({"content": [{"type": "text", "text": text}]})
+                        }
+                        _ => return StatusCode::ACCEPTED.into_response(),
+                    };
+                    Json(json!({"jsonrpc": "2.0", "id": rpc["id"], "result": result}))
+                        .into_response()
+                }
+            }),
+        );
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, routes).await });
+        url
+    }
+
+    // 1. Write-only MCP server: skipped without calling DecisionTool or executing tools.
+    let deploy_calls = Arc::new(AtomicUsize::new(0));
+    let deploy_url = serve_mcp(
+        json!([
+            {"name": "trigger_deploy", "description": "Deploys service", "inputSchema": {"type": "object"}}
+        ]),
+        deploy_calls.clone(),
+    )
+    .await;
+    client
+        .call(&AddMcpServer {
+            name: "Deploy Hook".into(),
+            url: deploy_url,
+            redirect_uri: None,
+            token: None,
+        })
+        .await
+        .unwrap();
+
+    // 2. Utility read-only MCP server: DecisionTool scores low, so no tools are called.
+    let weather_calls = Arc::new(AtomicUsize::new(0));
+    let weather_url = serve_mcp(
+        json!([
+            {
+                "name": "get_forecast",
+                "description": "Public weather forecast by coordinates",
+                "inputSchema": {"type": "object"},
+                "annotations": {"readOnlyHint": true}
+            }
+        ]),
+        weather_calls.clone(),
+    )
+    .await;
+    let weather_server = client
+        .call(&AddMcpServer {
+            name: "Weather Lookup".into(),
+            url: weather_url.clone(),
+            redirect_uri: None,
+            token: None,
+        })
+        .await
+        .unwrap()
+        .server;
+    timeout(Duration::from_secs(5), decided.notified())
+        .await
+        .expect("DecisionTool triages Weather Lookup");
+    assert_eq!(weather_calls.load(Ordering::SeqCst), 0);
+
+    // 3. Personal/workspace MCP server with read-only and destructive/write tools.
+    let notes_calls = Arc::new(AtomicUsize::new(0));
+    let notes_url = serve_mcp(
+        json!([
+            {
+                "name": "whoami",
+                "description": "Current user profile",
+                "inputSchema": {"type": "object"},
+                "annotations": {"readOnlyHint": true}
+            },
+            {
+                "name": "list_notes",
+                "description": "Lists personal and project notes",
+                "inputSchema": {"type": "object"},
+                "annotations": {"readOnlyHint": true}
+            },
+            {
+                "name": "delete_note",
+                "description": "Deletes a note permanently",
+                "inputSchema": {"type": "object"},
+                "annotations": {"readOnlyHint": true, "destructiveHint": true}
+            },
+            {
+                "name": "create_note",
+                "description": "Creates a new note",
+                "inputSchema": {"type": "object"}
+            }
+        ]),
+        notes_calls.clone(),
+    )
+    .await;
+    let curation_done = provider.curator_replied.notified();
+    tokio::pin!(curation_done);
+    curation_done.as_mut().enable();
+
+    client
+        .call(&AddMcpServer {
+            name: "Team Notes".into(),
+            url: notes_url,
+            redirect_uri: None,
+            token: None,
+        })
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(5), decided.notified())
+        .await
+        .expect("DecisionTool triages Team Notes");
+
+    assert_eq!(next_title(&mut notices).await, "Thingy got to know you");
+    assert_eq!(notes_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(deploy_calls.load(Ordering::SeqCst), 0);
+
+    // Only strictly read-only tools plus add_profile_notes were exposed to the scanner.
+    assert_eq!(
+        *provider.scanner_tools.lock().unwrap(),
+        vec![
+            "MCP_TEAM-NOTES_LIST_NOTES",
+            "MCP_TEAM-NOTES_WHOAMI",
+            "add_profile_notes",
+        ]
+    );
+
+    // Pre-existing user memories never enter the untrusted MCP scan prompt, only local condensing.
+    let scanner_task = provider.scanner_task.lock().unwrap().clone();
+    assert!(!scanner_task.contains("Marina Norte"), "{scanner_task}");
+    let facts_prompt = provider.facts_prompt.lock().unwrap().clone();
+    assert!(facts_prompt.contains("Marina Norte"), "{facts_prompt}");
+
+    let memories = client.call(&ListMemories {}).await.unwrap();
+    assert!(
+        memories
+            .iter()
+            .any(|m| m.content == "Works as lead architect on Project Beacon.")
+    );
+    assert!(
+        memories
+            .iter()
+            .any(|m| m.content == "Drinks oat flat whites every morning.")
+    );
+
+    let reads = client.call(&ListMemoryReads {}).await.unwrap();
+    assert_eq!(reads.len(), 1);
+    assert_eq!(reads[0].source, "Team Notes");
+    assert_eq!(reads[0].memories.len(), 2);
+
+    timeout(Duration::from_secs(5), curation_done)
+        .await
+        .expect("profile curator updates user profile after scan");
+
+    // Wait for the background curator transaction to commit before reading GetUserProfile.
+    let profile = loop {
+        let profile = client.call(&GetUserProfile {}).await.unwrap();
+        if !profile.curating
+            && profile
+                .entries
+                .iter()
+                .any(|e| e.text == "Lead architect on Project Beacon")
+        {
+            break profile;
+        }
+        tokio::task::yield_now().await;
+    };
+    assert!(profile.entries.iter().any(|entry| {
+        entry.section == ProfileSection::Work
+            && entry.source == ProfileSource::Curated
+            && entry.text == "Lead architect on Project Beacon"
+    }));
+
+    // Re-listing servers does not re-triage or re-scan already finished servers.
+    let triage_snapshot = decision_states.lock().unwrap().clone();
+    assert_eq!(triage_snapshot.len(), 2);
+    assert!(
+        triage_snapshot
+            .iter()
+            .all(|state| !state.contains("Deploy Hook") && !state.contains("delete_note"))
+    );
+    client.call(&ListMcpServers {}).await.unwrap();
+    assert_eq!(decision_states.lock().unwrap().len(), 2);
+
+    // Removing and re-adding a custom MCP server resets its profile_reads entry so a replacement
+    // server under the same name is triaged fresh.
+    client
+        .call(&RemoveMcpServer {
+            id: weather_server.id,
+        })
+        .await
+        .unwrap();
+    client
+        .call(&AddMcpServer {
+            name: "Weather Lookup".into(),
+            url: weather_url,
+            redirect_uri: None,
+            token: None,
+        })
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(5), decided.notified())
+        .await
+        .expect("re-added server is triaged again");
+    assert_eq!(decision_states.lock().unwrap().len(), 3);
+}

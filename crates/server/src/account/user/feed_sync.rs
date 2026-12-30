@@ -53,8 +53,8 @@ impl User {
         self.store.reset_profile_read(&self.key, source).await
     }
 
-    pub(crate) async fn profile_notes(&self) -> Result<Vec<StoredNote>> {
-        self.store.profile_notes(&self.key).await
+    pub(crate) async fn profile_notes_for(&self, sources: &[&str]) -> Result<Vec<StoredNote>> {
+        self.store.profile_notes_for(&self.key, sources).await
     }
 
     pub(crate) async fn condensed_profile_notes(&self, ids: &[i64]) -> Result<()> {

@@ -708,7 +708,9 @@ impl User {
         mcp_app(slug)?;
         self.finish_fastmail_auth(code, state, issuer)
             .await
-            .map_err(internal("finish MCP OAuth"))
+            .map_err(internal("finish MCP OAuth"))?;
+        self.queue_profile_scan(&[slug.to_owned()]);
+        Ok(())
     }
 
     pub async fn disconnect_app(&self, slug: &str) -> Result<(), ApiError> {

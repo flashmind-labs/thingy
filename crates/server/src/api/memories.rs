@@ -37,7 +37,8 @@ pub(super) async fn preview_memories(
 }
 
 pub(super) async fn list_memory_reads(cx: Cx, _: ListMemoryReads) -> Reply<Vec<MemoryRead>> {
-    Ok(profile::memory_reads(&cx.user.memory_rows().await?))
+    let (rows, servers) = tokio::try_join!(cx.user.memory_rows(), cx.user.mcp_servers())?;
+    Ok(profile::memory_reads(&rows, &servers))
 }
 
 /// A memory about a machine whose node row is gone has no name.

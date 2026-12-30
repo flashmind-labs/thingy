@@ -965,7 +965,47 @@ impl User {
             .await
             .map_err(internal("save MCP sign-in"))?;
         let row = self.custom_row(&flow.server).await?;
-        server_info(&row, &self.direct_mcp).ok_or(ApiError::NotFound {})
+        let server = server_info(&row, &self.direct_mcp).ok_or(ApiError::NotFound {})?;
+
+        if server.connected {
+            self.queue_profile_scan(std::slice::from_ref(&server.id));
+        }
+
+        Ok(server)
+    }
+
+    /// Ensures `name` is connected and its cached tools are populated; returns `false` when the
+    /// server does not exist or still requires sign-in.
+    pub(crate) async fn ensure_custom_mcp_tools(&self, name: &str) -> anyhow::Result<bool> {
+        let Some(row) = self
+            .mcp_servers()
+            .await?
+            .into_iter()
+            .find(|row| row.name == name)
+        else {
+            return Ok(false);
+        };
+
+        if !ready(&row) {
+            return Ok(false);
+        }
+
+        let Some(custom) = row.custom.as_ref() else {
+            return Ok(false);
+        };
+
+        if custom.sign_in && custom.transport.proxied(&row.name) {
+            return Ok(false);
+        }
+
+        if custom_mcp::offered(&row).tools.is_empty() && custom.transport.via_registry() {
+            let registry = self.custom_registry().await;
+            let config = config_of(&row, custom);
+            register(registry, &config).await?;
+            registry.connect(config).await?;
+        }
+
+        Ok(true)
     }
 
     /// Removes an added server and its login.
@@ -976,6 +1016,7 @@ impl User {
         if let Ok(mut flows) = self.mcp_flows.lock() {
             flows.retain(|_, flow| flow.server != id);
         }
+        let _ = self.reset_profile_read(id).await;
         self.delete_mcp_server(id)
             .await
             .map_err(internal("remove MCP server"))?;
@@ -1159,8 +1200,10 @@ impl User {
                 Ok(tools) => {
                     permit.finish(Outcome::Ok);
                     let tools = enabled_names(name, &tools, &custom.tools_off);
+                    let server = info(name, &custom, true, tools, None);
+                    self.queue_profile_scan(std::slice::from_ref(&server.id));
                     return Ok(McpConnect {
-                        server: info(name, &custom, true, tools, None),
+                        server,
                         auth_url: None,
                     });
                 }
@@ -1357,14 +1400,16 @@ impl User {
 
         self.save_custom_tools(name, &offered).await;
         let enabled = enabled_names(name, &offered.tools, &custom.tools_off);
+        let server = info(
+            name,
+            custom,
+            true,
+            enabled,
+            Some(self.direct_mcp.process(name)),
+        );
+        self.queue_profile_scan(std::slice::from_ref(&server.id));
         Ok(McpConnect {
-            server: info(
-                name,
-                custom,
-                true,
-                enabled,
-                Some(self.direct_mcp.process(name)),
-            ),
+            server,
             auth_url: None,
         })
     }

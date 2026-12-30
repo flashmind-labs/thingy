@@ -141,6 +141,26 @@ pub fn spawn_curate(app: &Arc<App>, user: &Arc<User>) -> bool {
     true
 }
 
+/// Indexes pending memory relations and runs profile curation after a source read learned new facts.
+pub(super) fn spawn_after_read(app: &Arc<App>, user: &Arc<User>) {
+    if background_paused() {
+        return;
+    }
+
+    let Some(claim) = CurateClaim::take(user.id()) else {
+        return;
+    };
+    let (app, user) = (app.clone(), user.clone());
+    tokio::spawn(async move {
+        let _claim = claim;
+        let _ = index_pending_relations(&app, &user, MAX_MANUAL_INDEX_BATCHES).await;
+
+        if let Err(error) = run_curator(&app, &user, CurateMode::Sweep).await {
+            log::warn!("profile curator after read failed: {error:#}; user={user}");
+        }
+    });
+}
+
 /// Runs profile curation during the background sweep when the user's memories or graph changed.
 pub async fn curate_if_needed(app: &Arc<App>, user: &Arc<User>) {
     if background_paused() {

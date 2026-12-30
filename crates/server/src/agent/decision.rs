@@ -135,6 +135,16 @@ impl DecisionTool {
         })
     }
 
+    /// Decisions on an OpenRouter-compatible endpoint at `decisions_url`.
+    pub fn at(key: SecretString, decisions_url: String) -> Result<Self> {
+        Ok(Self {
+            openrouter: Some(openrouter(&key)?.with_decisions_url(decisions_url)),
+            google: None,
+            default_model: DecisionModel::OpenRouter(DEFAULT_DECISION_MODEL.to_owned()),
+            picked: RwLock::new(None),
+        })
+    }
+
     /// Decisions on whichever `keys` the server has; `None` with neither. With no pick
     /// they run on `configured` when its provider is connected, else on OpenRouter's
     /// default, else on Google's.

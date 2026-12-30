@@ -236,14 +236,23 @@ impl Store {
         Ok(())
     }
 
-    /// The notes about the user not condensed yet, undated ones first, then oldest first.
-    pub(crate) async fn profile_notes(&self, user: &UserKey) -> Result<Vec<StoredNote>> {
+    /// The notes about the user from `sources` not condensed yet, undated ones first, then oldest first.
+    pub(crate) async fn profile_notes_for(
+        &self,
+        user: &UserKey,
+        sources: &[&str],
+    ) -> Result<Vec<StoredNote>> {
+        if sources.is_empty() {
+            return Ok(Vec::new());
+        }
+
         let rows = sqlx::query(
             "SELECT id, noted_on, note FROM profile_notes
-             WHERE user_id=$1 AND condensed_at IS NULL
+             WHERE user_id=$1 AND source = ANY($2) AND condensed_at IS NULL
              ORDER BY noted_on NULLS FIRST, id",
         )
         .bind(user.as_ref())
+        .bind(sources)
         .fetch_all(&self.pool)
         .await?;
         rows.iter()

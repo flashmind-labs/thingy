@@ -612,7 +612,14 @@ pub(super) async fn finish_app_auth(cx: Cx, req: FinishAppAuth) -> Reply<()> {
 }
 
 pub(super) async fn list_mcp_servers(cx: Cx, _: ListMcpServers) -> Reply<Vec<McpServer>> {
-    cx.user.list_custom_mcp().await
+    let servers = cx.user.list_custom_mcp().await?;
+    let connected: Vec<String> = servers
+        .iter()
+        .filter(|server| server.connected)
+        .map(|server| server.id.clone())
+        .collect();
+    profile::spawn(&cx.app, &cx.user, &connected);
+    Ok(servers)
 }
 
 pub(super) async fn add_mcp_server(

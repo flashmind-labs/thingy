@@ -238,6 +238,7 @@ impl ConnectAppTool {
         .await
         {
             Ok(Reply::Done { .. }) => {
+                self.user.queue_profile_scan(&[slug.to_owned()]);
                 ToolResult::success(id, format!("Connected {name}. {NEXT_MESSAGE}"))
             }
             Ok(Reply::Failed { reason, .. }) => ToolResult::failure(
@@ -306,6 +307,7 @@ impl ConnectAppTool {
         }
 
         if keep_alive(ctx, "Waiting for the sign-in", self.until_connected(slug)).await {
+            self.user.queue_profile_scan(&[slug.to_owned()]);
             return ToolResult::success(id, format!("Connected {name}. {NEXT_MESSAGE}"));
         }
 

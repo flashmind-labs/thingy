@@ -356,7 +356,7 @@ async fn rescan(app: &Arc<App>, only: Option<&str>) -> Result<Vec<String>> {
     let mut rescanned = 0;
 
     for user in &users {
-        let connected: Vec<String> = match user.apps().await {
+        let mut connected: Vec<String> = match user.apps().await {
             Ok(apps) => apps
                 .into_iter()
                 .filter(|app| app.connected)
@@ -367,6 +367,14 @@ async fn rescan(app: &Arc<App>, only: Option<&str>) -> Result<Vec<String>> {
                 continue;
             }
         };
+        if let Ok(servers) = user.list_custom_mcp().await {
+            connected.extend(
+                servers
+                    .into_iter()
+                    .filter(|server| server.connected)
+                    .map(|server| server.id),
+            );
+        }
         let started = match profile::reread(app, user, &connected).await {
             Ok(started) => started,
             Err(error) => {

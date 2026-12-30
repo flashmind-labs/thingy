@@ -196,8 +196,16 @@ impl Group {
         self
     }
 
+    pub(crate) fn label(&self) -> &str {
+        &self.label
+    }
+
+    pub(crate) fn about(&self) -> Option<&str> {
+        self.about.as_deref()
+    }
+
     /// Formatted `<mcp_instructions>` block, when the server's author sent any.
-    fn instruction_block(&self) -> Option<String> {
+    pub(crate) fn instruction_block(&self) -> Option<String> {
         let said = self.instructions.as_deref()?;
         Some(format_instructions(&self.id, &self.label, said))
     }
