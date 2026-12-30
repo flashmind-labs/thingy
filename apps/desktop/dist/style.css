@@ -101,6 +101,7 @@ button { font: inherit; color: inherit; cursor: default }
 kbd { font-family: var(--body); font-size: 11px; line-height: 16px; min-width: 18px; text-align: center; padding: 0 5px; border-radius: 4px; background: var(--elev);
   border: 1px solid var(--border); color: var(--fg); display: inline-flex; align-items: center; gap: 2px; justify-content: center }
 .ddot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: inline-block; flex: none }
+.ddot.connected { background: var(--ok); margin-right: 6px; vertical-align: middle }
 .ddot.off { background: var(--dim) } .ddot.bad { background: var(--err) }
 .dchat.wait .t, .dchat.wait .w { opacity: .55 }
 .dstep { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); line-height: 20px; min-width: 0 }

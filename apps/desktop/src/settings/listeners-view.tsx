@@ -76,7 +76,10 @@ function ListenerRow({ listener, routine, watching, watch }: { listener: Listene
       <span className="tt" style={canOpen ? { cursor: "pointer" } : undefined} onClick={canOpen ? () => void openChat() : undefined}>
         <b>{listener.name}</b>
         <small>{listener.source}</small>
-        <small className={listener.state === "needs_user" ? "derr" : undefined}>{stateText(listener)}</small>
+        <small className={listener.state === "needs_user" ? "derr" : undefined}>
+          {listener.state === "connected" && <span className="ddot connected" aria-hidden="true" />}
+          {stateText(listener)}
+        </small>
         <small>{`Starts ${routine ?? "its routine"} for ${listener.starts_for}`}</small>
         <small>{facts}</small>
         {error && <small className="derr" role="alert">{error}</small>}
