@@ -248,7 +248,7 @@ fn old_binary(path: &Path) -> PathBuf {
 /// Puts the newest release in place of the binaries Thingy downloaded; `None` when they are
 /// the newest, or when none of them is Thingy's to replace.
 pub(crate) async fn update() -> Result<Option<Update>> {
-    let (ready_tx, ready_rx) = oneshot::channel();
+    let (mut ready_tx, ready_rx) = oneshot::channel();
     tokio::spawn(async move {
         INSTALLS
             .run(|()| {
