@@ -575,6 +575,8 @@ function brushMarkToBox1000(mark: Extract<HighlightMark, { kind: "brush" }>): Ed
   });
 }
 
+export const MAX_EDIT_BOXES = 16;
+
 export function collectEditBoxes(history: HighlightHistory): EditBox1000[] {
   const out: EditBox1000[] = [];
 
@@ -588,7 +590,7 @@ export function collectEditBoxes(history: HighlightHistory): EditBox1000[] {
     if (box) out.push(box);
   }
 
-  return out.slice(0, 16);
+  return out;
 }
 
 // ---------- Connected image edit models ----------
@@ -647,7 +649,12 @@ export function guideAttachmentPlace(promptText: string): number | null {
   return promptText.includes(`Use image 1 (${ATTACHED_BASE})`) ? 2 : 1;
 }
 
+export const EDIT_RESOLUTIONS = ["1K", "2K", "4K"] as const;
+export type EditResolution = typeof EDIT_RESOLUTIONS[number];
+
 export interface PreparedEditInput {
+  readonly resolution: EditResolution | null;
+  readonly crop: boolean;
   readonly mentionTag: string | null;
   readonly overallNote: string;
   readonly history: HighlightHistory;
@@ -664,6 +671,10 @@ export function prepareImageEditPrompt(input: PreparedEditInput): string {
   );
   const hasGuide = input.history.regions.length > 0 || input.history.marks.length > 0;
   const boxes = input.lockPixels && hasGuide ? collectEditBoxes(input.history) : [];
+  if (boxes.length > MAX_EDIT_BOXES) {
+    throw new RangeError(`Up to ${MAX_EDIT_BOXES} marked boxes can lock pixels (got ${boxes.length}).`);
+  }
+  const crop = input.crop && boxes.length > 0;
   const chosenModel = input.model?.trim() || null;
 
   const summaryLines: string[] = [];
@@ -675,7 +686,7 @@ export function prepareImageEditPrompt(input: PreparedEditInput): string {
 
   for (const region of filledRegions) {
     const bounds = unitRectToBox1000(region);
-    const boxTag = bounds ? ` [${bounds.ymin}, ${bounds.xmin}, ${bounds.ymax}, ${bounds.xmax}]` : "";
+    const boxTag = bounds && !crop ? ` [${bounds.ymin}, ${bounds.xmin}, ${bounds.ymax}, ${bounds.xmax}]` : "";
     const change = region.note.trim() || overall || "apply the requested edit here";
     summaryLines.push(`- ${region.color.label} box${boxTag}: ${change}`);
   }
@@ -703,6 +714,15 @@ export function prepareImageEditPrompt(input: PreparedEditInput): string {
 
   if (chosenModel) {
     directives.push(`Use model \`${chosenModel}\` in image_gen.`);
+  }
+
+  if (input.resolution && !chosenModel?.startsWith("fal:")) {
+    const size = chosenModel?.startsWith("openai:") ? "1024x1024" : input.resolution;
+    directives.push(`Pass \`size\`: "${size}" to image_gen.`);
+  }
+
+  if (crop) {
+    directives.push("Pass `crop_edit`: true to image_gen. The server crops both images. Describe the targets by color and object, without full-image coordinates.");
   }
 
   if (boxes.length > 0) {

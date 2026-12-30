@@ -4,6 +4,8 @@ import {
   useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type KeyboardEvent, type PointerEvent, type RefObject,
 } from "react";
+import { useStore } from "zustand";
+import { panelKind } from "./panel.ts";
 import type { ProviderAuthStatus, ServerKeysStatus } from "../settings/models-state.ts";
 import { pushLayer } from "../ui/escape.ts";
 import { Icon } from "../ui/icons.tsx";
@@ -11,13 +13,17 @@ import { commandKey } from "../ui/platform.ts";
 import { invoke } from "../ui/tauri.ts";
 import { fitSize, type Rect } from "./annotate-state.ts";
 import type { AttachmentEdit } from "./panel-state.ts";
-import { MAX_IMAGES, PIC_SIDE, attachError, attached, attachPicture, attachedCount, canvasJpeg, drawAttached } from "./attach.ts";
+import {
+  MAX_IMAGES, MAX_LOSSLESS_SIDE, MAX_PIC_CHARS, PIC_SIDE,
+  attachError, attached, attachPicture, attachedCount, canvasJpeg, drawAttached, encodePictureSource,
+} from "./attach.ts";
 import { body, focusAsk } from "./chat.ts";
 import { chatAsk } from "./chat-shell.tsx";
 import {
-  CUSTOM_MODEL_PICK, EMPTY_HIGHLIGHTS, HIGHLIGHT_SIZES, REGION_COLORS,
+  CUSTOM_MODEL_PICK, EDIT_RESOLUTIONS, type EditResolution, EMPTY_HIGHLIGHTS, HIGHLIGHT_SIZES,
+  MAX_EDIT_BOXES, REGION_COLORS,
   addColorRegion, addHighlightMark, analyzeIterations, availableEditModels,
-  brushOutline, clampUnit, clearHighlights, createPointRegion,
+  brushOutline, clampUnit, clearHighlights, collectEditBoxes, createPointRegion,
   findIterationByKey, findIterationForPic, hasAnyAnnotations, guideAttachmentPlace,
   nextRegionColor, normalizeUnitBox, parseGeneratedMeta, prepareImageEditPrompt,
   redoHighlight, removeColorRegion, shortModelLabel, undoHighlight, updateColorRegion,
@@ -145,11 +151,12 @@ export function entriesFromTurns(turns: readonly TurnView[]): ChatPictureEntry[]
             isGuideAttachment: isGuide,
           });
         } else {
+          const dataMime = /^data:(image\/[a-z0-9.+-]+);base64,/i.exec(pic.url)?.[1] ?? "image/jpeg";
           entries.push({
             kind: "user",
             fileId: null,
             url: pic.url,
-            mime: "image/jpeg",
+            mime: dataMime,
             place: i + 1,
             turnIndex,
             prompt,
@@ -438,11 +445,10 @@ function stageImageElement(container: HTMLElement | null): HTMLImageElement | nu
   return container.querySelector<HTMLImageElement>(".cc-beside-picture img, .vi img, img");
 }
 
-/// Renders either the clean stage image (`history === null`) or the clean colored-outline
-/// guide (`image 2`) without digits or UI handles on the pixels.
-function renderPictureFromStage(
+/// Renders the colored-outline guide (`image 2`) without digits or UI handles on the pixels.
+function renderGuideFromStage(
   container: HTMLElement | null,
-  history: HighlightHistory | null,
+  history: HighlightHistory,
 ): string | null {
   const img = stageImageElement(container);
   if (!img || !img.naturalWidth || !img.naturalHeight) return null;
@@ -458,12 +464,20 @@ function renderPictureFromStage(
 
   try {
     cx.drawImage(img, 0, 0, out.width, out.height);
-    if (history) {
-      for (const region of history.regions) paintRegionBox(cx, region, out.width, out.height);
-      for (const mark of history.marks) paintMark(cx, mark, out.width, out.height);
-    }
-
+    for (const region of history.regions) paintRegionBox(cx, region, out.width, out.height);
+    for (const mark of history.marks) paintMark(cx, mark, out.width, out.height);
     return canvasJpeg(canvas, 0.9);
+  } catch {
+    return null;
+  }
+}
+
+/// Encodes the clean stage image losslessly (up to 4096 × 4096 within 2 MiB), with JPEG fallback.
+async function renderCleanPictureFromStage(container: HTMLElement | null): Promise<string | null> {
+  const img = stageImageElement(container);
+  if (!img || !img.naturalWidth || !img.naturalHeight) return null;
+  try {
+    return await encodePictureSource(img, img.naturalWidth, img.naturalHeight);
   } catch {
     return null;
   }
@@ -794,6 +808,7 @@ export function ImageHighlightOverlay({
         height: region.height * imgRect.height,
         borderColor: region.color.stroke,
         backgroundColor: region.color.fill,
+        pointerEvents: tool === "brush" ? "none" : undefined,
       }}
       onPointerDown={event => {
         if (event.button !== 0 || (event.target as Element).closest("button, .cc-iedit-resize")) return;
@@ -906,15 +921,62 @@ export function ImageEditBar({
   const [pickedModel, setSelectedModel] = useState<string | null>(null);
   const selectedModel = pickedModel ?? recent ?? "";
   const [customModel, setCustomModel] = useState<string>("");
-  const [lockPixels, setLockPixels] = useState<boolean>(true);
+  const [lockPixels, setLockPixels] = useState(true);
+  const [cropRequested, setCropRequested] = useState(false);
+  const [resolution, setResolution] = useState<EditResolution | null>(null);
+  const draftModel = useStore(panelKind, state => state.imageModel);
+  const resolvedModel = selectedModel === CUSTOM_MODEL_PICK
+    ? (customModel.trim() || null)
+    : (selectedModel || null);
+  const modelId = draft ? draftModel : resolvedModel;
+  const autoSize = modelId?.startsWith("fal:");
+  const squareSize = modelId?.startsWith("openai:");
+  const sizes = squareSize ? EDIT_RESOLUTIONS.slice(0, 1) : EDIT_RESOLUTIONS;
+  const size = !autoSize && resolution && sizes.includes(resolution) ? resolution : null;
+  const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
+  useLayoutEffect(() => {
+    const host = container.current;
+    if (!host) return;
+    const measure = () => {
+      const img = stageImageElement(host);
+      setNaturalSize(
+        img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0
+          ? { width: img.naturalWidth, height: img.naturalHeight }
+          : null,
+      );
+    };
+    measure();
+    host.addEventListener("load", measure, true);
+    const mo = new MutationObserver(measure);
+    mo.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
+    return () => {
+      host.removeEventListener("load", measure, true);
+      mo.disconnect();
+    };
+  }, [container, picture]);
+  const baseSize = useMemo(() => {
+    if (!naturalSize) return null;
+    const alreadySized = Boolean(iteration?.fileId ?? picture.file?.id)
+      || (!picture.file && picture.url.startsWith("data:") && picture.url.length <= MAX_PIC_CHARS);
+    return alreadySized ? naturalSize : fitSize(naturalSize.width, naturalSize.height, MAX_LOSSLESS_SIDE);
+  }, [naturalSize, iteration?.fileId, picture]);
+  const dimensions = baseSize ? `${baseSize.width} × ${baseSize.height}` : "";
   const [overallNote, setOverallNote] = useState<string>(() => attachedAt !== null ? (chatAsk.current?.value ?? "") : "");
   const [error, setError] = useState<string | null>(null);
+  const [committing, setCommitting] = useState(false);
   const overallRef = useRef<HTMLInputElement>(null);
   const regionInputs = useRef<Map<string, HTMLInputElement>>(new Map());
 
   const hasMarks = hasAnyAnnotations(history);
+  const editBoxes = useMemo(() => collectEditBoxes(history), [history]);
+  const locked = lockPixels && editBoxes.length > 0;
+  const tooManyBoxes = locked && editBoxes.length > MAX_EDIT_BOXES;
+  const crop = locked && cropRequested;
   const hasRegionText = history.regions.some(r => r.note.trim().length > 0);
   const canSubmit = overallNote.trim().length > 0 || hasRegionText || history.marks.length > 0;
+  const limitError = tooManyBoxes
+    ? `Lock unmarked pixels supports up to ${MAX_EDIT_BOXES} marked boxes (${editBoxes.length} marked). Remove ${editBoxes.length - MAX_EDIT_BOXES} or unlock pixels.`
+    : null;
 
   useLayoutEffect(() => {
     if (focusedRegionId) {
@@ -926,6 +988,8 @@ export function ImageEditBar({
     }
   }, [focusedRegionId, history.regions.length]);
 
+  useEffect(() => { setError(null); }, [history, lockPixels, overallNote]);
+
   useLayoutEffect(() => {
     if (!draft) return;
     draft.prepare = (text, model) => {
@@ -933,30 +997,28 @@ export function ImageEditBar({
         setError("Describe what to change in the chat or a marked region.");
         return null;
       }
+      if (tooManyBoxes) return null;
       if (hasMarks && attachedCount() >= MAX_IMAGES) {
         setError("Remove an attachment to make room for the guide.");
         return null;
       }
-      const guide = hasMarks ? renderPictureFromStage(container.current, history) : null;
+      const guide = hasMarks ? renderGuideFromStage(container.current, history) : null;
       if (hasMarks && !guide) {
         setError("Could not capture the marked regions.");
         return null;
       }
+      setError(null);
       if (guide) sentGuideUrls.add(guide);
       rememberModel(model);
       return { guide, text: prepareImageEditPrompt({
-        mentionTag: null, overallNote: text, history, model, lockPixels: lockPixels && hasMarks,
+        mentionTag: null, overallNote: text, history, model, lockPixels: locked, crop, resolution: size,
       }) };
     };
     return () => { draft.prepare = null; };
-  }, [draft, container, history, hasMarks, hasRegionText, lockPixels]);
+  }, [draft, container, history, hasMarks, hasRegionText, locked, tooManyBoxes, limitError, crop, size]);
 
-  const resolvedModel = selectedModel === CUSTOM_MODEL_PICK
-    ? (customModel.trim() || null)
-    : (selectedModel || null);
-
-  const commit = (mode: "add" | "send") => {
-    if (!canSubmit) return;
+  const commit = async (mode: "add" | "send") => {
+    if (!canSubmit || tooManyBoxes || committing) return;
     setError(null);
 
     const fileId = iteration?.fileId ?? picture.file?.id ?? null;
@@ -974,10 +1036,19 @@ export function ImageEditBar({
 
     let cleanUrl: string | null = null;
     if (fileId === null) {
-      cleanUrl = inPlace && !picture.file
+      const keptDataUrl = !picture.file && picture.url.startsWith("data:") && picture.url.length <= MAX_PIC_CHARS
         ? picture.url
-        : (renderPictureFromStage(container.current, null)
-          ?? (!picture.file && picture.url.startsWith("data:") ? picture.url : null));
+        : null;
+      if (inPlace && !picture.file) {
+        cleanUrl = picture.url;
+      } else if (keptDataUrl) {
+        cleanUrl = keptDataUrl;
+      } else {
+        setCommitting(true);
+        cleanUrl = await renderCleanPictureFromStage(container.current);
+        setCommitting(false);
+      }
+
       if (!cleanUrl) {
         setError("Wait for the picture to load before editing.");
         return;
@@ -986,7 +1057,7 @@ export function ImageEditBar({
 
     let guideUrl: string | null = null;
     if (hasMarks) {
-      guideUrl = renderPictureFromStage(container.current, history);
+      guideUrl = renderGuideFromStage(container.current, history);
       if (!guideUrl) {
         setError("Could not capture the marked regions.");
         return;
@@ -1001,7 +1072,9 @@ export function ImageEditBar({
       overallNote,
       history,
       model: resolvedModel,
-      lockPixels: lockPixels && hasMarks,
+      lockPixels: locked,
+      crop,
+      resolution: size,
     });
 
     if (inPlace && cleanUrl) {
@@ -1034,7 +1107,7 @@ export function ImageEditBar({
     if (!draft && event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       event.stopPropagation();
-      commit("send");
+      void commit("send");
     }
   };
 
@@ -1055,6 +1128,17 @@ export function ImageEditBar({
         <option value={CUSTOM_MODEL_PICK}>Custom service:model...</option>
       </select>}
 
+      <label className="cc-iedit-lock">
+        {crop ? "Crop resolution" : locked ? "Edit resolution" : "Output resolution"}
+        <select className="cc-iedit-model" aria-label="Output resolution"
+          disabled={autoSize} value={size ?? ""}
+          onChange={event => setResolution(EDIT_RESOLUTIONS.find(item => item === event.currentTarget.value) ?? null)}
+        >
+          <option value="">{autoSize ? "Model default" : "Auto"}</option>
+          {!autoSize && sizes.map(item => <option key={item} value={item}>{squareSize ? "1024 × 1024" : item}</option>)}
+        </select>
+      </label>
+
       {hasMarks && <label className="cc-iedit-lock" title="Composite only the marked boxes onto the base image so untouched pixels never drift">
         <input
           type="checkbox"
@@ -1064,8 +1148,29 @@ export function ImageEditBar({
         <span>Lock unmarked pixels</span>
       </label>}
 
-      {error && <span className="cc-iedit-err" role="alert">{error}</span>}
+      {locked && <label className="cc-iedit-lock">
+        <input type="checkbox" checked={crop} onChange={event => setCropRequested(event.currentTarget.checked)} />
+        <span>Edit cropped area only</span>
+      </label>}
+
+      {(limitError ?? error) && <span className="cc-iedit-err" role="alert">{limitError ?? error}</span>}
     </div>
+
+    <small className="dmuted">
+      {locked
+        ? <>
+            {crop && "Only the crop goes to the image editor. "}
+            {dimensions ? `Output stays ${dimensions} px.` : "Output stays at the base size."}
+            {` ${editBoxes.length}/${MAX_EDIT_BOXES} boxes.`}
+            {history.marks.length > 0 && " Brush edits use bounding boxes."}
+          </>
+        : <>
+            {dimensions ? `Base ${dimensions} px · ` : ""}
+            {hasMarks
+              ? `Unmarked pixels unlocked${size ? ` (${squareSize ? "1024 × 1024" : size} output)` : ""}.`
+              : `Lossless up to ${MAX_LOSSLESS_SIDE} × ${MAX_LOSSLESS_SIDE} px (2 MB) · Up to ${MAX_EDIT_BOXES} locked boxes.`}
+          </>}
+    </small>
 
     {selectedModel === CUSTOM_MODEL_PICK && <input
       type="text"
@@ -1119,8 +1224,8 @@ export function ImageEditBar({
         onChange={e => setOverallNote(e.currentTarget.value)}
         onKeyDown={onEnterSubmit}
       />
-      <button type="button" className="dbtn" disabled={!canSubmit} onClick={() => commit("add")}>Add</button>
-      <button type="button" className="dbtn pri" disabled={!canSubmit} onClick={() => commit("send")}>Apply edit</button>
+      <button type="button" className="dbtn" disabled={!canSubmit || tooManyBoxes || committing} onClick={() => void commit("add")}>Add</button>
+      <button type="button" className="dbtn pri" disabled={!canSubmit || tooManyBoxes || committing} onClick={() => void commit("send")}>Apply edit</button>
     </div>}
   </div>;
 }

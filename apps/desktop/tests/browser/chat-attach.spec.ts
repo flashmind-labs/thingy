@@ -47,10 +47,61 @@ test("the + picks files and pictures on a computer", { tag: "@webkit" }, async (
   await expect(page.locator(".dachip .nm")).toHaveText("notes.txt");
   await expect(page.locator(".dthumb")).toHaveCount(1);
 
+  // High-res PNG <= 4096 stays lossless full size; > 4096 bounds to 4096; > 2 MiB noisy PNG falls back safely to JPEG.
+  await page.evaluate(async () => {
+    const pasteCanvas = async (width: number, height: number, noisy: boolean, name: string) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const cx = canvas.getContext("2d")!;
+      if (noisy) {
+        const img = cx.createImageData(width, height);
+        let seed = 0x12345678;
+        for (let i = 0; i < img.data.length; i += 4) {
+          seed = (seed * 1664525 + 1013904223) >>> 0;
+          img.data[i] = seed & 0xff;
+          img.data[i + 1] = (seed >>> 8) & 0xff;
+          img.data[i + 2] = (seed >>> 16) & 0xff;
+          img.data[i + 3] = 255;
+        }
+        cx.putImageData(img, 0, 0);
+      } else {
+        cx.fillStyle = "#2b6cb0";
+        cx.fillRect(0, 0, width, height);
+      }
+      const blob = await new Promise<Blob>(done => canvas.toBlob(b => done(b!), "image/png"));
+      const dt = new DataTransfer();
+      dt.items.add(new File([blob], name, { type: "image/png" }));
+      document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    };
+    await pasteCanvas(3000, 2000, false, "hires.png");
+    await pasteCanvas(5000, 2500, false, "oversize.png");
+    await pasteCanvas(1100, 1100, true, "noisy.png");
+  });
+  await expect(page.locator(".dthumb")).toHaveCount(4);
+
   await page.locator("#ask").fill("Look at these");
   await page.locator("#sendAsk").click();
   await expect.poll(async () => (await sent(page)).length).toBe(1);
-  expect((await sent(page))[0]).toMatchObject({ message: "Look at these", files: [{ name: "notes.txt", mime: "text/plain", data: Buffer.from("Hello").toString("base64") }], images: [expect.stringMatching(/^data:image\/jpeg;base64,/)] });
+  const firstSent = (await sent(page))[0] as { message: string; files: unknown[]; images: string[] };
+  expect(firstSent).toMatchObject({
+    message: "Look at these",
+    files: [{ name: "notes.txt", mime: "text/plain", data: Buffer.from("Hello").toString("base64") }],
+    images: [
+      expect.stringMatching(/^data:image\/png;base64,/),
+      expect.stringMatching(/^data:image\/png;base64,/),
+      expect.stringMatching(/^data:image\/png;base64,/),
+      expect.stringMatching(/^data:image\/jpeg;base64,/),
+    ],
+  });
+  for (const uri of firstSent.images) expect(uri.length).toBeLessThanOrEqual(2 * 1024 * 1024);
+  const decodedSizes = await page.evaluate(async (uris: string[]) => Promise.all(uris.map(async uri => {
+    const img = new Image();
+    img.src = uri;
+    await img.decode();
+    return [img.naturalWidth, img.naturalHeight];
+  })), firstSent.images);
+  expect(decodedSizes).toEqual([[1, 1], [3000, 2000], [4096, 2048], [1100, 1100]]);
   expect(errors).toEqual([]);
 });
 
@@ -124,7 +175,7 @@ test.describe("on a phone", () => {
     await expect.poll(async () => (await sent(page)).length).toBe(1);
     const mobilePayload = (await sent(page))[0];
     expect(mobilePayload).toMatchObject({
-      images: [expect.stringMatching(/^data:image\/jpeg;base64,/), expect.stringMatching(/^data:image\/jpeg;base64,/)],
+      images: [expect.stringMatching(/^data:image\/png;base64,/), expect.stringMatching(/^data:image\/jpeg;base64,/)],
     });
     expect(String(mobilePayload.message)).toContain("Make this warmer");
     expect(String(mobilePayload.message)).toContain("Brighten the center");
@@ -160,7 +211,29 @@ test("edit an unsent image with the composer and the image provider picker", asy
   await picker.getByRole("combobox").fill("Qwen-Image-3 (OpenRouter)");
   await picker.getByRole("combobox").press("Enter");
   await expect(page.locator("#modelAsk")).toContainText("Qwen-Image-3 (OpenRouter)");
+  await expect(page.locator(".cc-iedit-bar")).toContainText("Base 1 × 1 px · Lossless up to 4096 × 4096 px (2 MB) · Up to 16 locked boxes.");
+  await page.getByLabel("Output resolution").selectOption("2K");
+  await expect(page.getByLabel("Edit cropped area only")).toHaveCount(0);
   await page.getByLabel("Highlight canvas").click();
+  await page.getByLabel("Edit cropped area only").check();
+  await expect(page.locator(".cc-iedit-bar")).toContainText("Only the crop goes to the image editor.");
+  await expect(page.locator(".cc-iedit-bar")).toContainText("Output stays 1 × 1 px.");
+  await expect(page.locator(".cc-iedit-bar")).toContainText("1/16 boxes.");
+
+  // Exceeding 16 marked boxes shows a clear limit and refuses hidden truncation.
+  await page.getByRole("button", { name: "Brush highlight" }).click();
+  for (let i = 0; i < 16; i++) {
+    await page.getByLabel("Highlight canvas").click();
+  }
+  await expect(page.locator(".cc-iedit-err")).toContainText("Lock unmarked pixels supports up to 16 marked boxes (17 marked).");
+  await ask.press("Enter");
+  expect(await sent(page)).toEqual([]);
+  await page.getByRole("button", { name: "Clear marks" }).click();
+  await page.getByRole("button", { name: "Point or drag a colored region box" }).click();
+  await page.getByLabel("Highlight canvas").click();
+  await expect(page.locator(".cc-iedit-err")).toHaveCount(0);
+
+  await page.getByLabel("Red box modification").focus();
   await expect(page.getByLabel("Red box modification")).toBeFocused();
   await page.keyboard.press("Meta+z");
   await expect(page.getByLabel("Red box modification")).toHaveCount(0);
@@ -170,16 +243,21 @@ test("edit an unsent image with the composer and the image provider picker", asy
   await expect.poll(async () => (await sent(page)).length).toBe(1);
   expect((await sent(page))[0]).toMatchObject({
     message: expect.stringContaining("openrouter:qwen/qwen-image-3"),
-    images: [expect.stringMatching(/^data:image\/jpeg;base64,/), expect.stringMatching(/^data:image\/jpeg;base64,/)],
+    images: [expect.stringMatching(/^data:image\/png;base64,/), expect.stringMatching(/^data:image\/jpeg;base64,/)],
   });
   const message = String((await sent(page))[0].message);
   expect(message).toContain("Make this blue");
   expect(message).toContain("Lighten this spot");
   expect(message).toContain("edit_boxes");
+  expect(message).toContain("`crop_edit`: true");
+  expect(message).toContain('`size`: "2K"');
+  expect(message).not.toContain("Red box [");
   const bubble = page.locator(".dcoderen.user .said").last();
   await expect(bubble).toContainText("Lighten this spot");
   await expect(bubble).not.toContainText("Use image 1");
   await expect(bubble).not.toContainText("edit_boxes");
+  await expect(bubble).not.toContainText("crop_edit");
+  await expect(bubble).not.toContainText("2K");
   await expect(bubble).not.toContainText("image_gen");
   await expect(page.locator(".dpicwrap")).toHaveCount(1);
   expect(errors).toEqual([]);
@@ -306,7 +384,10 @@ test("iterative image editing shows only the first image card in chat and sends 
     },
     server_keys: {
       can_change: true,
-      keys: [{ service: "fal", configured: true, source: "saved", last4: "1234" }],
+      keys: [
+        { service: "fal", configured: true, source: "saved", last4: "1234" },
+        { service: "open_ai", configured: true, source: "saved", last4: "5678" },
+      ],
     },
   }, "simple");
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-one" } }));
@@ -332,8 +413,15 @@ test("iterative image editing shows only the first image card in chat and sends 
   await expect(side.getByRole("tab").last()).toContainText("$0.024");
   await expect(side.locator(".cc-iters-info")).toContainText("$0.024");
 
-  // Select Qwen-Image-3.5 (fal) and drop two color-coded region boxes (Red and Blue).
+  // Check model-dependent resolution options, dimensions, >16 box limit, and crop edit on saved pictures.
+  await expect(side.locator(".cc-iedit-bar")).toContainText("Base 320 × 200 px · Lossless up to 4096 × 4096 px (2 MB) · Up to 16 locked boxes.");
   await side.getByLabel("Image editing model").selectOption("fal:alibaba/qwen-image-3.5/edit");
+  await expect(side.getByLabel("Output resolution")).toBeDisabled();
+  await side.getByLabel("Image editing model").selectOption("openai:gpt-image-2.6-flare");
+  await expect(side.getByLabel("Output resolution").locator("option")).toHaveText(["Auto", "1024 × 1024"]);
+  await side.getByLabel("Image editing model").selectOption("openrouter:qwen/qwen-image-3");
+  await side.getByLabel("Output resolution").selectOption("4K");
+
   const canvas = side.getByLabel("Highlight canvas");
   await expect(canvas).toBeVisible();
   const box1 = await canvas.boundingBox();
@@ -347,6 +435,8 @@ test("iterative image editing shows only the first image card in chat and sends 
   await side.getByLabel("Blue box modification").fill("Add pine tree");
 
   await expect(side.getByLabel("Lock unmarked pixels")).toBeChecked();
+  await side.getByLabel("Edit cropped area only").check();
+  await expect(side.locator(".cc-iedit-bar")).toContainText("Only the crop goes to the image editor. Output stays 320 × 200 px. 2/16 boxes.");
   await side.getByRole("button", { name: "Apply edit" }).click();
 
   await expect.poll(async () => (await sent(page)).length).toBe(1);
@@ -355,10 +445,17 @@ test("iterative image editing shows only the first image card in chat and sends 
     mentions: [{ kind: "picture", id: "pic-v2", name: "cabin-windows.png" }],
     images: [expect.stringMatching(/^data:image\/jpeg;base64,/)],
   });
-  expect(String(payload.message)).toContain("fal:alibaba/qwen-image-3.5/edit");
+  expect(String(payload.message)).toContain("openrouter:qwen/qwen-image-3");
+  expect(String(payload.message)).toContain('`size`: "4K"');
+  expect(String(payload.message)).toContain("`crop_edit`: true");
   expect(String(payload.message)).toContain("Add warm lantern glow");
   expect(String(payload.message)).toContain("Add pine tree");
   expect(String(payload.message)).toContain("edit_boxes");
+  expect(String(payload.message)).not.toContain("Red box [");
+  const lastBubble = page.locator(".dcoderen.user .said").last();
+  await expect(lastBubble).toContainText("Add warm lantern glow");
+  await expect(lastBubble).not.toContainText("crop_edit");
+  await expect(lastBubble).not.toContainText("4K");
   expect(errors).toEqual([]);
 });
 

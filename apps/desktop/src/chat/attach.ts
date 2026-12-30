@@ -1,4 +1,5 @@
 import { chatAsk } from "./chat-shell.tsx";
+import { fitSize } from "./annotate-state.ts";
 import { drawQueue, focusAsk } from "./chat.ts";
 import { bar, S } from "../bar/core.ts";
 import { refreshHints } from "../bar/hints.ts";
@@ -19,15 +20,18 @@ export interface AskFile {
 }
 
 // Pictures and files picked, drawn, pasted or dropped into the prompt, sent with the next
-// message. Each picture is shrunk and sent as JPEG, as the phone does; other
+// message. Pictures are sized for the server; other
 // files go as they are, up to MAX_UPLOAD in all.
 export const attached: { pics: string[]; files: Attachment[]; error: string; timer?: ReturnType<typeof setTimeout> } = { pics: [], files: [], error: "" };
 export const MAX_IMAGES = 8;
 export const MAX_UPLOAD = 5 * 1024 * 1024;
-/// The longest side of a picture sent to the assistant, in pixels.
+/// The longest side of a JPEG fallback picture sent to the assistant, in pixels.
 export const PIC_SIDE = 2048;
+/// Longest side kept lossless as PNG when the data URI fits `MAX_PIC_CHARS`.
+export const MAX_LOSSLESS_SIDE = 4096;
 /// The longest data URI the server takes for one picture.
-const MAX_PIC_CHARS = 2 * 1024 * 1024;
+export const MAX_PIC_CHARS = 2 * 1024 * 1024;
+const PNG_PREFIX_CHARS = "data:image/png;base64,".length;
 export const MESSAGE_LIMITS: MessageLimits = { attachments: MAX_IMAGES, bytes: MAX_UPLOAD };
 
 export const attachedCount = () => attached.pics.length + attached.files.length;
@@ -70,7 +74,7 @@ export function attachError(text: string) {
   attached.timer = setTimeout(() => { attached.error = ""; drawAttached(); }, 4000);
 }
 
-/// Adds a picture that is ready to send, as a JPEG data URI.
+/// Adds a picture that is ready to send as a data URI.
 export function attachPicture(url: string) {
   attached.pics.push(url);
   drawAttached();
@@ -100,37 +104,100 @@ export async function attach(files: Iterable<File>) {
   return true;
 }
 
-/// `file`'s bytes in base64. A folder fails to read.
-export function fileBase64(file: Blob) {
+function blobDataUrl(file: Blob): Promise<string> {
   return new Promise<string>((done, fail) => {
     const reader = new FileReader();
-    reader.onload = () => done(String(reader.result).split(",")[1] ?? "");
+    reader.onload = () => done(String(reader.result));
     reader.onerror = () => fail(reader.error);
     reader.readAsDataURL(file);
   });
 }
 
-/// `canvas` as a JPEG data URI, at lower quality when it is too large for the server.
+/// `file`'s bytes in base64. A folder fails to read.
+export async function fileBase64(file: Blob) {
+  return (await blobDataUrl(file)).split(",")[1] ?? "";
+}
+
+/// Encodes `canvas` asynchronously as a lossless PNG data URI when it fits `maxChars`.
+export async function canvasPng(canvas: HTMLCanvasElement, maxChars = MAX_PIC_CHARS): Promise<string | null> {
+  const blob = await new Promise<Blob | null>(done => {
+    try { canvas.toBlob(done, "image/png"); } catch { done(null); }
+  });
+  if (!blob || PNG_PREFIX_CHARS + Math.ceil(blob.size / 3) * 4 > maxChars) return null;
+  const url = await blobDataUrl(blob);
+  return url.length <= maxChars ? url : null;
+}
+
+/// `canvas` as a JPEG data URI, at lower quality or smaller dimensions when too large for the server.
 export function canvasJpeg(canvas: HTMLCanvasElement, quality: number) {
   let url = canvas.toDataURL("image/jpeg", quality);
-  for (let lower = quality - .2; url.length > MAX_PIC_CHARS && lower > .2; lower -= .2) url = canvas.toDataURL("image/jpeg", lower);
+  for (let step = 1; url.length > MAX_PIC_CHARS && step <= 4; step++) {
+    const lower = Math.max(0.2, Number((quality - step * 0.2).toFixed(2)));
+    url = canvas.toDataURL("image/jpeg", lower);
+    if (lower <= 0.2) break;
+  }
+
+  if (url.length <= MAX_PIC_CHARS) return url;
+
+  let current = canvas;
+  while (url.length > MAX_PIC_CHARS && Math.max(current.width, current.height) > 64) {
+    const next = document.createElement("canvas");
+    next.width = Math.max(1, Math.round(current.width * 0.75));
+    next.height = Math.max(1, Math.round(current.height * 0.75));
+    const cx = next.getContext("2d");
+    if (!cx) break;
+    cx.fillStyle = "#fff";
+    cx.fillRect(0, 0, next.width, next.height);
+    cx.drawImage(current, 0, 0, next.width, next.height);
+    current = next;
+    url = current.toDataURL("image/jpeg", 0.5);
+  }
+
   return url;
 }
 
-/// `file` as a JPEG data URI no longer than `PIC_SIDE` on its longest side.
+/// Encodes `source` as lossless PNG up to `MAX_LOSSLESS_SIDE` when within `MAX_PIC_CHARS`,
+/// falling back to an opaque JPEG bounded to `PIC_SIDE`.
+export async function encodePictureSource(
+  source: CanvasImageSource,
+  width: number,
+  height: number,
+): Promise<string> {
+  const lossless = fitSize(width, height, MAX_LOSSLESS_SIDE);
+  const canvas = document.createElement("canvas");
+  canvas.width = lossless.width;
+  canvas.height = lossless.height;
+  const cx = canvas.getContext("2d")!;
+  cx.drawImage(source, 0, 0, lossless.width, lossless.height);
+
+  const png = await canvasPng(canvas);
+  if (png) return png;
+
+  const fallback = fitSize(width, height, PIC_SIDE);
+  if (fallback.width !== canvas.width || fallback.height !== canvas.height) {
+    canvas.width = fallback.width;
+    canvas.height = fallback.height;
+    cx.fillStyle = "#fff";
+    cx.fillRect(0, 0, fallback.width, fallback.height);
+    cx.drawImage(source, 0, 0, fallback.width, fallback.height);
+  } else {
+    // Flatten transparency only for the JPEG fallback.
+    cx.globalCompositeOperation = "destination-over";
+    cx.fillStyle = "#fff";
+    cx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+
+  return canvasJpeg(canvas, .8);
+}
+
+/// Keep decoded pixels lossless when possible (up to 4096 × 4096 within 2 MiB), without forwarding file metadata.
 export async function shrinkPic(file: Blob) {
   const img = await createImageBitmap(file);
-  const scale = Math.min(1, PIC_SIDE / Math.max(img.width, img.height, 1));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(img.width * scale));
-  canvas.height = Math.max(1, Math.round(img.height * scale));
-  const cx = canvas.getContext("2d")!;
-  // JPEG has no transparency; a screenshot's clear parts become white, not black.
-  cx.fillStyle = "#fff";
-  cx.fillRect(0, 0, canvas.width, canvas.height);
-  cx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  img.close();
-  return canvasJpeg(canvas, .8);
+  try {
+    return await encodePictureSource(img, img.width, img.height);
+  } finally {
+    img.close();
+  }
 }
 
 document.addEventListener("paste", e => {
