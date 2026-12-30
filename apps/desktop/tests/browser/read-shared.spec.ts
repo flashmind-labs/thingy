@@ -221,4 +221,13 @@ test("the web app sends each decision and prompt as the server reads it", async 
   // A prompt's level goes by name, and its files as their bytes.
   await invoke("send_prompt", { session: ID, message: "Read it", images: [], files: [{ name: "a.txt", mime: "text/plain", data: base64("abc") }], thinking: "low", model: null });
   await expect.poll(() => last("Chat")).toMatchObject({ thinking_pick: "low", files: [{ name: "a.txt", mime: "text/plain", data: Uint8Array.from(Buffer.from("abc")) }] });
+  await invoke("send_prompt", { session: ID, message: "Think", images: [], files: [], thinking: "xhigh", model: null });
+  await expect.poll(() => last("Chat")).toMatchObject({ message: "Think", thinking_pick: "xhigh" });
+
+  // A chat's picks go by its id's bytes.
+  await invoke("set_chat_pick", { id: ID, pick: { model: "vendor/other", thinking: "xhigh" } });
+  await expect.poll(() => last("SetChatPick")).toMatchObject({ pick: { model: "vendor/other", thinking: "xhigh" } });
+  expect(last("SetChatPick")?.chat).toHaveLength(16);
+  await invoke("chat_pick", { id: ID });
+  await expect.poll(() => last("GetChatPick")?.chat).toHaveLength(16);
 });

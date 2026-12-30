@@ -5,9 +5,9 @@ use crate::{
     agent::{images::Picture, steps::Detail},
     app::UserNotice,
     protocol::{
-        AddHighlight, ChatInfo, FilePart, FileRef, Highlight, ImageRef, RouteCard, Run, SentFiles,
-        SentImages, Session, SessionPage, ShownCard, SyncSession, ToolArguments, ToolLabel,
-        TurnSources, UpdatePage, Upload, WebSource,
+        AddHighlight, ChatInfo, ChatPick, FilePart, FileRef, Highlight, ImageRef, RouteCard, Run,
+        SentFiles, SentImages, Session, SessionPage, ShownCard, SyncSession, ToolArguments,
+        ToolLabel, TurnSources, UpdatePage, Upload, WebSource,
     },
     store::{
         AlertRow, ChatMessageHit, ChatSearchFilter, DeletedTurn, FinishedTurn, FoundSession,
@@ -143,6 +143,16 @@ impl User {
             .await?;
         self.changed("");
         Ok(pinned)
+    }
+
+    /// What the user picked for a chat; `None` when they have no such chat.
+    pub async fn chat_pick(&self, chat: Uuid) -> Result<Option<ChatPick>> {
+        self.store.chat_pick(&self.key, chat).await
+    }
+
+    /// Keeps what the user picked for a chat; `false` when they have no such chat.
+    pub async fn set_chat_pick(&self, chat: Uuid, pick: &ChatPick) -> Result<bool> {
+        self.store.set_chat_pick(&self.key, chat, pick).await
     }
 
     /// Archives a chat or restores it; `false` when the user has no such chat.

@@ -1,6 +1,6 @@
 //! Submitting a message to a user's chat, live runs and shutdown.
 
-use super::{App, Draws, Message, STOPPING_WAIT, TurnKind, UserNotice};
+use super::{App, Draws, Message, STOPPING_WAIT, TurnKind, UserNotice, display_model_id};
 use crate::agent::metering::{as_agent, for_job};
 use crate::protocol::AgentName;
 use crate::{
@@ -9,7 +9,7 @@ use crate::{
     agent::metering::{Charge, charged_to},
     agent::titles,
     apps::permissions,
-    protocol::{DeviceKind, Run, RunEvent},
+    protocol::{ChatPick, DeviceKind, Run, RunEvent},
     store::{CreateRun, RunStatus, Separator, SessionRef},
 };
 use anyhow::Result;
@@ -78,11 +78,16 @@ impl App {
         }
 
         let result = if message.is_prompt() {
+            let pick = ChatPick {
+                model: message.model.as_ref().map(display_model_id),
+                thinking: message.thinking,
+            };
             user.create_prompt_run_for_bot(
                 message.session_id,
                 &message.request(),
                 &message.message,
                 message.bot_id.as_deref(),
+                &pick,
             )
             .await?
         } else if let Some(label) = message.scheduled.as_deref() {

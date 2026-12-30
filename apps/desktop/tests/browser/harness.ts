@@ -18,6 +18,8 @@ interface NavigationHarness {
   rejectOnce(command: string): void;
   /// Rejects every call of `command` with `error`, as Rust hands a failed command's text.
   rejectWith(command: string, error: string): void;
+  /// Ends what `rejectWith` started.
+  acceptAgain(command: string): void;
 }
 type NativeHandler = (event: { payload: unknown }) => void;
 interface NativeBoundary {
@@ -163,6 +165,7 @@ function installNativeBoundary(responses: Record<string, unknown>): void {
     emit(name, payload) { for (const handler of handlers.get(name) ?? []) handler({ payload }); },
     rejectOnce(command) { rejected.add(command); },
     rejectWith(command, error) { failing.set(command, error); },
+    acceptAgain(command) { failing.delete(command); },
     hold(command) { held.add(command); },
     holdNext(command) { heldOnce.add(command); },
     release(command) { held.delete(command); releases.get(command)?.(); releases.delete(command); },

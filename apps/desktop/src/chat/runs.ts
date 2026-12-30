@@ -38,6 +38,7 @@ import { attachmentsWait, carries, deniesCard, route, type QueuedPrompt } from "
 import { useReconnecting } from "../ui/server-connection.tsx";
 import { cancelDictation } from "./dictation.ts";
 import { modelToSend } from "./model.ts";
+import { beganWithPicks } from "./picks-sync.ts";
 import { thinkingToSend } from "./thinking.ts";
 
 /// What a run streams into the bar (`BarEvent`).
@@ -460,6 +461,7 @@ export async function sendPrompt(prompt: QueuedPrompt) {
   const id = S.session ??= newId();
   const thinking = thinkingToSend(id, began);
   const model = modelToSend(id, began);
+  if (began) beganWithPicks(id);
   drawAttached();
   removeChatSuggestions(body()!);
 

@@ -19,6 +19,56 @@ test("chat updates keep the composer, draft, caret and scroll", async ({ page })
   await expect(page.getByRole("separator", { name: "Resize the prompt" })).toBeVisible();
 });
 
+test("a chat's model and thinking follow it from the server, and changes go back", async ({ page }) => {
+  const setting = (model: string) => ({ model, default: model, picked: false, thinking: "medium", default_thinking: "low" });
+  await openDesktop(page, {
+    status: { link: "linked", signed_out: false, server: true, live: false, session: null },
+    owner_models: { can_change: true, chat: setting("openai/gpt-6.3-astra"), voice: setting("openai/gpt-6.3-astra"), background: null, suggested: ["openai/gpt-6.3-astra", "anthropic/claude-sonnet-5.6"], jobs: [] },
+    open_session: [], session_agents: [], session_files: [], session_sources: [],
+    chat_pick: { model: "anthropic/claude-sonnet-5.6", thinking: "xhigh" },
+  });
+  const open = (session: string) => page.evaluate(id => window.__navigation.open({ chat: { session: id } }), session);
+  const saved = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_chat_pick").map(call => call.args));
+  const button = page.locator("#modelAsk");
+
+  await open("picked-elsewhere");
+  await expect(button).toHaveAccessibleName(/Claude Sonnet 5\.6, Thinking: Extra high/);
+
+  // The server does not answer: the change shows here, and goes up when the chat opens again.
+  await page.evaluate(() => window.__navigation.rejectWith("set_chat_pick", "no connection"));
+  await button.click();
+  await page.getByRole("radio", { name: "Low", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(button).toHaveAccessibleName(/Thinking: Low/);
+  const change = { id: "picked-elsewhere", pick: { model: "anthropic/claude-sonnet-5.6", thinking: "low" } };
+  await expect.poll(saved).toEqual([change]);
+
+  await page.evaluate(() => { window.__navigation.acceptAgain("set_chat_pick"); window.__navigation.respond("chat_pick", { model: null, thinking: null }); });
+  await open("another-chat");
+  await expect(button).toHaveAccessibleName(/\(default\), Thinking: Medium \(default\)/);
+  await expect.poll(saved).toEqual([change, change]);
+
+  // Settled, the chat takes what another device picked since.
+  await open("picked-elsewhere");
+  await expect(button).toHaveAccessibleName(/\(default\), Thinking: Medium \(default\)/);
+  expect(await saved()).toHaveLength(2);
+});
+
+test("picks made before the server kept them go up once, unless it has some", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (localStorage.getItem("chat.model") === null) localStorage.setItem("chat.model", JSON.stringify({ chats: { "old-chat": "vendor/old" }, fresh: null }));
+  });
+  await openDesktop(page, { open_session: [], session_agents: [], session_files: [], session_sources: [], chat_pick: { model: null, thinking: null } });
+  const saved = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "set_chat_pick").map(call => call.args));
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "new-chat" } }));
+  await expect.poll(saved).toEqual([{ id: "old-chat", pick: { model: "vendor/old", thinking: null } }]);
+
+  // Cleared on another device since, it is not brought back.
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "old-chat" } }));
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("chat.model")!).chats)).toEqual({});
+  expect(await saved()).toHaveLength(1);
+});
+
 test("composer defaults thinking to Settings without Auto and switches models across turns", { tag: "@windows" }, async ({ page }) => {
   const owner = {
     can_change: true,

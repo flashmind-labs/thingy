@@ -39,7 +39,7 @@ mod voice;
 
 pub use live_talk::TalkError;
 pub use notice::{Answer, Draws, Message, Reach, Sight, UserNotice};
-pub(crate) use owner_models::openrouter_model;
+pub(crate) use owner_models::{display_model_id, openrouter_model};
 pub use shares::{ShareTimes, Shares, Sharing};
 pub(crate) use vault::VaultProxy;
 pub use voice::LiveTranscription;

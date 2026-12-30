@@ -38,3 +38,13 @@ export function setPick(pick: ThinkingLevel | null) {
   savePicks(STORE_KEY, now);
   picks.setState({ picks: now });
 }
+
+/// The level picked for chat `session` on this device; null follows Settings.
+export const thinkingPickOf = (session: string): ThinkingLevel | null => overrideOf(storedPicks(STORE_KEY, STORED), session);
+
+/// Takes what the server keeps for chat `session`.
+export function putThinkingPick(session: string, level: ThinkingLevel | null) {
+  const now = choose(storedPicks(STORE_KEY, STORED), session, level, null);
+  savePicks(STORE_KEY, now);
+  picks.setState({ picks: now });
+}

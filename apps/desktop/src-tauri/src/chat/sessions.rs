@@ -14,12 +14,12 @@ use std::collections::HashMap;
 use tauri::{Manager, State, WebviewWindow, ipc::Channel};
 use thingy_desktop_core::thingy::{image_uris, uploads};
 use thingy_proto::{
-    ApiError, ArchiveSession, CancelRun, Chart, ChartRange, ContextUsage, DeleteSession,
-    DeleteTurnsFrom, DistanceTo, DropSteer, DropSteerWith, FindPicture, GetContextUsage,
-    GetRouteCard, GetSessionAgents, GetSessionFiles, GetSessionSources, GetShownCard,
-    ListActiveRuns, PinSession, ReadSession, ReasoningLevel, RenameSession, RouteCard, SentFiles,
-    Session, SessionMatch, ShownCard, SteerRun, SteerRunWith, Steered, StockChart, StopAgent,
-    TurnAgent, TurnSources, UnreadSession,
+    ApiError, ArchiveSession, CancelRun, Chart, ChartRange, ChatPick, ContextUsage, DeleteSession,
+    DeleteTurnsFrom, DistanceTo, DropSteer, DropSteerWith, FindPicture, GetChatPick,
+    GetContextUsage, GetRouteCard, GetSessionAgents, GetSessionFiles, GetSessionSources,
+    GetShownCard, ListActiveRuns, PinSession, ReadSession, ReasoningLevel, RenameSession,
+    RouteCard, SentFiles, Session, SessionMatch, SetChatPick, ShownCard, SteerRun, SteerRunWith,
+    Steered, StockChart, StopAgent, TurnAgent, TurnSources, UnreadSession,
 };
 use uuid::Uuid;
 
@@ -357,6 +357,17 @@ pub async fn pin_session(thingy: Service<'_>, id: String, pinned: bool) -> Resul
         .settle_pin(chat, ticket, answer.is_ok().then_some(pinned));
 
     answer
+}
+
+/// The model and thinking level picked for chat `id` on any device.
+#[tauri::command]
+pub async fn chat_pick(thingy: Service<'_>, id: Uuid) -> Result<ChatPick> {
+    thingy.call(GetChatPick { chat: id }).await
+}
+
+#[tauri::command]
+pub async fn set_chat_pick(thingy: Service<'_>, id: Uuid, pick: ChatPick) -> Result<()> {
+    thingy.call(SetChatPick { chat: id, pick }).await
 }
 
 #[tauri::command]

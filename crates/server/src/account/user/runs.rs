@@ -2,7 +2,7 @@
 
 use super::User;
 use crate::{
-    protocol::Run,
+    protocol::{ChatPick, Run},
     store::{CreateRun, Others, Separator},
 };
 use anyhow::Result;
@@ -48,17 +48,18 @@ impl User {
     }
 
     /// Starts a prompt run in `session`, attaching `bot_id` to a new or unassigned chat,
-    /// and shows the prompt on every device at once.
+    /// and shows the prompt on every device at once. A chat it begins keeps `pick`.
     pub async fn create_prompt_run_for_bot(
         &self,
         session: Uuid,
         request: &str,
         message: &str,
         bot_id: Option<&str>,
+        pick: &ChatPick,
     ) -> Result<CreateRun> {
         let created = self
             .store
-            .create_prompt_run_for_bot(&self.key, session, request, message, bot_id)
+            .create_prompt_run_for_bot(&self.key, session, request, message, bot_id, pick)
             .await?;
 
         if let CreateRun::Created(run) = &created {

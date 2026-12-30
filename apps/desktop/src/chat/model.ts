@@ -116,6 +116,16 @@ export function setModelPick(model: string | null) {
   chatModels.setState({ picks: now });
 }
 
+/// The model picked for chat `session` on this device; null follows Settings.
+export const modelPickOf = (session: string): string | null => overrideOf(storedPicks(STORE_KEY, STORED), session);
+
+/// Takes what the server keeps for chat `session`.
+export function putModelPick(session: string, model: string | null) {
+  const now = choose(storedPicks(STORE_KEY, STORED), session, model, null);
+  savePicks(STORE_KEY, now);
+  chatModels.setState({ picks: now });
+}
+
 // The bar's page stays loaded while hidden, and the window may have changed Settings or this
 // chat's model meanwhile.
 if (!PANE) onShownChange(shown => {

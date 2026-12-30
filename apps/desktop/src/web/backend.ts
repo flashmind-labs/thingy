@@ -13,6 +13,7 @@ import { type Appearance, UNSET, mergeAppearance, readAppearance } from "../ui/a
 import { MOBILE } from "../ui/platform.ts";
 import { decisionWire } from "../chat/approvals.ts";
 import type { BarEvent } from "../chat/runs.ts";
+import { THINKING_LEVELS, type ThinkingLevel } from "../chat/thinking-state.ts";
 import type { BrowserAct, BrowserView } from "../chat/browser-state.ts";
 import { parseMapCard, parseTripCard } from "../chat/shown-state.ts";
 
@@ -302,9 +303,8 @@ function platformWire(): [number] {
 }
 
 /// A level by its name, as the server reads it.
-function thinkingWire(level: unknown): string | null {
-  const name = typeof level === "string" ? level.toLowerCase() : "";
-  return ["off", "low", "medium", "high"].includes(name) ? name : null;
+function thinkingWire(level: unknown): ThinkingLevel | null {
+  return THINKING_LEVELS.find(known => known === level) ?? null;
 }
 
 /// The files of a prompt, which the page holds as base64, as the server reads them.
@@ -1098,6 +1098,12 @@ export async function webInvoke<T = unknown>(
         id: strArg(args, "id"),
         pinned: boolArg(args, "pinned"),
       })) as T;
+
+    case "chat_pick":
+      return (await client.call("GetChatPick", { chat: uuidBytes(args.id) })) as T;
+
+    case "set_chat_pick":
+      return (await client.call("SetChatPick", { chat: uuidBytes(args.id), pick: args.pick })) as T;
 
     case "archive_session":
       return (await client.call("ArchiveSession", {

@@ -15,7 +15,7 @@ pub use media::*;
 pub use research::*;
 pub use secrets::*;
 
-use crate::{AutoPick, EmailRef};
+use crate::{AutoPick, EmailRef, ReasoningLevel};
 use std::time::SystemTime;
 use uuid::Uuid;
 
@@ -472,6 +472,14 @@ ffi_structs! {
     pub struct Event {
         pub seq: i64,
         pub event: RunEvent,
+    }
+
+    /// What the caller picked for one chat; `None` follows Settings.
+    #[derive(Default, Eq)]
+    pub struct ChatPick {
+        /// A model id as `ModelSetting::model` names it.
+        pub model: Option<String>,
+        pub thinking: Option<ReasoningLevel>,
     }
 
     pub struct Run {

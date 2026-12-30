@@ -4,13 +4,16 @@ use super::{Reply, chat_id, found};
 use crate::{
     agent::steps::{self, Detail},
     api::router::Cx,
-    app::terminals::ChatKey,
+    app::{display_model_id, openrouter_model, terminals::ChatKey},
     apps::permissions::open_calls,
     protocol::{search::match_snippet, *},
     store::{DeletedTurn, FoundSession, Listing, TurnsToDelete},
 };
 use std::collections::HashSet;
 use uuid::Uuid;
+
+/// The longest model id a chat keeps, as the apps bound it.
+const MAX_MODEL_ID_BYTES: usize = 200;
 
 pub(super) async fn list_sessions(cx: Cx, _: ListSessions) -> Reply<Vec<Session>> {
     Ok(cx.user.sessions().await?)
@@ -334,6 +337,29 @@ async fn delete_turns(
 
 pub(super) async fn pin_session(cx: Cx, PinSession { id, pinned }: PinSession) -> Reply<()> {
     found(cx.user.pin_session(chat_id(&id)?, pinned).await?)
+}
+
+pub(super) async fn get_chat_pick(cx: Cx, GetChatPick { chat }: GetChatPick) -> Reply<ChatPick> {
+    cx.user.chat_pick(chat).await?.ok_or(ApiError::NotFound {})
+}
+
+pub(super) async fn set_chat_pick(cx: Cx, SetChatPick { chat, pick }: SetChatPick) -> Reply<()> {
+    if pick
+        .model
+        .as_ref()
+        .is_some_and(|model| model.len() > MAX_MODEL_ID_BYTES)
+    {
+        return Err(ApiError::bad_request(format!(
+            "a model id is at most {MAX_MODEL_ID_BYTES} bytes"
+        )));
+    }
+
+    let model = pick.model.as_deref().map(openrouter_model).transpose()?;
+    let pick = ChatPick {
+        model: model.as_ref().map(display_model_id),
+        ..pick
+    };
+    found(cx.user.set_chat_pick(chat, &pick).await?)
 }
 
 pub(super) async fn archive_session(

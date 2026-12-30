@@ -3,6 +3,7 @@
 use super::{
     Store,
     alerts::clear_alert,
+    chat_picks::save_pick,
     chats::{SessionChat, drop_unsaved_session, ensure_session, touch},
     copied_chats::{Others, mark_turns},
     messages::{
@@ -12,7 +13,11 @@ use super::{
     pg_text,
     updates::{Bumped, Readers, UpdateOp, log_chat, log_messages},
 };
-use crate::{account::user::UserKey, protocol::Run, routines::history::outlives_turns};
+use crate::{
+    account::user::UserKey,
+    protocol::{ChatPick, Run},
+    routines::history::outlives_turns,
+};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use flashmind::{
@@ -160,7 +165,11 @@ enum RunOpener<'a> {
     None,
     /// An event started it, so nothing shows and an alert stays one.
     Event,
-    Prompt(&'a str),
+    Prompt {
+        text: &'a str,
+        /// Kept for a chat this prompt begins.
+        pick: &'a ChatPick,
+    },
     Scheduled(Separator<'a>),
 }
 
@@ -373,7 +382,8 @@ impl Store {
     }
 
     /// Starts a prompt run in session `chat`, attaching `bot_id` to a new (or unassigned) chat when owned by `user`.
-    /// The prompt shows in the chat in the same transaction, before any model call.
+    /// The prompt shows in the chat in the same transaction, before any model call. A chat it
+    /// begins keeps `pick`.
     pub(crate) async fn create_prompt_run_for_bot(
         &self,
         user: &UserKey,
@@ -381,13 +391,17 @@ impl Store {
         request: &str,
         message: &str,
         bot_id: Option<&str>,
+        pick: &ChatPick,
     ) -> Result<CreateRun> {
         self.start_run(
             user,
             chat,
             request,
             message,
-            RunOpener::Prompt(message),
+            RunOpener::Prompt {
+                text: message,
+                pick,
+            },
             bot_id,
         )
         .await
@@ -440,6 +454,12 @@ impl Store {
             return Ok(CreateRun::Conflict);
         }
 
+        if session == SessionChat::New
+            && let RunOpener::Prompt { pick, .. } = opener
+        {
+            save_pick(&mut tx, user, chat, pick).await?;
+        }
+
         // Bind a bot owned by the user when creating a chat or waking an unassigned one.
         let mut bot_bound = false;
 
@@ -476,7 +496,7 @@ impl Store {
             status: "running".into(),
             scheduled: match opener {
                 RunOpener::Scheduled(separator) => Some(separator.label.to_owned()),
-                RunOpener::None | RunOpener::Event | RunOpener::Prompt(_) => None,
+                RunOpener::None | RunOpener::Event | RunOpener::Prompt { .. } => None,
             },
         };
         // A concurrent run for the same request or session wins the race
@@ -494,7 +514,7 @@ impl Store {
         .bind(chat)
         .bind(request)
         .bind(pg_text(message))
-        .bind(matches!(opener, RunOpener::Prompt(_) | RunOpener::None).then_some(0))
+        .bind(matches!(opener, RunOpener::Prompt { .. } | RunOpener::None).then_some(0))
         .bind(matches!(opener, RunOpener::None))
         .bind(matches!(opener, RunOpener::Scheduled(separator) if separator.read_shared))
         .execute(&mut *tx)
@@ -511,7 +531,7 @@ impl Store {
 
         // Writing in a chat reads it, and brings an archived chat back to the
         // lists. Routine runs, and runs that only resume the chat, do neither.
-        let restored = matches!(opener, RunOpener::Prompt(_))
+        let restored = matches!(opener, RunOpener::Prompt { .. })
             && sqlx::query(
                 "UPDATE chat_members SET unread = FALSE, archived = FALSE
                  WHERE chat_id = $1 AND user_id = $2 AND (unread OR archived)",
@@ -533,7 +553,7 @@ impl Store {
         // Every device shows the prompt or routine separator until the turn replaces it.
         match opener {
             RunOpener::None | RunOpener::Event => {}
-            RunOpener::Prompt(text) => {
+            RunOpener::Prompt { text, .. } => {
                 bumped.extend(show_opener(&mut tx, Some(user), &run, Role::User, text).await?);
             }
             RunOpener::Scheduled(Separator { label, .. }) => {

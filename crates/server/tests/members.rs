@@ -2,8 +2,8 @@
 
 use async_trait::async_trait;
 use flashmind::types::{
-    AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider, Role,
-    StreamEvent, TokenUsage,
+    AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider,
+    ReasoningLevel, Role, StreamEvent, TokenUsage,
 };
 use futures::StreamExt;
 use iroh::SecretKey;
@@ -26,13 +26,13 @@ use thingy_server::{
     browser::BrowserHost,
     memory::memories::embeddings::EmbedderConfig,
     protocol::{
-        AddMcpServerWith, ApiError, CancelMemberInvite, Chat, CompactionSettings, DeleteMemberData,
-        GetCredits, GetFirecrawlIntegration, GetOwnerModels, GetProviderAuth, GetServerKeys,
-        GetServerPeople, InviteDevice, InviteMember, JoinAccount, ListSessions, McpAuth, McpPlace,
-        McpTransport, MeetingHeard, ModelProviderAuth, ModelUse, OpenRouterAuthSource, PeekInvite,
-        RemoveMember, RunEvent, Say, ServerPeople, SetCompactionSettings, SetOwnerModel,
-        SetPublicUrl, SetSharedUse, SharedUse, StartProviderAuth, TranscribeMeeting,
-        client::Client,
+        AddMcpServerWith, ApiError, CancelMemberInvite, Chat, ChatPick, CompactionSettings,
+        DeleteMemberData, DeleteSession, GetChatPick, GetCredits, GetFirecrawlIntegration,
+        GetOwnerModels, GetProviderAuth, GetServerKeys, GetServerPeople, InviteDevice,
+        InviteMember, JoinAccount, ListSessions, McpAuth, McpPlace, McpTransport, MeetingHeard,
+        ModelProviderAuth, ModelUse, OpenRouterAuthSource, PeekInvite, RemoveMember, RunEvent, Say,
+        ServerPeople, SetChatPick, SetCompactionSettings, SetOwnerModel, SetPublicUrl,
+        SetSharedUse, SharedUse, StartProviderAuth, TranscribeMeeting, client::Client,
     },
     push::Pulse,
     store::{NewKey, Seat, TestDb},
@@ -268,6 +268,15 @@ async fn say(client: &Client, message: &str) -> Option<String> {
 }
 
 async fn say_in(client: &Client, session_id: Uuid, message: &str) -> Option<String> {
+    say_with(client, session_id, message, ChatPick::default()).await
+}
+
+async fn say_with(
+    client: &Client,
+    session_id: Uuid,
+    message: &str,
+    pick: ChatPick,
+) -> Option<String> {
     let chat = Chat {
         browser: true,
         trips: false,
@@ -290,8 +299,8 @@ async fn say_in(client: &Client, session_id: Uuid, message: &str) -> Option<Stri
         agents: false,
         read_shared: false,
         tool_arguments: false,
-        thinking_pick: None,
-        model_pick: None,
+        thinking_pick: pick.thinking,
+        model_pick: pick.model,
         bot_id: None,
     };
     let mut events = client.stream(&chat).await.unwrap();
@@ -493,6 +502,55 @@ async fn each_person_picks_their_own_models() {
     assert_eq!(of_sam.chat.model, "vendor/other");
     let of_admin = server.admin.call(&GetOwnerModels {}).await.unwrap();
     assert_eq!(of_admin.chat.model, "vendor/model");
+}
+
+#[tokio::test]
+async fn a_chat_keeps_the_picks_of_its_owner() {
+    let server = Server::new().await;
+    let sam = server.join("Sam").await;
+    let chat = Uuid::new_v4();
+    let read = GetChatPick { chat };
+    let missing = server.admin.call(&read).await.unwrap_err();
+    assert!(matches!(api_error(missing), ApiError::NotFound {}));
+
+    // The chat begins with what its first message was sent with.
+    let first = ChatPick {
+        model: Some("vendor/other".into()),
+        thinking: Some(ReasoningLevel::XHigh),
+    };
+    let failed = say_with(&server.admin, chat, "hello", first.clone()).await;
+    assert_eq!(failed, None);
+    assert_eq!(server.admin.call(&read).await.unwrap(), first);
+
+    // A later message without picks, as an older app sends, leaves them.
+    assert_eq!(say_in(&server.admin, chat, "hello again").await, None);
+    assert_eq!(server.admin.call(&read).await.unwrap(), first);
+
+    let changed = SetChatPick {
+        chat,
+        pick: ChatPick {
+            model: None,
+            thinking: Some(ReasoningLevel::Low),
+        },
+    };
+    server.admin.call(&changed).await.unwrap();
+    assert_eq!(server.admin.call(&read).await.unwrap(), changed.pick);
+
+    // Nobody else reads or changes them.
+    let refused = sam.client.call(&read).await.unwrap_err();
+    assert!(matches!(api_error(refused), ApiError::NotFound {}));
+    let theirs = SetChatPick {
+        chat,
+        pick: first.clone(),
+    };
+    let refused = sam.client.call(&theirs).await.unwrap_err();
+    assert!(matches!(api_error(refused), ApiError::NotFound {}));
+    assert_eq!(server.admin.call(&read).await.unwrap(), changed.pick);
+
+    let id = chat.to_string();
+    server.admin.call(&DeleteSession { id }).await.unwrap();
+    let gone = server.admin.call(&read).await.unwrap_err();
+    assert!(matches!(api_error(gone), ApiError::NotFound {}));
 }
 
 #[tokio::test]

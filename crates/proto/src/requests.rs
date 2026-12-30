@@ -2149,4 +2149,11 @@ requests! {
     /// Short notes, as text for the user, of a meeting still going on, from what was heard so
     /// far, at most `MAX_MEETING_CHARS` bytes. Nothing is kept.
     621 MeetingSoFar { transcript: String } => Call<String>
+    /// The model and thinking level the caller picked for `chat`, on any device. A chat that
+    /// begins with picks in its `Chat` request keeps them. `NotFound` when the caller has no
+    /// such chat. Servers from before it do not answer it, and the app keeps the picks itself.
+    630 GetChatPick { chat: Uuid } => Call<ChatPick>
+    /// Replaces what the caller picked for `chat`. A turn still runs on what its own request
+    /// says, so an app sends the picks along.
+    631 SetChatPick { chat: Uuid, pick: ChatPick } => Call<()>
 }
