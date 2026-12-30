@@ -36,7 +36,7 @@ use thingy_projects::credentials::last4;
 const MAX_KEY_LEN: usize = 4096;
 
 /// All configurable server service keys in display order.
-pub const ALL_SERVER_KEYS: [ServerServiceKey; 9] = [
+pub const ALL_SERVER_KEYS: [ServerServiceKey; 10] = [
     ServerServiceKey::Firecrawl,
     ServerServiceKey::ElevenLabs,
     ServerServiceKey::Mistral,
@@ -44,6 +44,7 @@ pub const ALL_SERVER_KEYS: [ServerServiceKey; 9] = [
     ServerServiceKey::Google,
     ServerServiceKey::Fal,
     ServerServiceKey::Venice,
+    ServerServiceKey::Kling,
     ServerServiceKey::Zai,
     ServerServiceKey::Meshy,
 ];
@@ -68,6 +69,7 @@ impl ConfigServiceKeys {
             ServerServiceKey::Google => self.google.as_ref(),
             ServerServiceKey::Fal
             | ServerServiceKey::Venice
+            | ServerServiceKey::Kling
             | ServerServiceKey::Zai
             | ServerServiceKey::Meshy
             | ServerServiceKey::Unknown => None,
@@ -276,6 +278,7 @@ fn service_name(service: ServerServiceKey) -> &'static str {
         ServerServiceKey::Google => "service:google",
         ServerServiceKey::Fal => "service:fal",
         ServerServiceKey::Venice => "service:venice",
+        ServerServiceKey::Kling => "service:kling",
         ServerServiceKey::Zai => "service:zai",
         ServerServiceKey::Meshy => "service:meshy",
         ServerServiceKey::Unknown => "service:unknown",
@@ -364,11 +367,14 @@ impl App {
         }
     }
 
-    /// Status of all configurable server API keys (Firecrawl, ElevenLabs, Mistral, OpenAI, Google).
+    /// Server key settings and access to video generation.
     pub async fn server_keys_status(&self, user: &User) -> Result<ServerKeysStatus> {
         let can_change = self.is_owner(user).await?;
+
         Ok(ServerKeysStatus {
             can_change,
+            can_use_kling: user.may_use(SharedUse::Media)
+                && self.server_keys.key(ServerServiceKey::Kling).is_some(),
             // Which keys the server has, and how they end, is the admin's to see.
             keys: match can_change {
                 true => self.server_keys.statuses(),
@@ -474,6 +480,7 @@ impl App {
             // The media tools read these on every turn.
             ServerServiceKey::Fal
             | ServerServiceKey::Venice
+            | ServerServiceKey::Kling
             | ServerServiceKey::Zai
             | ServerServiceKey::Meshy
             | ServerServiceKey::Unknown => {}

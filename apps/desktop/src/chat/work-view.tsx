@@ -32,6 +32,7 @@ import { AudioPlayer, VideoPlayer } from "./player.tsx";
 import { playableAs } from "./panel-state.ts";
 import { fileKind, fileSize, GONE, GONE_PIC, loadPic, openFile, openViewer, pictures, savePic, saveSentFile, type PicRef, type ProductCard, type SentFile, type SentImage, type ViewerPic } from "./media.ts";
 import { findIterationByKey, shortModelLabel, userPictureKey } from "./image-edits-state.ts";
+import { cleanMediaDirectiveHtml } from "./model-state.ts";
 import { isTransientGuidePicture, openChatPicture, openPictureWithIterations, useIterationAnalysis, useIterationGroups } from "./image-edit-view.tsx";
 import { turnState } from "./turn-state.ts";
 import { VOICE_ICON } from "../bar/live.ts";
@@ -216,12 +217,13 @@ function openMention(mention: Mention) {
   else if (mention.kind === "picture") openChatPicture(mention.id);
 }
 
-/// Strips machine-only `image_gen` directives and raw `[ymin, xmin, ymax, xmax]` coordinates
-/// from a user prompt's rendered HTML while keeping the underlying turn text intact.
+/// Strips machine-only `image_gen` and `video_gen` directives and raw `[ymin, xmin, ymax, xmax]`
+/// coordinates from a user prompt's rendered HTML while keeping the underlying turn text intact.
 function cleanEditDirectivesHtml(html: string): string {
-  if (!html.includes("image 1 (the ")) return html;
-  const visible = html.replace(/(?:<br\s*\/?>|\n|<\/p>\s*<p>)?(?:Use image 1|Edit image 1) \(the (?:first attached image|(?:clean )?@picture file_id)\) (?:as the base image and image 2 to locate the colored|with image_gen, stating only)[\s\S]*?(?=<\/p>|<\/li>|$)/i, "");
-  if (visible === html) return html;
+  const cleaned = cleanMediaDirectiveHtml(html);
+  if (!cleaned.includes("image 1 (the ")) return cleaned;
+  const visible = cleaned.replace(/(?:<br\s*\/?>|\n|<\/p>\s*<p>)?(?:Use image 1|Edit image 1) \(the (?:first attached image|(?:clean )?@picture file_id)\) (?:as the base image and image 2 to locate the colored|with image_gen, stating only)[\s\S]*?(?=<\/p>|<\/li>|$)/i, "");
+  if (visible === cleaned) return cleaned;
   return visible.replace(/(box) \[\d{1,4},\s*\d{1,4},\s*\d{1,4},\s*\d{1,4}\](?=:)/g, "$1");
 }
 

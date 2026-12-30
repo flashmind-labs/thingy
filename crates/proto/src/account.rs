@@ -998,6 +998,9 @@ wire_structs! {
     pub struct ServerKeysStatus {
         pub can_change: bool,
         pub keys: Vec<ServerServiceKeyStatus>,
+        /// Whether this account can request Kling videos in chat.
+        #[serde(default)]
+        pub can_use_kling: bool,
     }
 
     /// Whether the assistant's browser on the server connects over CDP to Kitesurf
@@ -1119,6 +1122,7 @@ pub enum ServerServiceKey {
     Fal,
     Venice,
     Zai,
+    Kling,
     /// Makes 3D models.
     Meshy,
     #[serde(other)]

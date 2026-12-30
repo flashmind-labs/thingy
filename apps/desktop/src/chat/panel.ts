@@ -6,6 +6,7 @@ import { createDocumentScope } from "../ui/document-root.tsx";
 import { pushLayer } from "../ui/escape.ts";
 import { MOBILE } from "../ui/platform.ts";
 import type { SentFile } from "./media.ts";
+import { setMediaPick } from "./model.ts";
 import { giveRoomBack, makeRoom, roomDone } from "./panel-room.ts";
 import { panelIdentity, type AttachmentEdit, type PanelContent } from "./panel-state.ts";
 import { SidePanel } from "./panel-view.tsx";
@@ -48,7 +49,9 @@ export function openPanel(content: PanelContent): boolean {
   }
 
   shown = content;
-  panelKind.setState({ kind: content.kind, draft: content.kind === "pictures" ? content.draft ?? null : null, imageModel: null });
+  const draft = content.kind === "pictures" ? content.draft ?? null : null;
+  if (draft !== null) setMediaPick(null);
+  panelKind.setState({ kind: content.kind, draft, imageModel: null });
   leaveLayer ??= pushLayer(() => closePanel());
   draw(host);
   return true;

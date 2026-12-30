@@ -34,7 +34,7 @@ import type { PanePage } from "../bar/pane.ts";
 import { A, type App, appsIn, appsOut, type AppsView, loadApps, type McpServer, renderAppPermissions, renderApps, renderCloudflare, renderMcpServer, renderRayfish, renderTailscale, startConnect, startServerAdd, THIS_MAC } from "./apps.ts";
 import { toWindow } from "../chat/chat.ts";
 import { openSession } from "../chat/history.ts";
-import { refreshChatModels, syncModelChoices, syncOwnerModels, syncProviderAuth } from "../chat/model.ts";
+import { refreshChatModels, syncModelChoices, syncOwnerModels, syncProviderAuth, syncServerKeys } from "../chat/model.ts";
 import { bar, type LinkState, S, windowHooks } from "../bar/core.ts";
 import { type BarPageSlot, openBarPage } from "../bar/bar-app.tsx";
 import { hintModel } from "../bar/hints.ts";
@@ -237,6 +237,7 @@ function loadServerParts(alive: () => boolean) {
     .then(() => { if (alive()) redrawSettings(); });
   invoke<ServerKeysStatus | null>("server_keys").then(k => {
     SET.serverKeys = k;
+    syncServerKeys(k);
   }, e => { console.warn(e); })
     .then(() => { if (alive()) redrawSettings(); });
   firecrawlRead.run(invoke<FirecrawlIntegration | null>("firecrawl_integration")).then(info => {
@@ -1133,6 +1134,7 @@ async function saveServerKey(service: ServerServiceKey, apiKey: string | null): 
   redrawSettings();
   try {
     SET.serverKeys = await invoke<ServerKeysStatus>("set_server_key", { service, apiKey });
+    syncServerKeys(SET.serverKeys);
     const firecrawl = SET.serverKeys.keys.find(key => key.service === "firecrawl");
     if (SET.firecrawl && firecrawl) SET.firecrawl = { ...SET.firecrawl, server_key: firecrawl.configured };
     const [auth] = await Promise.all([

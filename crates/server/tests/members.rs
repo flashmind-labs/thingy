@@ -31,9 +31,9 @@ use thingy_server::{
         GetFirecrawlIntegration, GetOwnerModels, GetProviderAuth, GetServerKeys, GetServerPeople,
         InviteDevice, InviteMember, JoinAccount, ListSessions, McpAuth, McpPlace, McpTransport,
         MeetingHeard, ModelProviderAuth, ModelUse, OpenRouterAuthSource, PeekInvite, RemoveMember,
-        RunEvent, Say, ServerPeople, SetChatDraft, SetChatPick, SetCompactionSettings,
-        SetOwnerModel, SetPublicUrl, SetSharedUse, SharedUse, StartProviderAuth, TranscribeMeeting,
-        client::Client,
+        RunEvent, Say, SecretText, ServerPeople, ServerServiceKey, SetChatDraft, SetChatPick,
+        SetCompactionSettings, SetOwnerModel, SetPublicUrl, SetServerKey, SetSharedUse, SharedUse,
+        StartProviderAuth, TranscribeMeeting, client::Client,
     },
     push::Pulse,
     store::{NewKey, Seat, TestDb},
@@ -493,11 +493,33 @@ async fn a_member_uses_only_what_is_shared() {
     assert!(!server.openrouter.offered(&sam.id, "image_gen"));
 
     // Each of the others comes with its own switch; no speaker is set up, so voice fails on.
-    server.share(SharedUse::Media, true).await;
+    let kling = SetServerKey {
+        service: ServerServiceKey::Kling,
+        api_key: Some(SecretText::new("example-kling-token")),
+    };
+    let saved = server.admin.call(&kling).await.unwrap();
+    assert!(saved.can_use_kling);
+    assert!(
+        !sam.client
+            .call(&GetServerKeys {})
+            .await
+            .unwrap()
+            .can_use_kling
+    );
+
+    let people = server.share(SharedUse::Media, true).await;
+    let access = sam.client.call(&GetServerKeys {}).await.unwrap();
+    assert!(access.can_use_kling && access.keys.is_empty());
+    assert!(
+        people.uses.iter().any(|state| {
+            state.shared_use == SharedUse::Media && state.service.contains("Kling")
+        })
+    );
     server.share(SharedUse::MemorySearch, true).await;
     server.share(SharedUse::Voice, true).await;
     assert_eq!(chat(&sam.client).await, None);
     assert!(server.openrouter.offered(&sam.id, "image_gen"));
+    assert!(server.openrouter.offered(&sam.id, "video_gen"));
     assert_eq!(say(&sam.client, "Edit with a mask and markup").await, None);
     let auth = sam.client.call(&GetProviderAuth {}).await.unwrap();
     assert!(auth.embeddings_enabled);

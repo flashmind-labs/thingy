@@ -602,7 +602,7 @@ export interface ImageEditModelOption {
 export const CUSTOM_MODEL_PICK = "__custom__";
 
 const CURATED_EDIT_MODELS: readonly {
-  serviceKey: "fal" | "venice" | "openrouter" | "google" | "open_ai";
+  serviceKey: "fal" | "venice" | "openrouter" | "google" | "open_ai" | "kling";
   id: string;
   label: string;
   service: string;
@@ -618,6 +618,7 @@ const CURATED_EDIT_MODELS: readonly {
   { serviceKey: "openrouter", id: "openrouter:black-forest-labs/flux-3-1-image", label: "FLUX 3.1 (OpenRouter)", service: "OpenRouter" },
   { serviceKey: "open_ai", id: "openai:gpt-image-2.6-flare", label: "GPT-Image 2.6 (OpenAI)", service: "OpenAI" },
   { serviceKey: "openrouter", id: "openrouter:openai/gpt-image-2.5-flare", label: "GPT-Image 2.5 (OpenRouter)", service: "OpenRouter" },
+  { serviceKey: "kling", id: "kling:kling-4.0", label: "Kling 4.0 (Kling)", service: "Kling" },
 ];
 
 /// Lists `service:model` choices backed by keys connected on the server, falling back

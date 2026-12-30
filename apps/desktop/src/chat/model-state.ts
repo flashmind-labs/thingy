@@ -1,11 +1,57 @@
 // Per-chat model overrides and pure view-model helpers for the Beep-style
 // combined model and thinking picker in the composer.
 
-import { formatContext, isChatGptModel, pricePair, seconds, SHOWN, takesThinking, typedModel, vendorOf, type ListedModel, type ProviderAuthStatus } from "../settings/models-state.ts";
+import { formatContext, isChatGptModel, pricePair, seconds, SHOWN, takesThinking, typedModel, vendorOf, type ListedModel, type ProviderAuthStatus, type ServerKeysStatus } from "../settings/models-state.ts";
 import { pickLabel, THINKING_PICKS, type ThinkingLevel } from "./thinking-state.ts";
 
+export const KLING_VIDEO_MODEL = "kling:kling-4.0";
+export const KLING_VIDEO_LABEL = "Kling 4.0";
+export const MAX_KLING_REFERENCES = 10;
+export const MAX_IMAGE_GEN_REFERENCES = 4;
+
+/// Video model selectable directly from the chat composer.
+export type VideoPromptModel = typeof KLING_VIDEO_MODEL;
+
+/// Image or video generation model selected directly in the chat composer.
+export type MediaPromptPick =
+  | { readonly kind: "image"; readonly id: string; readonly label: string }
+  | { readonly kind: "video"; readonly id: VideoPromptModel; readonly label: string };
+
+/// Curated text-to-image model option backed by a connected service key.
+export interface ImagePromptModelOption {
+  readonly id: string;
+  readonly editId: string | null;
+  readonly label: string;
+  readonly service: string;
+}
+
+const CURATED_IMAGE_MODELS: readonly {
+  readonly serviceKey: "openrouter" | "google" | "open_ai" | "fal" | "venice" | "kling" | "zai";
+  readonly id: string;
+  readonly editId: string | null;
+  readonly label: string;
+  readonly service: string;
+}[] = [
+  { serviceKey: "openrouter", id: "openrouter:google/gemini-nano-banana-3", editId: "openrouter:google/gemini-nano-banana-3", label: "Nano Banana 3", service: "OpenRouter" },
+  { serviceKey: "google", id: "google:gemini-nano-banana-3", editId: "google:gemini-nano-banana-3", label: "Nano Banana 3", service: "Google AI" },
+  { serviceKey: "open_ai", id: "openai:gpt-image-2.6-flare", editId: "openai:gpt-image-2.6-flare", label: "GPT-Image 2.6", service: "OpenAI" },
+  { serviceKey: "openrouter", id: "openrouter:openai/gpt-image-2.5-flare", editId: "openrouter:openai/gpt-image-2.5-flare", label: "GPT-Image 2.5", service: "OpenRouter" },
+  { serviceKey: "openrouter", id: "openrouter:qwen/qwen-image-3-pro", editId: "openrouter:qwen/qwen-image-3-pro", label: "Qwen-Image-3 Pro", service: "OpenRouter" },
+  { serviceKey: "openrouter", id: "openrouter:qwen/qwen-image-3", editId: "openrouter:qwen/qwen-image-3", label: "Qwen-Image-3", service: "OpenRouter" },
+  { serviceKey: "fal", id: "fal:fal-ai/flux-2", editId: "fal:fal-ai/flux-2/edit", label: "FLUX.2", service: "fal" },
+  { serviceKey: "venice", id: "venice:flux-3-1-image-fast", editId: "venice:flux-3-1-image-fast-edit", label: "FLUX 3.1 Fast", service: "Venice" },
+  { serviceKey: "openrouter", id: "openrouter:black-forest-labs/flux-3-1-image", editId: "openrouter:black-forest-labs/flux-3-1-image", label: "FLUX 3.1", service: "OpenRouter" },
+  { serviceKey: "kling", id: "kling:kling-4.0", editId: "kling:kling-4.0", label: "Kling 4.0", service: "Kling" },
+  { serviceKey: "zai", id: "zai:glm-image", editId: null, label: "GLM Image", service: "Z.ai" },
+];
+
+/// One-based attached image reference passed to `image_gen` or `video_gen`.
+export interface MediaReference {
+  readonly attached: number;
+}
+
 /// Model provider shown in the model picker's left rail.
-export type ModelPickerProvider = "chat_gpt" | "open_router";
+export type ModelPickerProvider = "chat_gpt" | "open_router" | "images" | "kling";
 
 /// One entry in the model picker's left provider rail.
 export interface ProviderRailItem {
@@ -14,23 +60,66 @@ export interface ProviderRailItem {
   readonly enabled: boolean;
 }
 
+/// Whether Kling generation is available from `server_keys`.
+export function klingAvailable(serverKeys: ServerKeysStatus | null): boolean {
+  if (!serverKeys) return false;
+  if (serverKeys.can_change) {
+    return serverKeys.keys.some(entry => entry.service === "kling" && entry.configured);
+  }
+  return serverKeys.can_use_kling === true;
+}
+
+/// Connected text-to-image models available in the chat composer.
+export function availableImageModels(
+  providerAuth: ProviderAuthStatus | null,
+  serverKeys: ServerKeysStatus | null,
+): readonly ImagePromptModelOption[] {
+  const isMember = providerAuth?.can_change === false || serverKeys?.can_change === false;
+  const openrouter = !isMember && providerAuth?.openrouter_connected === true;
+  const kling = klingAvailable(serverKeys);
+  const configured = !isMember && serverKeys?.can_change
+    ? new Set<string>(serverKeys.keys.filter(entry => entry.configured).map(entry => entry.service))
+    : null;
+
+  return CURATED_IMAGE_MODELS.filter(item => {
+    if (item.serviceKey === "openrouter") return openrouter;
+    if (item.serviceKey === "kling") return kling;
+    return configured?.has(item.serviceKey) === true;
+  }).map(({ id, editId, label, service }) => ({ id, editId, label, service }));
+}
+
 /// Which provider serves `id`.
-export function providerOfModel(id: string): ModelPickerProvider {
+export function providerOfModel(id: string): "chat_gpt" | "open_router" {
   return isChatGptModel(id) ? "chat_gpt" : "open_router";
 }
 
-/// Providers shown in the model picker's left rail, enabled when chats can run on them or present in `models`.
-export function providerRailItems(providerAuth: ProviderAuthStatus | null, models: readonly ListedModel[]): readonly ProviderRailItem[] {
+/// Providers shown in the model picker's left rail, enabled when chats, images or Kling video can run on them.
+export function providerRailItems(
+  providerAuth: ProviderAuthStatus | null,
+  models: readonly ListedModel[],
+  serverKeys: ServerKeysStatus | null = null,
+  mediaPick: MediaPromptPick | null = null,
+): readonly ProviderRailItem[] {
   const hasChatGpt = providerAuth ? providerAuth.chatgpt_connected : models.some(model => isChatGptModel(model.id));
   const hasOpenRouter = providerAuth ? providerAuth.openrouter_connected && providerAuth.openrouter_chat !== false : models.some(model => !isChatGptModel(model.id));
+  const hasImages = mediaPick?.kind === "image" || availableImageModels(providerAuth, serverKeys).length > 0;
+  const hasKling = mediaPick?.kind === "video" || klingAvailable(serverKeys);
   return [
     { id: "chat_gpt", label: "ChatGPT", enabled: hasChatGpt },
     { id: "open_router", label: "OpenRouter", enabled: hasOpenRouter },
+    ...(hasImages || providerAuth !== null || serverKeys !== null ? [{ id: "images" as const, label: "Images", enabled: hasImages }] : []),
+    ...(hasKling || serverKeys !== null ? [{ id: "kling" as const, label: "Kling", enabled: hasKling }] : []),
   ];
 }
 
 /// Picks which provider rail tab to highlight when opening the model picker.
-export function initialPickerProvider(activeId: string, rail: readonly ProviderRailItem[]): ModelPickerProvider {
+export function initialPickerProvider(
+  activeId: string,
+  rail: readonly ProviderRailItem[],
+  mediaPick: MediaPromptPick | null = null,
+): ModelPickerProvider {
+  if (mediaPick?.kind === "image" && rail.some(item => item.id === "images" && item.enabled)) return "images";
+  if (mediaPick?.kind === "video" && rail.some(item => item.id === "kling" && item.enabled)) return "kling";
   const active = providerOfModel(activeId);
   if (rail.some(item => item.id === active && item.enabled)) return active;
   return rail.find(item => item.enabled)?.id ?? active;
@@ -48,6 +137,7 @@ const KNOWN_WORDS: Readonly<Record<string, string>> = {
   gpt: "GPT",
   grok: "Grok",
   kimi: "Kimi",
+  kling: "Kling",
   llama: "Llama",
   minimax: "MiniMax",
   mistral: "Mistral",
@@ -169,8 +259,11 @@ function vendorLabel(model: ListedModel): string {
 /// One row of the composer model picker's left column.
 export type ChatModelRow =
   | { kind: "default"; model: string; label: string; note: string; thinking: ThinkingLevel | null }
+  | { kind: "normal_chat"; model: string; label: string; note: string; thinking: null }
   | { kind: "listed"; model: ListedModel; label: string; note: string; thinking: ThinkingLevel | null }
-  | { kind: "typed"; id: string; label: string; note: string; thinking: ThinkingLevel | null };
+  | { kind: "typed"; id: string; label: string; note: string; thinking: ThinkingLevel | null }
+  | { kind: "image"; id: string; label: string; note: string; thinking: null }
+  | { kind: "video"; id: VideoPromptModel; label: string; note: string; thinking: null };
 
 /// Search results for the left column: rows to display and how many extra matched.
 export interface ChatModelSearch {
@@ -232,16 +325,57 @@ function duplicateNote(model: ListedModel, peers: readonly ListedModel[], search
 /// reading (e.g. `sonnet high`) when a search word names a thinking level, and a typed
 /// `vendor/model` or `openai:<model>` fallback when not listed. When `provider` is set,
 /// rows are scoped to that provider.
+const TYPED_IMAGE_MODEL = /^(?:openrouter|openai|google|fal|venice|kling|zai):[a-z0-9][a-z0-9._/-]{0,190}$/i;
+
 export function chatModelRows(
   models: readonly ListedModel[],
   defaultModel: ListedModel,
   query: string,
   provider?: ModelPickerProvider,
+  options?: {
+    readonly includeKling?: boolean;
+    readonly imageModels?: readonly ImagePromptModelOption[];
+    readonly activeChatLabel?: string;
+  },
 ): ChatModelSearch {
-  const scoped = provider ? models.filter(model => providerOfModel(model.id) === provider) : models;
-  const includeDefault = !provider || providerOfModel(defaultModel.id) === provider;
   const trimmed = query.trim();
   const words = wordsOf(trimmed);
+  const chatNote = options?.activeChatLabel || (defaultModel.id ? shortModelName(defaultModel.name) : "Chat");
+  const backHaystack = normalizeSearch(`normal chat default ${chatNote}`);
+  const klingHaystack = normalizeSearch(`${KLING_VIDEO_LABEL} ${KLING_VIDEO_MODEL} kling video`);
+  const klingMatches = !words.length || words.every(word => klingHaystack.includes(word));
+  const imageModels = options?.imageModels ?? [];
+
+  if (provider === "images") {
+    const rows: ChatModelRow[] = [];
+    if (!words.length || words.every(word => backHaystack.includes(word))) {
+      rows.push({ kind: "normal_chat", model: defaultModel.id, label: "Normal chat", note: chatNote, thinking: null });
+    }
+    for (const item of imageModels) {
+      const haystack = normalizeSearch(`${item.label} ${item.service} ${item.id} image`);
+      if (!words.length || words.every(word => haystack.includes(word))) {
+        rows.push({ kind: "image", id: item.id, label: item.label, note: item.service, thinking: null });
+      }
+    }
+    if (TYPED_IMAGE_MODEL.test(trimmed) && !imageModels.some(item => item.id.toLowerCase() === trimmed.toLowerCase())) {
+      rows.push({ kind: "image", id: trimmed, label: `Use ${trimmed}`, note: "Custom image model", thinking: null });
+    }
+    return { rows, more: 0 };
+  }
+
+  if (provider === "kling") {
+    const rows: ChatModelRow[] = [];
+    if (!words.length || words.every(word => backHaystack.includes(word))) {
+      rows.push({ kind: "normal_chat", model: defaultModel.id, label: "Normal chat", note: chatNote, thinking: null });
+    }
+    if (klingMatches) {
+      rows.push({ kind: "video", id: KLING_VIDEO_MODEL, label: KLING_VIDEO_LABEL, note: "Text & image references", thinking: null });
+    }
+    return { rows, more: 0 };
+  }
+
+  const scoped = provider ? models.filter(model => providerOfModel(model.id) === provider) : models;
+  const includeDefault = Boolean(defaultModel.id) && (!provider || providerOfModel(defaultModel.id) === provider);
   const searching = words.length > 0;
   const groups = shortNameGroups(scoped);
   const defaultShort = shortModelName(defaultModel.name);
@@ -258,6 +392,18 @@ export function chatModelRows(
   const exactFound = filterModels(scoped, words);
   const exactShown = exactFound.slice(0, SHOWN);
   const rows: ChatModelRow[] = exactShown.map(model => makeListed(model, null));
+
+  if (searching && !provider) {
+    for (const item of imageModels) {
+      const haystack = normalizeSearch(`${item.label} ${item.service} ${item.id} image`);
+      if (words.every(word => haystack.includes(word))) {
+        rows.push({ kind: "image", id: item.id, label: item.label, note: `Image · ${item.service}`, thinking: null });
+      }
+    }
+    if (options?.includeKling && klingMatches) {
+      rows.push({ kind: "video", id: KLING_VIDEO_MODEL, label: KLING_VIDEO_LABEL, note: "Video · Kling", thinking: null });
+    }
+  }
 
   const defaultMatches = includeDefault && (!words.length || words.every(word => defaultText.includes(word)));
   if (defaultMatches) {
@@ -302,13 +448,16 @@ export function chatModelRowKey(row: ChatModelRow): string {
   const tail = row.thinking ? `:${row.thinking}` : "";
   switch (row.kind) {
     case "default": return `default${tail}`;
+    case "normal_chat": return "normal-chat";
     case "listed": return `m-${row.model.id}${tail}`;
     case "typed": return `t-${row.id}${tail}`;
+    case "image": return `i-${row.id}`;
+    case "video": return `v-${row.id}`;
   }
 }
 
 /// The model id picking `row` sets (null clears the override back to Settings' default).
-export function chatModelRowValue(row: ChatModelRow): string | null {
+export function chatModelRowValue(row: Exclude<ChatModelRow, { kind: "image" | "video" | "normal_chat" }>): string | null {
   switch (row.kind) {
     case "default": return null;
     case "listed": return row.model.id;
@@ -322,9 +471,12 @@ export function chatModelHeading(
   index: number,
   query: string,
   provider?: ModelPickerProvider,
-): "ChatGPT plan" | "Recommended" | "All models" | null {
+): "ChatGPT plan" | "Recommended" | "All models" | "Images" | "Video" | null {
   const row = rows[index];
-  if (query.trim() || row?.kind !== "listed") return null;
+  if (query.trim()) return null;
+  if (row?.kind === "image") return rows[index - 1]?.kind === "image" ? null : "Images";
+  if (row?.kind === "video") return rows[index - 1]?.kind === "video" ? null : "Video";
+  if (row?.kind !== "listed") return null;
   if (provider === "chat_gpt") return null;
   const group = isChatGptModel(row.model.id) ? "ChatGPT plan" : row.model.suggested ? "Recommended" : "All models";
   const before = rows[index - 1];
@@ -338,6 +490,9 @@ export function chatModelHeading(
 export function chatModelTooltip(row: ChatModelRow): string {
   switch (row.kind) {
     case "default": return `Settings default (${row.model})`;
+    case "normal_chat": return "Return to normal chat";
+    case "image": return `Generate image with ${row.label} (${row.id})`;
+    case "video": return `Generate video with ${row.label} (${row.id})`;
     case "typed": return isChatGptModel(row.id) ? `Use ChatGPT model ${row.id}` : `Use custom OpenRouter id ${row.id}`;
     case "listed": {
       const details = [
@@ -441,4 +596,97 @@ export function placeModelPicker(
   }
 
   return { top: under, left, width, maxHeight: Math.max(120, below) };
+}
+
+// ---------- Image & Kling video composer prompt helpers ----------
+
+export type PreparedMediaPrompt =
+  | { readonly ok: true; readonly prompt: string }
+  | { readonly ok: false; readonly error: string };
+
+/// Prompt placeholder shown while an image or Kling video generator is active in the composer.
+export function mediaAskPlaceholder(mediaPick: MediaPromptPick, attachedPictures: number): string {
+  if (mediaPick.kind === "image") {
+    if (attachedPictures === 1) return "Describe the image using this reference image…";
+    if (attachedPictures > 1) return "Describe the image using these reference images…";
+    return `Describe the image to make with ${mediaPick.label}…`;
+  }
+  if (attachedPictures === 1) return "Describe the video using this reference image…";
+  if (attachedPictures > 1) return "Describe the video using these reference images…";
+  return "Describe the video to make with Kling…";
+}
+
+/// Builds 1-based `[{"attached": 1}, ...]` references, or `null` past `max`.
+export function buildMediaReferences(attachedPictures: number, max: number): readonly MediaReference[] | null {
+  if (!Number.isInteger(attachedPictures) || attachedPictures < 0 || attachedPictures > max) {
+    return null;
+  }
+  return Array.from({ length: attachedPictures }, (_, index) => ({ attached: index + 1 }));
+}
+
+const MEDIA_DIRECTIVE_TEXT_TAIL =
+  /\n\n\[Thingy (?:image: use image_gen|video: use video_gen) with model [a-z0-9]+:[a-z0-9._/-]+(?: and (?:images|references) \[\{"attached":\d+\}(?:,\{"attached":\d+\})*\])?\]$/i;
+
+const MEDIA_DIRECTIVE_HTML_TAIL =
+  /(?:\s*<p>\[Thingy (?:image: use image_gen|video: use video_gen) with model [a-z0-9]+:[a-z0-9._/-]+(?: and (?:images|references) \[\{(?:"|&quot;)attached(?:"|&quot;):\d+\}(?:,\{(?:"|&quot;)attached(?:"|&quot;):\d+\})*\])?\]<\/p>|(?:<br\s*\/?>){2}\[Thingy (?:image: use image_gen|video: use video_gen) with model [a-z0-9]+:[a-z0-9._/-]+(?: and (?:images|references) \[\{(?:"|&quot;)attached(?:"|&quot;):\d+\}(?:,\{(?:"|&quot;)attached(?:"|&quot;):\d+\})*\])?\])\s*$/i;
+
+/// Removes an earlier trailing media directive so re-editing a queued prompt stays clean.
+export function stripMediaDirective(text: string): string {
+  return text.replace(MEDIA_DIRECTIVE_TEXT_TAIL, "");
+}
+
+/// Removes the trailing composer `image_gen` or `video_gen` directive from rendered user bubble HTML without touching user text.
+export function cleanMediaDirectiveHtml(html: string): string {
+  if (!html.includes("[Thingy image: use image_gen") && !html.includes("[Thingy video: use video_gen")) return html;
+  return html.replace(MEDIA_DIRECTIVE_HTML_TAIL, "");
+}
+
+/// Formats an outgoing chat message so `image_gen` or `video_gen` receives the chosen model
+/// and any 1-based attached reference images, rejecting invalid reference counts visibly.
+export function prepareMediaPrompt(input: {
+  readonly text: string;
+  readonly attachedPictures: number;
+  readonly pick: MediaPromptPick;
+}): PreparedMediaPrompt {
+  const { pick } = input;
+  const maxRefs = pick.kind === "video" ? MAX_KLING_REFERENCES : MAX_IMAGE_GEN_REFERENCES;
+  const references = buildMediaReferences(input.attachedPictures, maxRefs);
+  if (references === null) {
+    return {
+      ok: false,
+      error: pick.kind === "video"
+        ? `Kling 4.0 takes up to ${MAX_KLING_REFERENCES} reference images in one message`
+        : `Image generation takes up to ${MAX_IMAGE_GEN_REFERENCES} reference images in one message`,
+    };
+  }
+
+  const summary = stripMediaDirective(input.text).trim();
+  if (!summary && references.length === 0) {
+    return {
+      ok: false,
+      error: pick.kind === "video"
+        ? "Describe the video to make with Kling"
+        : `Describe the image to make with ${pick.label}`,
+    };
+  }
+
+  if (pick.kind === "image") {
+    const curated = CURATED_IMAGE_MODELS.find(item => item.id === pick.id);
+    if (references.length > 0 && curated && curated.editId === null) {
+      return { ok: false, error: `${pick.label} only makes new images from text` };
+    }
+    const modelId = references.length > 0 && curated?.editId ? curated.editId : pick.id;
+    const visible = summary || `Make an image from the attached reference ${references.length === 1 ? "image" : "images"}.`;
+    const directive = references.length > 0
+      ? `[Thingy image: use image_gen with model ${modelId} and images ${JSON.stringify(references)}]`
+      : `[Thingy image: use image_gen with model ${modelId}]`;
+    return { ok: true, prompt: `${visible}\n\n${directive}` };
+  }
+
+  const visible = summary || `Make a video from the attached reference ${references.length === 1 ? "image" : "images"}.`;
+  const directive = references.length > 0
+    ? `[Thingy video: use video_gen with model ${pick.id} and references ${JSON.stringify(references)}]`
+    : `[Thingy video: use video_gen with model ${pick.id}]`;
+
+  return { ok: true, prompt: `${visible}\n\n${directive}` };
 }

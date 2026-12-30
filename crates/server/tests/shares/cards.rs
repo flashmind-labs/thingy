@@ -17,7 +17,7 @@ use thingy_server::{
     browser::BrowserHost,
     protocol::{
         AddSecret, AnswerApproval, Approval, ApprovalDecision, DeleteTurn, GetEvents, HistoryEntry,
-        ListSecretAllows, SecretText, SetOnePassword,
+        ListSecretAllows, SecretText, ServerServiceKey, SetOnePassword, SetServerKey,
         desktop::{Request, Window},
     },
 };
@@ -1276,4 +1276,58 @@ async fn a_routine_that_starts_from_scratch_does_not_see_what_an_event_left() {
 
     assert_eq!(h.card(own).await, None);
     assert_eq!(h.memories().await, ["one"]);
+}
+
+#[tokio::test]
+async fn kling_lists_video_models_and_waits_for_approval() {
+    let h = Harness::new().await;
+    h.client()
+        .call(&SetServerKey {
+            service: ServerServiceKey::Kling,
+            api_key: Some(SecretText::new("example-kling-token")),
+        })
+        .await
+        .unwrap();
+
+    let chat = Uuid::new_v4();
+    for (makes, ask) in [("video", "list videos"), ("picture", "list pictures")] {
+        let call = format!(r#"media_models {{"makes":"{makes}","query":"kling"}}"#);
+        h.model.script(&[&call], Then::Reply);
+        h.say(chat, ask).await;
+    }
+    let requests = h.model.requests();
+    let listed = requests
+        .iter()
+        .flat_map(|request| &request.messages)
+        .filter(|message| message.role == Role::Tool && message.content.contains("kling:kling-4.0"))
+        .count();
+    assert!(listed >= 2);
+
+    let card = h
+        .card_of(
+            chat,
+            "video_gen",
+            json!({"prompt": "A bird flies", "seconds": 5}),
+        )
+        .await;
+    assert_eq!(field(&card, "Model"), Some("kling-4.0 on Kling"));
+    assert_eq!(field(&card, "Length"), Some("5 seconds"));
+    assert_eq!(field(&card, "Sends"), None);
+
+    let args = json!({
+        "model": "kling:kling-4.0",
+        "prompt": "The bird circles the tower",
+        "references": [{"attached": 1}, {"attached": 2}],
+    });
+    h.model.script(&[&format!("video_gen {args}")], Then::Reply);
+    let tiny_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let mut request = super::message(chat, "Use both pictures as references", Vec::new());
+    request.images = vec![tiny_png.into(), tiny_png.into()];
+    let mut replies = h.client().stream(&request).await.unwrap();
+    while replies.next().await.unwrap().is_some() {}
+
+    let (query, card) = h.card(chat).await.expect("reference video approval");
+    assert_eq!(field(&card, "Model"), Some("kling-4.0 on Kling"));
+    assert_eq!(field(&card, "Sends"), Some("2 pictures from this chat"));
+    h.answer_card(chat, &query, DENY).await;
 }

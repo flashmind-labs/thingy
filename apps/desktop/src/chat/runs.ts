@@ -4,7 +4,7 @@ import { turnState } from "./turn-state.ts";
 import { invalidateTranscript, repeatsShared, setSession, setView, shownTurn, turnsOf, viewOf, type Turn } from "./transcript.ts";
 import { isHeldFile } from "../share/held-files.ts";
 import { closePanel, panelKind } from "./panel.ts";
-import { attached, drawAttached } from "./attach.ts";
+import { attachError, attached, drawAttached } from "./attach.ts";
 import { drawChats, loadChats, touch } from "./chats.ts";
 import { changed, entry, here, live, newId, queued, S, stopping } from "../bar/core.ts";
 import { refreshHints } from "../bar/hints.ts";
@@ -40,7 +40,8 @@ import { mentionsIn } from "./mentions.tsx";
 import { attachmentsWait, carries, deniesCard, route, type QueuedPrompt } from "./queue-state.ts";
 import { useReconnecting } from "../ui/server-connection.tsx";
 import { cancelDictation } from "./dictation.ts";
-import { modelToSend } from "./model.ts";
+import { chatModels, modelToSend } from "./model.ts";
+import { prepareMediaPrompt } from "./model-state.ts";
 import { beganWithPicks } from "./picks-sync.ts";
 import { thinkingToSend } from "./thinking.ts";
 
@@ -442,6 +443,20 @@ export async function send(message: string, spoken = false) {
     prompt.text = edit.text;
     prompt.pics = [draft.url, ...(edit.guide ? [edit.guide] : []), ...pictures];
     closePanel();
+  } else if (!spoken) {
+    const { mediaPick } = chatModels.getState();
+    if (mediaPick && (prompt.text || carries(prompt))) {
+      const prepared = prepareMediaPrompt({
+        text: prompt.text,
+        attachedPictures: prompt.pics.length,
+        pick: mediaPick,
+      });
+      if (!prepared.ok) {
+        attachError(prepared.error);
+        return;
+      }
+      prompt.text = prepared.prompt;
+    }
   }
   const withAttachments = carries(prompt);
   if (!prompt.text && !withAttachments) return;

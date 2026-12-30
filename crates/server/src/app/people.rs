@@ -116,6 +116,7 @@ impl App {
                 google,
                 key(ServerServiceKey::Fal, "fal"),
                 key(ServerServiceKey::Venice, "Venice"),
+                key(ServerServiceKey::Kling, "Kling"),
                 key(ServerServiceKey::Zai, "Z.ai"),
                 key(ServerServiceKey::Meshy, "Meshy"),
             ]

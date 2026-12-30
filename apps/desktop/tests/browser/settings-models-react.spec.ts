@@ -77,6 +77,7 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
       { service: "eleven_labs", configured: false, source: "none" },
       { service: "mistral", configured: false, source: "none" },
       { service: "open_ai", configured: false, source: "none" },
+      { service: "kling", configured: false, source: "none" },
     ],
   };
   const savedKeys = {
@@ -86,6 +87,7 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
       { service: "eleven_labs", configured: true, source: "saved" },
       { service: "mistral", configured: false, source: "none" },
       { service: "open_ai", configured: false, source: "none" },
+      { service: "kling", configured: false, source: "none" },
     ],
   };
   await openDesktop(page, {
@@ -100,7 +102,7 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
   });
   const sheet = await openSettings(page);
   await sheet.getByRole("button", { name: /^Models/ }).click();
-  for (const [name, logo] of [["ChatGPT plan", "openai"], ["OpenRouter", "openrouter"], ["Firecrawl", "firecrawl"], ["Google AI", "gemini"]] as const) {
+  for (const [name, logo] of [["ChatGPT plan", "openai"], ["OpenRouter", "openrouter"], ["Firecrawl", "firecrawl"], ["Google AI", "gemini"], ["Kling", "kling"]] as const) {
     await expect(sheet.getByRole("group", { name, exact: true }).locator(".dvendor svg")).toBeVisible();
     await expect(sheet.getByRole("group", { name, exact: true }).locator(".dvendor")).toHaveAttribute("data-logo", logo);
   }

@@ -6,7 +6,8 @@ import { createStore } from "zustand";
 import { changeListeners, PANE, S, type LinkState } from "../bar/core.ts";
 import { onShownChange } from "../ui/active.ts";
 import { invoke, listen } from "../ui/tauri.ts";
-import type { ListedModel, ModelProviderAuth, OwnerModelChoices, OwnerModels, ProviderAuthStatus } from "../settings/models-state.ts";
+import type { ListedModel, ModelProviderAuth, OwnerModelChoices, OwnerModels, ProviderAuthStatus, ServerKeysStatus } from "../settings/models-state.ts";
+import { klingAvailable, type MediaPromptPick } from "./model-state.ts";
 import { adopt, choose, normalizeThinking, overrideOf, picksOf, savePicks, storedPicks, type Picks, type ThinkingLevel } from "./thinking-state.ts";
 
 const STORE_KEY = "chat.model";
@@ -16,6 +17,8 @@ export interface ChatModelsState {
   owner: OwnerModels | null;
   choices: ListedModel[] | null;
   providerAuth: ProviderAuthStatus | null;
+  serverKeys: ServerKeysStatus | null;
+  mediaPick: MediaPromptPick | null;
   picks: Picks<string>;
   session: string | null;
 }
@@ -24,17 +27,22 @@ export const chatModels = createStore<ChatModelsState>(() => ({
   owner: null,
   choices: null,
   providerAuth: null,
+  serverKeys: null,
+  mediaPick: null,
   picks: storedPicks(STORE_KEY, STORED),
   session: S.session,
 }));
 
-changeListeners.push(now => chatModels.setState({ session: now.session }));
+changeListeners.push(now => chatModels.setState(prev => ({
+  session: now.session,
+  mediaPick: now.session === prev.session ? prev.mediaPick : null,
+})));
 
 let loading = false;
 let loaded = false;
 
-/// Loads `owner_models`, `owner_model_choices` and `provider_auth` once when linked, so
-/// the composer shows Settings' default model/thinking and first-run setup when needed.
+/// Loads `owner_models`, `owner_model_choices`, `provider_auth` and `server_keys` once when linked,
+/// so the composer shows Settings' default model/thinking and available media generators.
 export function ensureChatModelsLoaded() {
   if (S.link !== "linked" || loaded || loading) return;
   loading = true;
@@ -42,13 +50,15 @@ export function ensureChatModelsLoaded() {
     invoke<OwnerModels | null>("owner_models").catch(() => null),
     invoke<OwnerModelChoices | null>("owner_model_choices").catch(() => null),
     invoke<ProviderAuthStatus | null>("provider_auth").catch(() => null),
-  ]).then(([owner, listed, providerAuth]) => {
+    invoke<ServerKeysStatus | null>("server_keys").catch(() => null),
+  ]).then(([owner, listed, providerAuth, serverKeys]) => {
     loading = false;
-    loaded = owner !== null || listed !== null || providerAuth !== null;
+    loaded = owner !== null || listed !== null || providerAuth !== null || serverKeys !== null;
     chatModels.setState(prev => ({
       owner: owner ?? prev.owner,
       choices: listed ? listed.models : prev.choices,
       providerAuth: providerAuth ?? prev.providerAuth,
+      serverKeys: serverKeys ?? prev.serverKeys,
     }));
   });
 }
@@ -71,9 +81,45 @@ export function syncModelChoices(choices: ListedModel[] | null) {
   chatModels.setState({ choices });
 }
 
+function stillAllowed(
+  pick: MediaPromptPick | null,
+  providerAuth: ProviderAuthStatus | null,
+  serverKeys: ServerKeysStatus | null,
+): MediaPromptPick | null {
+  if (!pick) return null;
+  if (pick.kind === "video") return serverKeys !== null && !klingAvailable(serverKeys) ? null : pick;
+  const colon = pick.id.indexOf(":");
+  const prefix = colon > 0 ? pick.id.slice(0, colon).toLowerCase() : "";
+  if (prefix === "kling") return serverKeys !== null && !klingAvailable(serverKeys) ? null : pick;
+  const isMember = providerAuth?.can_change === false || serverKeys?.can_change === false;
+  if (isMember) return null;
+  if (prefix === "openrouter") {
+    return providerAuth !== null && !providerAuth.openrouter_connected ? null : pick;
+  }
+  if (!prefix || serverKeys === null) return pick;
+  const keyName = prefix === "openai" ? "open_ai" : prefix;
+  return serverKeys.keys.some(entry => entry.service === keyName && entry.configured) ? pick : null;
+}
+
 /// Keeps provider auth state in sync between Settings > Models and the welcome screen.
 export function syncProviderAuth(providerAuth: ProviderAuthStatus | null) {
-  chatModels.setState({ providerAuth });
+  chatModels.setState(prev => ({
+    providerAuth,
+    mediaPick: stillAllowed(prev.mediaPick, providerAuth, prev.serverKeys),
+  }));
+}
+
+/// Keeps server service keys in sync between Settings > Models and the composer.
+export function syncServerKeys(serverKeys: ServerKeysStatus | null) {
+  chatModels.setState(prev => ({
+    serverKeys,
+    mediaPick: stillAllowed(prev.mediaPick, prev.providerAuth, serverKeys),
+  }));
+}
+
+/// Selects or clears an image or video generator for the current chat composer without changing the chat's LLM pick.
+export function setMediaPick(mediaPick: MediaPromptPick | null) {
+  chatModels.setState({ mediaPick });
 }
 
 /// Signs the server in to `provider` through the browser, which takes as long as the user does.

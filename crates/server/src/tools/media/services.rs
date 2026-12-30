@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use async_trait::async_trait;
 use flashmind::{
     llm::{
-        MistralProvider, OpenAiCompatProfile, OpenAiProvider, OpenRouterProvider,
+        KlingProvider, MistralProvider, OpenAiCompatProfile, OpenAiProvider, OpenRouterProvider,
         elevenlabs::ElevenLabsProvider,
         image_edit::{ImageEditBackend, ImageEditProvider},
         openrouter::VideoPriceQuery,
@@ -49,6 +49,7 @@ pub(crate) enum Service {
     Google,
     Fal,
     Venice,
+    Kling,
     Zai,
     ElevenLabs,
     Mistral,
@@ -63,6 +64,7 @@ impl Service {
             Self::Google => ServerServiceKey::Google,
             Self::Fal => ServerServiceKey::Fal,
             Self::Venice => ServerServiceKey::Venice,
+            Self::Kling => ServerServiceKey::Kling,
             Self::Zai => ServerServiceKey::Zai,
             Self::ElevenLabs => ServerServiceKey::ElevenLabs,
             Self::Mistral => ServerServiceKey::Mistral,
@@ -77,6 +79,7 @@ impl Service {
             Self::Google => "Google AI",
             Self::Fal => "fal",
             Self::Venice => "Venice",
+            Self::Kling => "Kling",
             Self::Zai => "Z.ai",
             Self::ElevenLabs => "ElevenLabs",
             Self::Mistral => "Mistral",
@@ -124,11 +127,20 @@ impl Service {
             (Self::Venice, Making::Edit) => Some("flux-3-1-image-fast-edit"),
             (Self::Venice, Making::Video) => Some("wan-3-0-text-to-video"),
             (Self::Venice, Making::VideoFromPicture) => Some("wan-3-0-image-to-video"),
+            (
+                Self::Kling,
+                Making::Picture
+                | Making::Edit
+                | Making::Video
+                | Making::VideoFromPicture
+                | Making::VideoFromPictures,
+            ) => Some("kling-4.0"),
             (Self::Zai, Making::Picture) => Some("glm-image"),
             (
                 Self::OpenAi
                 | Self::Fal
                 | Self::Venice
+                | Self::Kling
                 | Self::Zai
                 | Self::ElevenLabs
                 | Self::Mistral,
@@ -171,6 +183,11 @@ impl Service {
             Self::OpenAi => compatible(OpenAiCompatProfile::OpenAi),
             Self::Google => native(ImageEditBackend::Google),
             Self::Fal => native(ImageEditBackend::Fal),
+            Self::Kling => Ok(Arc::new(KlingProvider::new(
+                key.to_owned(),
+                None,
+                Default::default(),
+            )?)),
             Self::Venice => compatible(OpenAiCompatProfile::Venice),
             Self::Zai => compatible(OpenAiCompatProfile::Zai),
             Self::ElevenLabs => Ok(Arc::new(ElevenLabsProvider::new(key.to_owned())?)),
@@ -303,10 +320,11 @@ impl Services {
     }
 
     /// The services as flashmind's model listing takes them.
-    pub(super) fn registry(&self) -> ProviderRegistry {
+    pub(super) fn registry(&self, making: Making) -> ProviderRegistry {
         let clients: HashMap<Provider, Arc<dyn LlmProvider>> = self
             .clients
             .iter()
+            .filter(|(service, _)| service.makes(making))
             .map(|(service, client)| {
                 let provider = match service {
                     Service::OpenRouter => Provider::OpenRouter,

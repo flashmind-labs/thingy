@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { openDesktop, startReply } from "./harness.ts";
+import { captureRun, openDesktop, pageErrors, runEvents, startReply } from "./harness.ts";
+
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 
 test("chat updates keep the composer, draft, caret and scroll", async ({ page }) => {
   const history = [{ role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "text", html: "<p>Answer</p>" }], replies: [], model: "" }];
@@ -405,4 +407,307 @@ test("memory preview waits 400 ms after the last edit", async ({ page }) => {
   await page.clock.fastForward(400);
   await preview.getByText("Avoids dairy").click();
   await expect(page.getByRole("option", { selected: true })).toContainText("Avoids dairy");
+});
+
+test("composer selects Kling 4.0 for text-to-video and attached reference images, keeps approval, and clears back to normal chat", async ({ page }) => {
+  const errors = pageErrors(page);
+  const owner = {
+    can_change: true,
+    chat: { model: "openai/gpt-6.3-astra", default: "openai/gpt-6.3-astra", picked: false, thinking: "medium", default_thinking: "low" },
+    voice: { model: "openai/gpt-6.3-astra", default: "openai/gpt-6.3-astra", picked: false, thinking: null, default_thinking: "low" },
+    background: null,
+    suggested: ["openai/gpt-6.3-astra", "anthropic/claude-sonnet-5.6"],
+    jobs: [],
+  };
+  await openDesktop(page, {
+    status: { link: "linked", signed_out: false, server: true, live: false, session: null },
+    owner_models: owner,
+    server_keys: {
+      can_change: true,
+      can_use_kling: true,
+      keys: [{ service: "kling", configured: true, source: "saved", last4: "9876" }],
+    },
+    send_prompt: { at: 1 },
+    open_session: [],
+    session_agents: [],
+    session_files: [],
+    session_sources: [],
+    list_apps: [],
+  });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "kling-chat" } }));
+
+  const ask = page.locator("#ask");
+  const modelBtn = page.locator("#modelAsk");
+  const sent = () => page.evaluate(() =>
+    window.__navigation.calls()
+      .filter(call => call.command === "send_prompt")
+      .map(call => ({
+        message: String(call.args.message),
+        images: Array.isArray(call.args.images) ? call.args.images.length : 0,
+        model: call.args.model ?? null,
+        thinking: call.args.thinking ?? null,
+      })),
+  );
+
+  await expect(modelBtn).toHaveAccessibleName("Model: GPT 6.3 Astra (default), Thinking: Medium (default)");
+
+  // Select Kling 4.0 directly in the composer model picker.
+  await modelBtn.click();
+  const dialog = page.getByRole("dialog", { name: "Provider, model and thinking" });
+  await dialog.getByRole("button", { name: "Kling" }).click();
+  await expect(dialog.getByRole("radiogroup", { name: "Thinking" })).toHaveCount(0);
+  await dialog.getByRole("option", { name: /Kling 4\.0/ }).click();
+
+  await expect(modelBtn).toHaveAccessibleName("Video model: Kling 4.0");
+  await expect(page.locator("#clearVideoAsk")).toBeVisible();
+  await expect(ask).toHaveAttribute("placeholder", "Describe the video to make with Kling…");
+
+  // 1. Text-only Kling video request: reaches video_gen with kling:kling-4.0, keeps chat model, and hides tool syntax while preserving user text.
+  await ask.fill("A paper lantern drifting down a quiet river at dusk");
+  await ask.press("Enter");
+  await expect.poll(() => sent().then(list => list.length)).toBe(1);
+  expect((await sent())[0]).toEqual({
+    message: "A paper lantern drifting down a quiet river at dusk\n\n[Thingy video: use video_gen with model kling:kling-4.0]",
+    images: 0,
+    model: null,
+    thinking: null,
+  });
+  await expect(page.locator(".dcoderen.user .said").first()).toHaveText("A paper lantern drifting down a quiet river at dusk");
+
+  // 2. Attached reference images with Kling 4.0: sends 1-based references and both attached JPEGs without exposing tool syntax.
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Attach" }).click();
+  await page.getByRole("menuitem", { name: "Files…" }).click();
+  await (await chooser).setFiles([
+    { name: "tower.png", mimeType: "image/png", buffer: PNG },
+    { name: "bird.png", mimeType: "image/png", buffer: PNG },
+  ]);
+  await expect(page.locator(".dthumb")).toHaveCount(2);
+  await expect(ask).toHaveAttribute("placeholder", "Describe the video using these reference images…");
+
+  await ask.fill("The bird circles the tower");
+  await ask.press("Enter");
+  await expect.poll(() => sent().then(list => list.length)).toBe(2);
+  expect((await sent())[1]).toEqual({
+    message: 'The bird circles the tower\n\n[Thingy video: use video_gen with model kling:kling-4.0 and references [{"attached":1},{"attached":2}]]',
+    images: 2,
+    model: null,
+    thinking: null,
+  });
+  await expect(page.locator(".dcoderen.user .said").nth(1)).toHaveText("The bird circles the tower");
+
+  // 3. Clearing Kling video returns the composer to normal chat and preserves plain messages.
+  await page.locator("#clearVideoAsk").click();
+  await expect(page.locator("#clearVideoAsk")).toHaveCount(0);
+  await expect(modelBtn).toHaveAccessibleName("Model: GPT 6.3 Astra (default), Thinking: Medium (default)");
+  await expect(ask).toHaveAttribute("placeholder", "Ask a follow-up…");
+
+  await ask.fill("Thanks, summarize our two ideas");
+  await ask.press("Enter");
+  await expect.poll(() => sent().then(list => list.length)).toBe(3);
+  expect((await sent())[2]).toEqual({
+    message: "Thanks, summarize our two ideas",
+    images: 0,
+    model: null,
+    thinking: null,
+  });
+
+  // 4. Re-selecting Kling 4.0 keeps the existing video_gen approval card flow.
+  await modelBtn.click();
+  await dialog.getByRole("button", { name: "Kling" }).click();
+  await dialog.getByRole("option", { name: /Kling 4\.0/ }).click();
+  await captureRun(page);
+  await ask.fill("Waves breaking over basalt cliffs");
+  await ask.press("Enter");
+  const reply = await runEvents(page);
+  await reply({ kind: "started", run_id: "run-video-approval", session_id: "kling-chat" });
+  await reply({
+    kind: "approval",
+    query_id: "video-call-1",
+    app: "Video",
+    action: "make a video",
+    fields: [
+      { label: "Video", value: "Waves breaking over basalt cliffs", item: null, email: null },
+      { label: "Model", value: "kling-4.0 on Kling", item: null, email: null },
+      { label: "Length", value: "5 seconds", item: null, email: null },
+    ],
+    arguments: JSON.stringify({ model: "kling:kling-4.0", prompt: "Waves breaking over basalt cliffs", seconds: 5 }),
+  });
+  const card = page.locator(".dinput .dcard");
+  await expect(card).toContainText("make a video?");
+  await expect(card).toContainText("kling-4.0 on Kling");
+  await card.getByRole("button", { name: "Deny", exact: true }).click();
+  await expect(card).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("member composer enables Kling only when shared media allows can_use_kling", async ({ page }) => {
+  const errors = pageErrors(page);
+  await openDesktop(page, {
+    status: { link: "linked", signed_out: false, server: true, live: false, session: null },
+    owner_models: null,
+    provider_auth: {
+      can_change: false,
+      needs_setup: false,
+      chatgpt_connected: false,
+      chatgpt_email: null,
+      chatgpt_plan: null,
+      chatgpt_usage_url: "https://chatgpt.com/settings/usage",
+      openrouter_connected: true,
+      openrouter_source: "config",
+      embeddings_enabled: true,
+      openrouter_chat: true,
+    },
+    server_keys: { can_change: false, can_use_kling: false, keys: [] },
+    open_session: [],
+    session_agents: [],
+    session_files: [],
+    session_sources: [],
+  });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "member-chat" } }));
+  await expect(page.locator("#modelAsk")).toHaveCount(0);
+
+  await page.evaluate(() => {
+    window.__navigation.respond("server_keys", { can_change: false, can_use_kling: true, keys: [] });
+    window.__navigation.emit("link-state", "linked");
+  });
+  await expect(page.locator("#modelAsk")).toBeVisible();
+  await page.locator("#modelAsk").click();
+  const dialog = page.getByRole("dialog", { name: "Provider, model and thinking" });
+  await expect(dialog.getByRole("button", { name: "Images" })).toBeEnabled();
+  await expect(dialog.getByRole("button", { name: "Kling" })).toBeEnabled();
+  expect(errors).toEqual([]);
+});
+
+test("composer selects image models for text-to-image and reference edits, enforces limits, and clears to normal chat", async ({ page }) => {
+  const errors = pageErrors(page);
+  const owner = {
+    can_change: true,
+    chat: { model: "openai/gpt-6.3-astra", default: "openai/gpt-6.3-astra", picked: false, thinking: "medium", default_thinking: "low" },
+    voice: { model: "openai/gpt-6.3-astra", default: "openai/gpt-6.3-astra", picked: false, thinking: null, default_thinking: "low" },
+    background: null,
+    suggested: ["openai/gpt-6.3-astra", "anthropic/claude-sonnet-5.6"],
+    jobs: [],
+  };
+  await openDesktop(page, {
+    status: { link: "linked", signed_out: false, server: true, live: false, session: null },
+    owner_models: owner,
+    provider_auth: {
+      can_change: true,
+      needs_setup: false,
+      chatgpt_connected: false,
+      chatgpt_email: null,
+      chatgpt_plan: null,
+      chatgpt_usage_url: "https://chatgpt.com/settings/usage",
+      openrouter_connected: true,
+      openrouter_source: "config",
+      embeddings_enabled: true,
+      openrouter_chat: true,
+    },
+    server_keys: {
+      can_change: true,
+      can_use_kling: true,
+      keys: [
+        { service: "fal", configured: true, source: "saved", last4: "1234" },
+        { service: "kling", configured: true, source: "saved", last4: "9876" },
+      ],
+    },
+    send_prompt: { at: 1 },
+    open_session: [],
+    session_agents: [],
+    session_files: [],
+    session_sources: [],
+    list_apps: [],
+  });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "image-chat" } }));
+
+  const ask = page.locator("#ask");
+  const modelBtn = page.locator("#modelAsk");
+  const sent = () => page.evaluate(() =>
+    window.__navigation.calls()
+      .filter(call => call.command === "send_prompt")
+      .map(call => ({
+        message: String(call.args.message),
+        images: Array.isArray(call.args.images) ? call.args.images.length : 0,
+        model: call.args.model ?? null,
+        thinking: call.args.thinking ?? null,
+      })),
+  );
+
+  // Pick Nano Banana 3 from the Images tab.
+  await modelBtn.click();
+  const dialog = page.getByRole("dialog", { name: "Provider, model and thinking" });
+  await dialog.getByRole("button", { name: "Images" }).click();
+  await expect(dialog.getByRole("radiogroup", { name: "Thinking" })).toHaveCount(0);
+  await expect(dialog.getByRole("option", { name: /Kling 4\.0/ })).toBeVisible();
+  await dialog.getByRole("option", { name: /Nano Banana 3/ }).click();
+
+  await expect(modelBtn).toHaveAccessibleName("Image model: Nano Banana 3");
+  await expect(page.locator("#clearImageAsk")).toBeVisible();
+  await expect(ask).toHaveAttribute("placeholder", "Describe the image to make with Nano Banana 3…");
+
+  // 1. Text-to-image sends image_gen directive without changing the chat LLM or exposing tool syntax in the bubble.
+  await ask.fill("A ceramic teapot on a mossy stone table");
+  await ask.press("Enter");
+  await expect.poll(() => sent().then(list => list.length)).toBe(1);
+  expect((await sent())[0]).toEqual({
+    message: "A ceramic teapot on a mossy stone table\n\n[Thingy image: use image_gen with model openrouter:google/gemini-nano-banana-3]",
+    images: 0,
+    model: null,
+    thinking: null,
+  });
+  await expect(page.locator(".dcoderen.user .said").first()).toHaveText("A ceramic teapot on a mossy stone table");
+
+  // 2. Switch to FLUX.2 (fal): attached pictures use the edit slug and reject > 4 reference images visibly.
+  await modelBtn.click();
+  await dialog.getByRole("option", { name: /FLUX\.2/ }).click();
+  await expect(modelBtn).toHaveAccessibleName("Image model: FLUX.2");
+
+  const chooserFive = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Attach" }).click();
+  await page.getByRole("menuitem", { name: "Files…" }).click();
+  await (await chooserFive).setFiles([
+    { name: "1.png", mimeType: "image/png", buffer: PNG },
+    { name: "2.png", mimeType: "image/png", buffer: PNG },
+    { name: "3.png", mimeType: "image/png", buffer: PNG },
+    { name: "4.png", mimeType: "image/png", buffer: PNG },
+    { name: "5.png", mimeType: "image/png", buffer: PNG },
+  ]);
+  await expect(page.locator(".dthumb")).toHaveCount(5);
+  await ask.fill("Combine these sketches");
+  await ask.press("Enter");
+  await expect(page.locator(".derr")).toHaveText("Image generation takes up to 4 reference images in one message");
+  expect((await sent()).length).toBe(1);
+
+  for (let remove = 0; remove < 4; remove++) {
+    await page.getByRole("button", { name: "Remove image 2" }).click();
+  }
+  await expect(page.locator(".dthumb")).toHaveCount(1);
+  await expect(ask).toHaveAttribute("placeholder", "Describe the image using this reference image…");
+
+  await ask.fill("Turn this sketch into watercolor");
+  await ask.press("Enter");
+  await expect.poll(() => sent().then(list => list.length)).toBe(2);
+  expect((await sent())[1]).toEqual({
+    message: 'Turn this sketch into watercolor\n\n[Thingy image: use image_gen with model fal:fal-ai/flux-2/edit and images [{"attached":1}]]',
+    images: 1,
+    model: null,
+    thinking: null,
+  });
+  await expect(page.locator(".dcoderen.user .said").nth(1)).toHaveText("Turn this sketch into watercolor");
+
+  // 3. Clearing returns to normal chat.
+  await page.locator("#clearImageAsk").click();
+  await expect(page.locator("#clearImageAsk")).toHaveCount(0);
+  await expect(modelBtn).toHaveAccessibleName("Model: GPT 6.3 Astra (default), Thinking: Medium (default)");
+  await ask.fill("List three titles for that painting");
+  await ask.press("Enter");
+  await expect.poll(() => sent().then(list => list.length)).toBe(3);
+  expect((await sent())[2]).toEqual({
+    message: "List three titles for that painting",
+    images: 0,
+    model: null,
+    thinking: null,
+  });
+  expect(errors).toEqual([]);
 });

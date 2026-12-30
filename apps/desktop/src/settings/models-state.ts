@@ -140,7 +140,7 @@ export const canConnect = (status: ProviderAuthStatus, provider: ModelProviderAu
   status.can_change || (provider === "chat_gpt" && status.can_connect_chatgpt);
 
 /// Optional server API key managed from Settings > Models (ServerServiceKey).
-export type ServerServiceKey = "firecrawl" | "eleven_labs" | "mistral" | "open_ai" | "google" | "fal" | "venice" | "zai" | "meshy";
+export type ServerServiceKey = "firecrawl" | "eleven_labs" | "mistral" | "open_ai" | "google" | "fal" | "venice" | "kling" | "zai" | "meshy";
 
 /// Where an active server API key came from (ServerKeySource).
 export type ServerKeySource = "none" | "saved" | "config" | "unknown";
@@ -155,6 +155,7 @@ export interface ServerServiceKeyStatus {
 
 /// Configurable server API keys and whether the caller owns the server (ServerKeysStatus).
 export interface ServerKeysStatus {
+  can_use_kling: boolean;
   can_change: boolean;
   keys: ServerServiceKeyStatus[];
 }
@@ -213,6 +214,7 @@ export const SERVER_KEY_META: readonly ServerKeyMeta[] = [
 export const MEDIA_KEY_META: readonly ServerKeyMeta[] = [
   { service: "fal", name: "fal", logo: "fal", about: "Pictures and videos", placeholder: "fal API key", guide: null },
   { service: "venice", name: "Venice", logo: "venice", about: "Pictures and videos", placeholder: "Venice API key", guide: null },
+  { service: "kling", name: "Kling", logo: "kling", about: "Pictures and videos", placeholder: "Kling bearer token", guide: null },
   { service: "zai", name: "Z.ai", logo: "zai", about: "Pictures", placeholder: "Z.ai API key", guide: null },
   { service: "meshy", name: "Meshy", logo: "meshy", about: "3D models", placeholder: "Meshy API key", guide: null },
 ];
@@ -404,17 +406,22 @@ export function groupHeading(options: readonly PickerOption[], index: number, qu
   return group;
 }
 
-/// Who makes `id`, from its `vendor/` part or `openai:` or `google:` prefix.
+/// Who makes `id`, from its `vendor/` part or `service:` prefix.
 export function vendorOf(id: string): string {
-  if (isChatGptModel(id)) return "openai";
-  if (isGoogleKeyModel(id)) return "google";
-  return id.replace(/^~/, "").split("/")[0] ?? id;
+  const rest = id.startsWith("openrouter:") ? id.slice("openrouter:".length) : id;
+  if (rest.startsWith("kling:")) return "kling";
+  if (rest.startsWith("fal:")) return "fal";
+  if (rest.startsWith("venice:")) return "venice";
+  if (rest.startsWith("zai:")) return "zai";
+  if (isChatGptModel(rest)) return "openai";
+  if (isGoogleKeyModel(rest)) return "google";
+  return rest.replace(/^~/, "").split("/")[0] ?? rest;
 }
 
 /// A maker's or service's logo, named for its file in `src/ui/brands/`.
 export type MakerLogo =
   | "ai2" | "ai21" | "aionlabs" | "arcee" | "baidu" | "bytedance" | "claude" | "cohere" | "deepseek" | "elevenlabs" | "fal" | "firecrawl" | "gemini" | "gemma"
-  | "hunyuan" | "ibm" | "inception" | "kimi" | "ling" | "liquid" | "longcat" | "meshy" | "meta" | "microsoft" | "minimax" | "mistral"
+  | "hunyuan" | "ibm" | "inception" | "kimi" | "kling" | "ling" | "liquid" | "longcat" | "meshy" | "meta" | "microsoft" | "minimax" | "mistral"
   | "morph" | "nousresearch" | "nova" | "nvidia" | "openai" | "openrouter" | "perplexity" | "qwen" | "reka" | "relace"
   | "sakana" | "stepfun" | "upstage" | "venice" | "xai" | "xiaomimimo" | "zai";
 
@@ -422,12 +429,12 @@ export type MakerLogo =
 const MAKER_LOGOS: Readonly<Record<string, MakerLogo>> = {
   "ai21": "ai21", "aion-labs": "aionlabs", "allenai": "ai2", "amazon": "nova", "anthropic": "claude", "arcee-ai": "arcee",
   "baidu": "baidu", "bytedance": "bytedance", "bytedance-seed": "bytedance", "cohere": "cohere", "deepseek": "deepseek",
-  "elevenlabs": "elevenlabs", "google": "gemini", "ibm-granite": "ibm", "inception": "inception", "inclusionai": "ling", "liquid": "liquid",
+  "elevenlabs": "elevenlabs", "fal": "fal", "google": "gemini", "ibm-granite": "ibm", "inception": "inception", "inclusionai": "ling", "kling": "kling", "liquid": "liquid",
   "meituan": "longcat", "meta": "meta", "meta-llama": "meta", "microsoft": "microsoft", "minimax": "minimax",
   "mistralai": "mistral", "moonshotai": "kimi", "morph": "morph", "nousresearch": "nousresearch", "nvidia": "nvidia",
   "openai": "openai", "openrouter": "openrouter", "perplexity": "perplexity", "qwen": "qwen", "rekaai": "reka",
   "relace": "relace", "sakana": "sakana", "stepfun": "stepfun", "stepfun-ai": "stepfun", "tencent": "hunyuan",
-  "upstage": "upstage", "x-ai": "xai", "xiaomi": "xiaomimimo", "z-ai": "zai",
+  "upstage": "upstage", "venice": "venice", "x-ai": "xai", "xiaomi": "xiaomimimo", "z-ai": "zai", "zai": "zai",
 };
 
 /// The logo of the maker of `id`, by its vendor prefix; Google's Gemma models have their own.
@@ -435,7 +442,8 @@ const MAKER_LOGOS: Readonly<Record<string, MakerLogo>> = {
 export function makerLogo(id: string): MakerLogo | null {
   const vendor = vendorOf(id).toLowerCase();
   if (vendor === "google" && /\/gemma/i.test(id)) return "gemma";
-  return Object.hasOwn(MAKER_LOGOS, vendor) ? MAKER_LOGOS[vendor] : null;
+  if (Object.hasOwn(MAKER_LOGOS, vendor)) return MAKER_LOGOS[vendor];
+  return id.startsWith("openrouter:") ? "openrouter" : null;
 }
 
 /// Seconds, such as "0.35 s".

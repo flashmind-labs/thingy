@@ -82,13 +82,15 @@ pub(crate) fn register(
         }));
     }
 
-    if pictures || speech {
+    let videos = videos && media.services.can(Making::Video);
+
+    if pictures || speech || videos {
         registry.register(Arc::new(ModelsTool {
             services: media.services.clone(),
         }));
     }
 
-    if videos && media.services.can(Making::Video) {
+    if videos {
         registry.register(Arc::new(VideoTool { media, approved }));
     }
 }
@@ -617,14 +619,14 @@ enum Kind {
     Speech,
 }
 
-impl From<Kind> for ModelCategory {
-    fn from(kind: Kind) -> Self {
-        match kind {
-            Kind::Picture => Self::ImageGeneration,
-            Kind::PictureEdit => Self::ImageEditing,
-            Kind::Video => Self::VideoGeneration,
-            Kind::VideoFromPicture => Self::ImageToVideo,
-            Kind::Speech => Self::Tts,
+impl Kind {
+    fn listing(self) -> (Making, ModelCategory) {
+        match self {
+            Self::Picture => (Making::Picture, ModelCategory::ImageGeneration),
+            Self::PictureEdit => (Making::Edit, ModelCategory::ImageEditing),
+            Self::Video => (Making::Video, ModelCategory::VideoGeneration),
+            Self::VideoFromPicture => (Making::VideoFromPicture, ModelCategory::ImageToVideo),
+            Self::Speech => (Making::Speech, ModelCategory::Tts),
         }
     }
 }
@@ -674,13 +676,9 @@ impl Tool for ModelsTool {
             Ok(args) => args,
             Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
         };
-        let registry = self.services.registry();
-        let listing = list_models(
-            &registry,
-            Some(args.makes.into()),
-            None,
-            args.query.as_deref(),
-        );
+        let (making, category) = args.makes.listing();
+        let registry = self.services.registry(making);
+        let listing = list_models(&registry, Some(category), None, args.query.as_deref());
         let mut models = match listing.await {
             Ok(models) => models,
             Err(error) => {

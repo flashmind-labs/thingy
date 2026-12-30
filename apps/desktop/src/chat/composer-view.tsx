@@ -6,15 +6,16 @@ const ChatModelPicker = lazy(() => import("./model-view.tsx").then(({ ChatModelP
 
 export interface ChatComposerProps extends ComposerInputProps {
   showThinking?: boolean;
+  allowVideo?: boolean;
   /** What comes before the thinking picker (e.g. AttachButton). */
   leading?: ReactNode;
 }
 
-export function ChatComposer({ showThinking, leading, extra, ...input }: ChatComposerProps) {
+export function ChatComposer({ showThinking, allowVideo = false, leading, extra, ...input }: ChatComposerProps) {
   return (
     <ComposerInput avatar={!PANE}
       {...input}
-      extra={<>{leading}{showThinking && <Suspense fallback={null}><ChatModelPicker /></Suspense>}{extra}</>}
+      extra={<>{leading}{showThinking && <Suspense fallback={null}><ChatModelPicker allowVideo={allowVideo} /></Suspense>}{extra}</>}
     />
   );
 }
