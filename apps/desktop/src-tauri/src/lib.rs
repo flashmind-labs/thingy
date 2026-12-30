@@ -337,6 +337,7 @@ pub fn run_with(context: tauri::Context) {
             chat::shares::preview_share,
             chat::shares::remove_share_person,
             chat::shares::take_share_link,
+            notices::replies::reply_ready,
             notices::work::answer_work,
             palette::center_find_text,
             palette::center_palette_index,
@@ -663,6 +664,7 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     app.manage(center::window::FrameSave::default());
     app.manage(center::window::Widened::default());
     app.manage(center::Pending::default());
+    app.manage(notices::replies::Told::default());
     app.manage(center::CurrentTargets::default());
     app.manage(chat::shares::OpenedLinks::default());
     let voice = Voice::new(

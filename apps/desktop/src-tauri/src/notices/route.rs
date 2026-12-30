@@ -129,8 +129,7 @@ async fn arrived(app: AppHandle, thingy: Arc<Thingy>, voice: Arc<Voice>, notice:
 /// notification, or the offer of a voice note. An `alert` opens in the
 /// notifications pane when clicked.
 fn chat_notice(app: &AppHandle, thingy: &Thingy, voice: &Arc<Voice>, notice: Notice, alert: bool) {
-    let showing = focused_center(app);
-    if center::on_screen(&seen(app, thingy.session(), showing), &notice.session_id) {
+    if chat_on_screen(app, thingy, &notice.session_id) {
         return;
     }
 
@@ -157,6 +156,11 @@ fn chat_notice(app: &AppHandle, thingy: &Thingy, voice: &Arc<Voice>, notice: Not
         NoticeVoice::Off if alert => notify::alert(app, &notice),
         NoticeVoice::Off => notify::notice(app, &notice),
     }
+}
+
+/// Whether the user has chat `session` in front of them, so it needs no notice.
+pub(super) fn chat_on_screen(app: &AppHandle, thingy: &Thingy, session: &str) -> bool {
+    center::on_screen(&seen(app, thingy.session(), focused_center(app)), session)
 }
 
 /// What the command center window with focus shows; nothing while it has none.

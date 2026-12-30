@@ -14,7 +14,7 @@ import { replyActs, stoppedRow } from "./rerun.ts";
 import { QUIET_TOOLS, SPAWN_AGENT, stepLabel } from "./tools.ts";
 import { answerHtml } from "./turnrows.ts";
 import { paneShown } from "../ui/active.ts";
-import { Channel, emit, invoke } from "../ui/tauri.ts";
+import { Channel, emit, invoke, IS_TAURI } from "../ui/tauri.ts";
 import { body, drawQueue, forgetChat, keepDown, retireFinished, scrollDown } from "./chat.ts";
 import { addThought, drawWork, endThought, failed, newTurn, removeChatSuggestions, setChatText, suggestions, toolOutput, turnIn, type ToolOutput } from "./turns.ts";
 import { endAgent, nameAgent, endTool, findCall, giveArguments, heldUp, noHoldups, startAgentCall, startTool, stopTools, wasCutShort, type HoldupEvent } from "./turn-steps-state.ts";
@@ -332,6 +332,7 @@ export function follow(id: string | null, first: Turn) {
         if (id && ev.status === "completed" && !chatFocused(id)) {
           const title = chatTitle(id);
           void emit("chat-completed", { id, title }).catch(e => console.warn("notifying chat completion:", e));
+          tellReplyReady(id, title, first);
         } else if (id && ev.status !== "waiting") {
           void emit("chat-waiting-cleared", { id }).catch(e => console.warn("clearing waiting chat:", e));
         }
@@ -356,6 +357,14 @@ export function follow(id: string | null, first: Turn) {
 
 const chatTitle = (id: string) => S.cache.find(row => row.id === id)?.title || "Chat";
 const chatFocused = (id: string) => S.view === "chat" && S.session === id && paneShown() && document.hasFocus();
+
+/// Shows the system notification for the run that began in `turn`. A routine's run has
+/// the server's notice instead, and the phone gets its own.
+function tellReplyReady(session: string, title: string, turn: Turn) {
+  const runId = live.get(session)?.run?.id ?? null;
+  if (!IS_TAURI || MOBILE || runId === null || viewOf(turn).system !== null) return;
+  void invoke("reply_ready", { session, runId, title }).catch(e => console.warn("showing that a reply is ready:", e));
+}
 
 function notifyWaiting(id: string | null, reason: "approval" | "input" | "secret") {
   if (!id || chatFocused(id)) return;

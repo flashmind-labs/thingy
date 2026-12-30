@@ -389,6 +389,17 @@ mod mac {
 
                 center.removeDeliveredNotification(notification);
             }
+
+            // macOS holds back the banner of the front app unless told to show
+            // it. A chat on screen raises no notice, so the rest are news.
+            #[unsafe(method(userNotificationCenter:shouldPresentNotification:))]
+            fn should_present(
+                &self,
+                _center: &NSUserNotificationCenter,
+                _notification: &NSUserNotification,
+            ) -> bool {
+                true
+            }
         }
 
         impl Delegate {

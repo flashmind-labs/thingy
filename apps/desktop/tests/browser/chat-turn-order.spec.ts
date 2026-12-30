@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openDesktop, pageErrors, startReply } from "./harness.ts";
+import { captureRun, openDesktop, pageErrors, runEvents, startReply } from "./harness.ts";
 
 
 /// The turn's thoughts, texts and tool calls as they stand on the page, in order.
@@ -50,4 +50,29 @@ test("a live turn shows each step where it happened", async ({ page }) => {
   await expect.poll(() => order(page)).toEqual(interleaved);
   await expect(page.locator(".dthink.dstep.open")).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+/// What the native side is asked to show for finished replies.
+const readyReplies = (page: Page) => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "reply_ready").map(call => call.args));
+
+test("a reply that finishes in another chat asks for a system notification, and a routine's does not", async ({ page }) => {
+  await openDesktop(page, { open_session: [], session_agents: [], session_files: [], session_sources: [], list_sessions: [{ id: "live-chat", title: "Inbox", updated_at: 1 }] });
+  const send = await startReply(page, "Tidy my inbox");
+  await send({ kind: "started", run_id: "run-1", session_id: "live-chat" });
+
+  // The harness keeps one run's sender at a time: this one stays with its chat.
+  const inbox = await page.evaluateHandle(() => Reflect.get(window, "runEvent"));
+
+  await page.evaluate(() => { Reflect.deleteProperty(window, "runEvent"); window.__navigation.respond("active_run", { id: "run-2", scheduled: "Morning digest" }); });
+  await captureRun(page, "follow_run");
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "routine-chat" } }));
+  const sendRoutine = await runEvents(page);
+  await sendRoutine({ kind: "started", run_id: "run-2", session_id: "routine-chat" });
+
+  await page.evaluate(() => { window.__navigation.respond("active_run", null); window.__navigation.open({ chat: { session: "third-chat" } }); });
+  await expect.poll(() => page.locator("#body .turn").count()).toBe(0);
+  await sendRoutine({ kind: "finished", status: "completed" });
+  await inbox.evaluate(sender => sender({ kind: "finished", status: "completed" }));
+
+  await expect.poll(() => readyReplies(page)).toEqual([{ session: "live-chat", runId: "run-1", title: "Inbox" }]);
 });
