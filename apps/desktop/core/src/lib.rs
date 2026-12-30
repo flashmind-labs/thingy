@@ -24,3 +24,4 @@ pub mod settings;
 pub mod state;
 pub mod thingy;
 pub mod voice;
+pub mod writer;

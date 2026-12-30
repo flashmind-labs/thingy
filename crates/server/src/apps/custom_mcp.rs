@@ -1103,6 +1103,13 @@ impl CustomTool {
         )
     }
 
+    /// Finds the link to the computer `target` runs on, once a call needs it.
+    fn link_to(&self, target: &Target) -> impl FnOnce() -> direct::MacLink + Send + 'static {
+        let (desktops, user) = (self.reach.desktops.clone(), self.user.clone());
+        let computer = target.computer().map(|computer| computer.id);
+        move || desktops.link_of(&user, computer.as_ref())
+    }
+
     /// Calls a stdio server, which has no host to limit.
     async fn execute_stdio(
         &self,
@@ -1112,18 +1119,10 @@ impl CustomTool {
     ) -> anyhow::Result<ToolResult> {
         let server = self.config.name.as_str();
 
-        let desktops = &self.reach.desktops;
-        let user = self.user.as_str();
         let result = self
             .reach
             .direct
-            .call(
-                server,
-                target,
-                || desktops.link_of(user, target.computer().map(|computer| &computer.id)),
-                &self.tool,
-                args,
-            )
+            .call(server, target, self.link_to(target), &self.tool, args)
             .await;
 
         match result {
@@ -1230,17 +1229,9 @@ impl Tool for CustomTool {
         };
         let result = match &self.target {
             Some(target) => {
-                let desktops = &self.reach.desktops;
-                let user = self.user.as_str();
                 self.reach
                     .direct
-                    .call(
-                        server,
-                        target,
-                        || desktops.link_of(user, target.computer().map(|computer| &computer.id)),
-                        &self.tool,
-                        args,
-                    )
+                    .call(server, target, self.link_to(target), &self.tool, args)
                     .await
             }
             None => {

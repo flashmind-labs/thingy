@@ -9,7 +9,8 @@ use std::{
 };
 use tauri::{AppHandle, Manager};
 use thingy_desktop_core::thingy::{Fix, LastReport, LocateReason};
-use tokio::{sync::Mutex as AsyncMutex, time::sleep};
+use thingy_proto::owner::Owner;
+use tokio::time::sleep;
 
 /// Only the phone apps can read a position.
 pub(crate) const SUPPORTED: bool = cfg!(any(target_os = "android", target_os = "ios"));
@@ -22,7 +23,7 @@ const MESSAGE_WAIT: Duration = Duration::from_secs(2);
 pub(crate) struct Sharing {
     last: LastReport,
     /// One lookup at a time; whoever waited then finds a fresh report.
-    looking: AsyncMutex<()>,
+    looking: Owner<()>,
 }
 
 /// Turns sharing on or off. On asks for the permission first and stays off
@@ -122,9 +123,16 @@ async fn report_quietly(app: &AppHandle, thingy: &Arc<Thingy>, reason: LocateRea
     }
 }
 
-async fn report(app: &AppHandle, thingy: &Thingy, reason: LocateReason) -> Result<()> {
+async fn report(app: &AppHandle, thingy: &Arc<Thingy>, reason: LocateReason) -> Result<()> {
+    let (looker, thingy) = (app.clone(), Arc::clone(thingy));
+    app.state::<Sharing>()
+        .looking
+        .run(move |()| Box::pin(async move { look(&looker, &thingy, reason).await }))
+        .await
+}
+
+async fn look(app: &AppHandle, thingy: &Thingy, reason: LocateReason) -> Result<()> {
     let sharing = app.state::<Sharing>();
-    let _looking = sharing.looking.lock().await;
 
     if !thingy.linked() {
         return Ok(());
@@ -132,7 +140,7 @@ async fn report(app: &AppHandle, thingy: &Thingy, reason: LocateReason) -> Resul
 
     match thingy.location_sharing() {
         LocationSharing::Off => return Ok(()),
-        // Under the lock, so a report on its way cannot land after it.
+        // In its turn, so a report on its way cannot land after it.
         LocationSharing::Deleting => return thingy.delete_location().await,
         LocationSharing::On if !sharing.last.stale(SystemTime::now()) => return Ok(()),
         LocationSharing::On => {}

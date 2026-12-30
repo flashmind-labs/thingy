@@ -10,6 +10,7 @@ use crate::{
     events::{CoreEvent, Events},
     state::{LinkState, write},
     thingy::{Field, Thingy},
+    writer::Writer,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -19,10 +20,7 @@ use std::{
     io::ErrorKind,
     mem,
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 use thingy_proto::{
@@ -53,10 +51,9 @@ pub enum SyncStatus {
 
 /// The chats the server has sent, by id, and the last update applied.
 pub struct Chats {
-    dir: PathBuf,
-    synced: Mutex<Synced>,
-    /// Counts `clear`, so a page asked for before one is not applied after.
-    cleared: AtomicU64,
+    synced: Arc<Mutex<Synced>>,
+    /// Writes what `Synced::unsaved` names.
+    writer: Writer,
 }
 
 /// What the server says about a chat's tool calls beside its messages, by
@@ -66,6 +63,9 @@ pub struct ToolDetails {
     pub labels: HashMap<String, String>,
     pub arguments: HashMap<String, String>,
 }
+
+/// A chat's messages, by id.
+type Messages = BTreeMap<i64, ChatMessage>;
 
 #[derive(Default)]
 struct Synced {
@@ -81,7 +81,8 @@ struct Synced {
     shown_behind: HashSet<Uuid>,
     last: i64,
     chats: HashMap<Uuid, ChatInfo>,
-    messages: HashMap<Uuid, BTreeMap<i64, ChatMessage>>,
+    /// Shared with a write under way rather than cloned for it.
+    messages: HashMap<Uuid, Arc<Messages>>,
     /// Alerts the user has not replied to: sessions the lists leave out.
     alerts: HashSet<Uuid>,
     details: HashMap<Uuid, ToolDetails>,
@@ -92,6 +93,20 @@ struct Synced {
     last_pin: u64,
     /// What the UI shows while the copy downloads or catches up.
     status: SyncStatus,
+    /// Counts `clear`, so a page asked for before one is not applied after.
+    cleared: u64,
+    unsaved: Unsaved,
+}
+
+/// What changed since the files were last written.
+#[derive(Default)]
+struct Unsaved {
+    /// The whole copy was dropped, before the other changes here.
+    dropped: bool,
+    /// The cursor, the chats or the alerts changed.
+    index: bool,
+    touched: HashSet<Uuid>,
+    gone: HashSet<Uuid>,
 }
 
 /// A pin or unpin on its way to the server.
@@ -125,6 +140,76 @@ struct Index {
     /// As `Synced::behind`.
     #[serde(default)]
     behind: bool,
+}
+
+/// The files to write, taken while the copy is held and serialized once it is let go.
+struct Files {
+    dropped: bool,
+    gone: HashSet<Uuid>,
+    chats: HashMap<Uuid, Arc<Messages>>,
+    index: Option<Index>,
+}
+
+impl Files {
+    /// What `synced` has not saved, which counts as saved from now on.
+    fn take(synced: &mut Synced) -> Self {
+        let Unsaved {
+            dropped,
+            index,
+            touched,
+            gone,
+        } = mem::take(&mut synced.unsaved);
+        let chats = touched
+            .into_iter()
+            .map(|id| (id, synced.messages.get(&id).cloned().unwrap_or_default()))
+            .collect();
+        let index = index.then(|| Index {
+            version: if synced.outdated { 0 } else { INDEX_VERSION },
+            last: synced.last,
+            chats: synced.chats.values().cloned().collect(),
+            alerts: synced.alerts.iter().copied().collect(),
+            ready: synced.ready,
+            behind: synced.behind,
+        });
+        Self {
+            dropped,
+            gone,
+            chats,
+            index,
+        }
+    }
+
+    /// Writes them in `dir`, the index last. A crash in between leaves the index
+    /// behind, so the next launch asks for the same updates again.
+    fn save(&self, dir: &Path) -> anyhow::Result<()> {
+        if self.dropped
+            && let Err(e) = fs::remove_dir_all(dir)
+            && e.kind() != ErrorKind::NotFound
+        {
+            log::warn!("dropping the chats: {e}");
+        }
+
+        let Some(index) = &self.index else {
+            return Ok(());
+        };
+        fs::create_dir_all(dir.join("chats"))?;
+        private_dir(dir)?;
+
+        for id in &self.gone {
+            let _ = fs::remove_file(chat_file(dir, *id));
+        }
+
+        for (id, messages) in &self.chats {
+            let messages: Vec<&ChatMessage> = messages.values().collect();
+            write(&chat_file(dir, *id), &serde_json::to_vec(&messages)?)?;
+        }
+
+        write(&dir.join("index.json"), &serde_json::to_vec(index)?)
+    }
+}
+
+fn hold(synced: &Mutex<Synced>) -> MutexGuard<'_, Synced> {
+    synced.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn whole() -> bool {
@@ -163,21 +248,32 @@ impl Chats {
                     .ok()
                     .and_then(|bytes| serde_json::from_slice(&bytes).ok())
                     .unwrap_or_default();
-                synced
-                    .messages
-                    .insert(chat.id, messages.into_iter().map(|m| (m.id, m)).collect());
+                synced.messages.insert(
+                    chat.id,
+                    Arc::new(messages.into_iter().map(|m| (m.id, m)).collect()),
+                );
                 synced.chats.insert(chat.id, chat);
             }
         }
-        Self {
-            dir,
-            synced: Mutex::new(synced),
-            cleared: AtomicU64::new(0),
-        }
+        let synced = Arc::new(Mutex::new(synced));
+        let changed = synced.clone();
+        let writer = Writer::start(Duration::ZERO, move || {
+            let files = Files::take(&mut hold(&changed));
+
+            if let Err(e) = files.save(&dir) {
+                log::warn!("saving chats: {e:#}");
+            }
+        });
+        Self { synced, writer }
     }
 
     fn synced(&self) -> MutexGuard<'_, Synced> {
-        self.synced.lock().unwrap_or_else(PoisonError::into_inner)
+        hold(&self.synced)
+    }
+
+    /// Returns once every change so far is on disk.
+    pub fn flush(&self) {
+        self.writer.flush();
     }
 
     pub fn last(&self) -> i64 {
@@ -217,10 +313,10 @@ impl Chats {
 
     /// How often the copy was dropped, for `apply_since`.
     pub fn cleared(&self) -> u64 {
-        self.cleared.load(Ordering::SeqCst)
+        self.synced().cleared
     }
 
-    /// Applies `page` and saves what it changed.
+    /// Applies `page`, whose changes are saved soon after.
     pub fn apply(&self, page: UpdatePage) -> Changed {
         self.apply_to(self.synced(), page)
     }
@@ -229,7 +325,7 @@ impl Chats {
     /// and nothing kept, when the copy was dropped meanwhile.
     pub fn apply_since(&self, since: u64, page: UpdatePage) -> Option<Changed> {
         let synced = self.synced();
-        (self.cleared() == since).then(|| self.apply_to(synced, page))
+        (synced.cleared == since).then(|| self.apply_to(synced, page))
     }
 
     fn apply_to(&self, mut synced: MutexGuard<'_, Synced>, page: UpdatePage) -> Changed {
@@ -253,11 +349,8 @@ impl Chats {
                 Update::Message {
                     chat_id, message, ..
                 } => {
-                    synced
-                        .messages
-                        .entry(chat_id)
-                        .or_default()
-                        .insert(message.id, message);
+                    let messages = synced.messages.entry(chat_id).or_default();
+                    Arc::make_mut(messages).insert(message.id, message);
                     touched.insert(chat_id);
                 }
                 Update::Deleted {
@@ -266,7 +359,7 @@ impl Chats {
                     ..
                 } => {
                     if let Some(messages) = synced.messages.get_mut(&chat_id) {
-                        messages.remove(&message_id);
+                        Arc::make_mut(messages).remove(&message_id);
                     }
 
                     touched.insert(chat_id);
@@ -303,62 +396,32 @@ impl Chats {
             changed.sessions.extend(mem::take(&mut synced.shown_behind));
         }
 
-        if let Err(e) = self.save(&synced, &touched, &gone) {
-            log::warn!("saving chats: {e:#}");
-        }
+        let unsaved = &mut synced.unsaved;
+        unsaved.index = true;
+        unsaved.touched.retain(|id| !gone.contains(id));
+        unsaved.touched.extend(touched);
+        unsaved.gone.extend(gone);
+        drop(synced);
+        self.writer.soon();
 
         changed
     }
 
-    /// Writes the chats in `touched`, removes those in `gone`, then the
-    /// index. A crash in between leaves the index behind, so the next
-    /// launch asks for the same updates again.
-    fn save(
-        &self,
-        synced: &Synced,
-        touched: &HashSet<Uuid>,
-        gone: &HashSet<Uuid>,
-    ) -> anyhow::Result<()> {
-        fs::create_dir_all(self.dir.join("chats"))?;
-        private_dir(&self.dir)?;
-
-        for id in gone {
-            let _ = fs::remove_file(chat_file(&self.dir, *id));
-        }
-
-        for id in touched {
-            let messages: Vec<&ChatMessage> = synced
-                .messages
-                .get(id)
-                .map(|m| m.values().collect())
-                .unwrap_or_default();
-            write(&chat_file(&self.dir, *id), &serde_json::to_vec(&messages)?)?;
-        }
-
-        let index = Index {
-            version: if synced.outdated { 0 } else { INDEX_VERSION },
-            last: synced.last,
-            chats: synced.chats.values().cloned().collect(),
-            alerts: synced.alerts.iter().copied().collect(),
-            ready: synced.ready,
-            behind: synced.behind,
-        };
-        write(&self.dir.join("index.json"), &serde_json::to_vec(&index)?)?;
-        Ok(())
-    }
-
     /// Drops the copy, when this computer leaves the account or moves to
-    /// another server.
+    /// another server. Its files are gone when this returns.
     pub fn clear(&self) {
-        let mut synced = self.synced();
-        *synced = Synced::default();
-        self.cleared.fetch_add(1, Ordering::SeqCst);
-
-        if let Err(e) = fs::remove_dir_all(&self.dir)
-            && e.kind() != ErrorKind::NotFound
         {
-            log::warn!("dropping the chats: {e}");
+            let mut synced = self.synced();
+            *synced = Synced {
+                cleared: synced.cleared + 1,
+                unsaved: Unsaved {
+                    dropped: true,
+                    ..Unsaved::default()
+                },
+                ..Synced::default()
+            };
         }
+        self.writer.flush();
     }
 
     /// Whether chat `id` has tool calls from a server that sends their labels
@@ -445,17 +508,20 @@ impl Chats {
     /// whether that changed what those show.
     pub fn hide_alerts(&self, alerts: HashSet<Uuid>) -> bool {
         let mut synced = self.synced();
-        let changed = synced.alerts != alerts;
-        synced.alerts = alerts;
 
-        if changed
-            && synced.ready
-            && let Err(e) = self.save(&synced, &HashSet::new(), &HashSet::new())
-        {
-            log::warn!("keeping the alerts: {e}");
+        if synced.alerts == alerts {
+            return false;
         }
 
-        changed
+        synced.alerts = alerts;
+
+        if synced.ready {
+            synced.unsaved.index = true;
+            drop(synced);
+            self.writer.soon();
+        }
+
+        true
     }
 
     /// Whether `id` is an alert the lists leave out.

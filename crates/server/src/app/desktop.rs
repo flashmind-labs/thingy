@@ -7,7 +7,6 @@
 
 use super::App;
 use crate::{
-    AsyncMutex,
     agent::planner::screen::Screens,
     agent::shared_chat::user_wrote,
     protocol::desktop::{
@@ -18,6 +17,7 @@ use crate::{
 };
 use anyhow::Result;
 use flashmind::core::Conversation;
+use futures::FutureExt;
 use iroh::{
     EndpointId,
     endpoint::{Connection, RecvStream, SendStream, VarInt},
@@ -32,8 +32,9 @@ use std::{
     },
     time::Duration,
 };
+use thingy_proto::owner::Owner;
 use tokio::{
-    sync::{Notify, watch},
+    sync::watch,
     task::JoinSet,
     time::{error::Elapsed, timeout},
 };
@@ -104,11 +105,29 @@ struct Link {
     /// What the Mac pushes of its screen in live mode.
     screens: Arc<Screens>,
     /// What the user lets the assistant do on it, as it last pushed.
-    access: Arc<Mutex<Access>>,
-    /// Whether `access` is what it said, or it had its time to say.
-    access_settled: Arc<AtomicBool>,
+    access: watch::Sender<MacAccess>,
     /// Its name as the user sees it, from when its key was linked.
     name: Option<String>,
+}
+
+/// What a linked Mac said it allows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MacAccess {
+    /// It just linked and may still say.
+    Awaited,
+    /// It had its time to say and did not, as apps released before it do.
+    Unsaid,
+    Said(Access),
+}
+
+impl MacAccess {
+    /// What it allows: everything until it says otherwise.
+    fn allowed(self) -> Access {
+        match self {
+            Self::Awaited | Self::Unsaid => Access::ALL,
+            Self::Said(access) => access,
+        }
+    }
 }
 
 /// A user's linked Mac, and what they let the assistant do on it.
@@ -126,9 +145,7 @@ impl Desktops {
     pub(crate) fn add(&self, user: &str, connection: Connection, name: Option<String>) -> Pushed {
         let pushed = Pushed {
             screens: Arc::new(Screens::default()),
-            access: Arc::new(Mutex::new(Access::ALL)),
-            access_settled: Arc::default(),
-            access_told: Arc::default(),
+            access: watch::Sender::new(MacAccess::Awaited),
         };
         let link = Link {
             user: user.to_owned(),
@@ -136,7 +153,6 @@ impl Desktops {
             connection: connection.clone(),
             screens: pushed.screens.clone(),
             access: pushed.access.clone(),
-            access_settled: pushed.access_settled.clone(),
             name,
         };
         let old = self.lock().insert(connection.remote_id(), link);
@@ -209,7 +225,7 @@ impl Desktops {
     pub(crate) fn of_user(&self, user: &str) -> Option<LinkedMac> {
         self.newest(user, |link| LinkedMac {
             connection: link.connection.clone(),
-            access: *link.access.lock().unwrap_or_else(PoisonError::into_inner),
+            access: link.access.borrow().allowed(),
             name: link.name.clone(),
         })
     }
@@ -266,12 +282,14 @@ impl App {
             }
         };
         let pushed = self.desktops.add(&user, connection.clone(), name);
-        let told = pushed.clone();
+        // Followed from before the first push.
+        let told = pushed.access.subscribe();
+        let access = pushed.access.clone();
         let taking = async {
             tokio::join!(
                 take_pushes(&connection, pushed),
                 take_tunnels(&connection, &user, &self.desktops),
-                self.resume_routines(&user, &told),
+                self.resume_routines(&user, access, told),
             );
         };
         let closed = tokio::select! {
@@ -285,13 +303,24 @@ impl App {
 
     /// Starts the routines that waited for `user`'s Mac: once it said what it allows, and again
     /// each time that changes. Never returns; the link's end drops it.
-    async fn resume_routines(self: &Arc<Self>, user: &str, pushed: &Pushed) {
-        if timeout(ACCESS_WAIT, pushed.access_told.notified())
-            .await
-            .is_err()
-        {
-            log::debug!("the Mac did not say what it allows; user={user}");
-            pushed.access_settled.store(true, Ordering::Release);
+    async fn resume_routines(
+        self: &Arc<Self>,
+        user: &str,
+        pushed: watch::Sender<MacAccess>,
+        mut told: watch::Receiver<MacAccess>,
+    ) {
+        if timeout(ACCESS_WAIT, told.changed()).await.is_err() {
+            pushed.send_if_modified(|access| {
+                let silent = *access == MacAccess::Awaited;
+
+                if silent {
+                    log::debug!("the Mac did not say what it allows; user={user}");
+                    *access = MacAccess::Unsaid;
+                }
+
+                silent
+            });
+            told.mark_unchanged();
         }
 
         loop {
@@ -299,7 +328,9 @@ impl App {
                 waits::resume_on_mac(self, &user).await;
             }
 
-            pushed.access_told.notified().await;
+            if told.changed().await.is_err() {
+                return;
+            }
         }
     }
 
@@ -340,12 +371,8 @@ impl App {
     pub(crate) fn runs_routines_of(&self, user: &str) -> bool {
         self.desktops
             .newest(user, |link| {
-                link.access_settled.load(Ordering::Acquire)
-                    && link
-                        .access
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .commands
+                let access = *link.access.borrow();
+                access != MacAccess::Awaited && access.allowed().commands
             })
             .unwrap_or(false)
     }
@@ -367,11 +394,7 @@ impl App {
 #[derive(Clone)]
 pub(crate) struct Pushed {
     screens: Arc<Screens>,
-    access: Arc<Mutex<Access>>,
-    /// Whether `access` is what the Mac said, or it had its time to say.
-    access_settled: Arc<AtomicBool>,
-    /// Woken each time the Mac pushes its access.
-    access_told: Arc<Notify>,
+    access: watch::Sender<MacAccess>,
 }
 
 /// Takes each stream the Mac opens to push to, until the connection closes.
@@ -455,12 +478,7 @@ async fn tunnel(send: SendStream, recv: RecvStream, proxy: SocketAddr) {
 /// Reads one pushed stream. Of the screen the newest update is kept; a
 /// screen stream that ends leaves none, as live mode ended.
 async fn take_stream(mut recv: RecvStream, pushed: Pushed) {
-    let Pushed {
-        screens,
-        access,
-        access_settled,
-        access_told,
-    } = pushed;
+    let Pushed { screens, access } = pushed;
     let mut updates = 0u64;
 
     loop {
@@ -475,9 +493,7 @@ async fn take_stream(mut recv: RecvStream, pushed: Pushed) {
                     now.commands,
                     now.screen
                 );
-                *access.lock().unwrap_or_else(PoisonError::into_inner) = now;
-                access_settled.store(true, Ordering::Release);
-                access_told.notify_one();
+                access.send_replace(MacAccess::Said(now));
             }
             Ok(Some(other)) => log::debug!("an unknown push from the Mac: {other:?}"),
             Ok(None) => break,
@@ -509,7 +525,7 @@ pub(crate) enum MacError {
 pub(crate) struct MacSession {
     connection: Connection,
     goal: String,
-    state: AsyncMutex<State>,
+    state: Owner<State>,
     /// Set once the user allowed this turn to act on the Mac.
     allowed: AtomicBool,
     /// What the Mac pushes of its screen, when it is linked with them.
@@ -524,7 +540,9 @@ pub(crate) struct MacSession {
     commands: bool,
 }
 
+#[derive(Default)]
 enum State {
+    #[default]
     Closed,
     Open(Stream),
     /// The person pressed Stop: no session opens again this turn.
@@ -536,7 +554,7 @@ impl MacSession {
         Self {
             connection,
             goal,
-            state: AsyncMutex::new(State::Closed),
+            state: Owner::new(),
             allowed: AtomicBool::new(false),
             screens: None,
             holdings: watch::Sender::new(0),
@@ -566,7 +584,10 @@ impl MacSession {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .replace(work);
-        let open = matches!(*self.state.lock().await, State::Open(_));
+        let open = self
+            .state
+            .run(|state| async { matches!(state, State::Open(_)) }.boxed())
+            .await;
 
         if was == Some(work) || !open {
             return Ok(());
@@ -634,10 +655,50 @@ impl MacSession {
     /// Sends `request` and waits for its reply, opening the session first
     /// when none is open. A `Stopped` reply becomes `MacError::Stopped`.
     pub(crate) async fn ask(&self, request: &Request) -> Result<Reply, MacError> {
-        let mut state = self.state.lock().await;
+        let line = Line {
+            connection: self.connection.clone(),
+            begin: self.begin_request(),
+            screens: self.screens.clone(),
+            holdings: self.holdings.clone(),
+            reply_wait: self.reply_wait,
+        };
+        let request = request.clone();
+        self.state
+            .run(move |state| async move { line.ask(state, &request).await }.boxed())
+            .await
+    }
+
+    /// Ends the open session, if any, and waits for the Mac to take it.
+    pub(crate) async fn end(&self) {
+        self.state
+            .run(|state| {
+                async {
+                    if let State::Open(mut stream) = mem::take(state)
+                        && let Some((send, recv)) = stream.io.take()
+                    {
+                        end(send, recv, stream.in_flight).await;
+                    }
+                }
+                .boxed()
+            })
+            .await
+    }
+}
+
+/// What one request on the Mac needs, whether or not a session is open.
+struct Line {
+    connection: Connection,
+    begin: Request,
+    screens: Option<Arc<Screens>>,
+    holdings: watch::Sender<u64>,
+    reply_wait: Duration,
+}
+
+impl Line {
+    async fn ask(&self, state: &mut State, request: &Request) -> Result<Reply, MacError> {
         // Taken out while it runs: a request cut off midway leaves the state
         // closed, and the dropped stream ends the session.
-        let mut stream = match mem::replace(&mut *state, State::Closed) {
+        let mut stream = match mem::take(state) {
             State::Stopped => {
                 *state = State::Stopped;
                 return Err(MacError::Stopped);
@@ -716,17 +777,6 @@ impl MacSession {
             .is_some_and(|seen| seen.update.held.is_some())
     }
 
-    /// Ends the open session, if any, and waits for the Mac to take it.
-    pub(crate) async fn end(&self) {
-        let mut state = self.state.lock().await;
-
-        if let State::Open(mut stream) = mem::replace(&mut *state, State::Closed)
-            && let Some((send, recv)) = stream.io.take()
-        {
-            end(send, recv, stream.in_flight).await;
-        }
-    }
-
     async fn begin(&self) -> Result<Stream, MacError> {
         let lost =
             |e: &dyn std::fmt::Display| MacError::Lost(format!("could not reach the Mac: {e}"));
@@ -739,9 +789,8 @@ impl MacSession {
             io: Some((send, recv)),
             in_flight: false,
         };
-        let begin = self.begin_request();
 
-        match timeout(self.reply_wait, stream.exchange(&begin)).await {
+        match timeout(self.reply_wait, stream.exchange(&self.begin)).await {
             Ok(Ok(Reply::Stopped {})) => {
                 stream.forget();
                 Err(MacError::Stopped)

@@ -136,7 +136,7 @@ impl App {
         let resuming = message.answer.is_some() || message.resumed;
 
         if !background && !resuming {
-            user.forget_used_starter(&message.message).await;
+            user.forget_used_starter(&message.message);
         }
 
         let chat = Uuid::parse_str(&run.session_id)?;
@@ -948,7 +948,7 @@ impl App {
             store: self.store.clone(),
             user: user.clone(),
             run: run.clone(),
-            live: self.live(&run.id).await,
+            live: self.live(&run.id),
             approved: approved.clone(),
             devices: devices.clone(),
             sessions: sessions.clone(),
@@ -1039,7 +1039,7 @@ impl App {
             registry.register(tool);
         }
         let agent_turn = match toolkit {
-            Some(toolkit) => self.live(&run.id).await.map(|live_run| {
+            Some(toolkit) => self.live(&run.id).map(|live_run| {
                 // Agents run on their own pick, else on the server's default.
                 let agents_model = self.model_for(user.id(), TurnKind::SubAgents);
                 let thinking = self.thinking_for(user.id(), TurnKind::SubAgents);
@@ -1108,10 +1108,7 @@ impl App {
 
         // Last of the tools: scripts call the others as the model does, with their rules on. A
         // turn nobody watches has no one to answer a card while a script waits.
-        let scripts = Arc::new(TurnScripts::new(
-            self.live(&run.id).await,
-            agent_turn.clone(),
-        ));
+        let scripts = Arc::new(TurnScripts::new(self.live(&run.id), agent_turn.clone()));
         let asks = agent_turn.as_ref().map(|agent_turn| tools::js::Asks {
             user: user.clone(),
             asker: agent_turn.script_asker(),

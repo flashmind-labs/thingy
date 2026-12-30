@@ -64,7 +64,7 @@ impl App {
         wait: Duration,
         cancel: &CancellationToken,
     ) -> Result<Chosen, NoAnswer> {
-        let Some(live) = self.live(run_id).await else {
+        let Some(live) = self.live(run_id) else {
             return Err(NoAnswer::Gone);
         };
         let query_id = Uuid::new_v4().to_string();

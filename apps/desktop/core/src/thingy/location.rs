@@ -97,7 +97,7 @@ impl Thingy {
     }
 
     pub fn set_location_sharing(&self, sharing: LocationSharing) {
-        self.update_saved(|s| s.location_sharing = sharing);
+        self.update_saved_now(|s| s.location_sharing = sharing);
     }
 
     /// Whether the app has yet to ask for the location on its own.

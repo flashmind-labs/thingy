@@ -3,7 +3,7 @@
 use super::User;
 use crate::{
     protocol::{ChatPick, Run},
-    store::{CreateRun, Others, Separator},
+    store::{CreateRun, NewRun, Others, Separator},
 };
 use anyhow::Result;
 use uuid::Uuid;
@@ -21,45 +21,26 @@ impl User {
             .await
     }
 
-    /// Starts a run for `message` in `session`, attaching `bot_id` to a new or unassigned chat.
-    pub async fn create_run_for_bot(
-        &self,
-        session: Uuid,
-        request: &str,
-        message: &str,
-        bot_id: Option<&str>,
-    ) -> Result<CreateRun> {
-        self.store
-            .create_run_for_bot(&self.key, session, request, message, bot_id)
-            .await
+    /// Starts `new`, attaching its bot to a new or unassigned chat.
+    pub async fn create_run_for_bot(&self, new: NewRun<'_>) -> Result<CreateRun> {
+        self.store.create_run_for_bot(&self.key, new).await
     }
 
-    /// Starts a run an event woke in `chat`.
-    pub async fn create_event_run_for_bot(
-        &self,
-        session: Uuid,
-        request: &str,
-        message: &str,
-        bot_id: Option<&str>,
-    ) -> Result<CreateRun> {
-        self.store
-            .create_event_run_for_bot(&self.key, session, request, message, bot_id)
-            .await
+    /// Starts `new`, a run an event woke.
+    pub async fn create_event_run_for_bot(&self, new: NewRun<'_>) -> Result<CreateRun> {
+        self.store.create_event_run_for_bot(&self.key, new).await
     }
 
-    /// Starts a prompt run in `session`, attaching `bot_id` to a new or unassigned chat,
-    /// and shows the prompt on every device at once. A chat it begins keeps `pick`.
+    /// Starts `new`, a prompt run, and shows the prompt on every device at once. A chat it
+    /// begins keeps `pick`.
     pub async fn create_prompt_run_for_bot(
         &self,
-        session: Uuid,
-        request: &str,
-        message: &str,
-        bot_id: Option<&str>,
+        new: NewRun<'_>,
         pick: &ChatPick,
     ) -> Result<CreateRun> {
         let created = self
             .store
-            .create_prompt_run_for_bot(&self.key, session, request, message, bot_id, pick)
+            .create_prompt_run_for_bot(&self.key, new, pick)
             .await?;
 
         if let CreateRun::Created(run) = &created {
@@ -69,18 +50,15 @@ impl User {
         Ok(created)
     }
 
-    /// Starts a routine run in `session`, showing its separator on every device at once.
+    /// Starts `new`, a routine run, showing its separator on every device at once.
     pub async fn create_scheduled_run_for_bot(
         &self,
-        session: Uuid,
-        request: &str,
-        message: &str,
+        new: NewRun<'_>,
         separator: Separator<'_>,
-        bot_id: Option<&str>,
     ) -> Result<CreateRun> {
         let created = self
             .store
-            .create_scheduled_run_for_bot(&self.key, session, request, message, separator, bot_id)
+            .create_scheduled_run_for_bot(&self.key, new, separator)
             .await?;
 
         if let CreateRun::Created(run) = &created {

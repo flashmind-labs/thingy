@@ -333,7 +333,7 @@ impl Talk<'_> {
                 return "The assistant could not take it.".to_owned();
             }
         };
-        let Some(live) = self.app.live(&run.id).await else {
+        let Some(live) = self.app.live(&run.id) else {
             return "The assistant finished it already.".to_owned();
         };
         let out = self.out.clone();

@@ -1,12 +1,12 @@
 //! The logos OpenRouter shows for model makers, for those the app does not ship.
 //! Kept in memory. Any failure just means no logo.
 
-use crate::AsyncMutex;
+use crate::lock;
 use regex::Regex;
 use reqwest::Client;
 use std::{
     collections::HashMap,
-    sync::LazyLock,
+    sync::{LazyLock, Mutex},
     time::{Duration, Instant},
 };
 
@@ -28,7 +28,7 @@ static BRAND: LazyLock<Regex> = LazyLock::new(|| {
 
 #[derive(Default)]
 pub(crate) struct MakerIcons {
-    kept: AsyncMutex<HashMap<String, Kept>>,
+    kept: Mutex<HashMap<String, Kept>>,
 }
 
 struct Kept {
@@ -43,7 +43,7 @@ impl MakerIcons {
             return None;
         }
 
-        if let Some(kept) = self.kept.lock().await.get(vendor) {
+        if let Some(kept) = lock(&self.kept).get(vendor) {
             let lasts = if kept.icon.is_some() {
                 KEPT_FOR
             } else {
@@ -56,7 +56,7 @@ impl MakerIcons {
         }
 
         let icon = fetch(vendor).await;
-        let mut kept = self.kept.lock().await;
+        let mut kept = lock(&self.kept);
 
         if kept.len() >= MAX_KEPT {
             kept.clear();

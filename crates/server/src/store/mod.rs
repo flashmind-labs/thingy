@@ -123,7 +123,8 @@ pub use profile::{
     ProfileNote, ProfileRead, StoredNote,
 };
 pub use runs::{
-    CreateRun, CutOff, FinishedTurn, RunCheckpoint, RunStatus, SavedTurn, Separator, Stranded,
+    CreateRun, CutOff, FinishedTurn, NewRun, RunCheckpoint, RunStatus, SavedTurn, Separator,
+    Stranded,
 };
 pub use secrets::{OpenedSecret, SecretAllow, SecretChange, SecretRow};
 pub use sessions::{

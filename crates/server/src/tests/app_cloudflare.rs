@@ -221,7 +221,7 @@ async fn publishing_is_refused_without_a_sign_in_or_during_another_change() {
         assert!(app.publish_on_cloudflare(&owner, bad).await.is_err());
     }
 
-    let busy = app.cloudflare.changing.lock().await;
+    let busy = app.change_cloudflare().unwrap();
     let error = app.publish_on_cloudflare(&owner, thingy()).await;
     assert!(matches!(error, Err(ApiError::Conflict { .. })));
     drop(busy);

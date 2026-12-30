@@ -36,6 +36,18 @@ pub enum CreateRun {
     Restarting,
 }
 
+/// A run to start.
+#[derive(Debug, Clone, Copy)]
+pub struct NewRun<'a> {
+    /// Picked by the caller, so it can follow the run before anyone else sees it.
+    pub id: Uuid,
+    pub chat: Uuid,
+    /// The app's id for it; a repeated one finds its run again.
+    pub request: &'a str,
+    pub message: &'a str,
+    pub bot_id: Option<&'a str>,
+}
+
 /// What a finished run saves for its session.
 pub struct FinishedTurn<'a> {
     /// What the model sees next turn.
@@ -351,92 +363,72 @@ impl Store {
         request: &str,
         message: &str,
     ) -> Result<CreateRun> {
-        self.start_run(user, chat, request, message, RunOpener::None, None)
-            .await
+        let new = NewRun {
+            id: Uuid::new_v4(),
+            chat,
+            request,
+            message,
+            bot_id: None,
+        };
+        self.create_run_for_bot(user, new).await
     }
 
-    /// Starts a run in session `chat`, attaching `bot_id` to a new (or unassigned) chat when owned by `user`.
+    /// Starts `new`, attaching its bot to a new (or unassigned) chat when owned by `user`.
     pub(crate) async fn create_run_for_bot(
         &self,
         user: &UserKey,
-        chat: Uuid,
-        request: &str,
-        message: &str,
-        bot_id: Option<&str>,
+        new: NewRun<'_>,
     ) -> Result<CreateRun> {
-        self.start_run(user, chat, request, message, RunOpener::None, bot_id)
-            .await
+        self.start_run(user, new, RunOpener::None).await
     }
 
-    /// Starts a run an event woke in session `chat`, as `create_run_for_bot` does.
+    /// Starts `new`, a run an event woke, as `create_run_for_bot` does.
     pub(crate) async fn create_event_run_for_bot(
         &self,
         user: &UserKey,
-        chat: Uuid,
-        request: &str,
-        message: &str,
-        bot_id: Option<&str>,
+        new: NewRun<'_>,
     ) -> Result<CreateRun> {
-        self.start_run(user, chat, request, message, RunOpener::Event, bot_id)
-            .await
+        self.start_run(user, new, RunOpener::Event).await
     }
 
-    /// Starts a prompt run in session `chat`, attaching `bot_id` to a new (or unassigned) chat when owned by `user`.
+    /// Starts `new`, a prompt run, as `create_run_for_bot` does.
     /// The prompt shows in the chat in the same transaction, before any model call. A chat it
     /// begins keeps `pick`.
     pub(crate) async fn create_prompt_run_for_bot(
         &self,
         user: &UserKey,
-        chat: Uuid,
-        request: &str,
-        message: &str,
-        bot_id: Option<&str>,
+        new: NewRun<'_>,
         pick: &ChatPick,
     ) -> Result<CreateRun> {
-        self.start_run(
-            user,
-            chat,
-            request,
-            message,
-            RunOpener::Prompt {
-                text: message,
-                pick,
-            },
-            bot_id,
-        )
-        .await
+        let text = new.message;
+        self.start_run(user, new, RunOpener::Prompt { text, pick })
+            .await
     }
 
-    /// Starts a routine run in session `chat`, showing its separator in the chat right away.
+    /// Starts `new`, a routine run, showing its separator in the chat right away.
     pub(crate) async fn create_scheduled_run_for_bot(
         &self,
         user: &UserKey,
-        chat: Uuid,
-        request: &str,
-        message: &str,
+        new: NewRun<'_>,
         separator: Separator<'_>,
-        bot_id: Option<&str>,
     ) -> Result<CreateRun> {
-        self.start_run(
-            user,
-            chat,
-            request,
-            message,
-            RunOpener::Scheduled(separator),
-            bot_id,
-        )
-        .await
+        self.start_run(user, new, RunOpener::Scheduled(separator))
+            .await
     }
 
     async fn start_run(
         &self,
         user: &UserKey,
-        chat: Uuid,
-        request: &str,
-        message: &str,
+        new: NewRun<'_>,
         opener: RunOpener<'_>,
-        bot_id: Option<&str>,
     ) -> Result<CreateRun> {
+        let NewRun {
+            id,
+            chat,
+            request,
+            message,
+            bot_id,
+        } = new;
         let user = user.as_ref();
 
         if let Some(found) = self
@@ -491,7 +483,7 @@ impl Store {
         }
 
         let run = Run {
-            id: Uuid::new_v4().to_string(),
+            id: id.to_string(),
             session_id: chat.to_string(),
             status: "running".into(),
             scheduled: match opener {

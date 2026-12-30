@@ -1,7 +1,6 @@
 //! Sends notices to iPhones through APNs, sealed to the phone and opened by the app's extension.
 
 use crate::{
-    AsyncMutex,
     config::ApnsConfig,
     protocol::Notice,
     push::remote::{Delivery, seal_to_fit},
@@ -15,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     fs,
+    sync::Mutex,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -108,7 +108,7 @@ pub struct Apns {
     key_id: String,
     team_id: String,
     topic: String,
-    token: AsyncMutex<Option<ProviderToken>>,
+    token: Mutex<Option<ProviderToken>>,
 }
 
 impl Apns {
@@ -131,7 +131,7 @@ impl Apns {
             key_id: config.key_id.clone(),
             team_id: config.team_id.clone(),
             topic: config.topic.clone(),
-            token: AsyncMutex::default(),
+            token: Mutex::default(),
         })
     }
 
@@ -149,8 +149,8 @@ impl Apns {
         }
     }
 
-    async fn provider_token(&self) -> Result<SecretString> {
-        let mut cached = self.token.lock().await;
+    fn provider_token(&self) -> Result<SecretString> {
+        let mut cached = crate::lock(&self.token);
 
         if let Some(token) = cached.as_ref().filter(|t| Instant::now() < t.renew_at) {
             return Ok(token.value.clone());
@@ -171,7 +171,7 @@ impl Apns {
     }
 
     async fn send(&self, token: &str, environment: Environment, push: &Push) -> Result<Delivery> {
-        let auth = self.provider_token().await?;
+        let auth = self.provider_token()?;
         let expires = SystemTime::now().duration_since(UNIX_EPOCH)? + EXPIRES_AFTER;
         let (push_type, priority) = if push.background {
             ("background", "5")
@@ -207,7 +207,7 @@ impl Apns {
             }
             (_, "ExpiredProviderToken" | "InvalidProviderToken") => {
                 log::warn!("apns: provider token refused: {reason}");
-                let mut cached = self.token.lock().await;
+                let mut cached = crate::lock(&self.token);
 
                 if cached
                     .as_ref()

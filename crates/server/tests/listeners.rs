@@ -514,10 +514,7 @@ impl Harness {
         let CreateRun::Created(run) = self.app.submit(&self.alice, message).await.unwrap() else {
             panic!("the run was not created");
         };
-        until("the run ends", async || {
-            self.app.live(&run.id).await.is_none()
-        })
-        .await;
+        until("the run ends", async || self.app.live(&run.id).is_none()).await;
     }
 
     /// What `chat` holds.

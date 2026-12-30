@@ -1,7 +1,7 @@
 //! What the server adds to a turn after the model: Jev's scores and server-made calls.
 
-use super::{App, TurnKind, chat_lock};
-use crate::agent::metering::{as_agent, for_job};
+use super::{App, TurnKind};
+use crate::agent::metering::{as_agent, carry_metering, for_job};
 use crate::protocol::AgentName;
 use crate::{
     account::user::User,
@@ -21,6 +21,7 @@ use flashmind::{
     core::{CancellationToken, Conversation, ConversationEntry, EntryKind},
     types::{AgentEvent, ToolCall},
 };
+use futures::FutureExt;
 use std::{
     collections::{HashMap, HashSet},
     fmt,
@@ -266,9 +267,13 @@ impl App {
         }
     }
 
-    async fn keep(&self, user: &Arc<User>, capture: Capture) {
-        let lock = chat_lock(&self.captures, capture.chat);
-        let _in_order = lock.lock().await;
+    async fn keep(self: &Arc<Self>, user: &Arc<User>, capture: Capture) {
+        let (app, user, chat) = (self.clone(), user.clone(), capture.chat);
+        let keeping = async move { app.keep_now(&user, capture).await }.boxed();
+        self.captures.run(chat, carry_metering(keeping)).await;
+    }
+
+    async fn keep_now(&self, user: &Arc<User>, capture: Capture) {
         // The keeper annotates what it stores; what it left is indexed once it is done.
         let _hold = user.hold_indexing();
         // Waits for a free slot rather than drop the turn.
@@ -294,10 +299,10 @@ impl App {
             id: chat,
         };
         tokio::spawn(async move {
-            let lock = chat_lock(&app.captures, chat);
-            let _in_order = lock.lock().await;
+            let store = app.store.clone();
+            let moving = async move { store.advance_memory_watermark(&session, to).await }.boxed();
 
-            if let Err(error) = app.store.advance_memory_watermark(&session, to).await {
+            if let Err(error) = app.captures.run(chat, moving).await {
                 log::warn!("unable to move the memory watermark: {error:#}");
             }
         });

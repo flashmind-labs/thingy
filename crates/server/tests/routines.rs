@@ -226,7 +226,7 @@ impl Harness {
         };
 
         timeout(Duration::from_secs(20), async {
-            while self.app.live(&run.id).await.is_some() {
+            while self.app.live(&run.id).is_some() {
                 sleep(Duration::from_millis(5)).await;
             }
         })

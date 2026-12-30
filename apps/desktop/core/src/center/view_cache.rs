@@ -1,6 +1,7 @@
 //! What the app last listed, in one file, so a new launch has it at once.
 //! Only what the server lists goes in, never a key.
 
+use crate::{state::write, writer::Writer};
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -9,12 +10,10 @@ use std::{
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::Arc,
     time::Duration,
 };
+use tokio::sync::watch;
 
 /// Raised whenever the file's own layout changes.
 const FORMAT: u32 = 1;
@@ -41,14 +40,12 @@ struct CacheFile {
     views: BTreeMap<String, Value>,
 }
 
+type Views = BTreeMap<View, Value>;
+
 pub struct ViewCache {
-    path: PathBuf,
-    app: String,
-    views: Mutex<BTreeMap<View, Value>>,
-    /// Changes not yet written. A writer runs while it is above zero.
-    unsaved: AtomicUsize,
-    /// Held while the file is written, so an older write never lands last.
-    saving: Mutex<()>,
+    /// Shared with a write under way rather than cloned for it.
+    views: watch::Sender<Arc<Views>>,
+    writer: Writer,
 }
 
 impl ViewCache {
@@ -59,105 +56,85 @@ impl ViewCache {
             Ok(views) => views,
             Err(e) => {
                 log::info!("starting without the saved views: {e:#}");
-                BTreeMap::new()
+                Views::new()
             }
         };
-        Self {
-            path,
-            app: app.to_owned(),
-            views: Mutex::new(views),
-            unsaved: AtomicUsize::new(0),
-            saving: Mutex::new(()),
-        }
-    }
+        let views = watch::Sender::new(Arc::new(views));
+        let mut newest = views.subscribe();
+        let app = app.to_owned();
+        let writer = Writer::start(WRITE_AFTER, move || {
+            // On quitting there may be nothing new.
+            if !newest.has_changed().unwrap_or(true) {
+                return;
+            }
 
-    fn lock(&self) -> MutexGuard<'_, BTreeMap<View, Value>> {
-        self.views.lock().unwrap_or_else(PoisonError::into_inner)
+            let views = newest.borrow_and_update().clone();
+
+            if let Err(e) = save(&path, &app, &views) {
+                log::warn!("saving the views: {e:#}");
+            }
+        });
+        Self { views, writer }
     }
 
     pub fn get(&self, view: View) -> Option<Value> {
-        self.lock().get(&view).cloned()
+        self.views.borrow().get(&view).cloned()
     }
 
-    /// Takes `value` as the latest `view`. True when the caller must run
-    /// `write_unsaved` on a blocking thread; false when nothing changed, or
-    /// when a writer runs already and will write this too.
-    pub fn put(&self, view: View, value: Value) -> bool {
-        {
-            let mut views = self.lock();
-
+    /// Takes `value` as the latest `view`.
+    fn put(&self, view: View, value: Value) {
+        let changed = self.views.send_if_modified(|views| {
             if views.get(&view) == Some(&value) {
                 return false;
             }
 
-            views.insert(view, value);
-        }
-        self.unsaved.fetch_add(1, Ordering::AcqRel) == 0
-    }
+            Arc::make_mut(views).insert(view, value);
+            true
+        });
 
-    /// Writes the file until every change is in it. It blocks, so it runs
-    /// off the async workers, and only one runs at a time.
-    pub fn write_unsaved(&self) {
-        loop {
-            let seen = self.unsaved.load(Ordering::Acquire);
-
-            if let Err(e) = self.save() {
-                log::warn!("saving the views: {e:#}");
-            }
-            // A change made while writing keeps the count up: write again.
-            if self.unsaved.fetch_sub(seen, Ordering::AcqRel) == seen {
-                return;
-            }
+        if changed {
+            self.writer.soon();
         }
     }
 
-    /// Writes the changes a writer still waits to write, when the app quits.
+    /// Writes the changes that still wait, when the app quits.
     pub fn flush(&self) {
-        if self.unsaved.load(Ordering::Acquire) == 0 {
-            return;
-        }
-
-        if let Err(e) = self.save() {
-            log::warn!("saving the views: {e:#}");
-        }
+        self.writer.flush();
     }
 
-    /// Writes what is held now, through a partial file so a reader never
-    /// sees half of it.
-    fn save(&self) -> anyhow::Result<()> {
-        let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
-        let bytes = {
-            let views = self.lock();
-            serde_json::to_vec(&CacheFileRef {
-                format: FORMAT,
-                app: &self.app,
-                views: &views,
-            })?
-        };
-
-        if let Some(dir) = self.path.parent() {
-            fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
-        }
-
-        let mut partial = self.path.as_os_str().to_owned();
-        partial.push(".part");
-        fs::write(&partial, &bytes).with_context(|| format!("writing {}", self.path.display()))?;
-        fs::rename(&partial, &self.path)
-            .with_context(|| format!("replacing {}", self.path.display()))?;
-        metrics::counter!("thingy_persist_writes_total", "file" => "view_cache").increment(1);
-        Ok(())
-    }
-
-    /// Forgets every view, when this computer starts over.
+    /// Forgets every view, when this computer starts over. The file is gone
+    /// when this returns.
     pub fn clear(&self) {
-        self.lock().clear();
-
-        match fs::remove_file(&self.path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(e) => log::warn!("removing {}: {e}", self.path.display()),
-        }
+        self.views.send_replace(Arc::default());
+        self.writer.flush();
     }
+}
+
+/// Writes `views` to `path` through a partial file, so a reader never sees half
+/// of it. With none there is no file.
+fn save(path: &Path, app: &str, views: &Views) -> anyhow::Result<()> {
+    if views.is_empty() {
+        return match fs::remove_file(path) {
+            Err(e) if e.kind() != ErrorKind::NotFound => {
+                Err(e).with_context(|| format!("removing {}", path.display()))
+            }
+            _ => Ok(()),
+        };
+    }
+
+    let bytes = serde_json::to_vec(&CacheFileRef {
+        format: FORMAT,
+        app,
+        views,
+    })?;
+
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
+    }
+
+    write(path, &bytes).with_context(|| format!("writing {}", path.display()))?;
+    metrics::counter!("thingy_persist_writes_total", "file" => "view_cache").increment(1);
+    Ok(())
 }
 
 /// `CacheFile` borrowed, so saving does not copy the views.
@@ -165,13 +142,13 @@ impl ViewCache {
 struct CacheFileRef<'a> {
     format: u32,
     app: &'a str,
-    views: &'a BTreeMap<View, Value>,
+    views: &'a Views,
 }
 
-fn read(path: &Path) -> anyhow::Result<BTreeMap<View, Value>> {
+fn read(path: &Path) -> anyhow::Result<Views> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Views::new()),
         Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
     };
     let file: CacheFile =
@@ -194,28 +171,15 @@ fn read(path: &Path) -> anyhow::Result<BTreeMap<View, Value>> {
         .collect())
 }
 
-/// Keeps `value` as the latest `view` for the next launch. The
-/// file is written `WRITE_AFTER` later on a blocking thread, one write at a
-/// time, and on quitting. It runs on the Tokio runtime.
-pub fn cache_view<T: Serialize>(cache: &Arc<ViewCache>, view: View, value: &T) {
-    let value = match serde_json::to_value(value) {
-        Ok(value) => value,
-        Err(e) => {
-            log::warn!("keeping the {view:?} view: {e}");
-            return;
-        }
-    };
-
-    if cache.put(view, value) {
-        tokio::spawn(write_later(cache.clone()));
+/// Keeps `value` as the latest `view` for the next launch. The file is written
+/// `WRITE_AFTER` later, and on quitting.
+pub fn cache_view<T: Serialize>(cache: &ViewCache, view: View, value: &T) {
+    match serde_json::to_value(value) {
+        Ok(value) => cache.put(view, value),
+        Err(e) => log::warn!("keeping the {view:?} view: {e}"),
     }
 }
 
-/// Writes `cache` once `WRITE_AFTER` has passed, with every change made meanwhile.
-async fn write_later(cache: Arc<ViewCache>) {
-    tokio::time::sleep(WRITE_AFTER).await;
-
-    if let Err(e) = tokio::task::spawn_blocking(move || cache.write_unsaved()).await {
-        log::warn!("saving the views stopped: {e}");
-    }
-}
+#[cfg(test)]
+#[path = "../tests/center_view_cache.rs"]
+mod tests;

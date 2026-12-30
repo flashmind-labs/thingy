@@ -11,13 +11,13 @@ use secrecy::{ExposeSecret, SecretString};
 use std::{
     io,
     os::fd::{AsFd, OwnedFd},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
     time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::Child,
-    sync::{Mutex as AsyncMutex, Notify},
+    sync::{Notify, mpsc, oneshot},
     time::{sleep, timeout_at},
 };
 
@@ -32,6 +32,8 @@ const QUIET: Duration = Duration::from_millis(300);
 const ECHO_SETTLE: Duration = Duration::from_millis(300);
 /// How long output may still come once the command ended.
 const EXIT_GRACE: Duration = Duration::from_millis(300);
+/// Lines waiting to be typed. Who types one more waits too.
+const TYPING_QUEUE: usize = 8;
 /// The terminal's size: wide, so lines are not wrapped.
 const ROWS: u16 = 50;
 const COLUMNS: u16 = 200;
@@ -64,6 +66,18 @@ pub struct Output {
     pub ended: Option<Ended>,
 }
 
+/// Something to type, and who waits until it is.
+struct Typing {
+    text: Typed,
+    done: oneshot::Sender<io::Result<()>>,
+}
+
+enum Typed {
+    Line(String),
+    /// Typed with the terminal's echo off.
+    Secret(SecretString),
+}
+
 /// A command in a terminal.
 pub struct Session {
     /// The command line, as the assistant gave it.
@@ -72,19 +86,19 @@ pub struct Session {
     pub cwd: String,
     /// The process group: the command leads a session of its own.
     group: Option<Pid>,
-    input: AsyncMutex<pty_process::OwnedWritePty>,
-    /// The terminal's own side, kept for its settings until the command ends.
-    terminal: Mutex<Option<OwnedFd>>,
+    /// What to type, for the task that owns the input.
+    typing: mpsc::Sender<Typing>,
     state: Mutex<State>,
     changed: Notify,
-    /// The secrets typed into it, hidden from every read of it and kept
-    /// until the session is dropped, which zeroes them.
-    secrets: Mutex<Vec<SecretString>>,
-    last_used: Mutex<Instant>,
 }
 
-#[derive(Default)]
 struct State {
+    /// The terminal's own side, kept for its settings until the command ends.
+    terminal: Option<OwnedFd>,
+    /// The secrets typed into it, hidden from every read of it and kept
+    /// until the session is dropped, which zeroes them.
+    secrets: Vec<SecretString>,
+    last_used: Instant,
     unread: Vec<u8>,
     /// Unread output was dropped for room.
     cut: bool,
@@ -111,19 +125,25 @@ impl Session {
             .and_then(|id| i32::try_from(id).ok())
             .and_then(Pid::from_raw);
         let (output, input) = pty.into_split();
+        let (typing, typings) = mpsc::channel(TYPING_QUEUE);
 
         let session = Arc::new(Self {
             command: line.into(),
             cwd: cwd.into(),
             group,
-            input: AsyncMutex::new(input),
-            terminal: Mutex::new(Some(terminal)),
-            state: Mutex::new(State::default()),
+            typing,
+            state: Mutex::new(State {
+                terminal: Some(terminal),
+                secrets: Vec::new(),
+                last_used: Instant::now(),
+                unread: Vec::new(),
+                cut: false,
+                ended: None,
+            }),
             changed: Notify::new(),
-            secrets: Mutex::new(Vec::new()),
-            last_used: Mutex::new(Instant::now()),
         });
         tokio::spawn(drive(Arc::downgrade(&session), child, output));
+        tokio::spawn(type_all(Arc::downgrade(&session), typings, input));
 
         Ok(session)
     }
@@ -165,43 +185,41 @@ impl Session {
 
     /// Types `text` and Enter.
     pub async fn write_line(&self, text: &str) -> io::Result<()> {
+        self.type_in(Typed::Line(text.to_owned())).await
+    }
+
+    async fn type_in(&self, text: Typed) -> io::Result<()> {
         self.touch();
-        let mut input = self.input.lock().await;
-        input.write_all(text.as_bytes()).await?;
-        input.write_all(b"\r").await?;
-        input.flush().await
+        let gone = || io::Error::other("the terminal closed");
+        let (done, typed) = oneshot::channel();
+        self.typing
+            .send(Typing { text, done })
+            .await
+            .map_err(|_| gone())?;
+        typed.await.map_err(|_| gone())?
     }
 
     /// Types `secret` and Enter with the terminal's echo off, and keeps the
     /// secret to hide it from what the session prints. Returns its length in
     /// characters.
     pub async fn write_secret(&self, secret: SecretString) -> io::Result<usize> {
-        self.touch();
         let chars = secret.expose_secret().chars().count();
-        let mut input = self.input.lock().await;
+        self.type_in(Typed::Secret(secret)).await?;
+        Ok(chars)
+    }
+
+    /// Turns the echo off for `secret`, and hides it from now on; returns whether it was on.
+    fn expect_secret(&self, secret: &SecretString) -> io::Result<bool> {
         let echoed = self.set_echo(false)?;
         // Before it is typed: the command can print it back at once.
-        lock(&self.secrets).push(secret.clone());
-
-        let written = async {
-            input.write_all(secret.expose_secret().as_bytes()).await?;
-            input.write_all(b"\r").await?;
-            input.flush().await
-        }
-        .await;
-
-        if echoed {
-            sleep(ECHO_SETTLE).await;
-            self.set_echo(true)?;
-        }
-
-        written.map(|()| chars)
+        lock(&self.state).secrets.push(secret.clone());
+        Ok(echoed)
     }
 
     /// Turns the terminal's echo on or off; returns whether it was on.
     fn set_echo(&self, on: bool) -> io::Result<bool> {
-        let terminal = lock(&self.terminal);
-        let Some(terminal) = terminal.as_ref() else {
+        let state = lock(&self.state);
+        let Some(terminal) = &state.terminal else {
             return Ok(false);
         };
         let mut settings = tcgetattr(terminal)?;
@@ -217,7 +235,7 @@ impl Session {
 
     /// The secrets typed into it, for hiding them elsewhere too.
     pub fn secrets(&self) -> Vec<SecretString> {
-        lock(&self.secrets).clone()
+        lock(&self.state).secrets.clone()
     }
 
     /// Whether it still runs.
@@ -227,7 +245,7 @@ impl Session {
 
     /// When it was last started, read or typed into.
     pub fn last_used(&self) -> Instant {
-        *lock(&self.last_used)
+        lock(&self.state).last_used
     }
 
     /// Kills the command and everything in its process group.
@@ -244,15 +262,14 @@ impl Session {
     }
 
     fn touch(&self) {
-        *lock(&self.last_used) = Instant::now();
+        lock(&self.state).last_used = Instant::now();
     }
 
     /// Takes the unread output, hiding secrets, holding back an unfinished
     /// character or secret while the command still runs.
     fn take(&self, others: &[SecretString]) -> Output {
         let mut state = lock(&self.state);
-        // After the output is held: a secret in it was recorded before it was typed.
-        let own = Scrubber::new(lock(&self.secrets).iter().chain(others));
+        let own = Scrubber::new(state.secrets.iter().chain(others));
         let mut bytes = std::mem::take(&mut state.unread);
 
         if state.ended.is_none() {
@@ -293,8 +310,11 @@ impl Session {
     }
 
     fn end(&self, ended: Ended) {
-        lock(&self.state).ended = Some(ended);
-        lock(&self.terminal).take();
+        {
+            let mut state = lock(&self.state);
+            state.ended = Some(ended);
+            state.terminal = None;
+        }
         self.changed.notify_waiters();
     }
 }
@@ -316,13 +336,68 @@ fn held_back(bytes: &[u8], scrub: &Scrubber) -> usize {
     unfinished_char.max(scrub.unfinished(bytes))
 }
 
+/// Types what `session` sends into its terminal, one at a time, until it is dropped.
+async fn type_all(
+    session: Weak<Session>,
+    mut typings: mpsc::Receiver<Typing>,
+    mut input: pty_process::OwnedWritePty,
+) {
+    while let Some(Typing { text, mut done }) = typings.recv().await {
+        let typed = match text {
+            Typed::Line(line) => type_one(&mut input, line.as_bytes(), &mut done).await,
+            Typed::Secret(secret) => type_secret(&session, &mut input, &secret, &mut done).await,
+        };
+        // Who asked may be gone.
+        let _ = done.send(typed);
+    }
+}
+
+/// Types `secret` with the echo off, which comes back also when nobody waits any more.
+async fn type_secret(
+    session: &Weak<Session>,
+    input: &mut pty_process::OwnedWritePty,
+    secret: &SecretString,
+    done: &mut oneshot::Sender<io::Result<()>>,
+) -> io::Result<()> {
+    let Some(echoed) = session.upgrade().map(|s| s.expect_secret(secret)) else {
+        return Ok(());
+    };
+    let echoed = echoed?;
+    let typed = type_one(input, secret.expose_secret().as_bytes(), done).await;
+
+    if echoed {
+        sleep(ECHO_SETTLE).await;
+
+        if let Some(session) = session.upgrade() {
+            session.set_echo(true)?;
+        }
+    }
+
+    typed
+}
+
+/// Types `text` and Enter, unless who waits for `done` goes first.
+async fn type_one(
+    input: &mut pty_process::OwnedWritePty,
+    text: &[u8],
+    done: &mut oneshot::Sender<io::Result<()>>,
+) -> io::Result<()> {
+    let typing = async {
+        input.write_all(text).await?;
+        input.write_all(b"\r").await?;
+        input.flush().await
+    };
+
+    tokio::select! {
+        biased;
+        () = done.closed() => Err(io::ErrorKind::Interrupted.into()),
+        typed = typing => typed,
+    }
+}
+
 /// Reads the terminal into `session` until the command ends, then records
 /// how it ended.
-async fn drive(
-    session: std::sync::Weak<Session>,
-    mut child: Child,
-    mut output: pty_process::OwnedReadPty,
-) {
+async fn drive(session: Weak<Session>, mut child: Child, mut output: pty_process::OwnedReadPty) {
     let mut chunk = [0; 8192];
 
     let status = loop {

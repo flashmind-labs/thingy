@@ -122,7 +122,7 @@ async fn a_stopped_turn_keeps_what_it_said() {
     else {
         panic!("the run was not created");
     };
-    let live = app.live(&run.id).await.expect("the run is live");
+    let live = app.live(&run.id).expect("the run is live");
     let mut events = live.subscribe(0);
     timeout(Duration::from_secs(30), async {
         let mut backlog = std::mem::take(&mut events.backlog).into_iter();
@@ -158,7 +158,7 @@ async fn a_stopped_turn_keeps_what_it_said() {
     else {
         panic!("the second run was not created");
     };
-    let live = app.live(&run.id).await.expect("the run is live");
+    let live = app.live(&run.id).expect("the run is live");
     go.add_permits(1);
     timeout(Duration::from_secs(30), live.done.cancelled())
         .await
@@ -170,6 +170,72 @@ async fn a_stopped_turn_keeps_what_it_said() {
             .is_some_and(|sent| sent.contains("That disk scan will take")),
         "the next turn reads the stopped one"
     );
+}
+
+#[tokio::test]
+async fn a_chat_stuck_in_the_database_holds_up_no_other() {
+    let db = TestDb::new().await.expect("a test database");
+    let store = db.store().await.expect("a store");
+    let provider = Arc::new(Stalls {
+        go: Arc::new(Semaphore::new(0)),
+        turns: Mutex::new(Vec::new()),
+    });
+    let model = "openai:test".parse().expect("a model name");
+    let models = ModelChoices::resolve(provider.as_ref(), model, Vec::new()).await;
+    let app = App::new(
+        store.clone(),
+        provider,
+        AgentLlmConfig::new("openai:test".parse().expect("a model name")),
+        ServerTools::default(),
+        models,
+    );
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+    let (stuck, other) = (Uuid::new_v4(), Uuid::new_v4());
+    // Whoever makes this chat waits for the transaction to end.
+    let mut holding = store.pool().begin().await.expect("a transaction");
+    sqlx::query("INSERT INTO chats (id, kind) VALUES ($1, 'session')")
+        .bind(stuck)
+        .execute(&mut *holding)
+        .await
+        .expect("the chat is held");
+    let waiting = tokio::spawn({
+        let (app, user) = (app.clone(), user.clone());
+        async move { app.submit(&user, message(stuck)).await }
+    });
+    timeout(
+        Duration::from_secs(5),
+        app.runs.subscribe().wait_for(|runs| runs.len() == 1),
+    )
+    .await
+    .expect("the stuck run is live before it is saved")
+    .expect("the app is there");
+
+    timeout(Duration::from_secs(5), async {
+        let crate::store::CreateRun::Created(run) =
+            app.submit(&user, message(other)).await.expect("submitted")
+        else {
+            panic!("the run was not created");
+        };
+        app.cancel(&run.id).await;
+        assert!(app.live(&run.id).is_none(), "the other run is stopped");
+    })
+    .await
+    .expect("the other chat does not wait for the stuck one");
+    assert!(!waiting.is_finished());
+
+    holding.rollback().await.expect("let go");
+    let crate::store::CreateRun::Created(run) = timeout(Duration::from_secs(5), waiting)
+        .await
+        .expect("the stuck chat goes on")
+        .expect("no panic")
+        .expect("submitted")
+    else {
+        panic!("the stuck run was not created");
+    };
+    app.cancel(&run.id).await;
 }
 
 /// Answers each turn once let go, keeping what each was sent.
@@ -403,7 +469,7 @@ async fn a_chat_thinks_at_every_level_and_keeps_it() {
             panic!("the run was not created");
         };
 
-        if let Some(live) = app.live(&run.id).await {
+        if let Some(live) = app.live(&run.id) {
             timeout(Duration::from_secs(30), live.done.cancelled())
                 .await
                 .expect("the turn finishes");
@@ -438,7 +504,7 @@ async fn a_turn_the_server_died_in_is_picked_up_from_its_finished_steps() {
         panic!("one run is picked up: {resumed:?}");
     };
 
-    if let Some(live) = after.live(&resumed.id).await {
+    if let Some(live) = after.live(&resumed.id) {
         timeout(Duration::from_secs(30), live.done.cancelled())
             .await
             .expect("the pick-up finishes");
@@ -568,7 +634,7 @@ async fn finished(app: &App, created: crate::store::CreateRun) {
     let crate::store::CreateRun::Created(run) = created else {
         panic!("the run was not created");
     };
-    let Some(live) = app.live(&run.id).await else {
+    let Some(live) = app.live(&run.id) else {
         return;
     };
     timeout(Duration::from_secs(30), live.done.cancelled())
@@ -627,7 +693,7 @@ async fn an_allowed_call_the_server_died_in_is_not_run_again() {
     let (_dead, user, chat, _model) = waiting_on_a_card(&db).await;
     // The answer's run, on a server that died while the allowed call ran.
     let started = user
-        .create_run_for_bot(chat, "req-answer", "allow", None)
+        .create_run(chat, "req-answer", "allow")
         .await
         .expect("created");
     assert!(matches!(started, crate::store::CreateRun::Created(_)));
@@ -818,7 +884,7 @@ async fn script_answered(code: &str, decision: ApprovalDecision) -> Answered {
     else {
         panic!("the run was not created");
     };
-    let live = app.live(&run.id).await.expect("the run is live");
+    let live = app.live(&run.id).expect("the run is live");
     let mut events = live.subscribe(0);
     let (card, approval) = timeout(Duration::from_secs(30), async {
         let mut backlog = std::mem::take(&mut events.backlog).into_iter();

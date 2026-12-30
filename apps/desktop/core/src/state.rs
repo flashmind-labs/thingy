@@ -218,7 +218,7 @@ impl Appearance {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Saved {
     #[serde(default)]
     pub link: LinkState,

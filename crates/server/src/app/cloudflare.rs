@@ -3,7 +3,6 @@
 
 use super::App;
 use crate::{
-    AsyncMutex,
     account::{credentials::ServerAuthOwner, user::User},
     apps::cloudflare::{self, Api, CloudflareError, Install, Plan, Published, Runner, Site, Zone},
     protocol::{
@@ -16,7 +15,10 @@ use reqwest::{Client, StatusCode};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -66,8 +68,23 @@ pub(super) struct Cloudflare {
     /// Stands in for a webhook's token when the server looks whether the
     /// address reaches it, since little more than webhooks is open there.
     probe: String,
-    /// Held while something on Cloudflare changes.
-    changing: AsyncMutex<()>,
+    /// Whether something on Cloudflare changes now.
+    changing: AtomicBool,
+}
+
+/// A change on Cloudflare; nobody waits for it, and another one is refused until this drops.
+struct Changing<'a>(&'a AtomicBool);
+
+impl<'a> Changing<'a> {
+    fn start(changing: &'a AtomicBool) -> Option<Self> {
+        (!changing.swap(true, Ordering::AcqRel)).then_some(Self(changing))
+    }
+}
+
+impl Drop for Changing<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 impl Default for Cloudflare {
@@ -82,7 +99,7 @@ impl Cloudflare {
             runner: Runner::new(install),
             zones: Zones::default(),
             probe: Uuid::new_v4().simple().to_string(),
-            changing: AsyncMutex::default(),
+            changing: AtomicBool::new(false),
         }
     }
 
@@ -526,13 +543,10 @@ impl App {
         }
     }
 
-    fn change_cloudflare(&self) -> Result<tokio::sync::MutexGuard<'_, ()>, ApiError> {
-        self.cloudflare
-            .changing
-            .try_lock()
-            .map_err(|_| ApiError::Conflict {
-                message: "Another change to Cloudflare is under way.".to_owned(),
-            })
+    fn change_cloudflare(&self) -> Result<Changing<'_>, ApiError> {
+        Changing::start(&self.cloudflare.changing).ok_or_else(|| ApiError::Conflict {
+            message: "Another change to Cloudflare is under way.".to_owned(),
+        })
     }
 
     async fn cloudflare_saved(&self) -> Result<Option<Saved>> {

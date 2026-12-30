@@ -47,7 +47,7 @@ impl App {
         query: DeviceQuery,
         timeout_secs: u64,
     ) -> Result<DeviceAnswer> {
-        let Some(live) = self.live(run_id).await else {
+        let Some(live) = self.live(run_id) else {
             anyhow::bail!("run {run_id} is not running");
         };
         ask(&self.device_queries, &live, query, timeout_secs).await

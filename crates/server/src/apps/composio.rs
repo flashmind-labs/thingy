@@ -5,7 +5,7 @@ use super::{
     permissions::{self, ServerHint},
 };
 use crate::{
-    AsyncMutex,
+    lock,
     protocol::{ApiError, AppKind},
 };
 use anyhow::{Context, Result, bail};
@@ -19,6 +19,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -222,9 +223,9 @@ pub struct Composio {
     pub(super) url: String,
     pub(crate) settings: ComposioSettings,
     pub(crate) http: reqwest::Client,
-    pub(crate) logos: AsyncMutex<Option<LogoCache>>,
-    toolkits: AsyncMutex<HashMap<String, (Instant, ToolkitInfo)>>,
-    toolkit_tools: AsyncMutex<HashMap<String, (Instant, Vec<ComposioToolDef>)>>,
+    pub(crate) logos: Mutex<Option<LogoCache>>,
+    toolkits: Mutex<HashMap<String, (Instant, ToolkitInfo)>>,
+    toolkit_tools: Mutex<HashMap<String, (Instant, Vec<ComposioToolDef>)>>,
 }
 
 impl Composio {
@@ -236,17 +237,18 @@ impl Composio {
             http: thingy_proto::https::client()
                 .build()
                 .expect("an HTTPS client"),
-            logos: AsyncMutex::new(None),
-            toolkits: AsyncMutex::new(HashMap::new()),
-            toolkit_tools: AsyncMutex::new(HashMap::new()),
+            logos: Mutex::new(None),
+            toolkits: Mutex::new(HashMap::new()),
+            toolkit_tools: Mutex::new(HashMap::new()),
         }
     }
 
     /// Logo URLs by slug, refreshed at most hourly; failures leave logos out.
     pub(crate) async fn logos(&self) -> HashMap<String, String> {
-        let mut cache = self.logos.lock().await;
-
-        if let Some(cached) = cache.as_ref().filter(|c| c.fetched.elapsed() < LOGO_TTL) {
+        if let Some(cached) = lock(&self.logos)
+            .as_ref()
+            .filter(|cached| cached.fetched.elapsed() < LOGO_TTL)
+        {
             return cached.logos.clone();
         }
 
@@ -281,7 +283,7 @@ impl Composio {
         // Keep a partial result only until the next request, so a brief outage
         // does not hide logos for an hour.
         if failures == 0 {
-            *cache = Some(LogoCache {
+            *lock(&self.logos) = Some(LogoCache {
                 fetched: Instant::now(),
                 logos: logos.clone(),
             });
@@ -339,10 +341,7 @@ impl Composio {
             return Ok(None);
         }
 
-        if let Some(info) = self
-            .toolkits
-            .lock()
-            .await
+        if let Some(info) = lock(&self.toolkits)
             .get(slug)
             .filter(|(at, _)| at.elapsed() < LOGO_TTL)
             .map(|(_, info)| info.clone())
@@ -367,10 +366,7 @@ impl Composio {
 
         let details: ToolkitDetails = response.json().await.context("invalid toolkit")?;
         let info = details.into_info(slug);
-        self.toolkits
-            .lock()
-            .await
-            .insert(slug.to_owned(), (Instant::now(), info.clone()));
+        lock(&self.toolkits).insert(slug.to_owned(), (Instant::now(), info.clone()));
         Ok(Some(info))
     }
 
@@ -420,7 +416,7 @@ impl Composio {
         let page: ToolkitList = read_json(request, "toolkit list").await?;
         let mut out = Vec::with_capacity(limit);
         let now = Instant::now();
-        let mut cache = self.toolkits.lock().await;
+        let mut cache = lock(&self.toolkits);
 
         for item in page.items {
             if item.no_auth
@@ -462,7 +458,7 @@ impl Composio {
             return Ok(Vec::new());
         }
 
-        let cached = self.toolkit_tools.lock().await.get(slug).cloned();
+        let cached = lock(&self.toolkit_tools).get(slug).cloned();
 
         if !force
             && let Some((at, defs)) = &cached
@@ -504,10 +500,7 @@ impl Composio {
         }
 
         permissions::register_dynamic_tools(slug, defs.iter().map(|def| def.slug.as_str()));
-        self.toolkit_tools
-            .lock()
-            .await
-            .insert(slug.to_owned(), (Instant::now(), defs.clone()));
+        lock(&self.toolkit_tools).insert(slug.to_owned(), (Instant::now(), defs.clone()));
         Ok(defs)
     }
 

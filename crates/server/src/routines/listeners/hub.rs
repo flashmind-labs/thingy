@@ -24,7 +24,7 @@ use std::{
 };
 use tokio::{
     select,
-    sync::Notify,
+    sync::{Notify, watch},
     task::JoinHandle,
     time::{MissedTickBehavior, interval, timeout},
 };
@@ -73,7 +73,8 @@ struct Revision {
 
 struct Running {
     revision: Revision,
-    status: Arc<Mutex<Status>>,
+    /// As its session last said.
+    status: watch::Receiver<Status>,
     /// Dropping it closes the connection.
     task: AbortOnDropHandle<()>,
 }
@@ -81,7 +82,7 @@ struct Running {
 impl Running {
     /// Whether it still goes on, or waits for the user.
     fn stands(&self) -> bool {
-        !self.task.is_finished() || matches!(*lock(&self.status), Status::NeedsUser { .. })
+        !self.task.is_finished() || matches!(*self.status.borrow(), Status::NeedsUser { .. })
     }
 }
 
@@ -127,7 +128,7 @@ impl Hub {
     /// How listener `id` is doing; `None` when it is not open.
     pub fn status(&self, id: Uuid) -> Option<Status> {
         let running = lock(&self.running);
-        let status = lock(&running.get(&id)?.status).clone();
+        let status = running.get(&id)?.status.borrow().clone();
         Some(status)
     }
 
@@ -216,14 +217,14 @@ async fn check(app: &Arc<App>, settings: &Arc<Settings>, network: &Network) -> R
             continue;
         }
 
-        let status = Arc::new(Mutex::new(Status::Connecting));
+        let (said, status) = watch::channel(Status::Connecting);
         let session = Session {
             app: app.clone(),
             user,
             row,
             settings: settings.clone(),
             network: network.clone(),
-            status: status.clone(),
+            status: said,
             stop: hub.stop.clone(),
         };
         running.insert(

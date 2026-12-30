@@ -451,7 +451,7 @@ impl App {
                 self.voice.set_speaker(speaker);
                 self.voice.set_scribe(elevenlabs.clone());
                 self.rebuild_realtime();
-                self.elevenlabs_credits.set_key(elevenlabs).await;
+                self.elevenlabs_credits.set_key(elevenlabs);
             }
             ServerServiceKey::Mistral => {
                 let mistral_key = self.server_keys.key(ServerServiceKey::Mistral);

@@ -7,6 +7,7 @@ pub mod api;
 pub mod app;
 pub mod apps;
 pub mod browser;
+mod cached;
 pub mod config;
 mod documents;
 mod invisible;
@@ -20,8 +21,6 @@ pub mod vault;
 pub mod voice;
 
 pub use thingy_proto as protocol;
-
-pub type AsyncMutex<T> = tokio::sync::Mutex<T>;
 
 /// Locks `mutex`, taking its value as it is when a holder panicked: the
 /// state the server guards with plain mutexes stays usable after a panic.

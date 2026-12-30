@@ -2,7 +2,7 @@
 //! its own page ([`Browser`]). It runs while a page is open.
 
 use super::{Browser, BrowserHost, Page, STEALTH, agent_browser, end_program, end_session};
-use futures::{SinkExt, StreamExt};
+use futures::{FutureExt, SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -13,7 +13,8 @@ use std::{
     sync::{Arc, Mutex, Weak},
     time::Duration,
 };
-use tokio::{sync::Mutex as AsyncMutex, task::JoinHandle};
+use thingy_proto::owner::Owner;
+use tokio::task::JoinHandle;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 use uuid::Uuid;
 
@@ -33,7 +34,7 @@ pub(super) struct Chrome {
     pub(super) patience: Duration,
     /// The `agent-browser` session that started it. Its pages' names start with it.
     pub(super) session: String,
-    running: AsyncMutex<Option<Running>>,
+    running: Owner<Option<Running>>,
     /// The pages of the chats, those someone uses.
     chats: Mutex<HashMap<String, Weak<Browser>>>,
 }
@@ -61,7 +62,7 @@ impl Chrome {
             profile: host.root.join(name),
             patience: host.patience,
             session: format!("thingy-{name}"),
-            running: AsyncMutex::default(),
+            running: Owner::new(),
             chats: Mutex::default(),
         }
     }
@@ -89,8 +90,13 @@ impl Chrome {
 
     /// Counts a new page as open, starting Chrome when it is not running.
     pub(super) async fn join(self: &Arc<Self>) -> Result<Page, String> {
-        let mut running = self.running.lock().await;
+        let this = self.clone();
+        self.running
+            .run(move |running| async move { this.join_in(running).await }.boxed())
+            .await
+    }
 
+    async fn join_in(self: &Arc<Self>, running: &mut Option<Running>) -> Result<Page, String> {
         if running.is_some() && !self.alive().await {
             *running = None;
         }
@@ -110,8 +116,14 @@ impl Chrome {
     }
 
     /// The page of `session` closed, and Chrome with it when it was the last.
-    pub(super) async fn leave(&self, session: &str) {
-        let mut running = self.running.lock().await;
+    pub(super) async fn leave(self: &Arc<Self>, session: String) {
+        let this = self.clone();
+        self.running
+            .run(move |running| async move { this.leave_in(running, &session).await }.boxed())
+            .await
+    }
+
+    async fn leave_in(&self, running: &mut Option<Running>, session: &str) {
         let Some(now) = running.as_mut() else {
             return;
         };
@@ -127,9 +139,14 @@ impl Chrome {
     }
 
     /// Ends the Chrome on `port`, which answers nothing. The sign-ins stay in its profile.
-    pub(super) async fn end(&self, port: &str) {
-        let mut running = self.running.lock().await;
+    pub(super) async fn end(self: &Arc<Self>, port: String) {
+        let this = self.clone();
+        self.running
+            .run(move |running| async move { this.end_in(running, &port).await }.boxed())
+            .await
+    }
 
+    async fn end_in(&self, running: &mut Option<Running>, port: &str) {
         // Another chat's page may have ended it, and a new one runs.
         if running.as_ref().is_none_or(|now| now.port != port) {
             return;

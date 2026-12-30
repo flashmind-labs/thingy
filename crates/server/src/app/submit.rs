@@ -10,11 +10,11 @@ use crate::{
     agent::titles,
     apps::permissions,
     protocol::{ChatPick, DeviceKind, Run, RunEvent},
-    store::{CreateRun, RunStatus, Separator, SessionRef},
+    store::{CreateRun, NewRun, RunStatus, Separator, SessionRef},
 };
 use anyhow::Result;
 use flashmind::core::CancellationToken;
-use futures::future::join_all;
+use futures::{FutureExt, future::join_all};
 use std::{
     collections::HashMap,
     sync::{Arc, atomic::Ordering},
@@ -32,22 +32,41 @@ const NETWORKS_WAIT: Duration = Duration::from_secs(7);
 
 impl App {
     pub async fn submit(self: &Arc<Self>, user: &Arc<User>, message: Message) -> Result<CreateRun> {
-        // Serialize registration with cancellation so a newly created run can always be stopped.
-        let runs = self.runs.lock().await;
-        self.submit_locked(runs, user, message).await
+        let (app, user, chat) = (self.clone(), user.clone(), message.session_id);
+        self.starting
+            .run(
+                chat,
+                async move { app.submit_now(&user, message).await }.boxed(),
+            )
+            .await
     }
 
     /// Resumes chat `message.session_id` with `message`, the answer to its card `query_id`,
-    /// while that card's call still waits; `None` when it does not. The check holds the runs
-    /// lock, so a message sent at the same time either answers the call first, and this finds
-    /// it closed, or meets the run this starts and is refused as busy.
+    /// while that card's call still waits; `None` when it does not. The check waits for the
+    /// chat's other starts, so a message sent at the same time either answers the call first,
+    /// and this finds it closed, or meets the run this starts and is refused as busy.
     pub async fn submit_answer(
+        self: &Arc<Self>,
+        user: &Arc<User>,
+        message: Message,
+        query_id: &str,
+    ) -> Result<Option<CreateRun>> {
+        let (app, user, chat) = (self.clone(), user.clone(), message.session_id);
+        let query_id = query_id.to_owned();
+        self.starting
+            .run(
+                chat,
+                async move { app.submit_answer_now(&user, message, &query_id).await }.boxed(),
+            )
+            .await
+    }
+
+    async fn submit_answer_now(
         self: &Arc<Self>,
         user: &Arc<User>,
         mut message: Message,
         query_id: &str,
     ) -> Result<Option<CreateRun>> {
-        let runs = self.runs.lock().await;
         let Some(context) = user.context(message.session_id).await? else {
             return Ok(None);
         };
@@ -63,84 +82,63 @@ impl App {
             answer.call_id = call.id;
         }
 
-        self.submit_locked(runs, user, message).await.map(Some)
+        self.submit_now(user, message).await.map(Some)
     }
 
-    pub(super) async fn submit_locked(
-        self: &Arc<Self>,
-        mut runs: tokio::sync::MutexGuard<'_, HashMap<String, Arc<LiveRun>>>,
-        user: &Arc<User>,
-        message: Message,
-    ) -> Result<CreateRun> {
-        // Checked under the runs lock, so `drain` counts every run started before it.
-        if self.draining() {
-            return Ok(CreateRun::Restarting);
+    /// Starts the run of `message`, in its chat's turn to start.
+    async fn submit_now(self: &Arc<Self>, user: &Arc<User>, message: Message) -> Result<CreateRun> {
+        let id = Uuid::new_v4();
+        let live = Arc::new(LiveRun::new(CancellationToken::new()));
+        live.push(RunEvent::RunStarted {
+            run_id: id.to_string(),
+            session_id: message.session_id.to_string(),
+        });
+
+        if message.voice.is_some() {
+            live.push(RunEvent::Transcript {
+                text: message.message.clone(),
+            });
         }
 
+        // Someone watches a chat turn, so it takes what they send from the start: while it
+        // prepares, and while the calls an approval allowed run, the messages wait for
+        // the model's first step.
+        if message.cron_id.is_none() && message.woken.is_none() {
+            live.open_steering();
+        }
+
+        // Live before it is saved, so whoever finds the saved run can stop it.
+        let Some(registered) = Registered::new(self, id.to_string(), live.clone()) else {
+            return Ok(CreateRun::Restarting);
+        };
+        let request = message.request();
+        let new = NewRun {
+            id,
+            chat: message.session_id,
+            request: &request,
+            message: &message.message,
+            bot_id: message.bot_id.as_deref(),
+        };
         let result = if message.is_prompt() {
             let pick = ChatPick {
                 model: message.model.as_ref().map(display_model_id),
                 thinking: message.thinking,
             };
-            user.create_prompt_run_for_bot(
-                message.session_id,
-                &message.request(),
-                &message.message,
-                message.bot_id.as_deref(),
-                &pick,
-            )
-            .await?
+            user.create_prompt_run_for_bot(new, &pick).await?
         } else if let Some(label) = message.scheduled.as_deref() {
-            user.create_scheduled_run_for_bot(
-                message.session_id,
-                &message.request(),
-                &message.message,
-                Separator {
-                    label,
-                    read_shared: message.read_shared,
-                },
-                message.bot_id.as_deref(),
-            )
-            .await?
+            let separator = Separator {
+                label,
+                read_shared: message.read_shared,
+            };
+            user.create_scheduled_run_for_bot(new, separator).await?
         } else if message.woken.is_some() {
-            user.create_event_run_for_bot(
-                message.session_id,
-                &message.request(),
-                &message.message,
-                message.bot_id.as_deref(),
-            )
-            .await?
+            user.create_event_run_for_bot(new).await?
         } else {
-            user.create_run_for_bot(
-                message.session_id,
-                &message.request(),
-                &message.message,
-                message.bot_id.as_deref(),
-            )
-            .await?
+            user.create_run_for_bot(new).await?
         };
+
         if let CreateRun::Created(run) = &result {
-            let live = Arc::new(LiveRun::new(CancellationToken::new()));
-            live.push(RunEvent::RunStarted {
-                run_id: run.id.clone(),
-                session_id: run.session_id.clone(),
-            });
-
-            if message.voice.is_some() {
-                live.push(RunEvent::Transcript {
-                    text: message.message.clone(),
-                });
-            }
-
-            // Someone watches a chat turn, so it takes what they send from the start: while it
-            // prepares, and while the calls an approval allowed run, the messages wait for
-            // the model's first step.
-            if message.cron_id.is_none() && message.woken.is_none() {
-                live.open_steering();
-            }
-
-            runs.insert(run.id.clone(), live.clone());
-            drop(runs);
+            registered.keep();
 
             let (app, user, run) = (self.clone(), user.clone(), run.clone());
             let session = SessionRef {
@@ -220,7 +218,7 @@ impl App {
                 // A turn that stopped before its model loop never took them: the app sends them
                 // as a prompt.
                 live.close_steering();
-                app.runs.lock().await.remove(&run.id);
+                app.forget_run(&run.id);
                 live.done.cancel();
                 // Node reports wait for the chat to be free.
                 app.subagents.turn_ended();
@@ -313,15 +311,27 @@ impl App {
     }
 
     /// The event feed of a run in progress, `None` once it has finished.
-    pub async fn live(&self, id: &str) -> Option<Arc<LiveRun>> {
-        self.runs.lock().await.get(id).cloned()
+    pub fn live(&self, id: &str) -> Option<Arc<LiveRun>> {
+        self.runs.borrow().get(id).cloned()
+    }
+
+    fn forget_run(&self, id: &str) {
+        self.runs.send_modify(|runs| {
+            runs.remove(id);
+        });
+    }
+
+    /// Waits until no run is live.
+    async fn runs_ended(&self) {
+        // The sender lives as long as `self`.
+        let _ = self.runs.subscribe().wait_for(HashMap::is_empty).await;
     }
 
     /// Waits for the run going on in `chat` to be saved, however long it takes. A run no
     /// longer live is being saved now, so it waits only [`BUSY_RETRY`].
     pub(crate) async fn wait_for_run(&self, user: &User, chat: Uuid) -> Result<()> {
         let live = match user.active_run(chat).await? {
-            Some(run) => self.live(&run.id).await,
+            Some(run) => self.live(&run.id),
             None => None,
         };
 
@@ -335,7 +345,7 @@ impl App {
 
     /// Stops the run and returns once it is saved, so the next message can follow at once.
     pub async fn cancel(&self, id: &str) {
-        if let Some(live) = self.live(id).await {
+        if let Some(live) = self.live(id) {
             live.close_steering();
             live.cancel.cancel();
             let _ = timeout(STOPPING_WAIT, live.done.cancelled()).await;
@@ -345,23 +355,19 @@ impl App {
     /// Stops taking prompts and waits up to `limit` for the running turns
     /// to end, so a restart does not cut them off.
     pub async fn drain(&self, limit: Duration) {
-        self.draining.store(true, Ordering::Relaxed);
-        let running = self.runs.lock().await.len();
+        // Set where runs register, so every run is either counted here or refused.
+        self.runs
+            .send_modify(|_| self.draining.store(true, Ordering::Relaxed));
+        let running = self.runs.borrow().len();
 
         if running == 0 {
             return;
         }
 
         log::info!("shutdown: waiting up to {limit:?} for {running} runs to end");
-        let ended = timeout(limit, async {
-            while !self.runs.lock().await.is_empty() {
-                sleep(Duration::from_millis(250)).await;
-            }
-        })
-        .await;
 
-        if ended.is_err() {
-            let left = self.runs.lock().await.len();
+        if timeout(limit, self.runs_ended()).await.is_err() {
+            let left = self.runs.borrow().len();
             log::warn!("shutdown: interrupting {left} runs still going");
         }
     }
@@ -380,21 +386,12 @@ impl App {
         self.watchers.stop();
         self.subagents.stop();
 
-        for live in self.runs.lock().await.values() {
+        for live in self.runs.borrow().values() {
             live.close_steering();
             live.cancel.cancel();
         }
 
-        let _ = timeout(Duration::from_secs(10), async {
-            loop {
-                if self.runs.lock().await.is_empty() {
-                    break;
-                }
-
-                sleep(Duration::from_millis(25)).await;
-            }
-        })
-        .await;
+        let _ = timeout(Duration::from_secs(10), self.runs_ended()).await;
 
         // Their Rayfish and Tailscale processes end with them, so none keeps a folder locked.
         let users = self.users();
@@ -408,6 +405,41 @@ impl App {
 
         if timeout(NETWORKS_WAIT, ended).await.is_err() {
             log::warn!("shutdown: Rayfish or Tailscale did not end in {NETWORKS_WAIT:?}");
+        }
+    }
+}
+
+/// A run among the live ones, taken out again unless it was saved.
+struct Registered<'a> {
+    app: &'a App,
+    id: Option<String>,
+}
+
+impl<'a> Registered<'a> {
+    /// Makes `live` the live run `id`; `None` once the server stopped taking prompts.
+    fn new(app: &'a App, id: String, live: Arc<LiveRun>) -> Option<Self> {
+        let added = app.runs.send_if_modified(|runs| {
+            if app.draining() {
+                return false;
+            }
+
+            runs.insert(id.clone(), live);
+            true
+        });
+
+        added.then_some(Self { app, id: Some(id) })
+    }
+
+    /// The run was saved: it stays until it ends.
+    fn keep(mut self) {
+        self.id = None;
+    }
+}
+
+impl Drop for Registered<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = &self.id {
+            self.app.forget_run(id);
         }
     }
 }

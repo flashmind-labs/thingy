@@ -3,8 +3,8 @@
 
 use crate::app::{App, server_keys::build_realtime};
 use crate::{
-    AsyncMutex,
     account::user::User,
+    cached::Cached,
     protocol::{
         ApiError, ServerServiceKey, VoiceJob, VoiceModelBlock, VoiceModelChoice, VoiceModelSetting,
         VoiceModels,
@@ -27,7 +27,7 @@ use std::{
     fmt,
     str::FromStr,
     sync::{Arc, LazyLock},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const OPENROUTER_API: &str = "https://openrouter.ai/api/v1";
@@ -215,12 +215,7 @@ impl fmt::Display for VoiceInput {
 /// OpenRouter's voice models, asked for at most once in `LISTED_FOR`.
 #[derive(Default)]
 pub(crate) struct VoiceCatalog {
-    listed: AsyncMutex<Option<Listing>>,
-}
-
-struct Listing {
-    at: Instant,
-    voice: Arc<Listed>,
+    listed: Cached<Arc<Listed>>,
 }
 
 #[derive(Default)]
@@ -230,39 +225,23 @@ struct Listed {
 }
 
 impl VoiceCatalog {
-    pub(crate) async fn clear(&self) {
-        *self.listed.lock().await = None;
+    pub(crate) fn clear(&self) {
+        self.listed.clear();
     }
 
     /// The models listed, those the account behind `key` may not use marked
     /// so. Empty when OpenRouter does not answer and never did.
     async fn get(&self, key: Option<SecretString>) -> Arc<Listed> {
-        let mut listed = self.listed.lock().await;
-
-        if let Some(listing) = listed.as_ref()
-            && listing.at.elapsed() < LISTED_FOR
-        {
-            return listing.voice.clone();
-        }
-
-        match fetch(key.as_ref()).await {
-            Ok(voice) => {
-                let voice = Arc::new(voice);
-                *listed = Some(Listing {
-                    at: Instant::now(),
-                    voice: voice.clone(),
-                });
-                voice
+        let read = async {
+            match fetch(key.as_ref()).await {
+                Ok(voice) => Some(Arc::new(voice)),
+                Err(error) => {
+                    log::warn!("OpenRouter did not list its voice models: {error:#}");
+                    None
+                }
             }
-            Err(error) => {
-                log::warn!("OpenRouter did not list its voice models: {error:#}");
-                // An old list beats none.
-                listed
-                    .as_ref()
-                    .map(|listing| listing.voice.clone())
-                    .unwrap_or_default()
-            }
-        }
+        };
+        self.listed.get(LISTED_FOR, read).await.unwrap_or_default()
     }
 }
 

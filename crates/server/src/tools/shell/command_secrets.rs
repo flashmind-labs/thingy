@@ -14,7 +14,7 @@ use crate::{
     app::App,
     apps::{
         onepassword::OnePasswordItem,
-        permissions::{ApprovalPayload, Approved, Asker, CardAnswer, DENIED, SKIPPED},
+        permissions::{ApprovalPayload, Approved, Asker, Card, CardAnswer, DENIED, SKIPPED},
     },
     protocol::{Approval, ApprovalDecision, ApprovalField},
     store::{ChatAllow, OpenedSecret},
@@ -26,7 +26,7 @@ use serde_json::Value;
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 use thingy_terminal::Scrubber;
 use uuid::Uuid;
@@ -37,6 +37,7 @@ pub(crate) const ALLOW_APP: &str = "secrets";
 pub(crate) const CARD_APP: &str = "Secrets";
 
 /// One secret entry visible in a turn: either opened locally or lazy from 1Password.
+#[derive(Clone, Copy)]
 enum Entry<'a> {
     Local(&'a OpenedSecret),
     OnePassword(&'a OnePasswordItem),
@@ -149,6 +150,10 @@ impl Vault {
             .join(", ")
     }
 
+    fn find_all(&self, names: &[String]) -> Vec<Entry<'_>> {
+        names.iter().filter_map(|name| self.find(name)).collect()
+    }
+
     fn find(&self, name: &str) -> Option<Entry<'_>> {
         if let Some(local) = self
             .secrets
@@ -243,6 +248,25 @@ impl Allowed {
                     .all(|host| hosts.contains(&host.to_string()))
             })
     }
+
+    /// Covers `secrets` from now on for as long as the card's answer says.
+    fn add(&mut self, secrets: &[Entry<'_>], answer: AllowFor) {
+        for secret in secrets {
+            let name = secret.name().to_string();
+
+            match answer {
+                AllowFor::Once => {}
+                AllowFor::Chat => {
+                    self.chat.insert(name);
+                }
+                AllowFor::Always => self
+                    .always
+                    .entry(name)
+                    .or_default()
+                    .extend(secret.hosts().iter().map(ToString::to_string)),
+            }
+        }
+    }
 }
 
 /// What `run_command` needs to run with secrets in a chat.
@@ -251,7 +275,8 @@ pub(crate) struct CommandSecrets {
     pub(crate) user: Arc<User>,
     pub(crate) chat: Uuid,
     pub(crate) vault: Arc<Vault>,
-    allowed: std::sync::Mutex<Allowed>,
+    /// Shared with a card that waits.
+    allowed: Arc<std::sync::Mutex<Allowed>>,
 }
 
 impl CommandSecrets {
@@ -289,7 +314,7 @@ impl CommandSecrets {
             user,
             chat,
             vault,
-            allowed: std::sync::Mutex::new(allowed),
+            allowed: Arc::new(std::sync::Mutex::new(allowed)),
         }
     }
 
@@ -325,7 +350,7 @@ impl CommandSecrets {
             }
         }
 
-        let unallowed = self.unallowed(&picked);
+        let unallowed = unallowed(&self.allowed, &picked);
 
         if !unallowed.is_empty() {
             if !asking.asks {
@@ -398,19 +423,6 @@ impl CommandSecrets {
         Ok(proxy.lease(grants))
     }
 
-    /// Those of `secrets` the user has not allowed yet.
-    fn unallowed<'a>(&self, secrets: &[Entry<'a>]) -> Vec<Entry<'a>> {
-        let allowed = crate::lock(&self.allowed);
-        secrets
-            .iter()
-            .filter(|secret| !allowed.covers(secret))
-            .map(|secret| match secret {
-                Entry::Local(s) => Entry::Local(s),
-                Entry::OnePassword(item) => Entry::OnePassword(item),
-            })
-            .collect()
-    }
-
     /// Waits for the user's yes on `secrets` for call `id`, or the result to give instead. An
     /// answer on another card may allow them first, and then none shows.
     async fn ask(
@@ -422,22 +434,52 @@ impl CommandSecrets {
         cancel: &CancellationToken,
     ) -> Result<(), Box<ToolResult>> {
         let not_done = |output: &str| Box::new(ToolResult::success(id, output));
-        let Some(_asking) = asker.turn_to_ask(cancel).await else {
-            return Err(not_done(DENIED));
+        let names: Vec<String> = secrets.iter().map(|s| s.name().to_string()).collect();
+        let command = command.to_owned();
+        // The secrets the card shows, once it does.
+        let shown = Arc::new(OnceLock::<Vec<String>>::new());
+        let show = {
+            let (vault, allowed, shown) = (self.vault.clone(), self.allowed.clone(), shown.clone());
+
+            move || {
+                let secrets = vault.find_all(&names);
+                let unallowed = unallowed(&allowed, &secrets);
+
+                if unallowed.is_empty() {
+                    return None;
+                }
+
+                let _ = shown.set(unallowed.iter().map(|s| s.name().to_string()).collect());
+                Some(card(&unallowed, &command))
+            }
         };
-        let unallowed = self.unallowed(secrets);
+        let answered = {
+            let (vault, allowed, shown) = (self.vault.clone(), self.allowed.clone(), shown.clone());
 
-        if unallowed.is_empty() {
-            return Ok(());
-        }
+            move |answer| {
+                if let CardAnswer::Allowed {
+                    decision,
+                    for_session,
+                } = answer
+                    && let Some(names) = shown.get()
+                {
+                    let lasts = AllowFor::of(decision, for_session);
+                    crate::lock(&allowed).add(&vault.find_all(names), lasts);
+                }
+            }
+        };
 
-        match asker.answer(id, card(&unallowed, command), cancel).await {
+        match asker.answer(id, Card::new(show, answered), cancel).await {
+            CardAnswer::Covered => Ok(()),
             CardAnswer::Allowed {
                 decision,
                 for_session,
             } => {
-                self.allow(&unallowed, AllowFor::of(decision, for_session))
-                    .await;
+                if let Some(names) = shown.get() {
+                    let lasts = AllowFor::of(decision, for_session);
+                    self.save(&self.vault.find_all(names), lasts).await;
+                }
+
                 Ok(())
             }
             CardAnswer::Denied => Err(not_done(DENIED)),
@@ -448,6 +490,11 @@ impl CommandSecrets {
     /// Keeps `secrets` allowed as the card's answer says: not at all for
     /// Allow, for the chat, or for good on their hosts.
     async fn allow(&self, secrets: &[Entry<'_>], answer: AllowFor) {
+        self.save(secrets, answer).await;
+        crate::lock(&self.allowed).add(secrets, answer);
+    }
+
+    async fn save(&self, secrets: &[Entry<'_>], answer: AllowFor) {
         for secret in secrets {
             let name = secret.name().to_string();
 
@@ -456,29 +503,31 @@ impl CommandSecrets {
                 AllowFor::Chat => {
                     let allow = ChatAllow {
                         app: ALLOW_APP.to_owned(),
-                        tool: name.clone(),
+                        tool: name,
                     };
 
                     if let Err(error) = self.user.allow_in_chat(self.chat, &allow).await {
                         log::warn!("secrets: unable to keep an allow for the chat: {error:#}");
                     }
-
-                    crate::lock(&self.allowed).chat.insert(name);
                 }
                 AllowFor::Always => {
                     if let Err(error) = self.user.allow_secret(&name, secret.hosts()).await {
                         log::warn!("secrets: unable to keep an allow for good: {error:#}");
                     }
-
-                    crate::lock(&self.allowed)
-                        .always
-                        .entry(name)
-                        .or_default()
-                        .extend(secret.hosts().iter().map(ToString::to_string));
                 }
             }
         }
     }
+}
+
+/// Those of `secrets` that `allowed` does not cover yet.
+fn unallowed<'a>(allowed: &std::sync::Mutex<Allowed>, secrets: &[Entry<'a>]) -> Vec<Entry<'a>> {
+    let allowed = crate::lock(allowed);
+    secrets
+        .iter()
+        .filter(|secret| !allowed.covers(secret))
+        .copied()
+        .collect()
 }
 
 /// "GITHUB_TOKEN for api.github.com; NPM_TOKEN for registry.npmjs.org".

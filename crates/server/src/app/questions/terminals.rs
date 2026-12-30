@@ -231,7 +231,7 @@ impl App {
                  interactive set first."
             ));
         };
-        let Some(live) = self.live(run_id).await else {
+        let Some(live) = self.live(run_id) else {
             return Err("The turn is not running.".to_owned());
         };
         let query_id = Uuid::new_v4().to_string();

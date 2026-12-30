@@ -286,6 +286,7 @@ pub(crate) struct OnePasswordItem {
 }
 
 /// Snapshot of a user's 1Password vaults and item metadata (no secret values).
+#[derive(Clone, Default)]
 pub(crate) struct ListedVaults {
     pub(crate) vaults: Vec<OnePasswordVault>,
     pub(crate) items: Vec<OnePasswordItem>,

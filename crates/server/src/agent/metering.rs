@@ -10,7 +10,7 @@ use flashmind::types::{
     CompletionRequest, CompletionStream, LlmProvider, ModelInfo, ModelPricing, StreamEvent,
     TokenUsage,
 };
-use futures::StreamExt;
+use futures::{FutureExt, StreamExt, future::BoxFuture};
 use rust_decimal::prelude::ToPrimitive;
 use std::{collections::HashMap, future::Future, sync::Arc};
 use uuid::Uuid;
@@ -63,6 +63,20 @@ pub async fn as_agent<F: Future>(agent: AgentName, work: F) -> F::Output {
     };
 
     WORK.scope(scope, work).await
+}
+
+/// `work` with its model calls counted as this task's, for when another task runs it.
+pub fn carry_metering<T: Send + 'static>(work: BoxFuture<'static, T>) -> BoxFuture<'static, T> {
+    let mut work = WORK.scope(current_work(), work).boxed();
+
+    if let Ok(charge) = CHARGED_TO.try_with(Charge::clone) {
+        work = CHARGED_TO.scope(charge, work).boxed();
+    }
+
+    match billed_user() {
+        Some(user) => BILLED_TO.scope(user, work).boxed(),
+        None => work,
+    }
 }
 
 /// The job and agent of this task's calls.

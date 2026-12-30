@@ -6,13 +6,14 @@ use crate::app::{
     run::{failure_message, provider_status},
 };
 use crate::{
-    AsyncMutex,
     account::user::User,
     agent::{
         decision::{DecisionModel, GOOGLE_DECISION_MODEL, NotADecisionModel},
         metering::billed_to,
         models::per_million,
     },
+    cached::Cached,
+    lock,
     protocol::{
         ApiError, JobModel, ModelChoiceInfo, ModelSetting, ModelTest, ModelUse, OwnerModelChoices,
         OwnerModels,
@@ -27,7 +28,7 @@ use flashmind::types::{
 use futures::StreamExt;
 use std::{
     collections::HashMap,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -136,21 +137,14 @@ impl Picked {
     }
 }
 
-/// The models each person can run on, fetched at most once in `CATALOG_FOR`.
+/// One seat's models.
+type Listing = Cached<Arc<[ModelInfo]>>;
+
+/// The models each person can run on, kept for `CATALOG_FOR`.
 #[derive(Default)]
 pub(crate) struct Catalog {
-    listed: AsyncMutex<HashMap<Seat, Listing>>,
-    decisions: AsyncMutex<Option<DecisionListing>>,
-}
-
-struct Listing {
-    at: Instant,
-    models: Arc<[ModelInfo]>,
-}
-
-struct DecisionListing {
-    at: Instant,
-    models: Arc<[ModelChoiceInfo]>,
+    listed: Mutex<HashMap<Seat, Arc<Listing>>>,
+    decisions: Cached<Arc<[ModelChoiceInfo]>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -243,67 +237,44 @@ pub(crate) fn decision_choices_from_json(body: &str) -> Option<Vec<ModelChoiceIn
 
 impl Catalog {
     /// Clears cached model listings so the next call fetches fresh models.
-    pub(crate) async fn clear(&self) {
-        self.listed.lock().await.clear();
-        *self.decisions.lock().await = None;
+    pub(crate) fn clear(&self) {
+        // A list still being read goes to the entry dropped here.
+        lock(&self.listed).clear();
+        self.decisions.clear();
     }
 
     /// Every model `user` can run on, from the cache unless it is older than `CATALOG_FOR`
-    /// or `fresh` asks for a new list. `None` when the provider lists nothing.
+    /// or `fresh` asks for a new list. An old list beats none when OpenRouter is unreachable;
+    /// `None` when the provider never listed anything.
     pub(crate) async fn models(
         &self,
         app: &App,
         user: &str,
         fresh: bool,
     ) -> Option<Arc<[ModelInfo]>> {
-        let seat = app.seat(user);
-        let mut listed = self.listed.lock().await;
-
-        if let Some(listing) = listed.get(&seat)
-            && !fresh
-            && listing.at.elapsed() < CATALOG_FOR
-        {
-            return Some(listing.models.clone());
-        }
-
-        let Some(models) = billed_to(user, app.provider.list_models()).await else {
-            // An old list beats none when OpenRouter is unreachable.
-            return listed.get(&seat).map(|listing| listing.models.clone());
+        let listed = lock(&self.listed)
+            .entry(app.seat(user))
+            .or_default()
+            .clone();
+        let read = async {
+            let models = billed_to(user, app.provider.list_models()).await?;
+            Some(models.into())
         };
-
-        let models: Arc<[ModelInfo]> = models.into();
-        listed.insert(
-            seat,
-            Listing {
-                at: Instant::now(),
-                models: models.clone(),
-            },
-        );
-        Some(models)
+        listed.get(lasts(fresh), read).await
     }
 
     /// OpenRouter decision models, cached for `CATALOG_FOR`; `None` when unreachable.
     pub(crate) async fn decision_models(&self, fresh: bool) -> Option<Arc<[ModelChoiceInfo]>> {
-        let mut listed = self.decisions.lock().await;
+        let read = async { fetch_decision_models().await.map(Into::into) };
+        self.decisions.get(lasts(fresh), read).await
+    }
+}
 
-        if let Some(listing) = listed.as_ref()
-            && !fresh
-            && listing.at.elapsed() < CATALOG_FOR
-        {
-            return Some(listing.models.clone());
-        }
-
-        let fetched = fetch_decision_models().await;
-        let Some(models) = fetched else {
-            return listed.as_ref().map(|listing| listing.models.clone());
-        };
-
-        let models: Arc<[ModelChoiceInfo]> = models.into();
-        *listed = Some(DecisionListing {
-            at: Instant::now(),
-            models: models.clone(),
-        });
-        Some(models)
+/// How long a kept list does for a call; not at all when it asks for a `fresh` one.
+fn lasts(fresh: bool) -> Duration {
+    match fresh {
+        true => Duration::ZERO,
+        false => CATALOG_FOR,
     }
 }
 

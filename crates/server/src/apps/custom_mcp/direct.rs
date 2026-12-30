@@ -7,7 +7,6 @@ use super::{
     transport::{Auth, Computer, EnvVar, SavedProxy, Stdio, Transport},
 };
 use crate::{
-    AsyncMutex,
     account::{
         credentials::CredentialKey,
         user::{User, UserKey},
@@ -25,9 +24,11 @@ use crate::{
     vault::Lease,
 };
 use anyhow::{Context, Result, anyhow, bail};
+use flashmind::core::CancellationToken;
 use flashmind::tools::mcp::{
     McpConfigProvider, McpRegistry, McpServerConfig, McpToolCallResult, McpToolDef, McpTransport,
 };
+use futures::{FutureExt, future::BoxFuture};
 use iroh::endpoint::Connection;
 use reqwest::{ClientBuilder, redirect};
 use secrecy::{ExposeSecret, SecretString};
@@ -39,6 +40,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError, Weak},
     time::{Duration, Instant},
 };
+use thingy_proto::owner::Owner;
 use thingy_terminal::Scrubber;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite},
@@ -275,6 +277,37 @@ impl Live {
     }
 }
 
+/// A server and what waits to use it, one call at a time.
+#[derive(Default)]
+struct Server {
+    slot: Owner<Slot>,
+    /// Cancelled once the server is closed, which ends its calls.
+    closed: CancellationToken,
+}
+
+impl Server {
+    /// Runs `job` once the calls before it are done, unless the server is closed first.
+    async fn run<T, F>(&self, job: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: for<'a> FnOnce(&'a mut Slot) -> BoxFuture<'a, Result<T>> + Send + 'static,
+    {
+        let closed = self.closed.clone();
+        self.slot
+            .run(move |slot| {
+                async move {
+                    tokio::select! {
+                        biased;
+                        () = closed.cancelled() => Err(anyhow!("The server was disconnected.")),
+                        done = job(slot) => done,
+                    }
+                }
+                .boxed()
+            })
+            .await
+    }
+}
+
 /// A server's connection, and how its last tries went.
 #[derive(Default)]
 struct Slot {
@@ -289,7 +322,7 @@ struct Slot {
 pub(crate) struct Direct {
     /// Whose saved secrets stdio servers may get; `None` gives none.
     owner: Option<SecretOwner>,
-    slots: Mutex<HashMap<String, Arc<AsyncMutex<Slot>>>>,
+    servers: Mutex<HashMap<String, Arc<Server>>>,
     /// What each server's process is doing, for the app, read without waiting
     /// on a call under way.
     states: Mutex<HashMap<String, McpProcess>>,
@@ -376,12 +409,20 @@ impl Direct {
         target: &Target,
         mac: MacLink,
     ) -> Result<Offered> {
-        let slot = self.slot(name);
-        let mut slot = slot.lock().await;
-        drop_live(&mut slot).await;
-        slot.failures = 0;
-        slot.failed_at = None;
-        self.start(name, &mut slot, target, mac, Versions::Newest)
+        let (this, target) = (self.clone(), target.clone());
+        let server = self.server(name);
+        let name = name.to_owned();
+        server
+            .run(move |slot| {
+                async move {
+                    drop_live(slot).await;
+                    slot.failures = 0;
+                    slot.failed_at = None;
+                    this.start(&name, slot, &target, mac, Versions::Newest)
+                        .await
+                }
+                .boxed()
+            })
             .await
     }
 
@@ -389,25 +430,41 @@ impl Direct {
         self: &Arc<Self>,
         name: &str,
         target: &Target,
+        mac: impl FnOnce() -> MacLink + Send + 'static,
+        tool: &str,
+        args: Value,
+    ) -> Result<McpToolCallResult> {
+        let (this, target, tool) = (self.clone(), target.clone(), tool.to_owned());
+        let server = self.server(name);
+        let name = name.to_owned();
+        server
+            .run(move |slot| {
+                async move { this.call_in(slot, &name, &target, mac, &tool, args).await }.boxed()
+            })
+            .await
+    }
+
+    async fn call_in(
+        self: &Arc<Self>,
+        slot: &mut Slot,
+        name: &str,
+        target: &Target,
         mac: impl FnOnce() -> MacLink,
         tool: &str,
         args: Value,
     ) -> Result<McpToolCallResult> {
-        let slot = self.slot(name);
-        let mut slot = slot.lock().await;
-
         if let Some(child) = slot.live.as_mut().and_then(|live| live.child.as_mut())
             && child.try_wait()?.is_some()
         {
-            drop_live(&mut slot).await;
+            drop_live(slot).await;
         }
 
         if slot.live.as_ref().is_some_and(Live::cut_off) {
-            drop_live(&mut slot).await;
+            drop_live(slot).await;
         }
 
         if slot.live.is_none() {
-            if let Some(wait) = backoff_left(&slot) {
+            if let Some(wait) = backoff_left(slot) {
                 let reason = slot.reason.clone().unwrap_or_default();
                 bail!(
                     "{reason} Thingy tries it again in {} seconds.",
@@ -415,7 +472,7 @@ impl Direct {
                 );
             }
 
-            self.start(name, &mut slot, target, mac(), Versions::Cached)
+            self.start(name, slot, target, mac(), Versions::Cached)
                 .await?;
         }
 
@@ -428,21 +485,26 @@ impl Direct {
             Err(error) => {
                 let reason = stopped_reason(live);
                 let said = hide(&format!("{error:#}"), &live.given);
-                drop_live(&mut slot).await;
+                drop_live(slot).await;
                 self.failed(name, target, reason.clone());
                 Err(anyhow!("tools/call failed for '{tool}'. {reason}: {said}"))
             }
         }
     }
 
-    /// Closes `name`'s connection and forgets how it went.
+    /// Closes `name`'s connection, ending the calls on it, and forgets how it went.
     pub(crate) async fn close(&self, name: &str) {
-        let slot = self.slots().remove(name);
-        self.states().remove(name);
-        self.logs().remove(name);
+        let server = self.servers().remove(name);
 
-        if let Some(slot) = slot {
-            drop_live(&mut *slot.lock().await).await;
+        if let Some(server) = server {
+            server.closed.cancel();
+            server.slot.run(|slot| drop_live(slot).boxed()).await;
+        }
+
+        // Unless it was connected again meanwhile.
+        if !self.servers().contains_key(name) {
+            self.states().remove(name);
+            self.logs().remove(name);
         }
     }
 
@@ -476,31 +538,43 @@ impl Direct {
                 let Some(direct) = direct.upgrade() else {
                     return;
                 };
-                let Some(slot) = direct.slots().get(&name).cloned() else {
+                let Some(server) = direct.servers().get(&name).cloned() else {
                     return;
                 };
+                let name = name.clone();
                 // Waits for a call under way, which counts as use.
-                let mut slot = slot.lock().await;
-                // A connection opened since has its own task.
-                let Some(live) = slot.live.as_ref().filter(|live| live.started == started) else {
-                    return;
-                };
+                let left = server.run(move |slot| {
+                    async move { Ok(direct.close_idle(slot, &name, started).await) }.boxed()
+                });
 
-                wait = IDLE.saturating_sub(live.last_used.elapsed());
-
-                if wait.is_zero() {
-                    log::info!("mcp: closing idle server {name}");
-                    let stdio = live.stdio;
-                    drop_live(&mut slot).await;
-
-                    if stdio {
-                        direct.set_state(&name, McpProcess::Stopped);
-                    }
-
-                    return;
+                match left.await {
+                    Ok(Some(left)) => wait = left,
+                    Ok(None) | Err(_) => return,
                 }
             }
         });
+    }
+
+    /// Closes the connection opened at `started` if it was not used for `IDLE`; how long it still
+    /// has otherwise, and `None` once it is closed.
+    async fn close_idle(&self, slot: &mut Slot, name: &str, started: Instant) -> Option<Duration> {
+        // A connection opened since has its own task.
+        let live = slot.live.as_ref().filter(|live| live.started == started)?;
+        let left = IDLE.saturating_sub(live.last_used.elapsed());
+
+        if !left.is_zero() {
+            return Some(left);
+        }
+
+        log::info!("mcp: closing idle server {name}");
+        let stdio = live.stdio;
+        drop_live(slot).await;
+
+        if stdio {
+            self.set_state(name, McpProcess::Stopped);
+        }
+
+        None
     }
 
     /// Starts `target` into `slot`, keeping how it failed.
@@ -560,16 +634,16 @@ impl Direct {
         }
     }
 
-    fn slot(&self, name: &str) -> Arc<AsyncMutex<Slot>> {
-        self.slots().entry(name.to_owned()).or_default().clone()
+    fn server(&self, name: &str) -> Arc<Server> {
+        self.servers().entry(name.to_owned()).or_default().clone()
     }
 
     fn set_state(&self, name: &str, state: McpProcess) {
         self.states().insert(name.to_owned(), state);
     }
 
-    fn slots(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<AsyncMutex<Slot>>>> {
-        self.slots.lock().unwrap_or_else(PoisonError::into_inner)
+    fn servers(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Server>>> {
+        self.servers.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn logs(&self) -> std::sync::MutexGuard<'_, HashMap<String, Tail>> {

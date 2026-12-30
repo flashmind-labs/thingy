@@ -44,11 +44,10 @@ pub use shares::{ShareTimes, Shares, Sharing};
 pub(crate) use vault::VaultProxy;
 pub use voice::LiveTranscription;
 
-use crate::agent::metering::{as_agent, for_job};
+use crate::agent::metering::{as_agent, carry_metering, for_job};
 use crate::browser::{Browser, BrowserHost, Browsers};
 use crate::protocol::AgentName;
 use crate::{
-    AsyncMutex,
     account::credentials::CredentialKey,
     account::instance::{Instance, InstanceConfig},
     account::user::{Shared, User},
@@ -72,6 +71,7 @@ use crate::{
 };
 use anyhow::Result;
 use flashmind::types::{AgentLlmConfig, LlmProvider, Model, ProviderPreferences, ReasoningLevel};
+use futures::{FutureExt, future::BoxFuture};
 use iroh::EndpointId;
 use secrecy::SecretString;
 use std::{
@@ -80,7 +80,8 @@ use std::{
     sync::{Arc, Mutex, PoisonError, RwLock, atomic::AtomicBool},
     time::Duration,
 };
-use tokio::sync::broadcast;
+use thingy_proto::owner::Owner;
+use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
 
 /// How long a stop waits for its run to save.
@@ -117,8 +118,11 @@ pub struct App {
     shared: Shared,
     /// Every user signed in since the server started, by id.
     users: Mutex<HashMap<String, Arc<User>>>,
-    /// Runs in progress, with their event feed.
-    runs: AsyncMutex<HashMap<String, Arc<LiveRun>>>,
+    /// Runs in progress, with their event feed. A watch, so shutdown waits for the last to end
+    /// without polling.
+    runs: watch::Sender<HashMap<String, Arc<LiveRun>>>,
+    /// Saves a chat's runs one at a time.
+    starting: PerChat,
     /// Questions sent to a phone, keyed by query id, waiting for its answer.
     device_queries: device::DeviceQueries,
     /// Command sessions kept running for chats, and their secret cards.
@@ -178,19 +182,30 @@ pub struct App {
     memory_model: RoleModel,
     /// The config's other models for work beside the chats, for routing.
     background_models: Vec<BackgroundModel>,
-    /// One lock per chat, so its memory captures run in order.
-    captures: Mutex<HashMap<Uuid, Arc<AsyncMutex<()>>>>,
-    /// One lock per chat, so it is compacted once at a time.
+    /// Runs a chat's memory captures in order.
+    captures: PerChat,
     /// Pictures found for cards.
     pictures: Pictures,
-    compactions: Mutex<HashMap<Uuid, Arc<AsyncMutex<()>>>>,
+    /// Compacts a chat once at a time.
+    compactions: PerChat,
 }
 
 /// The lock `locks` keeps for `chat`; locks nobody holds are dropped.
-fn chat_lock(locks: &Mutex<HashMap<Uuid, Arc<AsyncMutex<()>>>>, chat: Uuid) -> Arc<AsyncMutex<()>> {
-    let mut locks = crate::lock(locks);
-    locks.retain(|_, lock| Arc::strong_count(lock) > 1);
-    locks.entry(chat).or_default().clone()
+/// Work that runs one at a time in each chat, and at once in different ones.
+#[derive(Default)]
+struct PerChat(Mutex<HashMap<Uuid, Arc<Owner<()>>>>);
+
+impl PerChat {
+    /// What `work` gives, once what `chat` waits for is done. It runs in a task of its own, so
+    /// it sees no task-local of the caller.
+    async fn run<T: Send + 'static>(&self, chat: Uuid, work: BoxFuture<'static, T>) -> T {
+        let owner = {
+            let mut chats = crate::lock(&self.0);
+            chats.retain(|_, owner| Arc::strong_count(owner) > 1);
+            chats.entry(chat).or_default().clone()
+        };
+        owner.run(|()| work).await
+    }
 }
 
 /// Optional server-credentialed tools and single-user settings, as `App::new` takes them.
@@ -416,7 +431,8 @@ impl App {
             },
             shared,
             users: Mutex::new(HashMap::new()),
-            runs: AsyncMutex::new(HashMap::new()),
+            runs: watch::Sender::default(),
+            starting: PerChat::default(),
             device_queries: device::DeviceQueries::default(),
             terminals: terminals::Terminals::new(command_idle),
             choices: choices::Choices::default(),
@@ -450,8 +466,8 @@ impl App {
             vault,
             memory_model,
             background_models,
-            captures: Mutex::default(),
-            compactions: Mutex::default(),
+            captures: PerChat::default(),
+            compactions: PerChat::default(),
             pictures: Pictures::default(),
             resuming: Default::default(),
         })
@@ -777,10 +793,15 @@ impl App {
     }
 
     /// Compacts `session` if it is over its limit and the memory keeper has read it.
-    async fn compact_read(&self, session: &SessionRef, model: &Model) -> bool {
-        let lock = chat_lock(&self.compactions, session.id);
-        let _one_at_a_time = lock.lock().await;
-        // Read under the lock: the compaction before this one resets the count.
+    async fn compact_read(self: &Arc<Self>, session: &SessionRef, model: &Model) -> bool {
+        let chat = session.id;
+        let (app, session, model) = (self.clone(), session.clone(), model.clone());
+        let compacting = async move { app.compact_now(&session, &model).await }.boxed();
+        self.compactions.run(chat, carry_metering(compacting)).await
+    }
+
+    async fn compact_now(&self, session: &SessionRef, model: &Model) -> bool {
+        // Read once it is its turn: the compaction before this one resets the count.
         let Some(limit) = self.over_limit(session, model).await else {
             return false;
         };

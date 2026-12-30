@@ -8,11 +8,11 @@ mod process;
 mod tunnel;
 
 use crate::{
-    AsyncMutex,
     apps::rayfish::{dir_of, ids_of},
     protocol::{TailscaleState, TailscaleStatus},
 };
 use control::{Backend, Status};
+use futures::FutureExt;
 use process::Home;
 use std::{
     fmt, fs, io,
@@ -21,6 +21,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use thingy_proto::owner::Owner;
 use tokio::{
     sync::watch,
     time::{sleep, timeout},
@@ -108,7 +109,7 @@ pub(crate) struct Tailscale {
     /// Whether it does.
     running: watch::Sender<bool>,
     /// Held while the user signs in or out.
-    changing: AsyncMutex<()>,
+    changing: Owner<()>,
     /// Ends once `run` returned and its process is gone.
     ended: CancellationToken,
 }
@@ -141,7 +142,7 @@ impl Tailscale {
             home,
             wanted: watch::Sender::new(wanted),
             running: watch::Sender::new(false),
-            changing: AsyncMutex::default(),
+            changing: Owner::new(),
             ended: CancellationToken::new(),
         })
     }
@@ -186,8 +187,14 @@ impl Tailscale {
 
     /// Starts a sign-in, which the user finishes in the browser. One under way
     /// goes on, and a finished one stays.
-    pub(crate) async fn sign_in(&self) -> Result<(), TailscaleError> {
-        let _changing = self.changing.lock().await;
+    pub(crate) async fn sign_in(self: &Arc<Self>) -> Result<(), TailscaleError> {
+        let this = self.clone();
+        self.changing
+            .run(move |()| async move { this.begin_sign_in().await }.boxed())
+            .await
+    }
+
+    async fn begin_sign_in(&self) -> Result<(), TailscaleError> {
         let home = self.home.as_ref().ok_or(TailscaleError::Unavailable)?;
         self.wanted.send_replace(true);
 
@@ -210,8 +217,14 @@ impl Tailscale {
     }
 
     /// Takes Thingy off the tailnet and forgets its keys.
-    pub(crate) async fn sign_out(&self) -> Result<(), TailscaleError> {
-        let _changing = self.changing.lock().await;
+    pub(crate) async fn sign_out(self: &Arc<Self>) -> Result<(), TailscaleError> {
+        let this = self.clone();
+        self.changing
+            .run(move |()| async move { this.leave().await }.boxed())
+            .await
+    }
+
+    async fn leave(&self) -> Result<(), TailscaleError> {
         let home = self.home.as_ref().ok_or(TailscaleError::Unavailable)?;
 
         if *self.running.borrow()

@@ -25,7 +25,7 @@ use serde_json::Value;
 use std::{
     collections::HashMap,
     fmt::Write,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 use tokio::{
@@ -104,7 +104,8 @@ pub struct Hub {
     pending: Mutex<HashMap<String, Instant>>,
     /// The same for what their listeners heard, which no triage reads.
     heard: Mutex<HashMap<String, Instant>>,
-    limits: Mutex<Limits>,
+    /// Set by [`start`]; the defaults before.
+    limits: OnceLock<Limits>,
     /// Each user's realtime channel, by user id.
     listeners: Mutex<HashMap<String, Listener>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
@@ -119,7 +120,7 @@ impl Default for Hub {
             stop: CancellationToken::new(),
             pending: Mutex::default(),
             heard: Mutex::default(),
-            limits: Mutex::new(Settings::default().limits),
+            limits: OnceLock::new(),
             listeners: Mutex::default(),
             tasks: Mutex::default(),
         }
@@ -144,7 +145,10 @@ impl Hub {
     }
 
     pub(super) fn limits(&self) -> Limits {
-        *lock(&self.limits)
+        self.limits
+            .get()
+            .copied()
+            .unwrap_or_else(|| Settings::default().limits)
     }
 
     /// Keeps `user`'s channel open with their Composio key as it is now, closing one with an older key.
@@ -207,7 +211,8 @@ pub fn start(app: &Arc<App>, settings: Settings) {
     let Some(receiver) = lock(&hub.receiver).take() else {
         return;
     };
-    *lock(&hub.limits) = settings.limits;
+    // Only the first call gets here.
+    let _ = hub.limits.set(settings.limits);
     let tasks = vec![
         tokio::spawn(work(app.clone(), receiver, settings.clone())),
         tokio::spawn(sweep(app.clone(), settings.clone())),

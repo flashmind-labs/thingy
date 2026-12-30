@@ -27,6 +27,7 @@ use flashmind::{
 use futures::{StreamExt, stream::FuturesUnordered};
 use serde_json::Value;
 use std::{
+    collections::VecDeque,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -47,6 +48,8 @@ const HEARTBEAT: Duration = Duration::from_secs(30);
 /// What a script reads for a call that asks the user where no card can wait.
 const NEEDS_USER: &str = "Not done: this call asks the user first, and a script cannot wait for \
      their answer here. Make the call directly, outside js.";
+
+const BUSY: &str = "Not done: another script runs. Run this one when it is done.";
 
 /// What a script reads for a paid 3D call. Stopping the turn drops a script half way, but such a
 /// call must settle with Meshy first, or what was paid for is lost.
@@ -136,8 +139,8 @@ struct ScriptTool {
     callable: Arc<RwLock<ToolRegistry>>,
     follow: Arc<dyn Follow>,
     asks: Option<Asks>,
-    /// One script at a time, as `callable` belongs to it.
-    running: tokio::sync::Mutex<()>,
+    /// Whether a script runs, as `callable` belongs to it.
+    running: AtomicBool,
     /// A call gave a script text from a chat that another person shared. It stays, as a later
     /// script can `load` what that one kept.
     shared: AtomicBool,
@@ -155,8 +158,6 @@ struct Request {
 struct Parent<'a> {
     ctx: ToolContext<'a>,
     tools: ToolRegistry,
-    /// Held shared by calls that may run together, and alone by one that may not.
-    order: RwLock<()>,
 }
 
 impl ScriptTool {
@@ -168,7 +169,7 @@ impl ScriptTool {
             callable,
             follow,
             asks,
-            running: tokio::sync::Mutex::default(),
+            running: AtomicBool::default(),
             shared: AtomicBool::default(),
         }
     }
@@ -180,10 +181,6 @@ impl ScriptTool {
             cancel,
             answer,
         } = request;
-        let (_together, _alone) = match parent.tools.is_concurrent(&call) {
-            true => (Some(parent.order.read().await), None),
-            false => (None, Some(parent.order.write().await)),
-        };
         self.follow.started(&call, parent.tools.humanize(&call));
 
         let mut result = run(parent, &call, &cancel).await;
@@ -306,7 +303,10 @@ impl Tool for ScriptTool {
     }
 
     async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
-        let _running = self.running.lock().await;
+        // It is not `concurrent`, so agents wait with a second one.
+        let Some(_running) = Running::start(&self.running) else {
+            return Ok(ToolResult::failure(ctx.tool_call_id, BUSY));
+        };
         let tools = self.tools.now();
         let (calls, mut called) = mpsc::unbounded_channel();
         let mut callable = ToolRegistry::new();
@@ -335,13 +335,12 @@ impl Tool for ScriptTool {
             script = script.with_progress(progress);
         }
 
-        let parent = Parent {
-            ctx,
-            tools,
-            order: RwLock::default(),
-        };
+        let parent = Parent { ctx, tools };
         let mut script = self.sandbox.execute(script);
         let mut running = FuturesUnordered::new();
+        // Calls that may not run together with those that run.
+        let mut waiting = VecDeque::<Request>::new();
+        let mut alone = false;
         let mut heartbeat = tokio::time::interval(HEARTBEAT);
 
         loop {
@@ -355,11 +354,35 @@ impl Tool for ScriptTool {
                         false => result,
                     };
                 }
-                Some(request) = called.recv() => running.push(self.answer(&parent, request)),
+                Some(request) = called.recv() => waiting.push_back(request),
                 Some(()) = running.next(), if !running.is_empty() => {}
                 _ = heartbeat.tick() => parent.ctx.progress(""),
             }
+
+            // In the order the script made them.
+            while let Some(next) = waiting.front()
+                && (running.is_empty() || !alone && parent.tools.is_concurrent(&next.call))
+                && let Some(request) = waiting.pop_front()
+            {
+                alone = !parent.tools.is_concurrent(&request.call);
+                running.push(self.answer(&parent, request));
+            }
         }
+    }
+}
+
+/// The script that runs, until it drops.
+struct Running<'a>(&'a AtomicBool);
+
+impl<'a> Running<'a> {
+    fn start(running: &'a AtomicBool) -> Option<Self> {
+        (!running.swap(true, Ordering::AcqRel)).then_some(Self(running))
+    }
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
     }
 }
 

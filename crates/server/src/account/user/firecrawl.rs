@@ -9,7 +9,7 @@ use crate::{
 };
 use anyhow::Result;
 use secrecy::{ExposeSecret, SecretString};
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 /// Provider name in `user_integrations` for a user's Firecrawl key.
 const PROVIDER: &str = "firecrawl";
@@ -17,23 +17,16 @@ const PROVIDER: &str = "firecrawl";
 impl User {
     /// Search on the user's own Firecrawl key; `None` when they saved none, or it does not open.
     pub(crate) async fn firecrawl(&self) -> Option<Arc<SearchTool>> {
-        let mut slot = self.user_firecrawl.lock().await;
-
-        if let Some(cached) = slot.as_ref() {
-            return cached.clone();
-        }
-
-        match self.saved_firecrawl().await {
-            Ok(loaded) => {
-                *slot = Some(loaded.clone());
-                loaded
-            }
-            // Not kept, so the next turn reads it again.
-            Err(error) => {
-                log::warn!("unable to open the user's Firecrawl key: {error:#}; user={self}");
-                None
-            }
-        }
+        let read = async {
+            // An error is not kept, so the next turn reads it again.
+            self.saved_firecrawl()
+                .await
+                .inspect_err(|error| {
+                    log::warn!("unable to open the user's Firecrawl key: {error:#}; user={self}");
+                })
+                .ok()
+        };
+        self.user_firecrawl.get(Duration::MAX, read).await.flatten()
     }
 
     async fn saved_firecrawl(&self) -> Result<Option<Arc<SearchTool>>> {
@@ -68,12 +61,11 @@ impl User {
     /// Saves the user's own Firecrawl key once Firecrawl accepts it, or removes it.
     pub async fn set_firecrawl_key(&self, api_key: Option<SecretString>) -> Result<(), ApiError> {
         let Some(raw) = api_key else {
-            let mut slot = self.user_firecrawl.lock().await;
             self.store
                 .delete_integration(&self.key, PROVIDER)
                 .await
                 .map_err(internal("remove the Firecrawl key"))?;
-            *slot = Some(None);
+            self.user_firecrawl.clear();
             log::info!("the user removed their Firecrawl key; user={self}");
             return Ok(());
         };
@@ -99,7 +91,6 @@ impl User {
             }
         }
 
-        let mut slot = self.user_firecrawl.lock().await;
         self.store
             .save_integration(
                 &self.key,
@@ -110,7 +101,7 @@ impl User {
             )
             .await
             .map_err(internal("save the Firecrawl key"))?;
-        *slot = Some(Some(Arc::new(search)));
+        self.user_firecrawl.set(Some(Arc::new(search)));
         log::info!("the user saved their own Firecrawl key; user={self}");
         Ok(())
     }

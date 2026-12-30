@@ -244,10 +244,10 @@ impl App {
             });
         };
 
-        let chatgpt_account = match runtime.multi.chatgpt_tokens(&seat) {
-            Some(tokens) => Some(tokens.snapshot().await),
-            None => None,
-        };
+        let chatgpt_account = runtime
+            .multi
+            .chatgpt_tokens(&seat)
+            .map(|tokens| tokens.snapshot());
         let chatgpt_connected = chatgpt_account.is_some();
         // A member runs on OpenRouter only while it is shared for chats.
         let openrouter_connected = match user.is_member() {
@@ -429,8 +429,8 @@ impl App {
                     .await?;
                 let tokens = self.chatgpt_tokens(runtime, &seat, auth);
                 runtime.multi.set_chatgpt(&seat, Some(tokens));
-                self.catalog.clear().await;
-                self.voice_catalog.clear().await;
+                self.catalog.clear();
+                self.voice_catalog.clear();
                 self.refresh_chatgpt_default_model(user.id()).await;
                 log::info!("ChatGPT plan usage connected; user={user}");
                 Ok(self.provider_auth_status(user).await?)
@@ -494,8 +494,8 @@ impl App {
                 chatgpt::clear_auth(&self.store, &seat, user.id()).await?;
                 runtime.multi.set_chatgpt(&seat, None);
                 runtime.set_chatgpt_default_model(&seat, None);
-                self.catalog.clear().await;
-                self.voice_catalog.clear().await;
+                self.catalog.clear();
+                self.voice_catalog.clear();
                 log::info!("ChatGPT plan usage disconnected; user={user}");
                 Ok(self.provider_auth_status(user).await?)
             }
@@ -531,12 +531,12 @@ impl App {
             ) as Arc<dyn LlmProvider>
         });
         runtime.multi.set_openrouter(openrouter_provider);
-        self.credits.set_key(api_key.clone()).await;
+        self.credits.set_key(api_key.clone());
 
         self.rebuild_decision(runtime).await?;
         self.rebuild_embedders(runtime).await?;
-        self.catalog.clear().await;
-        self.voice_catalog.clear().await;
+        self.catalog.clear();
+        self.voice_catalog.clear();
         Ok(())
     }
 
@@ -628,7 +628,7 @@ impl App {
 
         self.store.set_openrouter_chat(allowed, user.id()).await?;
         runtime.multi.set_openrouter_chat(allowed);
-        self.catalog.clear().await;
+        self.catalog.clear();
         self.refresh_chatgpt_default_model(user.id()).await;
         log::info!("owner changed OpenRouter for chat; user={user} allowed={allowed}");
         Ok(self.provider_auth_status(user).await?)

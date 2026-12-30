@@ -5,7 +5,6 @@ use super::{
     Entry, Inner, MAX_BODY,
     swap::{Refusal, Target, scrub, scrub_headers, swap_request},
 };
-use crate::AsyncMutex;
 use bytes::{Bytes, BytesMut};
 use futures::{StreamExt, stream};
 use http_body_util::{BodyExt, BodyStream, Empty, Full, StreamBody, combinators::BoxBody};
@@ -18,7 +17,10 @@ use hyper::{
 };
 use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
-use std::{convert::Infallible, sync::Arc};
+use std::{
+    convert::Infallible,
+    sync::{Arc, Mutex},
+};
 use tokio::net::TcpListener;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
@@ -88,7 +90,7 @@ async fn front(
         host,
         port,
         tls: None,
-        sender: AsyncMutex::new(None),
+        sender: Mutex::new(None),
     };
     Ok(forward(request, &inner, &upstream).await)
 }
@@ -152,7 +154,7 @@ async fn read_into(
         host,
         port,
         tls: Some(TlsConnector::from(inner.upstream.clone())),
-        sender: AsyncMutex::new(None),
+        sender: Mutex::new(None),
     });
 
     let service = service_fn(move |request| {
@@ -173,7 +175,8 @@ struct Upstream {
     port: u16,
     /// TLS to the server, with the usual certificate checks; `None` for plain HTTP.
     tls: Option<TlsConnector>,
-    sender: AsyncMutex<Option<SendRequest<Body>>>,
+    /// Taken out while a request goes on it: the client sends one at a time.
+    sender: Mutex<Option<SendRequest<Body>>>,
 }
 
 impl Upstream {
@@ -182,17 +185,15 @@ impl Upstream {
         request: Request<Body>,
         inner: &Inner,
     ) -> anyhow::Result<Response<Incoming>> {
-        let mut sender = self.sender.lock().await;
-
-        if sender.as_ref().is_none_or(SendRequest::is_closed) {
-            *sender = Some(self.connect(inner).await?);
-        }
-
-        let Some(open) = sender.as_mut() else {
-            anyhow::bail!("no connection to {}", self.host);
+        let open = crate::lock(&self.sender).take();
+        let mut open = match open.filter(|open| !open.is_closed()) {
+            Some(open) => open,
+            None => self.connect(inner).await?,
         };
         open.ready().await?;
-        Ok(open.send_request(request).await?)
+        let response = open.send_request(request).await?;
+        *crate::lock(&self.sender) = Some(open);
+        Ok(response)
     }
 
     async fn connect(&self, inner: &Inner) -> anyhow::Result<SendRequest<Body>> {

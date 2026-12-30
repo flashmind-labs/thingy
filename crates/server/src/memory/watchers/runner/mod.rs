@@ -27,12 +27,12 @@ use futures::FutureExt;
 use std::{
     collections::{HashMap, HashSet},
     panic::AssertUnwindSafe,
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex, OnceLock, Weak},
     time::Duration,
 };
 use tokio::{
     sync::{Semaphore, mpsc},
-    task::JoinSet,
+    task::{self, JoinError, JoinSet},
     time::{MissedTickBehavior, interval, timeout},
 };
 use tokio_util::task::AbortOnDropHandle;
@@ -134,16 +134,22 @@ struct Wake {
 /// The app's handle on the running watchers.
 #[derive(Default)]
 pub struct Hub {
-    wakes: Mutex<Option<mpsc::Sender<Wake>>>,
+    running: Mutex<Option<Running>>,
     /// The watchers that run, once started.
-    kinds: Mutex<Vec<WatcherKind>>,
-    task: Mutex<Option<AbortOnDropHandle<()>>>,
+    kinds: OnceLock<Vec<WatcherKind>>,
+}
+
+/// The task that runs the watchers, stopped when dropped.
+struct Running {
+    wakes: mpsc::Sender<Wake>,
+    _task: AbortOnDropHandle<()>,
 }
 
 impl Hub {
     /// Asks for `chat` to be read now that a task in it ended. No-op before `start`.
     pub fn task_ended(&self, user: &str, chat: Uuid) {
-        let Some(wakes) = lock(&self.wakes).clone() else {
+        let running = lock(&self.running);
+        let Some(running) = running.as_ref() else {
             return;
         };
         let wake = Wake {
@@ -151,28 +157,27 @@ impl Hub {
             chat,
         };
 
-        if wakes.try_send(wake).is_err() {
+        if running.wakes.try_send(wake).is_err() {
             log::info!("watchers: too many ended tasks waiting; chat={chat} is read once quiet");
         }
     }
 
     /// Whether the watcher `kind` runs, for `user`'s chats.
     pub fn watches(&self, kind: WatcherKind) -> bool {
-        lock(&self.kinds).contains(&kind)
+        self.kinds.get().is_some_and(|kinds| kinds.contains(&kind))
     }
 
     /// Stops the watchers; running reviews run again after the next start.
     pub fn stop(&self) {
-        lock(&self.wakes).take();
-        lock(&self.task).take();
+        lock(&self.running).take();
     }
 }
 
 /// Starts the watchers. Starting again does nothing.
 pub fn start(app: &Arc<App>, settings: Settings) {
-    let mut task = lock(&app.watchers.task);
+    let mut running = lock(&app.watchers.running);
 
-    if task.is_some() {
+    if running.is_some() {
         return;
     }
 
@@ -182,10 +187,13 @@ pub fn start(app: &Arc<App>, settings: Settings) {
         .iter()
         .map(|slot| (built_in(slot.kind), slot.clone()))
         .collect();
-    *lock(&app.watchers.kinds) = settings.watchers.iter().map(|slot| slot.kind).collect();
+    let kinds = settings.watchers.iter().map(|slot| slot.kind).collect();
+    let _ = app.watchers.kinds.set(kinds);
     let runner = Runner::new(app, settings, watchers);
-    *lock(&app.watchers.wakes) = Some(wakes);
-    *task = Some(AbortOnDropHandle::new(tokio::spawn(run(runner, queue))));
+    *running = Some(Running {
+        wakes,
+        _task: AbortOnDropHandle::new(tokio::spawn(run(runner, queue))),
+    });
 }
 
 fn built_in(kind: WatcherKind) -> Arc<dyn Watcher> {
@@ -207,11 +215,7 @@ async fn run(mut runner: Runner, mut queue: mpsc::Receiver<Wake>) {
                 runner.tick(Utc::now()).await;
             }
             _ = ticks.tick() => runner.tick(Utc::now()).await,
-            Some(done) = runner.running.join_next() => {
-                if let Err(error) = done {
-                    log::warn!("watchers: a review stopped: {error}");
-                }
-            }
+            Some(done) = runner.running.join_next_with_id() => runner.ended(done),
         }
     }
 }
@@ -234,22 +238,11 @@ pub(crate) struct Runner {
     settings: Settings,
     watchers: Vec<(Arc<dyn Watcher>, WatcherSettings)>,
     limit: Arc<Semaphore>,
-    busy: Arc<Mutex<HashSet<(Uuid, WatcherKind)>>>,
+    /// The chat and watcher of each running review, by its task.
+    busy: HashMap<task::Id, (Uuid, WatcherKind)>,
     /// Chats a task ended in, still to be read, with their user.
     woken: HashMap<Uuid, String>,
     pub(crate) running: JoinSet<()>,
-}
-
-/// Keeps a watcher busy while its review runs, even on panic.
-struct Busy {
-    set: Arc<Mutex<HashSet<(Uuid, WatcherKind)>>>,
-    key: (Uuid, WatcherKind),
-}
-
-impl Drop for Busy {
-    fn drop(&mut self) {
-        lock(&self.set).remove(&self.key);
-    }
 }
 
 impl Runner {
@@ -263,7 +256,7 @@ impl Runner {
             limit: Arc::new(Semaphore::new(settings.concurrency)),
             settings,
             watchers,
-            busy: Arc::default(),
+            busy: HashMap::new(),
             woken: HashMap::new(),
             running: JoinSet::new(),
         }
@@ -273,6 +266,18 @@ impl Runner {
         if self.woken.len() < WOKEN_MAX {
             self.woken.insert(chat, user);
         }
+    }
+
+    /// Frees the watcher of a review that ended, also by a panic.
+    fn ended(&mut self, done: Result<(task::Id, ()), JoinError>) {
+        let id = match done {
+            Ok((id, ())) => id,
+            Err(error) => {
+                log::warn!("watchers: a review stopped: {error}");
+                error.id()
+            }
+        };
+        self.busy.remove(&id);
     }
 
     /// Starts every review ready at `now`, up to the limit.
@@ -289,21 +294,21 @@ impl Runner {
         };
         let mut waiting = HashSet::new();
 
+        // One that ended meanwhile no longer holds its chat back.
+        while let Some(done) = self.running.try_join_next_with_id() {
+            self.ended(done);
+        }
+
         for job in jobs {
             let key = (job.chat, job.kind);
 
-            if lock(&self.busy).contains(&key) {
+            if self.busy.values().any(|busy| *busy == key) {
                 continue;
             }
 
             let Ok(permit) = self.limit.clone().try_acquire_owned() else {
                 waiting.insert(job.chat);
                 continue;
-            };
-            lock(&self.busy).insert(key);
-            let busy = Busy {
-                set: self.busy.clone(),
-                key,
             };
             let Some((watcher, slot)) = self
                 .watchers
@@ -314,10 +319,11 @@ impl Runner {
                 continue;
             };
             let (app, lookback) = (app.clone(), self.settings.lookback);
-            self.running.spawn(async move {
-                let _held = (permit, busy);
+            let review = self.running.spawn(async move {
+                let _permit = permit;
                 review(&app, watcher.as_ref(), &slot, &job, now, lookback).await;
             });
+            self.busy.insert(review.id(), key);
         }
         // A woken chat stays only while a review it asked for could not start.
         self.woken.retain(|chat, _| waiting.contains(chat));

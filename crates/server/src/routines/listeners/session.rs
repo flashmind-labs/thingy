@@ -9,7 +9,6 @@ use super::{
 use crate::{
     account::user::User,
     app::{App, Reach, UserNotice},
-    lock,
     protocol::Notice,
     routines::events::{Accepted, AppEvent, DedupeKey, EventApp, EventKind, Source, accept},
     store::ListenerRow,
@@ -19,10 +18,14 @@ use flashmind::core::CancellationToken;
 use futures::StreamExt;
 use serde_json::{Value, json};
 use std::{
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::{select, sync::mpsc, time::sleep};
+use tokio::{
+    select,
+    sync::{mpsc, watch},
+    time::sleep,
+};
 
 /// Messages waiting for the rules and the database. A full queue stops the reading, which slows
 /// the source down; none is dropped.
@@ -50,7 +53,7 @@ pub(super) struct Session {
     pub(super) row: ListenerRow,
     pub(super) settings: Arc<Settings>,
     pub(super) network: Network,
-    pub(super) status: Arc<Mutex<Status>>,
+    pub(super) status: watch::Sender<Status>,
     pub(super) stop: CancellationToken,
 }
 
@@ -124,7 +127,7 @@ impl Session {
     }
 
     fn set(&self, status: Status) {
-        *lock(&self.status) = status;
+        self.status.send_replace(status);
     }
 
     /// One connection, to its end; `None` when told to stop, once what it heard is stored.

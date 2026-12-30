@@ -861,12 +861,8 @@ pub(crate) async fn ask(
     approval: Approval,
     cancel: &CancellationToken,
 ) -> Result<(), &'static str> {
-    let Some(_asking) = asker.turn_to_ask(cancel).await else {
-        return Err(DENIED);
-    };
-
-    match asker.answer(id, approval, cancel).await {
-        CardAnswer::Allowed { .. } => Ok(()),
+    match asker.answer(id, approval.into(), cancel).await {
+        CardAnswer::Allowed { .. } | CardAnswer::Covered => Ok(()),
         CardAnswer::Denied => Err(DENIED),
         CardAnswer::Skipped => Err(SKIPPED),
     }

@@ -69,29 +69,24 @@ fn catalog_entry(app: &CatalogApp, connected: bool, configured: bool) -> AppInte
 impl User {
     /// The Composio instance for this user, built from their own saved Platform API key.
     pub async fn composio_instance(&self) -> Option<Arc<Composio>> {
-        let mut slot = self.user_composio.lock().await;
+        let read = async {
+            let saved = self
+                .store
+                .get_integration(&self.key, &self.credential_key, COMPOSIO_PROVIDER)
+                .await
+                .inspect_err(|error| {
+                    log::warn!("apps: unable to open user Composio key: {error:#}; user={self}");
+                })
+                .ok()?;
 
-        if let Some(cached) = slot.as_ref() {
-            return cached.clone();
-        }
-
-        let loaded = match self
-            .store
-            .get_integration(&self.key, &self.credential_key, COMPOSIO_PROVIDER)
-            .await
-        {
-            Ok(Some((key, _))) => Some(Arc::new(Composio::new(ComposioSettings {
-                key,
-                callback_url: self.composio_callback_url.clone(),
-            }))),
-            Ok(None) => None,
-            Err(error) => {
-                log::warn!("apps: unable to open user Composio key: {error:#}; user={self}");
-                None
-            }
+            Some(saved.map(|(key, _)| {
+                Arc::new(Composio::new(ComposioSettings {
+                    key,
+                    callback_url: self.composio_callback_url.clone(),
+                }))
+            }))
         };
-        *slot = Some(loaded.clone());
-        loaded
+        self.user_composio.get(Duration::MAX, read).await.flatten()
     }
 
     /// A Composio client acting for the user, if they have configured their own key.
@@ -129,7 +124,7 @@ impl User {
                 .delete_integration(&self.key, COMPOSIO_PROVIDER)
                 .await
                 .map_err(internal("remove Composio key"))?;
-            *self.user_composio.lock().await = Some(None);
+            self.user_composio.clear();
             return self.composio_integration().await;
         };
 
@@ -165,7 +160,7 @@ impl User {
             )
             .await
             .map_err(internal("save Composio key"))?;
-        *self.user_composio.lock().await = Some(Some(candidate));
+        self.user_composio.set(Some(candidate));
         Ok(ComposioIntegration {
             configured: true,
             user_key: true,

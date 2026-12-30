@@ -581,6 +581,10 @@ fn quit(app: &AppHandle) {
     platform::update::install(app);
     // The lists the palette searches are kept for the next start.
     app.state::<Arc<center::view_cache::ViewCache>>().flush();
+
+    if let Some(thingy) = app.try_state::<Arc<Thingy>>() {
+        thingy.flush();
+    }
 }
 
 fn setup(app: &mut App) -> anyhow::Result<()> {

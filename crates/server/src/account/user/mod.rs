@@ -28,7 +28,6 @@ mod starters;
 mod tailscale;
 
 use crate::{
-    AsyncMutex,
     agent::{decision::DecisionTool, metering::for_job},
     app::{App, TurnKind, UserNotice},
     apps::feeds::{self, SYNC_SWEEP},
@@ -41,10 +40,11 @@ use crate::{
         rayfish::{Install as RayfishInstall, Rayfish},
         tailscale::{Install as TailscaleInstall, Tailscale},
     },
+    cached::Cached,
     memory::memories::{
         CURATE_SWEEP, FILE_SWEEP, LOG_IDLE, LOG_MERGE_PAUSED, LOG_MERGE_SWEEP, LOG_SWEPT,
     },
-    memory::starters::Cached,
+    memory::starters::Cached as CachedStarters,
     memory::starters::background_paused,
     protocol::SharedUse,
     store::{Account, Feed, Store},
@@ -96,14 +96,13 @@ pub struct User {
     pub(crate) me: Weak<User>,
     pub(crate) composio_callback_url: Option<String>,
     credential_key: Arc<crate::account::credentials::CredentialKey>,
-    /// Cached per-user Composio client loaded from `user_integrations`:
-    /// `None` = not yet loaded, `Some(None)` = no user key, `Some(Some(c))` = user's key.
-    user_composio: AsyncMutex<Option<Option<Arc<Composio>>>>,
-    /// Search on the user's own Firecrawl key, read from `user_integrations` on first use:
-    /// `None` = not yet read, `Some(None)` = no key of their own.
-    user_firecrawl: AsyncMutex<Option<Option<Arc<SearchTool>>>>,
-    /// Cached 1Password vaults and secrets loaded from the user's Service Account token.
-    user_onepassword: AsyncMutex<Option<onepassword::CachedOnePassword>>,
+    /// Composio on the user's own key, read from `user_integrations` on first use; `None` when
+    /// they saved none.
+    user_composio: Cached<Option<Arc<Composio>>>,
+    /// The same for search on their own Firecrawl key.
+    user_firecrawl: Cached<Option<Arc<SearchTool>>>,
+    /// What the user's 1Password Service Account token lists.
+    user_onepassword: Cached<Arc<onepassword::Listing>>,
     /// Files memories under a category; without it they stay unfiled.
     decision: Arc<RwLock<Option<Arc<DecisionTool>>>>,
     /// MCP servers the user connected, such as Fastmail, made on first use.
@@ -124,7 +123,7 @@ pub struct User {
     pub(crate) mcp_flows: Mutex<HashMap<String, mcp::Flow>>,
     pub(crate) notifications: broadcast::Sender<UserNotice>,
     /// Suggested prompts, kept for 24 hours or until one is sent.
-    pub(crate) starters: AsyncMutex<Option<Cached>>,
+    pub(crate) starters: Mutex<Option<CachedStarters>>,
     /// Feeds being synced, so two syncs never read the same feed at once.
     syncing: Mutex<HashSet<Feed>>,
     improvement_ready: Notify,
@@ -165,9 +164,9 @@ impl User {
             me: me.clone(),
             composio_callback_url: shared.composio_callback_url.clone(),
             credential_key: shared.credential_key.clone(),
-            user_composio: AsyncMutex::new(None),
-            user_firecrawl: AsyncMutex::new(None),
-            user_onepassword: AsyncMutex::new(None),
+            user_composio: Cached::default(),
+            user_firecrawl: Cached::default(),
+            user_onepassword: Cached::default(),
             decision: shared.decision.clone(),
             mcp: Arc::default(),
             custom_mcp: OnceCell::new(),
@@ -187,7 +186,7 @@ impl User {
             vault: shared.vault.clone(),
             mcp_flows: Mutex::default(),
             notifications: shared.notifications.clone(),
-            starters: AsyncMutex::new(None),
+            starters: Mutex::new(None),
             syncing: Mutex::new(HashSet::new()),
             improvement_ready: Notify::new(),
             index_queue: Mutex::default(),

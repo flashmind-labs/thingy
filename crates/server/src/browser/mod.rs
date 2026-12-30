@@ -30,10 +30,11 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+use thingy_proto::owner::Owner;
 use tokio::{
     io::AsyncWriteExt,
     process::Command,
-    sync::{Mutex as AsyncMutex, MutexGuard, Notify, watch as channel},
+    sync::{Notify, watch as channel},
     time::{Instant, sleep, timeout},
 };
 use tokio_util::task::AbortOnDropHandle;
@@ -184,34 +185,40 @@ struct Page {
 /// A chat's page in its user's Chrome.
 pub(crate) struct Browser {
     chrome: Arc<Chrome>,
-    /// The page, while it is open. Held while a command runs.
-    open: AsyncMutex<Option<Page>>,
-    /// Its tabs, by Chrome's ids: the first, and those opened from it. The last shows.
-    tabs: Mutex<Vec<String>>,
-    /// The address last opened or last seen, to open it again.
-    address: Mutex<Option<String>>,
-    /// When it was last brought back after a crash.
-    brought_back: Mutex<Option<Instant>>,
+    /// The page, while it is open. Its commands run one at a time.
+    open: Owner<Option<Page>>,
+    /// Read and changed also while a command runs.
+    record: Mutex<Record>,
     /// Held by each app that shows the user what the page asks.
     askers: Arc<()>,
     state: channel::Sender<State>,
-    used: Mutex<Instant>,
     handed_back: Notify,
 }
 
-type Open<'a> = MutexGuard<'a, Option<Page>>;
+/// What is known of a chat's page beside what `agent-browser` says.
+struct Record {
+    /// Its tabs, by Chrome's ids: the first, and those opened from it. The last shows.
+    tabs: Vec<String>,
+    /// The address last opened or last seen, to open it again.
+    address: Option<String>,
+    /// When it was last brought back after a crash.
+    brought_back: Option<Instant>,
+    used: Instant,
+}
 
 impl Browser {
     fn new(chrome: Arc<Chrome>) -> Self {
         Self {
             chrome,
-            open: AsyncMutex::default(),
-            tabs: Mutex::default(),
-            address: Mutex::default(),
-            brought_back: Mutex::default(),
+            open: Owner::new(),
+            record: Mutex::new(Record {
+                tabs: Vec::new(),
+                address: None,
+                brought_back: None,
+                used: Instant::now(),
+            }),
             askers: Arc::default(),
             state: channel::Sender::default(),
-            used: Mutex::new(Instant::now()),
             handed_back: Notify::new(),
         }
     }
@@ -226,9 +233,14 @@ impl Browser {
     /// Takes the page for the user to sign in, once no command runs;
     /// `None` when none is open.
     pub(crate) async fn hold_open(self: &Arc<Self>) -> Option<Hold> {
-        let mut open = self.turn().await;
-        self.refresh(&mut open).await;
-        open.is_some().then(|| self.hold())
+        self.in_turn(|this, open| {
+            async move {
+                this.refresh(open).await;
+                open.is_some().then(|| this.hold())
+            }
+            .boxed()
+        })
+        .await
     }
 
     /// Resolves when the user hands the page back from the panel.
@@ -236,24 +248,29 @@ impl Browser {
         self.handed_back.notified().await
     }
 
+    fn record(&self) -> std::sync::MutexGuard<'_, Record> {
+        crate::lock(&self.record)
+    }
+
     /// Something was done in it, so it stays open.
     fn touch(&self) {
-        *crate::lock(&self.used) = Instant::now();
+        self.record().used = Instant::now();
     }
 
     fn last_used(&self) -> Instant {
-        *crate::lock(&self.used)
+        self.record().used
     }
 
     /// Opens `url`, starting Chrome when it is not running.
     pub(crate) async fn open(self: &Arc<Self>, url: &str) -> Result<(), String> {
-        let mut open = self.turn().await;
-        self.open_in(&mut open, url).await
+        let url = url.to_owned();
+        self.in_turn(|this, open| async move { this.open_in(open, &url).await }.boxed())
+            .await
     }
 
-    async fn open_in(self: &Arc<Self>, open: &mut Open<'_>, url: &str) -> Result<(), String> {
+    async fn open_in(self: &Arc<Self>, open: &mut Option<Page>, url: &str) -> Result<(), String> {
         self.refresh(open).await;
-        *crate::lock(&self.address) = Some(url.to_owned());
+        self.record().address = Some(url.to_owned());
 
         if let Some(page) = open.as_ref() {
             return self.send(page, &json!(["open", url])).await.map(drop);
@@ -265,7 +282,7 @@ impl Browser {
         let _ = self.send(page, &json!(["open", "about:blank"])).await;
 
         if let Some(tab) = self.shown_tab(page).await {
-            *crate::lock(&self.tabs) = vec![tab];
+            self.record().tabs = vec![tab];
             // Chrome draws nothing in a tab behind another chat's.
             self.keep_live(page).await;
         }
@@ -286,7 +303,7 @@ impl Browser {
     /// Those who watch it see it at `url`.
     fn seen_at(&self, url: &str) {
         if url.starts_with("http") {
-            *crate::lock(&self.address) = Some(url.to_owned());
+            self.record().address = Some(url.to_owned());
         }
     }
 
@@ -315,42 +332,38 @@ impl Browser {
 
     /// Whether a crash may be mended now, which counts as one.
     fn may_bring_back(&self) -> bool {
-        let mut last = crate::lock(&self.brought_back);
-        let may = last.is_none_or(|last| last.elapsed() >= CRASHED_AGAIN);
+        let mut record = self.record();
+        let may = record
+            .brought_back
+            .is_none_or(|last| last.elapsed() >= CRASHED_AGAIN);
 
         if may {
-            *last = Some(Instant::now());
+            record.brought_back = Some(Instant::now());
         }
 
         may
     }
 
     /// What the page asks in a box that blocks it.
-    async fn dialog(&self) -> Option<String> {
-        let open = self.open.lock().await;
-        let said = self
-            .send(open.as_ref()?, &json!(["dialog", "status"]))
-            .await
-            .ok()?;
+    async fn dialog(self: &Arc<Self>) -> Option<String> {
+        let status = json!(["dialog", "status"]);
+        let said = self.tell_open(status).await?.ok()?;
 
         (said["hasDialog"] == true).then(|| said["message"].as_str().unwrap_or_default().to_owned())
     }
 
     /// Presses OK in the page's box, or Cancel.
-    async fn answer_dialog(&self, accept: bool) {
-        let open = self.open.lock().await;
+    async fn answer_dialog(self: &Arc<Self>, accept: bool) {
         let answer = if accept { "accept" } else { "dismiss" };
         self.touch();
 
-        if let Some(page) = open.as_ref()
-            && let Err(error) = self.send(page, &json!(["dialog", answer])).await
-        {
+        if let Some(Err(error)) = self.tell_open(json!(["dialog", answer])).await {
             log::debug!("answering a page's box: {error}");
         }
     }
 
     /// Whether the page waits for the user to answer a box they see.
-    async fn asks_user(&self) -> bool {
+    async fn asks_user(self: &Arc<Self>) -> bool {
         let shown = self.state.borrow().holds > 0 && Arc::strong_count(&self.askers) > 1;
         shown && matches!(timeout(DIALOG, self.dialog()).await, Ok(Some(_)))
     }
@@ -361,22 +374,23 @@ impl Browser {
 
         match act {
             BrowserPageAct::Reload {} => {
-                let open = self.open.lock().await;
-
-                match open.as_ref() {
-                    Some(page) => self.send(page, &json!(["reload"])).await.map(drop),
-                    None => Ok(()),
-                }
+                let reloaded = self.tell_open(json!(["reload"])).await;
+                reloaded.map_or(Ok(()), |said| said.map(drop))
             }
             BrowserPageAct::Reopen {} => {
-                let mut open = self.open.lock().await;
-                let address = crate::lock(&self.address).clone();
+                self.with_page(|this, open| {
+                    async move {
+                        let address = this.record().address.clone();
 
-                match address {
-                    // Someone may have opened one meanwhile.
-                    Some(url) if open.is_none() => self.open_in(&mut open, &url).await,
-                    _ => Ok(()),
-                }
+                        match address {
+                            // Someone may have opened one meanwhile.
+                            Some(url) if open.is_none() => this.open_in(open, &url).await,
+                            _ => Ok(()),
+                        }
+                    }
+                    .boxed()
+                })
+                .await
             }
             BrowserPageAct::Close {} => {
                 self.clone().end(Ending::ByUser).await;
@@ -387,73 +401,108 @@ impl Browser {
 
     /// Runs one `agent-browser` command on the open page: its name and
     /// arguments. Returns what it says.
-    pub(crate) async fn command(&self, command: Value) -> Result<Value, String> {
-        let mut open = self.turn().await;
-        self.refresh(&mut open).await;
+    pub(crate) async fn command(self: &Arc<Self>, command: Value) -> Result<Value, String> {
+        self.in_turn(|this, open| {
+            async move {
+                this.refresh(open).await;
 
-        match open.as_ref() {
-            Some(page) => self.send(page, &command).await,
-            None if self.state.borrow().stuck => Err(STUCK.to_owned()),
-            None => Err("No page is open. Open one with browser_open first.".to_owned()),
-        }
+                match open.as_ref() {
+                    Some(page) => this.send(page, &command).await,
+                    None if this.state.borrow().stuck => Err(STUCK.to_owned()),
+                    None => Err("No page is open. Open one with browser_open first.".to_owned()),
+                }
+            }
+            .boxed()
+        })
+        .await
     }
 
     /// Makes the page `width` by `height`.
-    async fn resize(&self, width: u32, height: u32) {
-        let open = self.open.lock().await;
+    async fn resize(self: &Arc<Self>, width: u32, height: u32) {
         let size = json!(["set", "viewport", width.to_string(), height.to_string()]);
 
-        if let Some(page) = open.as_ref()
-            && let Err(error) = self.send(page, &size).await
-        {
+        if let Some(Err(error)) = self.tell_open(size).await {
             log::debug!("resizing a browser: {error}");
         }
     }
 
     /// What has the page's focus; `None` when that is not known.
-    pub(crate) async fn focus(&self) -> Result<Option<String>, String> {
+    pub(crate) async fn focus(self: &Arc<Self>) -> Result<Option<String>, String> {
         let said = self.command(json!(["eval", FOCUS])).await?;
         Ok(said["result"].as_str().map(str::to_owned))
     }
 
     /// What the user would type into.
-    pub(crate) async fn field(&self) -> BrowserField {
-        let open = self.open.lock().await;
-        let Some(page) = open.as_ref() else {
-            return BrowserField::None {};
-        };
-
-        match self.send(page, &json!(["eval", FIELD])).await {
-            Ok(said) => match said["result"].as_str() {
+    pub(crate) async fn field(self: &Arc<Self>) -> BrowserField {
+        match self.tell_open(json!(["eval", FIELD])).await {
+            None => BrowserField::None {},
+            Some(Ok(said)) => match said["result"].as_str() {
                 Some("text") => BrowserField::Text {},
                 Some("password") => BrowserField::Password {},
                 _ => BrowserField::None {},
             },
-            Err(error) => {
+            Some(Err(error)) => {
                 log::debug!("asking a browser for its field: {error}");
                 BrowserField::None {}
             }
         }
     }
 
-    /// Waits until the user does not have the page and no command runs.
-    async fn turn(&self) -> Open<'_> {
+    /// Runs `job` with the page once no command runs, also while the user has it.
+    async fn with_page<T, F>(self: &Arc<Self>, job: F) -> T
+    where
+        T: Send + 'static,
+        F: for<'a> FnOnce(Arc<Self>, &'a mut Option<Page>) -> BoxFuture<'a, T> + Send + 'static,
+    {
+        let this = self.clone();
+        self.open.run(move |open| job(this, open)).await
+    }
+
+    /// Runs `command` on the open page as `with_page` does; `None` when none is open.
+    async fn tell_open(self: &Arc<Self>, command: Value) -> Option<Result<Value, String>> {
+        self.with_page(|this, open| {
+            async move {
+                let page = open.as_ref()?;
+                Some(this.send(page, &command).await)
+            }
+            .boxed()
+        })
+        .await
+    }
+
+    /// Runs `job` with the page once the user does not have it and no command runs.
+    async fn in_turn<T, F>(self: &Arc<Self>, mut job: F) -> T
+    where
+        T: Send + 'static,
+        F: for<'a> FnOnce(Arc<Self>, &'a mut Option<Page>) -> BoxFuture<'a, T> + Send + 'static,
+    {
         let mut state = self.state.subscribe();
 
         loop {
             // The sender lives as long as `self`.
             let _ = state.wait_for(|state| state.holds == 0).await;
-            let open = self.open.lock().await;
+            let ran = self.with_page(|this, open| {
+                async move {
+                    // The user took it while this waited.
+                    if this.state.borrow().holds > 0 {
+                        return Err(job);
+                    }
 
-            if self.state.borrow().holds == 0 {
-                self.touch();
-                return open;
+                    this.touch();
+                    Ok(job(this, open).await)
+                }
+                .boxed()
+            });
+
+            match ran.await {
+                Ok(done) => return done,
+                Err(again) => job = again,
             }
         }
     }
 
     /// Reads whether the page is still open and where its pictures come from.
-    async fn refresh(&self, open: &mut Open<'_>) {
+    async fn refresh(&self, open: &mut Option<Page>) {
         let Some(page) = open.as_ref() else {
             return;
         };
@@ -484,11 +533,11 @@ impl Browser {
     }
 
     /// The page is closed, and Chrome closes when it was the last.
-    async fn gone(&self, open: &mut Open<'_>) {
-        crate::lock(&self.tabs).clear();
+    async fn gone(&self, open: &mut Option<Page>) {
+        self.record().tabs.clear();
 
         if let Some(page) = open.take() {
-            self.chrome.leave(&page.session).await;
+            self.chrome.leave(page.session).await;
         }
 
         self.set_port(None);
@@ -508,7 +557,7 @@ impl Browser {
                 continue;
             }
 
-            let tab = crate::lock(&self.tabs).last().cloned();
+            let tab = self.record().tabs.last().cloned();
 
             if let Some(tab) = tab
                 && !devtools::answers(&page.port, &tab, patience).await
@@ -529,11 +578,15 @@ impl Browser {
     }
 
     async fn close_idle(self: Arc<Self>) {
-        let mut open = self.open.lock().await;
-
-        if self.last_used().elapsed() >= IDLE {
-            self.close(&mut open).await;
-        }
+        self.with_page(|this, open| {
+            async move {
+                if this.last_used().elapsed() >= IDLE {
+                    this.close(open).await;
+                }
+            }
+            .boxed()
+        })
+        .await
     }
 
     /// Closes the page now, whatever runs in it.
@@ -555,37 +608,37 @@ impl Browser {
             return;
         }
 
-        let mut open = self.open.lock().await;
-        self.abandon(&mut open).await;
+        self.with_page(|this, open| async move { this.abandon(open).await }.boxed())
+            .await;
         self.state.send_modify(|state| state.ending = None);
     }
 
     /// Closes the page without its `agent-browser`, which may answer nothing.
-    async fn abandon(&self, open: &mut Open<'_>) {
+    async fn abandon(&self, open: &mut Option<Page>) {
         let Some(page) = open.as_ref() else {
             return;
         };
-        let tabs = std::mem::take(&mut *crate::lock(&self.tabs));
+        let tabs = std::mem::take(&mut self.record().tabs);
         end_session(&page.session).await;
 
         match devtools::close(&page.port, &tabs).await {
-            Ok(Some(address)) => *crate::lock(&self.address) = Some(address),
+            Ok(Some(address)) => self.record().address = Some(address),
             Ok(None) => {}
             Err(error) => {
                 log::warn!("a browser stopped responding, so it is ended: {error}");
-                self.chrome.end(&page.port).await;
+                self.chrome.end(page.port.clone()).await;
             }
         }
 
         self.gone(open).await;
     }
 
-    async fn close(&self, open: &mut Open<'_>) {
+    async fn close(&self, open: &mut Option<Page>) {
         let Some(page) = open.as_ref() else {
             return;
         };
         // Taken first, as closing one makes the one before it show.
-        let tabs = std::mem::take(&mut *crate::lock(&self.tabs));
+        let tabs = std::mem::take(&mut self.record().tabs);
 
         for tab in tabs.iter().rev() {
             if let Err(error) = self.tell(page, &json!(["tab", "close", tab])).await {
@@ -599,7 +652,7 @@ impl Browser {
 
     /// Chrome opened `tab` from the page of `opener`; true when that is one of these.
     fn tab_opened(&self, tab: &str, opener: &str) -> bool {
-        let mut tabs = crate::lock(&self.tabs);
+        let tabs = &mut self.record().tabs;
         let ours = tabs.iter().any(|tab| tab == opener);
 
         if ours {
@@ -611,7 +664,7 @@ impl Browser {
 
     /// Chrome closed `tab`; true when it was one of these.
     fn tab_closed(&self, tab: &str) -> bool {
-        let mut tabs = crate::lock(&self.tabs);
+        let tabs = &mut self.record().tabs;
         let before = tabs.len();
         tabs.retain(|open| open != tab);
         tabs.len() < before
@@ -619,18 +672,19 @@ impl Browser {
 
     /// Whether `tab` is the one that shows.
     fn shows(&self, tab: &str) -> bool {
-        crate::lock(&self.tabs)
-            .last()
-            .is_some_and(|last| last == tab)
+        self.record().tabs.last().is_some_and(|last| last == tab)
     }
 
     /// Shows the last of its tabs, once the command that runs is done.
-    async fn show_last_tab(&self) {
-        let mut open = self.open.lock().await;
+    async fn show_last_tab(self: &Arc<Self>) {
+        self.with_page(|this, open| async move { this.show_last_tab_in(open).await }.boxed())
+            .await
+    }
 
-        let last = crate::lock(&self.tabs).last().cloned();
+    async fn show_last_tab_in(&self, open: &mut Option<Page>) {
+        let last = self.record().tabs.last().cloned();
         let Some(tab) = last else {
-            self.close(&mut open).await;
+            self.close(open).await;
             return;
         };
         let Some(page) = open.as_ref() else {

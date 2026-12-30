@@ -1243,7 +1243,7 @@ async fn a_woken_agent_reaches_the_phone_only_when_it_asks_to() {
         let app = h.app.clone();
         async move {
             timeout(Duration::from_secs(20), async {
-                while app.live(&run_id).await.is_some() {
+                while app.live(&run_id).is_some() {
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
             })
@@ -1335,7 +1335,7 @@ async fn a_routine_sees_its_chat_and_replies_in_it() {
         .expect("a run starts");
     assert_eq!(run.session_id, session.to_string());
     timeout(Duration::from_secs(20), async {
-        while h.app.live(&run.id).await.is_some() {
+        while h.app.live(&run.id).is_some() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     })
@@ -1355,7 +1355,7 @@ async fn a_routine_sees_its_chat_and_replies_in_it() {
 /// Waits until run `run_id` is over.
 async fn run_over(app: &App, run_id: &str) {
     timeout(Duration::from_secs(20), async {
-        while app.live(run_id).await.is_some() {
+        while app.live(run_id).is_some() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     })

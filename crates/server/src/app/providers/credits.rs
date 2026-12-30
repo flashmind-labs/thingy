@@ -4,9 +4,9 @@
 
 use crate::app::App;
 use crate::{
-    AsyncMutex,
     account::user::User,
     agent::auth::chatgpt,
+    cached::Cached,
     protocol::{
         AccountSpend, ChatGptPlanSummary, Credits, ElevenLabsCredits, ServerServiceKey,
         UsageDetails,
@@ -17,7 +17,7 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use std::{
     sync::{OnceLock, RwLock},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use uuid::Uuid;
 
@@ -40,12 +40,7 @@ pub(crate) struct OpenRouterCredits {
     /// Built on the first read, so a server or test that never reads needs no TLS set up.
     client: OnceLock<Client>,
     api: String,
-    read: AsyncMutex<Option<Reading>>,
-}
-
-struct Reading {
-    at: Instant,
-    known: Known,
+    read: Cached<Known>,
 }
 
 /// What one read of OpenRouter told.
@@ -67,7 +62,7 @@ impl OpenRouterCredits {
             key: RwLock::new(key),
             client: OnceLock::new(),
             api: api.trim_end_matches('/').to_owned(),
-            read: AsyncMutex::default(),
+            read: Cached::default(),
         }
     }
 
@@ -77,9 +72,9 @@ impl OpenRouterCredits {
     }
 
     /// Updates the OpenRouter API key live and drops any cached balance.
-    pub(crate) async fn set_key(&self, key: Option<SecretString>) {
+    pub(crate) fn set_key(&self, key: Option<SecretString>) {
         *crate::write(&self.key) = key;
-        *self.read.lock().await = None;
+        self.read.clear();
     }
 
     /// The balance, from the last reading unless it is older than `FRESH_FOR`.
@@ -91,29 +86,15 @@ impl OpenRouterCredits {
     /// older than `FRESH_FOR`. A failed read keeps the last known, and waits
     /// as long to try again.
     pub(crate) async fn known(&self) -> Known {
-        let key = crate::read(&self.key).clone();
-        let Some(key) = key else {
-            return nothing();
-        };
-        let mut read = self.read.lock().await;
+        let read = async {
+            let key = self.key()?;
 
-        if let Some(reading) = read.as_ref()
-            && reading.at.elapsed() < FRESH_FOR
-        {
-            return reading.known.clone();
-        }
-
-        let known = match self.fetch(&key).await {
-            Some(known) => known,
-            None => read
-                .as_ref()
-                .map_or_else(nothing, |reading| reading.known.clone()),
+            match self.fetch(&key).await {
+                Some(known) => Some(known),
+                None => Some(self.read.last().unwrap_or_else(nothing)),
+            }
         };
-        *read = Some(Reading {
-            at: Instant::now(),
-            known: known.clone(),
-        });
-        known
+        self.read.get(FRESH_FOR, read).await.unwrap_or_else(nothing)
     }
 
     /// The account's credits, else what is left of the key's limit: an
@@ -271,12 +252,7 @@ pub(crate) struct ElevenLabsCreditsReader {
     key: RwLock<Option<SecretString>>,
     client: OnceLock<Client>,
     api: String,
-    read: AsyncMutex<Option<ElevenLabsReading>>,
-}
-
-struct ElevenLabsReading {
-    at: Instant,
-    credits: Option<ElevenLabsCredits>,
+    read: Cached<Option<ElevenLabsCredits>>,
 }
 
 #[derive(Deserialize)]
@@ -299,35 +275,26 @@ impl ElevenLabsCreditsReader {
             key: RwLock::new(key),
             client: OnceLock::new(),
             api: api.trim_end_matches('/').to_owned(),
-            read: AsyncMutex::default(),
+            read: Cached::default(),
         }
     }
 
-    pub(crate) async fn set_key(&self, key: Option<SecretString>) {
+    pub(crate) fn set_key(&self, key: Option<SecretString>) {
         *crate::write(&self.key) = key;
-        *self.read.lock().await = None;
+        self.read.clear();
     }
 
     pub(crate) async fn get(&self) -> Option<ElevenLabsCredits> {
-        let key = crate::read(&self.key).clone()?;
-        let mut read = self.read.lock().await;
+        let read = async {
+            let key = crate::read(&self.key).clone()?;
 
-        if let Some(reading) = read.as_ref()
-            && reading.at.elapsed() < ELEVENLABS_FRESH_FOR
-        {
-            return reading.credits.clone();
-        }
-
-        let credits = match self.fetch(&key).await {
-            ElevenLabsFetch::Known(credits) => Some(credits),
-            ElevenLabsFetch::NotPermitted => None,
-            ElevenLabsFetch::Failed => read.as_ref().and_then(|reading| reading.credits.clone()),
+            Some(match self.fetch(&key).await {
+                ElevenLabsFetch::Known(credits) => Some(credits),
+                ElevenLabsFetch::NotPermitted => None,
+                ElevenLabsFetch::Failed => self.read.last().flatten(),
+            })
         };
-        *read = Some(ElevenLabsReading {
-            at: Instant::now(),
-            credits: credits.clone(),
-        });
-        credits
+        self.read.get(ELEVENLABS_FRESH_FOR, read).await.flatten()
     }
 
     async fn fetch(&self, key: &SecretString) -> ElevenLabsFetch {
@@ -409,7 +376,7 @@ impl App {
             .as_ref()
             .and_then(|runtime| runtime.multi.chatgpt_tokens(&self.seat(user.id())))
         {
-            let account = tokens.snapshot().await;
+            let account = tokens.snapshot();
             let usage = self
                 .store
                 .chatgpt_usage_summary(user.id())

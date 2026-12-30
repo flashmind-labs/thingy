@@ -2,6 +2,7 @@
 
 use super::User;
 use crate::{
+    lock,
     memory::starters::{
         Cached, FALLBACK_FRESH, FRESH, Generator, STARTER_REFRESH_WINDOW, STARTER_REFRESHES,
         StarterContext, TIMEOUT, fallback,
@@ -13,8 +14,8 @@ use std::time::Instant;
 
 impl User {
     /// Drops the cached starters when `message` is one of them.
-    pub async fn forget_used_starter(&self, message: &str) {
-        let mut cache = self.starters.lock().await;
+    pub fn forget_used_starter(&self, message: &str) {
+        let mut cache = lock(&self.starters);
         let used = cache.as_ref().is_some_and(|cached| {
             cached
                 .suggestions
@@ -46,15 +47,15 @@ impl User {
     }
 
     /// The cached starters, if still fresh.
-    pub async fn cached_starters(&self) -> Option<PromptSuggestions> {
-        let cache = self.starters.lock().await;
+    pub fn cached_starters(&self) -> Option<PromptSuggestions> {
+        let cache = lock(&self.starters);
         let entry = cache.as_ref().filter(|c| c.expires > Instant::now())?;
         Some(entry.suggestions.clone())
     }
 
     /// The personal starters last made, fresh or not.
-    pub async fn shown_starters(&self) -> Vec<PromptSuggestion> {
-        let cache = self.starters.lock().await;
+    pub fn shown_starters(&self) -> Vec<PromptSuggestion> {
+        let cache = lock(&self.starters);
         cache
             .as_ref()
             .filter(|c| c.suggestions.personal)
@@ -88,7 +89,7 @@ impl User {
             suggestions,
             personal,
         };
-        *self.starters.lock().await = Some(Cached {
+        *lock(&self.starters) = Some(Cached {
             expires: Instant::now() + fresh,
             suggestions: suggestions.clone(),
         });

@@ -894,7 +894,7 @@ impl Server {
 
         let mut events = Vec::new();
         let read = async {
-            let Some(live) = self.app.live(&run.id).await else {
+            let Some(live) = self.app.live(&run.id) else {
                 return;
             };
             let mut feed = live.subscribe(0);
@@ -910,7 +910,7 @@ impl Server {
                 }
             }
             // The chat is kept or deleted after `RunFinished`.
-            while self.app.live(&run.id).await.is_some() {
+            while self.app.live(&run.id).is_some() {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         };

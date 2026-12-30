@@ -167,6 +167,32 @@ async fn chatgpt_token_exchange_jwks_and_serialized_refresh_persist_to_db() {
         .expect("present");
     assert_eq!(reloaded.refresh_token.expose_secret(), "rt-rotated-1");
 
+    // A refresh whose caller went away is kept, and the next expiry starts another one.
+    let saved_after = async |calls: usize| {
+        let wanted = format!("rt-rotated-{calls}");
+        let saved = async || {
+            let auth = chatgpt::load_auth(&store, &cred_key, &Seat::Admin).await;
+            auth.expect("load").expect("present").refresh_token
+        };
+
+        while saved().await.expose_secret() != wanted {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokens.expire();
+    let left = tokio::time::timeout(Duration::from_millis(20), tokens.access_token()).await;
+    assert!(left.is_err(), "the caller left during the refresh");
+    saved_after(2).await;
+    assert_eq!(
+        tokens.access_token().await.unwrap().expose_secret(),
+        "at-refreshed-2"
+    );
+    tokens.expire();
+    assert_eq!(
+        tokens.access_token().await.unwrap().expose_secret(),
+        "at-refreshed-3"
+    );
+
     // A member's refresh is saved as theirs, and the admin's sign-in stays as it was.
     let key = iroh::SecretKey::from_bytes(&[9u8; 32]).public();
     store.claim_instance_new(&key).await.expect("claimed");
@@ -197,8 +223,8 @@ async fn chatgpt_token_exchange_jwks_and_serialized_refresh_persist_to_db() {
             .expect("present")
             .refresh_token
     };
-    assert_eq!(saved(&seat).await.expose_secret(), "rt-rotated-2");
-    assert_eq!(saved(&Seat::Admin).await.expose_secret(), "rt-rotated-1");
+    assert_eq!(saved(&seat).await.expose_secret(), "rt-rotated-4");
+    assert_eq!(saved(&Seat::Admin).await.expose_secret(), "rt-rotated-3");
 
     // One saved for a person does not open for another.
     let sealed = store.chatgpt_auth_sealed(&seat).await.unwrap().unwrap();

@@ -379,7 +379,7 @@ mod live_watch {
         let CreateRun::Created(run) = app.submit(user, message).await.expect("submitted") else {
             panic!("the run was not created");
         };
-        let live = app.live(&run.id).await.expect("the run is live");
+        let live = app.live(&run.id).expect("the run is live");
 
         if answers == Answers::Forever {
             timeout(WAIT, writing.notified())
@@ -687,7 +687,7 @@ mod pictures_on_disk {
         else {
             panic!("the run was not created");
         };
-        let live = linked.app.live(&run.id).await.expect("the run is live");
+        let live = linked.app.live(&run.id).expect("the run is live");
         timeout(WAIT, live.done.cancelled())
             .await
             .expect("the run finishes");

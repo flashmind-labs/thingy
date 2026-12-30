@@ -28,6 +28,7 @@ mod machines;
 mod metrics;
 pub mod names;
 pub mod node;
+pub mod owner;
 mod projects;
 pub mod report;
 mod requests;

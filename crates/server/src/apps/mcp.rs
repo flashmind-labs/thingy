@@ -2,7 +2,6 @@
 //! Tokens live in `mcp_servers` and never reach the phone.
 
 use crate::{
-    AsyncMutex,
     account::user::User,
     apps::{kept, permissions::Acts},
 };
@@ -19,6 +18,7 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    convert::Infallible,
     future::Future,
     sync::{
         Arc, OnceLock, Weak,
@@ -26,6 +26,7 @@ use std::{
     },
     time::Duration,
 };
+use thingy_proto::owner::Made;
 use tokio::time::timeout;
 
 pub const FASTMAIL: &str = "fastmail";
@@ -142,7 +143,7 @@ pub(crate) struct NoAnswer {
 /// flashmind holds one lock over all connections during a call, so a stuck request discards the registry.
 #[derive(Default)]
 pub(crate) struct McpSlot {
-    current: AsyncMutex<Option<Arc<McpRegistry>>>,
+    current: Made<Arc<McpRegistry>>,
     /// Where the servers are when not at Fastmail: tests point it at a fake.
     url: OnceLock<String>,
     /// Whether account addresses are being read in the background.
@@ -152,19 +153,16 @@ pub(crate) struct McpSlot {
 impl McpSlot {
     /// The registry, made on first use from the servers `user` saved.
     pub(crate) async fn get(&self, user: &Weak<User>) -> Arc<McpRegistry> {
-        let mut current = self.current.lock().await;
-
-        if let Some(registry) = current.as_ref() {
-            return registry.clone();
-        }
-
-        let provider = Arc::new(StoreProvider {
-            user: user.clone(),
-            url: self.url.get().cloned(),
-        });
-        let registry = Arc::new(McpRegistry::new(provider, None));
-        registry.load_saved().await;
-        *current = Some(registry.clone());
+        let load = async {
+            let provider = Arc::new(StoreProvider {
+                user: user.clone(),
+                url: self.url.get().cloned(),
+            });
+            let registry = Arc::new(McpRegistry::new(provider, None));
+            registry.load_saved().await;
+            Ok::<_, Infallible>(registry)
+        };
+        let Ok(registry) = self.current.get_or_make(load).await;
         registry
     }
 
@@ -186,15 +184,9 @@ impl McpSlot {
     }
 
     /// Forgets `stale` unless a newer registry already replaced it.
-    pub(crate) async fn discard(&self, stale: &Arc<McpRegistry>) {
-        let mut current = self.current.lock().await;
-
-        if current
-            .as_ref()
-            .is_some_and(|registry| Arc::ptr_eq(registry, stale))
-        {
-            *current = None;
-        }
+    pub(crate) fn discard(&self, stale: &Arc<McpRegistry>) {
+        self.current
+            .forget_if(|registry| Arc::ptr_eq(registry, stale));
     }
 
     /// Runs `request` with `CALL_TIMEOUT`, discarding the registry on timeout.
@@ -208,7 +200,7 @@ impl McpSlot {
             Ok(result) => result,
             Err(_) => {
                 log::warn!("mcp: {server} did not answer in time, starting a new registry");
-                self.discard(registry).await;
+                self.discard(registry);
                 Err(NoAnswer {
                     server: server.to_owned(),
                 }

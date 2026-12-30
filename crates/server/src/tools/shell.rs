@@ -395,12 +395,9 @@ impl RunCommandTool {
     ) -> Result<(), Box<ToolResult>> {
         let id = ctx.tool_call_id;
         let cancel = ctx.cancel_token();
-        let Some(_asking) = asker.turn_to_ask(cancel).await else {
-            return Err(Box::new(ToolResult::success(id, DENIED)));
-        };
 
-        match asker.answer(id, call.card(), cancel).await {
-            CardAnswer::Allowed { .. } => Ok(()),
+        match asker.answer(id, call.card().into(), cancel).await {
+            CardAnswer::Allowed { .. } | CardAnswer::Covered => Ok(()),
             CardAnswer::Denied => Err(Box::new(ToolResult::success(id, DENIED))),
             CardAnswer::Skipped => Err(Box::new(ToolResult::success(id, SKIPPED))),
         }

@@ -3,7 +3,6 @@
 //! `/data/workspace/telegram2`, ...) and its own supervised `tgcli-mcp` process.
 
 use crate::{
-    AsyncMutex,
     apps::{
         custom_mcp::{self, Direct, Target, transport::Stdio},
         kept,
@@ -19,18 +18,18 @@ use flashmind::{
     tools::mcp::{McpContent, McpServerConfig, McpToolDef},
     types::tool::{Tool, ToolContext, ToolResult},
 };
+use futures::FutureExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     path::{Path, PathBuf},
     process::Stdio as ProcessStdio,
-    sync::{Arc, OnceLock},
+    sync::Arc,
     time::Duration,
 };
-use tokio::{
-    io::AsyncWriteExt, process::Command, sync::MutexGuard as AsyncMutexGuard, time::timeout,
-};
+use thingy_proto::owner::Owner;
+use tokio::{io::AsyncWriteExt, process::Command, sync::oneshot, time::timeout};
 
 pub const TELEGRAM: &str = "telegram";
 
@@ -49,8 +48,8 @@ const RELEASE_DOWNLOAD_BASE: &str = "https://github.com/dgrr/tgcli/releases/late
 /// The newest release, with the SHA-256 of each file.
 const LATEST_RELEASE: &str = "https://api.github.com/repos/dgrr/tgcli/releases/latest";
 
-/// Serializes downloads and updates of `tgcli` and `tgcli-mcp`.
-static INSTALL_LOCK: OnceLock<AsyncMutex<()>> = OnceLock::new();
+/// Downloads and updates `tgcli` and `tgcli-mcp` on demand, one time at once.
+static INSTALLS: Owner<()> = Owner::new();
 
 /// MCP tools from `tgcli-mcp` that only exist for manual chat login and are
 /// replaced by the Settings > Apps login flow.
@@ -168,11 +167,10 @@ pub(crate) async fn ensure_installed() -> Result<()> {
         return Ok(());
     }
 
-    let _guard = INSTALL_LOCK
-        .get_or_init(|| AsyncMutex::new(()))
-        .lock()
-        .await;
+    INSTALLS.run(|()| install().boxed()).await
+}
 
+async fn install() -> Result<()> {
     let need_cli = !binary_present("THINGY_TGCLI_BIN", "tgcli");
     let need_mcp = !binary_present("THINGY_TGCLI_MCP_BIN", "tgcli-mcp");
 
@@ -219,7 +217,7 @@ struct ReleaseAsset {
 pub(crate) struct Update {
     pub(crate) version: String,
     replaced: Vec<PathBuf>,
-    _installing: AsyncMutexGuard<'static, ()>,
+    _done: oneshot::Sender<()>,
 }
 
 impl Update {
@@ -250,10 +248,37 @@ fn old_binary(path: &Path) -> PathBuf {
 /// Puts the newest release in place of the binaries Thingy downloaded; `None` when they are
 /// the newest, or when none of them is Thingy's to replace.
 pub(crate) async fn update() -> Result<Option<Update>> {
-    let installing = INSTALL_LOCK
-        .get_or_init(|| AsyncMutex::new(()))
-        .lock()
-        .await;
+    let (ready_tx, ready_rx) = oneshot::channel();
+    tokio::spawn(async move {
+        INSTALLS
+            .run(|()| {
+                async move {
+                    if ready_tx.is_closed() {
+                        return;
+                    }
+
+                    let (done_tx, done_rx) = oneshot::channel();
+                    let result = tokio::select! {
+                        biased;
+                        () = ready_tx.closed() => return,
+                        result = update_binaries(done_tx) => result,
+                    };
+
+                    if ready_tx.send(result).is_ok() {
+                        let _ = done_rx.await;
+                    }
+                }
+                .boxed()
+            })
+            .await;
+    });
+
+    ready_rx
+        .await
+        .context("tgcli update task stopped before answering")?
+}
+
+async fn update_binaries(done: oneshot::Sender<()>) -> Result<Option<Update>> {
     let installed: Vec<(&str, PathBuf)> = ["tgcli", "tgcli-mcp"]
         .into_iter()
         .map(|name| (name, bin_dir().join(name)))
@@ -316,7 +341,7 @@ pub(crate) async fn update() -> Result<Option<Update>> {
     let mut update = Update {
         version: release.tag_name,
         replaced: Vec::new(),
-        _installing: installing,
+        _done: done,
     };
 
     // Every file is checked by now, so the two change together.

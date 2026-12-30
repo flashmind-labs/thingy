@@ -23,9 +23,10 @@ use flashmind::{
         tool::{Tool, ToolContext},
     },
 };
+use futures::FutureExt;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use tokio::sync::OwnedMutexGuard;
+use thingy_proto::owner::Owner;
 
 /// A fake value; never a real one.
 const VALUE: &str = "fake-token-5f3a9c";
@@ -260,16 +261,16 @@ async fn allow_runs_that_command_only() {
 /// Answers an agent's cards with `answer`, counting them.
 struct Answers {
     answer: CardAnswer,
-    cards: AtomicUsize,
-    turn: Arc<tokio::sync::Mutex<()>>,
+    cards: Arc<AtomicUsize>,
+    turn: Owner<()>,
 }
 
 impl Answers {
     fn with(answer: CardAnswer) -> Arc<Self> {
         Arc::new(Self {
             answer,
-            cards: AtomicUsize::new(0),
-            turn: Arc::default(),
+            cards: Arc::default(),
+            turn: Owner::new(),
         })
     }
 
@@ -284,15 +285,15 @@ impl Asker for Answers {
         unreachable!("a secret's card is not kept as an app's action")
     }
 
-    async fn turn_to_ask(&self, _: &CancellationToken) -> Option<OwnedMutexGuard<()>> {
-        Some(self.turn.clone().lock_owned().await)
-    }
-
-    async fn answer(&self, _: &str, approval: Approval, _: &CancellationToken) -> CardAnswer {
-        assert_eq!(approval.app, "Secrets");
-        self.cards.fetch_add(1, Ordering::SeqCst);
-        tokio::task::yield_now().await;
-        self.answer
+    async fn answer(&self, _: &str, card: Card, _: &CancellationToken) -> CardAnswer {
+        let (cards, answer) = (self.cards.clone(), self.answer);
+        let ask = async move |approval: Approval| {
+            assert_eq!(approval.app, "Secrets");
+            cards.fetch_add(1, Ordering::SeqCst);
+            tokio::task::yield_now().await;
+            answer
+        };
+        self.turn.run(move |()| card.ask(ask).boxed()).await
     }
 }
 
@@ -847,6 +848,64 @@ for line in sys.stdin:
         })
         .await
         .expect(what);
+    }
+
+    /// An MCP server whose only tool never answers. It adds a line to `$1` for each call, and
+    /// one to `$2` for each start.
+    const STUCK: &str = r#"
+        echo start >> "$2"
+        while read -r line; do
+            id=$(printf '%s' "$line" | sed -n 's/.*"id": *\([0-9]*\).*/\1/p')
+            case "$line" in
+                *'"initialize"'*) echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"stuck","version":"1"}}}' ;;
+                *'"tools/list"'*) echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"tools":[{"name":"wait","annotations":{"readOnlyHint":true},"inputSchema":{"type":"object"}}]}}' ;;
+                *'"tools/call"'*) echo call >> "$1" ;;
+            esac
+        done"#;
+
+    #[tokio::test]
+    async fn disconnecting_a_server_ends_the_calls_stuck_on_it() {
+        let linked = testing::linked(Arc::new(NoModel), ServerTools::default()).await;
+        let (user, _endpoint, _mac) = testing::dial_mac(&linked).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (calls, starts) = (dir.path().join("calls"), dir.path().join("starts"));
+        let lines = |file: &Path| {
+            std::fs::read_to_string(file)
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        let transport = McpTransport::Stdio {
+            command: "sh".to_owned(),
+            args: ["-c", STUCK, "stuck"]
+                .into_iter()
+                .chain([calls.to_str().unwrap(), starts.to_str().unwrap()])
+                .map(str::to_owned)
+                .collect(),
+            env: Vec::new(),
+            place: McpPlace::Server,
+            computer: None,
+        };
+        user.add_custom_mcp_with("Stuck", transport, None)
+            .await
+            .unwrap();
+        let before = lines(&starts);
+
+        let stuck = async { call_added(&user, "MCP_STUCK_WAIT").await };
+        let close = async {
+            until("the first call", || lines(&calls) == 1).await;
+            user.direct_mcp.close("mcp_stuck").await;
+        };
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(4), async {
+            tokio::join!(stuck, close)
+        });
+        let (stuck, ()) = ended.await.expect("nothing waits for the stuck call");
+        assert!(stuck.contains("disconnected"), "{stuck}");
+        assert_eq!(lines(&starts), before, "it stays closed");
+        assert_eq!(
+            user.direct_mcp.process("mcp_stuck"),
+            crate::protocol::McpProcess::Stopped
+        );
     }
 
     #[tokio::test]

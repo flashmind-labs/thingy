@@ -1,7 +1,6 @@
 //! Sends notices to Android phones through FCM, sealed to the phone so Google cannot read them.
 
 use crate::{
-    AsyncMutex,
     protocol::Notice,
     push::remote::{Delivery, seal_to_fit},
 };
@@ -17,6 +16,7 @@ use std::{
     path::Path,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use thingy_proto::owner::Made;
 
 const SCOPE: &str = "https://www.googleapis.com/auth/firebase.messaging";
 const GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
@@ -49,6 +49,7 @@ struct TokenResponse {
     expires_in: u64,
 }
 
+#[derive(Clone)]
 struct AccessToken {
     value: SecretString,
     refresh_at: Instant,
@@ -59,7 +60,7 @@ pub struct Firebase {
     client: Client,
     account: ServiceAccount,
     key: EncodingKey,
-    access: AsyncMutex<Option<AccessToken>>,
+    access: Made<AccessToken>,
 }
 
 impl Firebase {
@@ -80,17 +81,18 @@ impl Firebase {
                 .build()?,
             account,
             key,
-            access: AsyncMutex::default(),
+            access: Made::default(),
         })
     }
 
     async fn access_token(&self) -> Result<SecretString> {
-        let mut access = self.access.lock().await;
+        self.access
+            .forget_if(|token| Instant::now() >= token.refresh_at);
+        let token = self.access.get_or_make(self.new_access_token()).await?;
+        Ok(token.value)
+    }
 
-        if let Some(token) = access.as_ref().filter(|t| Instant::now() < t.refresh_at) {
-            return Ok(token.value.clone());
-        }
-
+    async fn new_access_token(&self) -> Result<AccessToken> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         let claims = Claims {
             iss: &self.account.client_email,
@@ -117,12 +119,10 @@ impl Firebase {
         let token: TokenResponse = response.json().await?;
         log::debug!("fcm: access token valid for {}s", token.expires_in);
         let lifetime = Duration::from_secs(token.expires_in).saturating_sub(REFRESH_EARLY);
-        let value = token.access_token.clone();
-        *access = Some(AccessToken {
+        Ok(AccessToken {
             value: token.access_token,
             refresh_at: Instant::now() + lifetime,
-        });
-        Ok(value)
+        })
     }
 
     async fn send(&self, token: &str, android: &Value, data: &Value) -> Result<Delivery> {
@@ -160,15 +160,8 @@ impl Firebase {
             // Google revoked the access token early: fetch a new one next time.
             StatusCode::UNAUTHORIZED => {
                 log::warn!("fcm: access token refused: {body}");
-                let mut cached = self.access.lock().await;
-
-                if cached
-                    .as_ref()
-                    .is_some_and(|t| t.value.expose_secret() == access.expose_secret())
-                {
-                    *cached = None;
-                }
-
+                self.access
+                    .forget_if(|token| token.value.expose_secret() == access.expose_secret());
                 Delivery::Failed
             }
             _ => {

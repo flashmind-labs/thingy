@@ -380,7 +380,7 @@ pub(super) async fn drop_steer_with(
 /// The feed of the caller's run `run_id`, `None` once it ended.
 async fn owned_live(cx: &Cx, run_id: &str) -> Reply<Option<Arc<LiveRun>>> {
     owned_run(cx, run_id).await?;
-    Ok(cx.app.live(run_id).await)
+    Ok(cx.app.live(run_id))
 }
 
 /// Stops one agent a running run spawned; the run goes on.
@@ -460,7 +460,7 @@ pub(super) async fn follow(
     progress: Progress,
     sink: &Sink<Event>,
 ) -> Reply<()> {
-    let Some(live) = cx.app.live(&run.id).await else {
+    let Some(live) = cx.app.live(&run.id) else {
         let finished = Event {
             seq: after + 1,
             event: RunEvent::RunFinished {

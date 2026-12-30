@@ -19,7 +19,9 @@ use crate::{
         subagents::{Busy, Decision, Ended, Failure, Kind, Pool, Spec, Watch},
     },
     apps::bound,
-    apps::permissions::{self, Approved, Asked, Asker, CardAnswer, Rules, ServerHints, ToolSlug},
+    apps::permissions::{
+        self, Approved, Asked, Asker, Card, CardAnswer, Rules, ServerHints, ToolSlug,
+    },
     apps::shelf,
     config::RoleModel,
     lock,
@@ -42,6 +44,7 @@ use flashmind::{
         tool::{Tool, ToolContext, ToolResult},
     },
 };
+use futures::FutureExt;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -49,7 +52,8 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tokio::sync::{OwnedMutexGuard, mpsc, oneshot};
+use thingy_proto::owner::Owner;
+use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 /// What an agent is. It sets no limits of its own: the turn's own limits and Stop end it.
@@ -233,8 +237,8 @@ pub(super) struct Turn {
     /// The turn's own model, and a cheaper one the call may pick.
     model: Choice,
     cheaper: Option<Choice>,
-    /// One card at a time: a second call that asks waits for the first answer.
-    asking: Arc<tokio::sync::Mutex<()>>,
+    /// Shows one card at a time: a second call that asks waits for the first answer.
+    cards: Owner<()>,
     /// Actions the user allowed for the rest of the chat or always while the turn ran.
     allowed: Mutex<HashMap<String, AllowFor>>,
     /// What each agent did, by `spawn_agent` call id.
@@ -281,7 +285,7 @@ impl Turn {
             toolkit,
             model,
             cheaper,
-            asking: Arc::default(),
+            cards: Owner::new(),
             allowed: Mutex::default(),
             records: Mutex::default(),
             spent: Mutex::default(),
@@ -1334,6 +1338,7 @@ impl<V> Drop for Removed<'_, V> {
 }
 
 /// Asks the user about an agent's call in its turn, and waits for the answer.
+#[derive(Clone)]
 struct AgentAsker {
     turn: Arc<Turn>,
     /// The `spawn_agent` call of the agent asking; `None` for the turn's own scripts.
@@ -1355,7 +1360,7 @@ impl AgentAsker {
     /// Shows the card for `call_id` and waits for the answer, unless a message the user sent into
     /// the turn waits for it, which denies the call without asking.
     async fn wait(
-        &self,
+        self,
         call_id: &str,
         approval: Approval,
         cancel: &CancellationToken,
@@ -1423,22 +1428,40 @@ impl Asker for AgentAsker {
             return Asked::Allowed(lasts);
         }
 
-        let Some(_asking) = self.turn_to_ask(cancel).await else {
-            return Asked::Denied;
-        };
-        // Allowed for the rest of the chat while it waited for another card.
-        if let Some(lasts) = self.allowed(tool) {
-            return Asked::Allowed(lasts);
-        }
-
         // A yes on such a card counts for this call alone.
         let is_alone = lasting::is_card(&approval);
+        let show = {
+            let (asker, tool) = (self.clone(), tool.to_owned());
+            // It may be allowed for the rest of the chat while it waits for another card.
+            move || asker.allowed(&tool).is_none().then_some(approval)
+        };
+        let answered = {
+            let (asker, tool) = (self.clone(), tool.to_owned());
 
-        let (decision, for_session) = match self.answer(call_id, approval, cancel).await {
+            move |answer| {
+                if let CardAnswer::Allowed {
+                    decision,
+                    for_session,
+                } = answer
+                    && !is_alone
+                {
+                    match AllowFor::of(decision, for_session) {
+                        AllowFor::Once => {}
+                        lasts => asker.remember(&tool, lasts),
+                    }
+                }
+            }
+        };
+
+        let card = Card::new(show, answered);
+        let (decision, for_session) = match self.answer(call_id, card, cancel).await {
             CardAnswer::Allowed {
                 decision,
                 for_session,
             } => (decision, for_session),
+            CardAnswer::Covered => {
+                return self.allowed(tool).map_or(Asked::Denied, Asked::Allowed);
+            }
             CardAnswer::Skipped => return Asked::Skipped,
             CardAnswer::Denied => return Asked::Denied,
         };
@@ -1455,7 +1478,6 @@ impl Asker for AgentAsker {
                     );
                 }
 
-                self.remember(tool, AllowFor::Always);
                 Asked::Allowed(AllowFor::Always)
             }
             ApprovalDecision::Allow {} if for_session => {
@@ -1466,22 +1488,30 @@ impl Asker for AgentAsker {
                     );
                 }
 
-                self.remember(tool, AllowFor::Chat);
                 Asked::Allowed(AllowFor::Chat)
             }
             ApprovalDecision::Allow {} => Asked::Allowed(AllowFor::Once),
         }
     }
 
-    async fn turn_to_ask(&self, cancel: &CancellationToken) -> Option<OwnedMutexGuard<()>> {
+    async fn answer(&self, call_id: &str, card: Card, cancel: &CancellationToken) -> CardAnswer {
+        let (asker, call_id, stop) = (self.clone(), call_id.to_owned(), cancel.clone());
+        let answer = self.turn.cards.run(move |()| {
+            card.ask(async move |approval| asker.card_answer(&call_id, approval, &stop).await)
+                .boxed()
+        });
+
         tokio::select! {
-            asking = self.turn.asking.clone().lock_owned() => Some(asking),
-            _ = cancel.cancelled() => None,
+            biased;
+            answer = answer => answer,
+            _ = cancel.cancelled() => CardAnswer::Denied,
         }
     }
+}
 
-    async fn answer(
-        &self,
+impl AgentAsker {
+    async fn card_answer(
+        self,
         call_id: &str,
         approval: Approval,
         cancel: &CancellationToken,

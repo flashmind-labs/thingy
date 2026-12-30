@@ -15,6 +15,7 @@ use crate::{
     },
     thingy::Chats,
     voice::audio::Mics,
+    writer::Writer,
 };
 use iroh::{EndpointId, SecretKey};
 use serde_bytes::ByteBuf;
@@ -22,7 +23,7 @@ use std::{
     fs::{self, File},
     io::Write,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 use thingy_proto::{
@@ -90,8 +91,9 @@ pub struct Thingy {
     updates: watch::Sender<Option<i64>>,
     /// The link as `link_state` gives it, for what waits for a sign-in.
     link: watch::Sender<LinkState>,
-    saved: Mutex<Saved>,
-    file: StateFile,
+    saved: watch::Sender<Saved>,
+    /// Writes `saved`.
+    writer: Writer,
     chats: Chats,
     events: Events,
     version: &'static str,
@@ -141,6 +143,12 @@ impl Thingy {
         } else {
             LinkState::Unlinked
         };
+        let saved = watch::Sender::new(saved);
+        let newest = saved.subscribe();
+        let writer = Writer::start(Duration::ZERO, move || {
+            let state = newest.borrow().clone();
+            file.save(&state);
+        });
         (
             Arc::new(Self {
                 server: Mutex::new(server),
@@ -150,8 +158,8 @@ impl Thingy {
                 notices: tx,
                 updates: watch::Sender::new(None),
                 link: watch::Sender::new(link),
-                saved: Mutex::new(saved),
-                file,
+                writer,
+                saved,
                 chats,
                 events,
                 version,
@@ -269,7 +277,7 @@ impl Thingy {
         *self.server.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(Server { client, choice });
         self.replaced.send_modify(|count| *count += 1);
-        self.update_saved(|s| {
+        self.update_saved_now(|s| {
             save(s);
             s.link = LinkState::Linked;
             s.signed_out = false;
@@ -316,26 +324,33 @@ impl Thingy {
         &self.events
     }
 
-    pub(super) fn saved(&self) -> MutexGuard<'_, Saved> {
-        self.saved.lock().unwrap_or_else(PoisonError::into_inner)
+    pub(super) fn saved(&self) -> watch::Ref<'_, Saved> {
+        self.saved.borrow()
     }
 
-    /// Changes the saved state and writes it to disk.
+    /// Changes the saved state, which is written to disk soon after.
     pub(super) fn update_saved(&self, f: impl FnOnce(&mut Saved)) {
-        let mut saved = self.saved();
-        f(&mut saved);
-        self.file.save(&saved);
-
-        let current = if self.server().is_some() {
-            saved.effective_link()
-        } else {
-            LinkState::Unlinked
-        };
+        self.saved.send_modify(f);
+        self.writer.soon();
+        // Read inside, so of two changes at once the later one stays.
         self.link.send_if_modified(|link| {
             let was = *link;
-            *link = current;
+            *link = self.link_state();
             was != *link
         });
+    }
+
+    /// `update_saved` for what a crash right after must not undo, such as a sign-out:
+    /// returns once it is on disk.
+    pub(super) fn update_saved_now(&self, f: impl FnOnce(&mut Saved)) {
+        self.update_saved(f);
+        self.writer.flush();
+    }
+
+    /// Writes what is not on disk yet, when the app quits.
+    pub fn flush(&self) {
+        self.writer.flush();
+        self.chats.flush();
     }
 
     /// Waits until this app is linked to the server. Never returns with no
@@ -391,7 +406,7 @@ impl Thingy {
 
     /// Sets the link, which ends a sign-out.
     pub fn set_link_state(&self, link: LinkState) {
-        self.update_saved(|s| {
+        self.update_saved_now(|s| {
             s.link = link;
             s.signed_out = false;
         });
@@ -404,7 +419,7 @@ impl Thingy {
 
     /// Notes a sign-out or a sign-in, saved so a launch keeps it.
     pub fn set_signed_out(&self, signed_out: bool) {
-        self.update_saved(|s| s.signed_out = signed_out);
+        self.update_saved_now(|s| s.signed_out = signed_out);
     }
 
     /// Signs out: no call is made from now on, and the events stream ends.

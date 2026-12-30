@@ -151,6 +151,7 @@ fn the_copy_follows_the_log_and_survives_a_restart() {
             },
         ],
     ));
+    chats.flush();
     let reopened = Chats::load(dir.clone());
     assert_eq!(reopened.last(), 7);
     assert_eq!(reopened.session(session).unwrap().len(), 1);
@@ -197,6 +198,7 @@ fn only_this_user_can_open_the_copy() {
     let fresh = dir("mode");
     let chats = Chats::load(fresh.clone());
     chats.apply(one_chat(Uuid::new_v4(), false));
+    chats.flush();
     assert_eq!(mode(&fresh), 0o700);
 
     // A copy an earlier version left open is closed as it loads.
@@ -298,7 +300,9 @@ fn copied_messages_stay_marked_and_draw_no_cards() {
                 message,
             }),
     );
-    Chats::load(dir.clone()).apply(page(5, updates));
+    let chats = Chats::load(dir.clone());
+    chats.apply(page(5, updates));
+    chats.flush();
 
     // As read back after a restart.
     let chats = Chats::load(dir);
@@ -392,6 +396,7 @@ fn a_kept_reply_says_whether_its_turn_read_a_shared_chat() {
         ],
     ));
     assert_eq!(held(&chats), [false, true, true]);
+    chats.flush();
     assert_eq!(held(&Chats::load(dir.clone())), [false, true, true]);
 
     // A page can end between a reply and the message with its mark: the chat holds all until the
@@ -401,12 +406,14 @@ fn a_kept_reply_says_whether_its_turn_read_a_shared_chat() {
         ..page(8, vec![put(8, in_turn(1, reply(2, "first")))])
     });
     assert_eq!(held(&chats), [true, true, true]);
+    chats.flush();
     assert_eq!(held(&Chats::load(dir.clone())), [true, true, true]);
     let last = chats.apply(page(9, Vec::new()));
     assert!(last.sessions.contains(&id));
     assert_eq!(held(&chats), [false, true, true]);
 
     // A copy an earlier version kept cannot tell: it holds all until it is read again.
+    chats.flush();
     let index = dir.join("index.json");
     let kept = fs::read_to_string(&index).unwrap();
     let now = format!("\"version\":{INDEX_VERSION}");

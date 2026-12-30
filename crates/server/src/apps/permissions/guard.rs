@@ -28,7 +28,7 @@ use flashmind::{
 };
 use serde_json::Value;
 use std::{any::Any, collections::HashSet, sync::Arc, time::Duration};
-use tokio::{sync::OwnedMutexGuard, time::timeout};
+use tokio::time::timeout;
 use uuid::Uuid;
 
 pub(super) struct Shared {
@@ -56,18 +56,46 @@ pub(crate) trait Asker: Send + Sync {
         cancel: &CancellationToken,
     ) -> Asked;
 
-    /// Holds back the other cards, so a caller can check again whether it must ask before
-    /// [`Self::answer`]; `None` when `cancel` fired first.
-    async fn turn_to_ask(&self, cancel: &CancellationToken) -> Option<OwnedMutexGuard<()>>;
+    /// Shows `card` for `call_id` once the cards before it are answered, and returns the answer;
+    /// `Denied` when `cancel` fired first.
+    async fn answer(&self, call_id: &str, card: Card, cancel: &CancellationToken) -> CardAnswer;
+}
 
-    /// Shows `approval` for `call_id` and returns the answer, keeping nothing of it. The
-    /// caller holds [`Self::turn_to_ask`].
-    async fn answer(
-        &self,
-        call_id: &str,
-        approval: Approval,
-        cancel: &CancellationToken,
-    ) -> CardAnswer;
+/// A card that waits for the ones before it.
+pub(crate) struct Card {
+    /// What it shows; `None` when an answer on one before it covers the call.
+    show: Box<dyn FnOnce() -> Option<Approval> + Send>,
+    /// Notes the answer before the next card shows.
+    answered: Box<dyn FnOnce(CardAnswer) + Send>,
+}
+
+impl Card {
+    pub(crate) fn new(
+        show: impl FnOnce() -> Option<Approval> + Send + 'static,
+        answered: impl FnOnce(CardAnswer) + Send + 'static,
+    ) -> Self {
+        Self {
+            show: Box::new(show),
+            answered: Box::new(answered),
+        }
+    }
+
+    /// Asks with `ask`, once it is this card's turn.
+    pub(crate) async fn ask(self, ask: impl AsyncFnOnce(Approval) -> CardAnswer) -> CardAnswer {
+        let Some(approval) = (self.show)() else {
+            return CardAnswer::Covered;
+        };
+        let answer = ask(approval).await;
+        (self.answered)(answer);
+        answer
+    }
+}
+
+/// A card for its call alone.
+impl From<Approval> for Card {
+    fn from(approval: Approval) -> Self {
+        Self::new(|| Some(approval), |_| {})
+    }
 }
 
 /// The user's answer on one card.
@@ -81,6 +109,8 @@ pub(crate) enum CardAnswer {
     Denied,
     /// They sent a new message instead, which denies it.
     Skipped,
+    /// None showed, as an answer on another card covers it.
+    Covered,
 }
 
 /// How the user answered a call an [`Asker`] asked about.

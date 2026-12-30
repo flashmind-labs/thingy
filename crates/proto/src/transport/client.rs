@@ -12,6 +12,7 @@ use crate::{
         SESSION_PATH, ServerInfo, SessionStart, SessionToken, VERSION_HEADER, ZSTD,
     },
     link::join_code,
+    owner::Made,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use bytes::{Bytes, BytesMut};
@@ -34,8 +35,6 @@ use tokio::{
 };
 use tokio_util::{codec::FramedRead, io::StreamReader};
 
-pub type AsyncMutex<T> = tokio::sync::Mutex<T>;
-
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// A token is renewed this long before it runs out.
 const RENEW_BEFORE: Duration = Duration::from_secs(60);
@@ -45,6 +44,7 @@ pub const EVENTS_SILENCE: Duration = Duration::from_secs(HEARTBEAT.as_secs() * 5
 const UPLINK_QUEUE: usize = 16;
 
 /// A session token and when to stop using it.
+#[derive(Clone)]
 struct Token {
     bearer: String,
     renew_at: Instant,
@@ -70,8 +70,8 @@ pub struct Client {
     platform: Option<Platform>,
     version: Option<String>,
     server: OnceCell<ServerInfo>,
-    /// Held while a token is made, so concurrent requests make one.
-    token: AsyncMutex<Option<Token>>,
+    /// Concurrent requests make one.
+    token: Made<Token>,
 }
 
 impl Client {
@@ -118,7 +118,7 @@ impl Client {
             platform: None,
             version: None,
             server: OnceCell::new(),
-            token: AsyncMutex::new(None),
+            token: Made::default(),
         }
     }
 
@@ -274,7 +274,7 @@ impl Client {
                 .await?;
 
             if response.status == StatusCode::UNAUTHORIZED && attempt == 0 {
-                self.forget_token(&token).await;
+                self.token.forget_if(|kept| kept.bearer == token);
                 continue;
             }
 
@@ -333,24 +333,10 @@ impl Client {
 
     /// A session token good for now, made if there is none.
     async fn bearer(&self) -> Result<String> {
-        let mut token = self.token.lock().await;
-
-        if let Some(token) = token.as_ref().filter(|t| Instant::now() < t.renew_at) {
-            return Ok(token.bearer.clone());
-        }
-
-        let made = self.start_session().await?;
-        let bearer = made.bearer.clone();
-        *token = Some(made);
-        Ok(bearer)
-    }
-
-    async fn forget_token(&self, stale: &str) {
-        let mut token = self.token.lock().await;
-
-        if token.as_ref().is_some_and(|t| t.bearer == stale) {
-            *token = None;
-        }
+        self.token
+            .forget_if(|token| Instant::now() >= token.renew_at);
+        let token = self.token.get_or_make(self.start_session()).await?;
+        Ok(token.bearer)
     }
 
     async fn start_session(&self) -> Result<Token> {

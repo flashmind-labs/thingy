@@ -1,0 +1,11 @@
+# No lock is held across an `.await`. Give the state to a `thingy_proto::owner::Owner` instead.
+await-holding-invalid-types = [
+    "tokio::sync::MutexGuard",
+    "tokio::sync::OwnedMutexGuard",
+    "tokio::sync::MappedMutexGuard",
+    "tokio::sync::RwLockReadGuard",
+    "tokio::sync::RwLockWriteGuard",
+    "tokio::sync::OwnedRwLockReadGuard",
+    "tokio::sync::OwnedRwLockWriteGuard",
+    "tokio::sync::watch::Ref",
+]

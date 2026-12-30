@@ -15,7 +15,7 @@ impl App {
         // Past the limit a refresh gets the cached set.
         let refresh = refresh && user.may_refresh_starters().await;
 
-        if !refresh && let Some(cached) = user.cached_starters().await {
+        if !refresh && let Some(cached) = user.cached_starters() {
             return cached;
         }
 
@@ -29,7 +29,7 @@ impl App {
 /// What the model is told; a `refresh` also gets the set it replaces.
 async fn starter_context(user: &User, refresh: bool) -> StarterContext {
     let shown = if refresh {
-        user.shown_starters().await
+        user.shown_starters()
     } else {
         Vec::new()
     };

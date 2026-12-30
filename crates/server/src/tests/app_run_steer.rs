@@ -133,7 +133,7 @@ async fn a_message_sent_during_a_run_reaches_the_model_after_its_tool_calls() {
     let CreateRun::Created(run) = app.submit(&user, message(chat)).await.expect("submitted") else {
         panic!("the run was not created");
     };
-    let live = app.live(&run.id).await.expect("the run is live");
+    let live = app.live(&run.id).expect("the run is live");
     let _ = timeout(Duration::from_secs(30), started.acquire())
         .await
         .expect("the model starts");

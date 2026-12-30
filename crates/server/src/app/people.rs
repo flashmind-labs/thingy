@@ -174,7 +174,7 @@ impl App {
 
         // Which models members may pick follows the chats' switch.
         if shared_use == SharedUse::ChatModels {
-            self.catalog.clear().await;
+            self.catalog.clear();
         }
 
         for member in self.users().iter().filter(|user| user.is_member()) {

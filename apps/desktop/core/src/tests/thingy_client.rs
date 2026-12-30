@@ -79,7 +79,17 @@ async fn signing_out_keeps_the_chats_and_a_removed_key_drops_them() {
     keep_a_chat(thingy.chats());
 
     thingy.sign_out().await;
+    let on_disk = || StateFile::new(dir.path().join("state.json")).load();
+    assert!(on_disk().signed_out, "a sign-out is on disk at once");
+    thingy.flush();
     assert!(dir.path().join("sync/index.json").exists());
+
+    // Many changes in a row end with the last one on disk.
+    for n in 0..50 {
+        thingy.set_session(Some(n.to_string()));
+    }
+    thingy.flush();
+    assert_eq!(on_disk().session.as_deref(), Some("49"));
 
     // Another server's refusal is no removal.
     thingy.failed(Refusal::NotInvited.into());

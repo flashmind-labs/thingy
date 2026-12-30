@@ -3,7 +3,10 @@
 //! Nothing on the way needs a public address, and iroh's relays carry the
 //! connection until the two sides find a direct path.
 
-use crate::http::{IROH_ALPN, SERVER_PATH};
+use crate::{
+    http::{IROH_ALPN, SERVER_PATH},
+    owner::Made,
+};
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use futures::{FutureExt, StreamExt, TryStreamExt, future::BoxFuture, stream::BoxStream};
@@ -29,7 +32,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{Mutex as AsyncMutex, Notify},
+    sync::Notify,
     time::{sleep, timeout},
 };
 use tokio_util::task::AbortOnDropHandle;
@@ -144,9 +147,9 @@ pub(crate) struct Dial {
     /// The endpoint the caller gave, which is never replaced.
     given: Option<Endpoint>,
     /// The endpoint made here, bound when first needed.
-    endpoint: AsyncMutex<Option<Endpoint>>,
-    /// Held while connecting, so concurrent requests make one connection.
-    connection: AsyncMutex<Option<Connection>>,
+    endpoint: Made<Endpoint>,
+    /// Concurrent requests make one connection.
+    connection: Made<Connection>,
     /// Starts a dial under way again.
     redial: Notify,
     /// A connection or a dial died, and maybe the endpoint with it.
@@ -161,8 +164,8 @@ impl Dial {
             server,
             key,
             given: None,
-            endpoint: AsyncMutex::new(None),
-            connection: AsyncMutex::new(None),
+            endpoint: Made::default(),
+            connection: Made::default(),
             redial: Notify::new(),
             suspect: AtomicBool::new(false),
         }
@@ -217,29 +220,35 @@ impl Dial {
 
     /// A new stream, on a new connection when the one held has closed.
     async fn open(&self) -> Result<(SendStream, RecvStream)> {
-        let mut held = self.connection.lock().await;
+        let connection = self.connected().await?;
 
-        if let Some(connection) = held.as_ref().filter(|c| c.close_reason().is_none()) {
-            match connection.open_bi().await {
-                Ok(stream) => return Ok(stream),
-                Err(e) => log::debug!("the server's connection closed: {e}"),
-            }
+        match connection.open_bi().await {
+            Ok(stream) => return Ok(stream),
+            Err(e) => log::debug!("the server's connection closed: {e}"),
         }
 
-        *held = None;
+        Ok(self.connected().await?.open_bi().await?)
+    }
+
+    /// The connection held, or a new one when it has closed.
+    async fn connected(&self) -> Result<Connection> {
+        self.connection
+            .forget_if(|connection| connection.close_reason().is_some());
+        self.connection.get_or_make(self.dial()).await
+    }
+
+    async fn dial(&self) -> Result<Connection> {
         let connection = loop {
             tokio::select! {
                 connected = self.connect(IROH_ALPN) => break connected?,
                 () = self.redial.notified() => self.suspect_endpoint().await,
                 () = sleep(REUSE_TIMEOUT), if self.suspect.load(Ordering::Relaxed) => {
-                    self.drop_endpoint().await;
+                    self.drop_endpoint();
                 }
             }
         };
         self.suspect.store(false, Ordering::Relaxed);
-        let stream = connection.open_bi().await?;
-        *held = Some(connection);
-        Ok(stream)
+        Ok(connection)
     }
 
     /// Drops the held connection when the server no longer answers on it, as
@@ -251,21 +260,21 @@ impl Dial {
     /// The endpoint is shared with `connect`, whose connections close as well.
     pub(crate) async fn refresh(&self) -> bool {
         self.redial.notify_waiters();
-        let mut held = self.connection.lock().await;
-
-        let Some(connection) = held.as_ref() else {
+        let Some(connection) = self.connection.get().await else {
             return false;
         };
+        // Requests made meanwhile wait for this, and dial when it does not answer.
+        let probe = async {
+            if answers(&connection).await {
+                return Ok(connection);
+            }
 
-        if answers(connection).await {
-            return false;
-        }
-
-        // Fails the requests still on it, so they are sent again now.
-        connection.close(0u32.into(), b"");
-        *held = None;
-        self.suspect_endpoint().await;
-        true
+            // Fails the requests still on it, so they are sent again now.
+            connection.close(0u32.into(), b"");
+            self.suspect_endpoint().await;
+            Err(())
+        };
+        self.connection.replace(probe).await.is_err()
     }
 
     /// Gives the endpoint `REUSE_TIMEOUT` to connect before it is replaced.
@@ -279,8 +288,8 @@ impl Dial {
     }
 
     /// Closes the endpoint made here, if any; the next dial binds another.
-    async fn drop_endpoint(&self) {
-        if let Some(endpoint) = self.endpoint.lock().await.take() {
+    fn drop_endpoint(&self) {
+        if let Some(endpoint) = self.endpoint.take() {
             tokio::spawn(async move { endpoint.close().await });
         }
 
@@ -292,24 +301,18 @@ impl Dial {
             return Ok(given.clone());
         }
 
-        let mut held = self.endpoint.lock().await;
-
-        if let Some(endpoint) = held.as_ref() {
-            return Ok(endpoint.clone());
-        }
-
         // Finds servers and uses the relays as `presets::N0` does, but
         // publishes no address of its own: nothing dials an app.
-        let endpoint = Endpoint::builder(presets::Minimal)
+        let bind = Endpoint::builder(presets::Minimal)
             .address_lookup(PkarrResolver::n0_dns())
             .address_lookup(DnsAddressLookup::n0_dns())
             .relay_mode(default_relay_mode())
             .secret_key(self.key.clone())
-            .bind()
+            .bind();
+        self.endpoint
+            .get_or_make(bind)
             .await
-            .context("could not start iroh")?;
-        *held = Some(endpoint.clone());
-        Ok(endpoint)
+            .context("could not start iroh")
     }
 }
 

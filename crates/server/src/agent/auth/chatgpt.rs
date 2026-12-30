@@ -3,22 +3,28 @@
 
 use super::{Pkce, validate_loopback_redirect};
 use crate::{
-    AsyncMutex,
     account::credentials::{CredentialKey, ServerAuthOwner},
+    lock, read,
     store::{Seat, Store},
+    write,
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use async_trait::async_trait;
 use chrono::Utc;
 use flashmind::llm::responses::AccessTokenSource;
+use futures::{
+    FutureExt,
+    future::{BoxFuture, Shared},
+};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
 use reqwest::Client;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
+use tokio::task::AbortHandle;
 use url::Url;
 
 pub const AUTHORIZE_URL: &str = "https://auth.openai.com/api/accounts/authorize";
@@ -549,7 +555,39 @@ pub async fn clear_auth(store: &Store, seat: &Seat, by: &str) -> Result<()> {
 
 /// Thread-safe, refresh-serialized ChatGPT bearer token source backed by Postgres.
 pub struct ChatGptTokens {
-    state: AsyncMutex<StoredChatGptAuth>,
+    session: Arc<Session>,
+    /// The refresh under way, which every caller shares: a refresh token works once.
+    refreshing: Mutex<Option<Refresh>>,
+}
+
+#[derive(Clone)]
+struct Refresh {
+    /// Says whether it still runs, also when nobody waited for it.
+    task: AbortHandle,
+    token: Shared<BoxFuture<'static, Result<SecretString, String>>>,
+}
+
+impl Refresh {
+    /// Starts one in a task of its own, so the new tokens are kept also when the caller is gone.
+    fn start(session: Arc<Session>) -> Self {
+        let refresh = tokio::spawn(session.refresh());
+        let task = refresh.abort_handle();
+        let token = async move {
+            match refresh.await {
+                Ok(token) => token.map_err(|error| error.to_string()),
+                Err(error) => Err(error.to_string()),
+            }
+        };
+
+        Self {
+            task,
+            token: token.boxed().shared(),
+        }
+    }
+}
+
+struct Session {
+    auth: RwLock<StoredChatGptAuth>,
     /// Whose sign-in it is, where refreshed tokens are saved.
     seat: Seat,
     store: Store,
@@ -580,30 +618,53 @@ impl ChatGptTokens {
             .build()
             .unwrap_or_default();
         Self {
-            state: AsyncMutex::new(initial),
-            seat,
-            store,
-            credential_key,
-            client,
-            endpoints,
+            session: Arc::new(Session {
+                auth: RwLock::new(initial),
+                seat,
+                store,
+                credential_key,
+                client,
+                endpoints,
+            }),
+            refreshing: Mutex::default(),
         }
     }
 
     /// Snapshot of current account metadata (never exposes secrets).
-    pub async fn snapshot(&self) -> ChatGptAccount {
-        let guard = self.state.lock().await;
+    pub fn snapshot(&self) -> ChatGptAccount {
+        let auth = read(&self.session.auth);
         ChatGptAccount {
-            client_id: guard.client_id.clone(),
-            email: guard.email.clone(),
-            plan_type: guard.plan_type.clone(),
-            subject: guard.subject.clone(),
+            client_id: auth.client_id.clone(),
+            email: auth.email.clone(),
+            plan_type: auth.plan_type.clone(),
+            subject: auth.subject.clone(),
         }
     }
 
-    /// Snapshot needed to revoke the refresh token on sign-out.
+    #[cfg(test)]
+    pub(crate) fn expire(&self) {
+        write(&self.session.auth).expires_at = 0;
+    }
+
+    /// The access token, unless it is about to expire.
+    fn fresh_token(&self) -> Option<SecretString> {
+        let auth = read(&self.session.auth);
+        let until = Utc::now().timestamp().saturating_add(REFRESH_MARGIN_SECS);
+        (auth.expires_at > until).then(|| auth.access_token.clone())
+    }
+
+    /// Snapshot needed to revoke the refresh token on sign-out. Waits for a refresh under way,
+    /// which replaces that token.
     pub async fn revocation_material(&self) -> (String, SecretString) {
-        let guard = self.state.lock().await;
-        (guard.client_id.clone(), guard.refresh_token.clone())
+        let refreshing = lock(&self.refreshing).clone();
+
+        if let Some(refreshing) = refreshing {
+            // A failed one leaves the token as it was.
+            let _ = refreshing.token.await;
+        }
+
+        let auth = read(&self.session.auth);
+        (auth.client_id.clone(), auth.refresh_token.clone())
     }
 }
 
@@ -619,14 +680,35 @@ pub struct ChatGptAccount {
 #[async_trait]
 impl AccessTokenSource for ChatGptTokens {
     async fn access_token(&self) -> Result<SecretString> {
-        let mut guard = self.state.lock().await;
-        let now = Utc::now().timestamp();
-
-        if guard.expires_at > now.saturating_add(REFRESH_MARGIN_SECS) {
-            return Ok(guard.access_token.clone());
+        if let Some(token) = self.fresh_token() {
+            return Ok(token);
         }
 
-        let refreshed = refresh_tokens(&self.client, &self.endpoints.token, &guard)
+        let refreshing = {
+            let mut refreshing = lock(&self.refreshing);
+
+            match refreshing.as_ref().filter(|now| !now.task.is_finished()) {
+                Some(now) => now.clone(),
+                None => {
+                    // One that ended since the check above may have refreshed it.
+                    if let Some(token) = self.fresh_token() {
+                        return Ok(token);
+                    }
+
+                    let refresh = Refresh::start(self.session.clone());
+                    refreshing.insert(refresh).clone()
+                }
+            }
+        };
+        refreshing.token.await.map_err(anyhow::Error::msg)
+    }
+}
+
+impl Session {
+    /// Trades the refresh token for new tokens and keeps them.
+    async fn refresh(self: Arc<Self>) -> Result<SecretString> {
+        let old = read(&self.auth).clone();
+        let refreshed = refresh_tokens(&self.client, &self.endpoints.token, &old)
             .await
             .map_err(|error| {
                 anyhow!(
@@ -647,7 +729,7 @@ impl AccessTokenSource for ChatGptTokens {
         }
 
         let token = refreshed.access_token.clone();
-        *guard = refreshed;
+        *write(&self.auth) = refreshed;
         Ok(token)
     }
 }

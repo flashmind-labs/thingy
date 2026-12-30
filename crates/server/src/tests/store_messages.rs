@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     account::user::UserKey,
     protocol::ChatPick,
-    store::{CreateRun, FinishedTurn, RunStatus, TestDb, test_chat},
+    store::{CreateRun, FinishedTurn, NewRun, RunStatus, TestDb, test_chat},
 };
 use flashmind::core::{Conversation, ConversationEntry};
 
@@ -33,10 +33,13 @@ async fn a_turn_with_nul_bytes_is_saved_whole() {
     let CreateRun::Created(run) = store
         .create_prompt_run_for_bot(
             &alice,
-            chat,
-            "req-1",
-            "cat the\0file",
-            None,
+            NewRun {
+                id: Uuid::new_v4(),
+                chat,
+                request: "req-1",
+                message: "cat the\0file",
+                bot_id: None,
+            },
             &ChatPick::default(),
         )
         .await
