@@ -3,7 +3,7 @@
 use super::{
     input::{self, LoadedPicture, Picture, SentPictures},
     job::{Made, first_file},
-    services::{Making, Picked, Service, Services, VoiceList},
+    services::{Making, Picked, Services, VoiceList},
     speech::{AudioTool, VoicesTool},
 };
 use crate::{
@@ -17,8 +17,8 @@ use async_trait::async_trait;
 use flashmind::{
     tools::list_models::list_models,
     types::{
-        EDIT_BOX_SCALE, EditBox, FrameImage, ImageEditRequest, ImageGenRequest, ImageOutputFormat,
-        MAX_EDIT_BOXES, ToolRegistry, VideoGenRequest,
+        EDIT_BOX_SCALE, EditBox, FrameImage, ImageEditOptions, ImageEditProfile, ImageEditRequest,
+        ImageGenRequest, ImageOutputFormat, MAX_EDIT_BOXES, ToolRegistry, VideoGenRequest,
         llm::ModelCategory,
         tool::{Tool, ToolContext, ToolResult},
         validate_edit_boxes,
@@ -197,6 +197,7 @@ struct ImageArgs {
     #[serde(default)]
     edit_boxes: Vec<EditBox>,
     mask: Option<Picture>,
+    markup: Option<Picture>,
     aspect_ratio: Option<String>,
     size: Option<String>,
     quality: Option<String>,
@@ -251,7 +252,8 @@ impl Tool for ImageTool {
                         "additionalProperties": false
                     }
                 },
-                "mask": input::schema("Optional PNG mask picture where transparent pixels mark editable areas (OpenAI only)"),
+                "mask": input::schema("Optional PNG mask for a model that supports masks. Use without markup."),
+                "markup": input::schema("Optional transparent PNG overlay matching image 1 for markup-capable editors. Never pass a full marked guide copy here. Use without mask."),
                 "model": { "type": "string", "description": "As service:model (for example fal:alibaba/qwen-image-3.5/edit or venice:qwen-image-3-5-edit). Leave out for the default; pass it whenever the user specifies a model" },
                 "aspect_ratio": { "type": "string", "description": "Such as 1:1, 16:9 or 9:16" },
                 "size": { "type": "string", "description": "Such as 1024x1024 or 2K, where the model takes one" },
@@ -293,10 +295,14 @@ impl Tool for ImageTool {
             }
         }
 
-        if args.mask.is_some() && args.images.is_empty() {
+        if args.mask.is_some() && args.markup.is_some() {
+            return Ok(ToolResult::failure(id, "Choose either mask or markup."));
+        }
+
+        if (args.mask.is_some() || args.markup.is_some()) && args.images.is_empty() {
             return Ok(ToolResult::failure(
                 id,
-                "mask requires at least one base picture in `images`.",
+                "A mask or markup requires a base picture in `images`.",
             ));
         }
 
@@ -308,15 +314,25 @@ impl Tool for ImageTool {
             Ok(picked) => picked,
             Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
         };
+        let profile = ImageEditProfile::for_model(&picked.client.provider(), &picked.model);
+        if args.markup.is_some() && !profile.supports_markup {
+            return Ok(ToolResult::failure(
+                id,
+                "This model does not support markup. Use a marked guide copy as image 2.",
+            ));
+        }
         let loaded = match self.media.load_all(&args.images).await {
             Ok(loaded) => loaded,
             Err(reason) => return Ok(ToolResult::failure(id, reason)),
         };
-        let mask = match &args.mask {
+        let overlay = match args.mask.as_ref().or(args.markup.as_ref()) {
             Some(picture) => match self.media.load(picture).await {
                 Ok(url) => {
                     if !url.starts_with("data:image/png;") {
-                        return Ok(ToolResult::failure(id, "mask must be a PNG picture."));
+                        return Ok(ToolResult::failure(
+                            id,
+                            "The mask or markup must be a PNG picture.",
+                        ));
                     }
 
                     Some(url)
@@ -324,6 +340,11 @@ impl Tool for ImageTool {
                 Err(reason) => return Ok(ToolResult::failure(id, reason)),
             },
             None => None,
+        };
+        let (mask, markup) = if args.markup.is_some() {
+            (None, overlay)
+        } else {
+            (overlay, None)
         };
         let locked_pixels = !args.edit_boxes.is_empty();
         let sources: Vec<Picture> = loaded.iter().map(|pic| pic.source.clone()).collect();
@@ -343,23 +364,25 @@ impl Tool for ImageTool {
                 output_format: args.output_format,
             })
         } else {
-            // fal edit endpoints size from the input picture or custom options and reject these.
-            let (resolution, aspect_ratio, quality) = if picked.service == Service::Fal {
-                (None, None, None)
-            } else {
-                (args.size, args.aspect_ratio, args.quality)
-            };
-            picked.client.edit_image(ImageEditRequest {
-                model: picked.model.clone(),
-                prompt: prompt.clone(),
-                images,
-                resolution,
-                aspect_ratio,
-                quality,
-                mask,
-                output_format: args.output_format,
-                edit_boxes: args.edit_boxes,
-            })
+            picked.client.edit_image_with_options(
+                ImageEditRequest {
+                    model: picked.model.clone(),
+                    prompt: prompt.clone(),
+                    images,
+                    resolution: args.size.filter(|_| profile.supports_resolution),
+                    aspect_ratio: args.aspect_ratio.filter(|_| profile.supports_aspect_ratio),
+                    quality: args.quality.filter(|_| profile.supports_quality),
+                    mask,
+                    output_format: args
+                        .output_format
+                        .filter(|_| profile.supports_output_format),
+                    edit_boxes: args.edit_boxes,
+                },
+                ImageEditOptions {
+                    markup,
+                    ..Default::default()
+                },
+            )
         };
 
         let made = async {

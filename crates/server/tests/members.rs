@@ -95,12 +95,38 @@ impl LlmProvider for OpenRouter {
             .lock()
             .unwrap()
             .push((user.clone(), tools.collect()));
+        let check_markup = request.messages.iter().any(|message| {
+            message.role == Role::User && message.content == "Edit with a mask and markup"
+        });
         let asked = request.messages.iter().rev().find_map(|message| {
             let path = message.content.strip_prefix("read ")?;
             (message.role == Role::User).then(|| path.to_owned())
         });
         let answer = request.messages.iter().rfind(|m| m.role == Role::Tool);
 
+        if check_markup && answer.is_none() {
+            return Box::pin(futures::stream::iter([
+                Ok(StreamEvent::ToolCallStart {
+                    index: 0,
+                    id: "call-edit".into(),
+                    name: "image_gen".into(),
+                }),
+                Ok(StreamEvent::ToolCallDelta {
+                    index: 0,
+                    arguments: serde_json::json!({
+                        "prompt": "Make the sign blue",
+                        "images": [{"attached": 1}],
+                        "mask": {"attached": 2},
+                        "markup": {"attached": 3}
+                    })
+                    .to_string(),
+                }),
+                Ok(StreamEvent::Finished(FinishReason::ToolCalls)),
+            ]));
+        }
+        if check_markup && let Some(reply) = answer {
+            assert!(reply.content.contains("Choose either mask or markup"));
+        }
         match (asked, answer) {
             (Some(_), Some(answer)) => {
                 let answer = answer.content.to_string();
@@ -472,6 +498,7 @@ async fn a_member_uses_only_what_is_shared() {
     server.share(SharedUse::Voice, true).await;
     assert_eq!(chat(&sam.client).await, None);
     assert!(server.openrouter.offered(&sam.id, "image_gen"));
+    assert_eq!(say(&sam.client, "Edit with a mask and markup").await, None);
     let auth = sam.client.call(&GetProviderAuth {}).await.unwrap();
     assert!(auth.embeddings_enabled);
     let error = sam.client.call(&speak).await.unwrap_err();
