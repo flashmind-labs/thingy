@@ -14,8 +14,9 @@ import { invoke } from "../ui/tauri.ts";
 import { fitSize, type Rect } from "./annotate-state.ts";
 import type { AttachmentEdit } from "./panel-state.ts";
 import {
-  MAX_IMAGES, MAX_LOSSLESS_SIDE, MAX_PIC_CHARS, PIC_SIDE,
-  attachError, attached, attachPicture, attachedCount, canvasJpeg, drawAttached, encodePictureSource,
+  MAX_IMAGES, MAX_PIC_CHARS, MAX_TOTAL_PIC_CHARS, PIC_SIDE, TOTAL_PICS_LIMIT_ERROR,
+  attachError, attached, attachPicture, attachedCount, canvasJpeg, drawAttached, picsChars,
+  shrinkSource,
 } from "./attach.ts";
 import { body, focusAsk } from "./chat.ts";
 import { chatAsk } from "./chat-shell.tsx";
@@ -24,8 +25,8 @@ import {
   MAX_EDIT_BOXES, REGION_COLORS,
   addColorRegion, addHighlightMark, analyzeIterations, availableEditModels,
   brushOutline, clampUnit, clearHighlights, collectEditBoxes, createPointRegion,
-  findIterationByKey, findIterationForPic, hasAnyAnnotations, guideAttachmentPlace,
-  nextRegionColor, normalizeUnitBox, parseGeneratedMeta, prepareImageEditPrompt,
+  findIterationByKey, findIterationForPic, guideAttachmentPlace, hasAnyAnnotations,
+  imageContainBox, nextRegionColor, normalizeUnitBox, parseGeneratedMeta, prepareImageEditPrompt,
   redoHighlight, removeColorRegion, shortModelLabel, undoHighlight, updateColorRegion,
   userPictureKey,
   type ChatPictureEntry, type ColorRegion, type EditMarkTool, type HighlightHistory,
@@ -466,18 +467,19 @@ function renderGuideFromStage(
     cx.drawImage(img, 0, 0, out.width, out.height);
     for (const region of history.regions) paintRegionBox(cx, region, out.width, out.height);
     for (const mark of history.marks) paintMark(cx, mark, out.width, out.height);
-    return canvasJpeg(canvas, 0.9);
+    const guide = canvasJpeg(canvas, 0.9);
+    return guide.length <= MAX_PIC_CHARS ? guide : null;
   } catch {
     return null;
   }
 }
 
-/// Encodes the clean stage image losslessly (up to 4096 × 4096 within 2 MiB), with JPEG fallback.
-async function renderCleanPictureFromStage(container: HTMLElement | null): Promise<string | null> {
+/// Encodes an external stage image within `PIC_SIDE` and `MAX_PIC_CHARS`.
+function renderCleanPictureFromStage(container: HTMLElement | null): string | null {
   const img = stageImageElement(container);
   if (!img || !img.naturalWidth || !img.naturalHeight) return null;
   try {
-    return await encodePictureSource(img, img.naturalWidth, img.naturalHeight);
+    return shrinkSource(img, img.naturalWidth, img.naturalHeight, 0.9);
   } catch {
     return null;
   }
@@ -529,36 +531,42 @@ export function ImageHighlightOverlay({
     const overlay = layer.current;
     if (!host || !overlay) return;
 
+    let observedImg: HTMLImageElement | null = null;
+    const ro = new ResizeObserver(() => measure());
+    const syncObservedImg = (next: HTMLImageElement | null) => {
+      if (next === observedImg) return;
+      if (observedImg) ro.unobserve(observedImg);
+      observedImg = next;
+      if (observedImg) ro.observe(observedImg);
+    };
+
     const measure = () => {
       const img = stageImageElement(host);
+      syncObservedImg(img);
       const layerBox = overlay.getBoundingClientRect();
-      if (!img || !img.complete || !img.naturalWidth || layerBox.width <= 0 || layerBox.height <= 0) {
+      if (!img || !img.complete || !img.naturalWidth || !img.naturalHeight || layerBox.width <= 0 || layerBox.height <= 0) {
         setImgRect(null);
         return;
       }
 
       const box = img.getBoundingClientRect();
-      if (box.width <= 0 || box.height <= 0) {
+      const fitted = imageContainBox(box.width, box.height, img.naturalWidth, img.naturalHeight);
+      if (!fitted) {
         setImgRect(null);
         return;
       }
 
       setImgRect({
-        left: box.left - layerBox.left,
-        top: box.top - layerBox.top,
-        width: box.width,
-        height: box.height,
+        left: box.left - layerBox.left + fitted.left,
+        top: box.top - layerBox.top + fitted.top,
+        width: fitted.width,
+        height: fitted.height,
       });
     };
 
     measure();
-    const ro = new ResizeObserver(measure);
     ro.observe(overlay);
-    const img = stageImageElement(host);
-    if (img) {
-      ro.observe(img);
-      img.addEventListener("load", measure);
-    }
+    host.addEventListener("load", measure, true);
 
     const mo = new MutationObserver(measure);
     mo.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
@@ -566,7 +574,7 @@ export function ImageHighlightOverlay({
     return () => {
       ro.disconnect();
       mo.disconnect();
-      img?.removeEventListener("load", measure);
+      host.removeEventListener("load", measure, true);
     };
   }, [container]);
 
@@ -954,16 +962,15 @@ export function ImageEditBar({
       mo.disconnect();
     };
   }, [container, picture]);
+  const preservesOriginal = Boolean(iteration?.fileId ?? picture.file?.id)
+    || (!picture.file && picture.url.startsWith("data:"));
   const baseSize = useMemo(() => {
     if (!naturalSize) return null;
-    const alreadySized = Boolean(iteration?.fileId ?? picture.file?.id)
-      || (!picture.file && picture.url.startsWith("data:") && picture.url.length <= MAX_PIC_CHARS);
-    return alreadySized ? naturalSize : fitSize(naturalSize.width, naturalSize.height, MAX_LOSSLESS_SIDE);
-  }, [naturalSize, iteration?.fileId, picture]);
+    return preservesOriginal ? naturalSize : fitSize(naturalSize.width, naturalSize.height, PIC_SIDE);
+  }, [naturalSize, preservesOriginal]);
   const dimensions = baseSize ? `${baseSize.width} × ${baseSize.height}` : "";
   const [overallNote, setOverallNote] = useState<string>(() => attachedAt !== null ? (chatAsk.current?.value ?? "") : "");
   const [error, setError] = useState<string | null>(null);
-  const [committing, setCommitting] = useState(false);
   const overallRef = useRef<HTMLInputElement>(null);
   const regionInputs = useRef<Map<string, HTMLInputElement>>(new Map());
 
@@ -1007,6 +1014,11 @@ export function ImageEditBar({
         setError("Could not capture the marked regions.");
         return null;
       }
+      if (picsChars(attached.pics) + (guide?.length ?? 0) > MAX_TOTAL_PIC_CHARS) {
+        setError(TOTAL_PICS_LIMIT_ERROR);
+        attachError(TOTAL_PICS_LIMIT_ERROR);
+        return null;
+      }
       setError(null);
       if (guide) sentGuideUrls.add(guide);
       rememberModel(model);
@@ -1017,8 +1029,8 @@ export function ImageEditBar({
     return () => { draft.prepare = null; };
   }, [draft, container, history, hasMarks, hasRegionText, locked, tooManyBoxes, limitError, crop, size]);
 
-  const commit = async (mode: "add" | "send") => {
-    if (!canSubmit || tooManyBoxes || committing) return;
+  const commit = (mode: "add" | "send") => {
+    if (!canSubmit || tooManyBoxes) return;
     setError(null);
 
     const fileId = iteration?.fileId ?? picture.file?.id ?? null;
@@ -1036,19 +1048,9 @@ export function ImageEditBar({
 
     let cleanUrl: string | null = null;
     if (fileId === null) {
-      const keptDataUrl = !picture.file && picture.url.startsWith("data:") && picture.url.length <= MAX_PIC_CHARS
+      cleanUrl = !picture.file && picture.url.startsWith("data:")
         ? picture.url
-        : null;
-      if (inPlace && !picture.file) {
-        cleanUrl = picture.url;
-      } else if (keptDataUrl) {
-        cleanUrl = keptDataUrl;
-      } else {
-        setCommitting(true);
-        cleanUrl = await renderCleanPictureFromStage(container.current);
-        setCommitting(false);
-      }
-
+        : renderCleanPictureFromStage(container.current);
       if (!cleanUrl) {
         setError("Wait for the picture to load before editing.");
         return;
@@ -1062,9 +1064,18 @@ export function ImageEditBar({
         setError("Could not capture the marked regions.");
         return;
       }
-
-      sentGuideUrls.add(guideUrl);
     }
+
+    const otherPics = inPlace
+      ? attached.pics.filter((_, index) => index !== attachedAt)
+      : attached.pics;
+    if (picsChars(otherPics) + (cleanUrl?.length ?? 0) + (guideUrl?.length ?? 0) > MAX_TOTAL_PIC_CHARS) {
+      attachError(TOTAL_PICS_LIMIT_ERROR);
+      setError(TOTAL_PICS_LIMIT_ERROR);
+      return;
+    }
+
+    if (guideUrl) sentGuideUrls.add(guideUrl);
 
     const mentionTag = fileId !== null ? pickPictureMention(fileId, targetName) : null;
     const formatted = prepareImageEditPrompt({
@@ -1078,12 +1089,11 @@ export function ImageEditBar({
     });
 
     if (inPlace && cleanUrl) {
-      const rest = attached.pics.filter((_, index) => index !== attachedAt);
-      attached.pics = [cleanUrl, ...(guideUrl ? [guideUrl] : []), ...rest];
+      attached.pics = [cleanUrl, ...(guideUrl ? [guideUrl] : []), ...otherPics];
       drawAttached();
     } else {
-      if (cleanUrl) attachPicture(cleanUrl);
-      if (guideUrl) attachPicture(guideUrl);
+      if (cleanUrl && !attachPicture(cleanUrl)) return;
+      if (guideUrl && !attachPicture(guideUrl)) return;
     }
 
     const existing = inPlace ? "" : (chatAsk.current?.value ?? "");
@@ -1107,7 +1117,7 @@ export function ImageEditBar({
     if (!draft && event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       event.stopPropagation();
-      void commit("send");
+      commit("send");
     }
   };
 
@@ -1168,7 +1178,7 @@ export function ImageEditBar({
             {dimensions ? `Base ${dimensions} px · ` : ""}
             {hasMarks
               ? `Unmarked pixels unlocked${size ? ` (${squareSize ? "1024 × 1024" : size} output)` : ""}.`
-              : `Lossless up to ${MAX_LOSSLESS_SIDE} × ${MAX_LOSSLESS_SIDE} px (2 MB) · Up to ${MAX_EDIT_BOXES} locked boxes.`}
+              : `Up to ${MAX_EDIT_BOXES} locked boxes.`}
           </>}
     </small>
 
@@ -1224,8 +1234,8 @@ export function ImageEditBar({
         onChange={e => setOverallNote(e.currentTarget.value)}
         onKeyDown={onEnterSubmit}
       />
-      <button type="button" className="dbtn" disabled={!canSubmit || tooManyBoxes || committing} onClick={() => void commit("add")}>Add</button>
-      <button type="button" className="dbtn pri" disabled={!canSubmit || tooManyBoxes || committing} onClick={() => void commit("send")}>Apply edit</button>
+      <button type="button" className="dbtn" disabled={!canSubmit || tooManyBoxes} onClick={() => commit("add")}>Add</button>
+      <button type="button" className="dbtn pri" disabled={!canSubmit || tooManyBoxes} onClick={() => commit("send")}>Apply edit</button>
     </div>}
   </div>;
 }

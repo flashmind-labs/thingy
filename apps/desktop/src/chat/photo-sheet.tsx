@@ -81,7 +81,7 @@ function PhotoSheet({ close, pickOthers }: { close(): void; pickOthers(): void }
       const url = await readPhoto(photo, PIC_SIDE);
       if (!mounted.current) return;
       close();
-      attachPicture(url);
+      if (!attachPicture(url)) return;
       openPanel({ kind: "pictures", pictures: [{ url, name: "Attached image" }], at: 0, editing: true, attachedAt: attached.pics.length - 1 });
     } catch {
       if (!mounted.current) return;

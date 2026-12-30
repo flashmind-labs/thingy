@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
 import { pushLayer } from "../ui/escape.ts";
 import { commandKey } from "../ui/platform.ts";
-import { MAX_IMAGES, PIC_SIDE, attachError, attachPicture, attachedCount, canvasJpeg } from "./attach.ts";
+import { MAX_IMAGES, PIC_SIDE, attachError, attached, attachPicture, attachedCount, canvasJpeg } from "./attach.ts";
 import { focusAsk } from "./chat.ts";
 import { chatAsk } from "./chat-shell.tsx";
 import { setAsk } from "./queue.ts";
@@ -113,8 +113,11 @@ export function AnnotateOverlay({ container, source, onClose }: Props) {
       return;
     }
 
+    if (captured.picture && !attachPicture(captured.picture)) {
+      setNotice(attached.error);
+      return;
+    }
     const formatted = formatAnnotationMessage(captured.location, comment);
-    if (captured.picture) attachPicture(captured.picture);
     const existing = chatAsk.current?.value ?? "";
     const combined = [existing, formatted].filter(value => value.trim()).join("\n\n");
 

@@ -105,12 +105,18 @@ export function takeSteer(list: QueuedPrompt[], steerable: Steerable, limits: Me
   return joinQueued(list.splice(0, end < 0 ? list.length : end));
 }
 
-/// The most pictures and files one message carries, and the most bytes its
-/// files hold together.
-export interface MessageLimits { attachments: number; bytes: number }
+/// The most pictures and files one message carries, the most characters its
+/// picture data URIs hold together, and the most bytes its files hold together.
+export interface MessageLimits {
+  attachments: number;
+  picChars: number;
+  bytes: number;
+}
 
 export function fits({ pics, files }: QueuedPrompt, limits: MessageLimits) {
-  return pics.length + files.length <= limits.attachments && files.reduce((sum, file) => sum + file.size, 0) <= limits.bytes;
+  return pics.length + files.length <= limits.attachments
+    && pics.reduce((sum, pic) => sum + pic.length, 0) <= limits.picChars
+    && files.reduce((sum, file) => sum + file.size, 0) <= limits.bytes;
 }
 
 /// Takes the next message off `list`: its prompts from the oldest on, as many

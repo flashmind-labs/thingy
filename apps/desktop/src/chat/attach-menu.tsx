@@ -56,7 +56,7 @@ function openDrawing(send: () => void) {
     if (!picture) return false;
     sheet.close();
     if (attachedCount() >= MAX_IMAGES) { attachError(`Up to ${MAX_IMAGES} attachments in one message`); return false; }
-    attachPicture(picture);
+    if (!attachPicture(picture)) return false;
     forgetDrawing();
     return true;
   };

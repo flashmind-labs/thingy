@@ -1,3 +1,4 @@
+import { crc32, deflateSync } from "node:zlib";
 import { expect, test, type Page } from "@playwright/test";
 import { openDesktop, pageErrors, PHONE } from "./harness.ts";
 
@@ -7,6 +8,100 @@ const responses = {
   open_session: [{ role: "user", text: "Hello", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "text", html: "<p>Hi.</p>" }], replies: [], model: "" }],
 };
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+const WEBP = Buffer.from("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA", "base64");
+const JPEG_2X2 = Buffer.from(
+  "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDyyiiiv30/Ej//2Q==",
+  "base64",
+);
+
+/// Builds a valid JFIF JPEG containing exact `COM` comment segments after `APP0`.
+function makeJpegWithComments(tag: string, commentBytes = 0): Buffer {
+  const app0End = 20;
+  const parts: Buffer[] = [JPEG_2X2.subarray(0, app0End)];
+  const tagBytes = Buffer.from(tag, "utf8");
+  const tagHeader = Buffer.alloc(4);
+  tagHeader[0] = 0xff;
+  tagHeader[1] = 0xfe;
+  tagHeader.writeUInt16BE(tagBytes.length + 2, 2);
+  parts.push(tagHeader, tagBytes);
+
+  let remaining = commentBytes;
+  const maxChunk = 65_500;
+  const fullChunk = Buffer.alloc(4 + maxChunk, 0x61);
+  fullChunk[0] = 0xff;
+  fullChunk[1] = 0xfe;
+  fullChunk.writeUInt16BE(maxChunk + 2, 2);
+
+  while (remaining > 0) {
+    if (remaining >= maxChunk) {
+      parts.push(fullChunk);
+      remaining -= maxChunk;
+    } else {
+      const tail = Buffer.alloc(4 + remaining, 0x62);
+      tail[0] = 0xff;
+      tail[1] = 0xfe;
+      tail.writeUInt16BE(remaining + 2, 2);
+      parts.push(tail);
+      remaining = 0;
+    }
+  }
+
+  parts.push(JPEG_2X2.subarray(app0End));
+  return Buffer.concat(parts);
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const typeBuf = Buffer.from(type, "ascii");
+  const lenBuf = Buffer.alloc(4);
+  lenBuf.writeUInt32BE(data.length, 0);
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(crc32(data, crc32(typeBuf)) >>> 0, 0);
+  return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
+}
+
+/// Builds an 8-bit indexed PNG with optional highlighted patch and `tEXt` metadata chunk.
+function makeIndexedPng(
+  width: number,
+  height: number,
+  options?: {
+    comment?: string;
+    patch?: { x0: number; y0: number; x1: number; y1: number };
+  },
+): Buffer {
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 3; // indexed-color
+  const palette = Buffer.from([
+    0x1e, 0x3a, 0x5f, // index 0: dark navy
+    0x20, 0xc9, 0x97, // index 1: bright teal
+  ]);
+
+  const stride = 1 + width;
+  const raw = Buffer.alloc(height * stride, 0);
+  if (options?.patch) {
+    const { x0, y0, x1, y1 } = options.patch;
+    for (let y = Math.max(0, y0); y < Math.min(height, y1); y++) {
+      raw.fill(1, y * stride + 1 + Math.max(0, x0), y * stride + 1 + Math.min(width, x1));
+    }
+  }
+
+  const chunks: Buffer[] = [
+    signature,
+    pngChunk("IHDR", ihdr),
+    pngChunk("PLTE", palette),
+  ];
+  if (options?.comment) {
+    chunks.push(pngChunk("tEXt", Buffer.from(`Comment\0${options.comment}`, "latin1")));
+  }
+  chunks.push(
+    pngChunk("IDAT", deflateSync(raw, { level: 1 })),
+    pngChunk("IEND", Buffer.alloc(0)),
+  );
+  return Buffer.concat(chunks);
+}
 
 async function openChat(page: Page) {
   await openDesktop(page, responses, "simple");
@@ -27,7 +122,7 @@ async function line(page: Page, from: [number, number] = [.2, .3], to: [number, 
   await page.mouse.up();
 }
 
-test("the + picks files and pictures on a computer", { tag: "@webkit" }, async ({ page }) => {
+test("the + picks files and preserves original JPEG, PNG and WebP bytes", { tag: "@webkit" }, async ({ page }) => {
   const errors = pageErrors(page);
   await openChat(page);
   await expect(page.locator(".dinput .davatar")).toHaveCount(0);
@@ -40,69 +135,118 @@ test("the + picks files and pictures on a computer", { tag: "@webkit" }, async (
   await plus(page).click();
   await expect(page.locator(".cc-menu")).toHaveCount(0);
 
+  // > 2 MiB original JPEG (with custom COM marker), lossless WebP, and 3000x2000 PNG with tEXt metadata stay byte-identical.
+  const largeJpeg = makeJpegWithComments("KEEP-ORIGINAL-JPEG", 2_200_000);
+  const hiresPng = makeIndexedPng(3000, 2000, { comment: "keep-exact-3000x2000" });
+
   const chooser = page.waitForEvent("filechooser");
   await choose(page, "Files…");
   expect((await chooser).isMultiple()).toBe(true);
-  await (await chooser).setFiles([{ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Hello") }, { name: "dot.png", mimeType: "image/png", buffer: PNG }]);
+  await (await chooser).setFiles([
+    { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Hello") },
+    { name: "dot.png", mimeType: "image/png", buffer: PNG },
+    { name: "camera.jpg", mimeType: "image/jpeg", buffer: largeJpeg },
+    { name: "sticker.webp", mimeType: "image/webp", buffer: WEBP },
+    { name: "hires.png", mimeType: "image/png", buffer: hiresPng },
+  ]);
   await expect(page.locator(".dachip .nm")).toHaveText("notes.txt");
-  await expect(page.locator(".dthumb")).toHaveCount(1);
-
-  // High-res PNG <= 4096 stays lossless full size; > 4096 bounds to 4096; > 2 MiB noisy PNG falls back safely to JPEG.
-  const pasteCanvas = (width: number, height: number, noisy: boolean, name: string) =>
-    page.evaluate(async ({ width, height, noisy, name }) => {
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const cx = canvas.getContext("2d")!;
-      if (noisy) {
-        const img = cx.createImageData(width, height);
-        let seed = 0x12345678;
-        for (let i = 0; i < img.data.length; i += 4) {
-          seed = (seed * 1664525 + 1013904223) >>> 0;
-          img.data[i] = seed & 0xff;
-          img.data[i + 1] = (seed >>> 8) & 0xff;
-          img.data[i + 2] = (seed >>> 16) & 0xff;
-          img.data[i + 3] = 255;
-        }
-        cx.putImageData(img, 0, 0);
-      } else {
-        cx.fillStyle = "#2b6cb0";
-        cx.fillRect(0, 0, width, height);
-      }
-      const blob = await new Promise<Blob>(done => canvas.toBlob(b => done(b!), "image/png"));
-      const dt = new DataTransfer();
-      dt.items.add(new File([blob], name, { type: "image/png" }));
-      document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
-    }, { width, height, noisy, name });
-  await pasteCanvas(3000, 2000, false, "hires.png");
-  await expect(page.locator(".dthumb")).toHaveCount(2);
-  await pasteCanvas(5000, 2500, false, "oversize.png");
-  await expect(page.locator(".dthumb")).toHaveCount(3);
-  await pasteCanvas(1100, 1100, true, "noisy.png");
   await expect(page.locator(".dthumb")).toHaveCount(4);
 
   await page.locator("#ask").fill("Look at these");
   await page.locator("#sendAsk").click();
   await expect.poll(async () => (await sent(page)).length).toBe(1);
   const firstSent = (await sent(page))[0] as { message: string; files: unknown[]; images: string[] };
-  expect(firstSent).toMatchObject({
-    message: "Look at these",
-    files: [{ name: "notes.txt", mime: "text/plain", data: Buffer.from("Hello").toString("base64") }],
-    images: [
-      expect.stringMatching(/^data:image\/png;base64,/),
-      expect.stringMatching(/^data:image\/png;base64,/),
-      expect.stringMatching(/^data:image\/png;base64,/),
-      expect.stringMatching(/^data:image\/jpeg;base64,/),
-    ],
-  });
-  for (const uri of firstSent.images) expect(uri.length).toBeLessThanOrEqual(2 * 1024 * 1024);
-  const decodedSizes = await page.evaluate(async (uris: string[]) => Promise.all(uris.map(async uri => {
-    const img = new Image();
-    img.src = uri;
-    await img.decode();
-    return [img.naturalWidth, img.naturalHeight];
-  })), firstSent.images);
-  expect(decodedSizes).toEqual([[1, 1], [3000, 2000], [4096, 2048], [1100, 1100]]);
+  expect(firstSent.message).toBe("Look at these");
+  expect(firstSent.files).toEqual([{ name: "notes.txt", mime: "text/plain", data: Buffer.from("Hello").toString("base64") }]);
+  expect(firstSent.images).toEqual([
+    `data:image/png;base64,${PNG.toString("base64")}`,
+    `data:image/jpeg;base64,${largeJpeg.toString("base64")}`,
+    `data:image/webp;base64,${WEBP.toString("base64")}`,
+    `data:image/png;base64,${hiresPng.toString("base64")}`,
+  ]);
+  expect(firstSent.images[1].length).toBeGreaterThan(2 * 1024 * 1024);
+  expect(errors).toEqual([]);
+});
+
+test("rejects oversized picture dimensions and 16 MiB single or total limits without degrading", async ({ page }) => {
+  const errors = pageErrors(page);
+  await openChat(page);
+
+  const pickOne = async (name: string, mimeType: string, buffer: Buffer) => {
+    const chooser = page.waitForEvent("filechooser");
+    await choose(page, "Files…");
+    await (await chooser).setFiles({ name, mimeType, buffer });
+  };
+
+  const pasteBytes = (name: string, mimeType: string, base64Head: string, padByteCount: number, base64Tail = "") =>
+    page.evaluate(({ name, mimeType, base64Head, padByteCount, base64Tail }) => {
+      const decode = (b64: string) => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+      const head = decode(base64Head);
+      const tail = base64Tail ? decode(base64Tail) : new Uint8Array(0);
+      const parts: BlobPart[] = [head];
+      if (padByteCount > 0) parts.push(new Uint8Array(padByteCount).fill(0x61));
+      if (tail.length > 0) parts.push(tail);
+      const dt = new DataTransfer();
+      dt.items.add(new File(parts, name, { type: mimeType }));
+      document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, { name, mimeType, base64Head, padByteCount, base64Tail });
+
+  // Side > 8192 px is rejected clearly instead of downscaling.
+  await pickOne("wide.png", "image/png", makeIndexedPng(8193, 16));
+  await expect(page.locator(".derr")).toContainText("wide.png is 8193 × 16 px (max 8192 px per side). Resize it first.");
+  await expect(page.locator(".dthumb")).toHaveCount(0);
+  await expect(page.locator(".dachip")).toHaveCount(0);
+
+  // Pixels > 32 Mi (with both sides <= 8192) is rejected clearly.
+  await pickOne("dense.png", "image/png", makeIndexedPng(6000, 5600));
+  await expect(page.locator(".derr")).toContainText("dense.png is 6000 × 5600 px (max 32 MP). Resize it first.");
+  await expect(page.locator(".dthumb")).toHaveCount(0);
+
+  // Single photo > 16 MiB encoded data URI (~12.6 MiB raw) is rejected clearly before decoding.
+  await pasteBytes("giant.jpg", "image/jpeg", JPEG_2X2.toString("base64"), 12_700_000);
+  await expect(page.locator(".derr")).toContainText("giant.jpg exceeds the 16 MiB encoded picture limit (~12 MB file). Resize or compress it first.");
+  await expect(page.locator(".dthumb")).toHaveCount(0);
+
+  // Combined photos > 16 MiB encoded data URI: first (~9.3 MiB URI) attaches, second is rejected without losing the first.
+  const smallPng = makeIndexedPng(200, 200);
+  const iendOffset = smallPng.length - 12;
+  const pngBeforeIend = smallPng.subarray(0, iendOffset);
+  const pngIend = smallPng.subarray(iendOffset);
+  const makeRawCommentChunkHead = (payloadLen: number) => {
+    const key = Buffer.from("Comment\0", "latin1");
+    const header = Buffer.alloc(8 + key.length);
+    header.writeUInt32BE(key.length + payloadLen, 0);
+    header.write("tEXt", 4, "ascii");
+    key.copy(header, 8);
+    return Buffer.concat([pngBeforeIend, header]).toString("base64");
+  };
+  const makeRawCommentChunkTail = (payloadLen: number) => {
+    const typeAndKey = Buffer.from("tEXtComment\0", "latin1");
+    const payload = Buffer.alloc(payloadLen, 0x61);
+    const crcBuf = Buffer.alloc(4);
+    crcBuf.writeUInt32BE(crc32(payload, crc32(typeAndKey)) >>> 0, 0);
+    return Buffer.concat([crcBuf, pngIend]).toString("base64");
+  };
+
+  await pasteBytes("first.png", "image/png", makeRawCommentChunkHead(7_000_000), 7_000_000, makeRawCommentChunkTail(7_000_000));
+  await expect(page.locator(".dthumb")).toHaveCount(1);
+
+  await pasteBytes("second.png", "image/png", makeRawCommentChunkHead(7_000_000), 7_000_000, makeRawCommentChunkTail(7_000_000));
+  await expect(page.locator(".derr")).toContainText("Attached pictures exceed the 16 MiB encoded message limit. Send current pictures first or remove one.");
+  await expect(page.locator(".dthumb")).toHaveCount(1);
+
+  // Near-16 MiB attachment leaves no room for a marked guide: draft edit refuses clearly instead of sending >16 MiB.
+  await page.getByRole("button", { name: "Remove image 1" }).click();
+  await expect(page.locator(".dthumb")).toHaveCount(0);
+  const padLen = 12_582_500 - smallPng.length - 20;
+  await pasteBytes("near-cap.png", "image/png", makeRawCommentChunkHead(padLen), padLen, makeRawCommentChunkTail(padLen));
+  await expect(page.locator(".dthumb")).toHaveCount(1);
+  await page.getByRole("button", { name: "Edit image 1" }).click();
+  await page.getByLabel("Highlight canvas").click();
+  await page.getByLabel("Red box modification").fill("Try over-budget guide");
+  await page.locator("#ask").press("Enter");
+  await expect(page.locator(".cc-iedit-err")).toContainText("Attached pictures exceed the 16 MiB encoded message limit.");
+  expect(await sent(page)).toEqual([]);
   expect(errors).toEqual([]);
 });
 
@@ -160,7 +304,7 @@ test.describe("on a phone", () => {
     await expect(sheet).toHaveCount(0);
     await expect(page.locator(".dreplytext").first()).toBeVisible();
 
-    // Tapping the pencil on an attached photo opens the full-screen editor and sends in place.
+    // Tapping the pencil on an attached photo opens the full-screen editor and sends the untouched original in place.
     await page.locator("#ask").fill("Make this warmer");
     await page.getByRole("button", { name: "Edit image 1" }).tap();
     const side = page.locator("#side-panel");
@@ -174,10 +318,10 @@ test.describe("on a phone", () => {
 
     await expect(side).toHaveCount(0);
     await expect.poll(async () => (await sent(page)).length).toBe(1);
-    const mobilePayload = (await sent(page))[0];
-    expect(mobilePayload).toMatchObject({
-      images: [expect.stringMatching(/^data:image\/png;base64,/), expect.stringMatching(/^data:image\/jpeg;base64,/)],
-    });
+    const mobilePayload = (await sent(page))[0] as { message: string; images: string[] };
+    expect(mobilePayload.images[0]).toBe(`data:image/png;base64,${PNG.toString("base64")}`);
+    expect(mobilePayload.images[1]).toMatch(/^data:image\/jpeg;base64,/);
+    expect(mobilePayload.images[1].length).toBeLessThanOrEqual(2 * 1024 * 1024);
     expect(String(mobilePayload.message)).toContain("Make this warmer");
     expect(String(mobilePayload.message)).toContain("Brighten the center");
     expect(String(mobilePayload.message)).toContain("edit_boxes");
@@ -216,7 +360,9 @@ test("edit an unsent image with the composer and the image provider picker", asy
   await picker.getByRole("combobox").press("Enter");
   await expect(page.locator("#modelAsk")).toContainText("Qwen-Image-3");
   await expect(page.locator("#modelAsk")).not.toContainText("(OpenRouter)");
-  await expect(page.locator(".cc-iedit-bar")).toContainText("Base 1 × 1 px · Lossless up to 4096 × 4096 px (2 MB) · Up to 16 locked boxes.");
+  await expect(page.locator(".cc-iedit-bar")).toContainText("Base 1 × 1 px · Up to 16 locked boxes.");
+  await expect(page.locator(".cc-iedit-bar")).not.toContainText("4096");
+  await expect(page.locator(".cc-iedit-bar")).not.toContainText("2 MB");
   await page.getByLabel("Output resolution").selectOption("2K");
   await expect(page.getByLabel("Edit cropped area only")).toHaveCount(0);
   await page.getByLabel("Highlight canvas").click();
@@ -248,7 +394,7 @@ test("edit an unsent image with the composer and the image provider picker", asy
   await expect.poll(async () => (await sent(page)).length).toBe(1);
   expect((await sent(page))[0]).toMatchObject({
     message: expect.stringContaining("openrouter:qwen/qwen-image-3"),
-    images: [expect.stringMatching(/^data:image\/png;base64,/), expect.stringMatching(/^data:image\/jpeg;base64,/)],
+    images: [`data:image/png;base64,${PNG.toString("base64")}`, expect.stringMatching(/^data:image\/jpeg;base64,/)],
   });
   const message = String((await sent(page))[0].message);
   expect(message).toContain("Make this blue");
@@ -265,6 +411,124 @@ test("edit an unsent image with the composer and the image provider picker", asy
   await expect(bubble).not.toContainText("2K");
   await expect(bubble).not.toContainText("image_gen");
   await expect(page.locator(".dpicwrap")).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test("draft and saved 4006x5333 crop edits preserve the original bytes and align preview, boxes and guide", { tag: "@webkit" }, async ({ page }) => {
+  const errors = pageErrors(page);
+  // Portrait 4006x5333 photo (>2 MiB data URI) with a teal target patch centered at normalized (0.60, 0.70).
+  const photo4006 = makeIndexedPng(4006, 5333, {
+    comment: `real-4006x5333-${"x".repeat(1_800_000)}`,
+    patch: { x0: 2300, y0: 3630, x1: 2510, y1: 3840 },
+  });
+  const expectedOriginalUri = `data:image/png;base64,${photo4006.toString("base64")}`;
+  expect(expectedOriginalUri.length).toBeGreaterThan(2 * 1024 * 1024);
+
+  await openDesktop(page, {
+    ...responses,
+    picture: expectedOriginalUri,
+    open_session: [
+      {
+        role: "user",
+        text: "Saved portrait",
+        at: 1,
+        images: [{ id: "pic-4006", mime: "image/png", width: 4006, height: 5333 }],
+        mentions: [],
+        model: "",
+        thinking: "",
+      },
+      { role: "assistant", steps: [{ kind: "text", html: "<p>Ready.</p>" }], replies: [], model: "" },
+    ],
+  }, "simple");
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-one" } }));
+  await expect(page.locator(".dreplytext").first()).toBeVisible();
+
+  // 1) Draft crop workflow on an unsent 4006x5333 upload.
+  const chooser = page.waitForEvent("filechooser");
+  await choose(page, "Files…");
+  await (await chooser).setFiles({ name: "portrait.png", mimeType: "image/png", buffer: photo4006 });
+  await page.getByRole("button", { name: "Edit image 1" }).click();
+
+  const side = page.locator("#side-panel");
+  await expect(side.locator(".cc-iedit-bar")).toContainText("Base 4006 × 5333 px · Up to 16 locked boxes.");
+  await expect(side.locator(".cc-iedit-bar")).not.toContainText("4096");
+  await expect(side.locator(".cc-iedit-bar")).not.toContainText("2 MB");
+
+  const canvas = side.getByLabel("Highlight canvas");
+  await expect(canvas).toBeVisible();
+  const canvasBox = await canvas.boundingBox();
+  if (!canvasBox) throw new Error("Missing highlight canvas box");
+  // Overlay canvas must match the contained 4006:5333 portrait aspect ratio, not the wider letterboxed stage.
+  expect(Math.abs(canvasBox.width / canvasBox.height - 4006 / 5333)).toBeLessThan(0.01);
+
+  await page.mouse.click(canvasBox.x + canvasBox.width * 0.6, canvasBox.y + canvasBox.height * 0.7);
+  await side.getByLabel("Red box modification").fill("Clean up the teal patch");
+  await side.getByLabel("Edit cropped area only").check();
+  await expect(side.locator(".cc-iedit-bar")).toContainText("Only the crop goes to the image editor. Output stays 4006 × 5333 px. 1/16 boxes.");
+
+  await page.locator("#ask").press("Enter");
+  await expect.poll(async () => (await sent(page)).length).toBe(1);
+  const draftSent = (await sent(page))[0] as { message: string; images: string[] };
+  expect(draftSent.images).toHaveLength(2);
+  expect(draftSent.images[0]).toBe(expectedOriginalUri);
+  expect(draftSent.images[1]).toMatch(/^data:image\/jpeg;base64,/);
+  expect(draftSent.images[1].length).toBeLessThanOrEqual(2 * 1024 * 1024);
+  expect(draftSent.message).toContain("`crop_edit`: true");
+
+  const boxesMatch = /`edit_boxes`: `(\[[^\]]+\])`/.exec(draftSent.message);
+  expect(boxesMatch).not.toBeNull();
+  const [editBox] = JSON.parse(boxesMatch![1]) as [{ ymin: number; xmin: number; ymax: number; xmax: number }];
+  expect(Math.abs((editBox.xmin + editBox.xmax) / 2 - 600)).toBeLessThanOrEqual(6);
+  expect(Math.abs((editBox.ymin + editBox.ymax) / 2 - 700)).toBeLessThanOrEqual(6);
+
+  // Verify guide dimensions align to 4006x5333 (1538x2048) and the painted red border lands on editBox's left edge.
+  const guideCheck = await page.evaluate(async ({ guideUri, editBox }) => {
+    const img = new Image();
+    img.src = guideUri;
+    await img.decode();
+    const c = document.createElement("canvas");
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    const cx = c.getContext("2d")!;
+    cx.drawImage(img, 0, 0);
+    const borderX = Math.round((editBox.xmin / 1000) * c.width);
+    const midY = Math.round(((editBox.ymin + editBox.ymax) / 2000) * c.height);
+    const borderPx = cx.getImageData(borderX, midY, 1, 1).data;
+    const outsidePx = cx.getImageData(Math.round(0.1 * c.width), Math.round(0.1 * c.height), 1, 1).data;
+    return {
+      width: c.width,
+      height: c.height,
+      borderRedDominance: borderPx[0] - borderPx[2],
+      outsideNavyBlueDominance: outsidePx[2] - outsidePx[0],
+    };
+  }, { guideUri: draftSent.images[1], editBox });
+  expect(guideCheck.width).toBe(1538);
+  expect(guideCheck.height).toBe(2048);
+  expect(guideCheck.borderRedDominance).toBeGreaterThan(100);
+  expect(guideCheck.outsideNavyBlueDominance).toBeGreaterThan(40);
+
+  // 2) Saved 4006x5333 picture crop workflow from chat card.
+  await page.locator(".dpicwrap .edit-cta").first().click();
+  await expect(side).toBeVisible();
+  await expect(side.locator(".cc-iedit-bar")).toContainText("Base 4006 × 5333 px · Up to 16 locked boxes.");
+  const savedCanvas = side.getByLabel("Highlight canvas");
+  const savedBox = await savedCanvas.boundingBox();
+  if (!savedBox) throw new Error("Missing saved highlight canvas box");
+  expect(Math.abs(savedBox.width / savedBox.height - 4006 / 5333)).toBeLessThan(0.01);
+
+  await page.mouse.click(savedBox.x + savedBox.width * 0.6, savedBox.y + savedBox.height * 0.7);
+  await side.getByLabel("Red box modification").fill("Polish the saved patch");
+  await side.getByLabel("Edit cropped area only").check();
+  await expect(side.locator(".cc-iedit-bar")).toContainText("Only the crop goes to the image editor. Output stays 4006 × 5333 px. 1/16 boxes.");
+  await side.getByRole("button", { name: "Apply edit" }).click();
+
+  await expect.poll(async () => (await sent(page)).length).toBe(2);
+  const savedSent = (await sent(page))[1] as { message: string; mentions: unknown[]; images: string[] };
+  expect(savedSent.mentions).toEqual([{ kind: "picture", id: "pic-4006", name: "picture-1" }]);
+  expect(savedSent.images).toHaveLength(1);
+  expect(savedSent.images[0]).toMatch(/^data:image\/jpeg;base64,/);
+  expect(savedSent.images[0].length).toBeLessThanOrEqual(2 * 1024 * 1024);
+  expect(savedSent.message).toContain("`crop_edit`: true");
   expect(errors).toEqual([]);
 });
 
@@ -419,7 +683,8 @@ test("iterative image editing shows only the first image card in chat and sends 
   await expect(side.locator(".cc-iters-info")).toContainText("$0.024");
 
   // Check model-dependent resolution options, dimensions, >16 box limit, and crop edit on saved pictures.
-  await expect(side.locator(".cc-iedit-bar")).toContainText("Base 320 × 200 px · Lossless up to 4096 × 4096 px (2 MB) · Up to 16 locked boxes.");
+  await expect(side.locator(".cc-iedit-bar")).toContainText("Base 320 × 200 px · Up to 16 locked boxes.");
+  await expect(side.locator(".cc-iedit-bar")).not.toContainText("4096");
   await side.getByLabel("Image editing model").selectOption("fal:alibaba/qwen-image-3.5/edit");
   await expect(side.getByLabel("Output resolution")).toBeDisabled();
   await side.getByLabel("Image editing model").selectOption("openai:gpt-image-2.6-flare");
@@ -463,6 +728,3 @@ test("iterative image editing shows only the first image card in chat and sends 
   await expect(lastBubble).not.toContainText("4K");
   expect(errors).toEqual([]);
 });
-
-
-
