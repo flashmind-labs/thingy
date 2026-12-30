@@ -1,0 +1,467 @@
+//! `image_gen` crop editing and pixel-lock invariants over a local HTTP image endpoint.
+
+use super::*;
+use crate::{
+    account::user::UserKey,
+    store::{TestDb, test_chat, test_turn},
+    tools::media::services::Service,
+};
+use axum::{Json, Router, extract::State, routing::post};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use flashmind::{
+    llm::OpenRouterProvider,
+    types::{
+        CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider, StreamEvent,
+    },
+};
+use image::{ImageFormat, Rgba, RgbaImage};
+use std::{io::Cursor, sync::Mutex};
+use tokio_util::sync::CancellationToken;
+
+struct NoVoices;
+
+#[async_trait]
+impl VoiceList for NoVoices {
+    async fn voices(&self, _model: &str) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+struct FakeState {
+    requests: Mutex<Vec<Value>>,
+    reply_patch: Mutex<RgbaImage>,
+}
+
+/// Minimal `fal` provider (`supports_resolution == false`) recording `ImageEditRequest`s.
+#[derive(Default)]
+struct FakeFal {
+    edits: Mutex<Vec<ImageEditRequest>>,
+}
+
+#[async_trait]
+impl LlmProvider for FakeFal {
+    fn name(&self) -> &str {
+        "fal"
+    }
+
+    fn provider(&self) -> Provider {
+        Provider::Custom("fal".into())
+    }
+
+    fn complete(&self, _request: CompletionRequest) -> CompletionStream {
+        unreachable!("chat completions are not used in media tool tests")
+    }
+
+    fn edit_image(&self, request: ImageEditRequest) -> CompletionStream {
+        self.edits.lock().unwrap().push(request);
+        let patch = solid_image(64, 64, Rgba([220, 40, 180, 255]));
+        let data = encode_png(&patch);
+        Box::pin(futures::stream::iter([
+            Ok(StreamEvent::FileAttachment {
+                filename: String::new(),
+                media_type: "image/png".into(),
+                data,
+            }),
+            Ok(StreamEvent::Finished(FinishReason::Stop)),
+        ]))
+    }
+}
+
+struct Setup {
+    _db: TestDb,
+    user: Arc<User>,
+    chat: Uuid,
+    sent: SentPictures,
+    state: Arc<FakeState>,
+    fal: Arc<FakeFal>,
+    tools: ToolRegistry,
+}
+
+impl Setup {
+    async fn new(reply_patch: RgbaImage) -> Self {
+        let db = TestDb::new().await.unwrap();
+        let store = db.store().await.unwrap();
+        let chat = test_chat("media-crop");
+        test_turn(&store, &UserKey::for_test("alice"), chat, "hi", 1000)
+            .await
+            .unwrap();
+        let user = User::for_test(store, "alice");
+
+        let state = Arc::new(FakeState {
+            requests: Mutex::new(Vec::new()),
+            reply_patch: Mutex::new(reply_patch),
+        });
+        let app = Router::new()
+            .route(
+                "/images",
+                post(
+                    |State(state): State<Arc<FakeState>>, Json(body): Json<Value>| async move {
+                        state.requests.lock().unwrap().push(body);
+                        let png = encode_png(&state.reply_patch.lock().unwrap());
+                        Json(json!({
+                            "data": [{
+                                "b64_json": STANDARD.encode(png),
+                                "media_type": "image/png"
+                            }]
+                        }))
+                    },
+                ),
+            )
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+
+        let openrouter = Arc::new(
+            OpenRouterProvider::new("test-key".into()).with_base_url(url.parse().unwrap()),
+        );
+        let fal = Arc::new(FakeFal::default());
+        let services = Services::for_test(vec![
+            (Service::OpenRouter, openrouter),
+            (Service::Fal, fal.clone()),
+        ]);
+        let sent = SentPictures::default();
+        let media = Media {
+            user: user.clone(),
+            chat,
+            services,
+            sent: sent.clone(),
+            voices: Arc::new(NoVoices),
+        };
+        let mut tools = ToolRegistry::new();
+        register(&mut tools, media, false, Approved::default());
+
+        Self {
+            _db: db,
+            user,
+            chat,
+            sent,
+            state,
+            fal,
+            tools,
+        }
+    }
+
+    async fn call(&self, args: Value) -> ToolResult {
+        let cancel = CancellationToken::new();
+        let ctx = ToolContext::new("call-img", args, None, &cancel);
+        self.tools.get(IMAGE).unwrap().execute(ctx).await.unwrap()
+    }
+
+    async fn keep_png(&self, name: &str, image: &RgbaImage) -> String {
+        let bytes = encode_png(image);
+        self.user
+            .save_file(self.chat, name, "image/png", &bytes)
+            .await
+            .unwrap()
+    }
+
+    async fn read_kept_png(&self, file_id: &str) -> RgbaImage {
+        let bytes = self
+            .user
+            .file_part(file_id, 0, files::MAX_FILE)
+            .await
+            .unwrap()
+            .expect("saved image exists")
+            .data;
+        image::load_from_memory(&bytes).unwrap().into_rgba8()
+    }
+}
+
+fn pattern_image(width: u32, height: u32) -> RgbaImage {
+    RgbaImage::from_fn(width, height, |x, y| {
+        Rgba([
+            ((x * 3 + 17) & 0xff) as u8,
+            ((y * 5 + 29) & 0xff) as u8,
+            (((x + y) * 7 + 43) & 0xff) as u8,
+            (140 + ((x ^ y) % 115)) as u8,
+        ])
+    })
+}
+
+fn solid_image(width: u32, height: u32, color: Rgba<u8>) -> RgbaImage {
+    RgbaImage::from_pixel(width, height, color)
+}
+
+fn encode_png(image: &RgbaImage) -> Vec<u8> {
+    let mut out = Cursor::new(Vec::new());
+    image.write_to(&mut out, ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+fn data_url(image: &RgbaImage) -> String {
+    format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(encode_png(image))
+    )
+}
+
+fn decode_data_url(url: &str) -> RgbaImage {
+    let encoded = url
+        .strip_prefix("data:image/png;base64,")
+        .expect("PNG data URL");
+    let bytes = STANDARD.decode(encoded).unwrap();
+    image::load_from_memory(&bytes).unwrap().into_rgba8()
+}
+
+#[tokio::test]
+async fn crop_edit_sends_aligned_square_crops_and_preserves_unmarked_rgba_pixels() {
+    let edited_color = Rgba([12, 240, 34, 255]);
+    // Return an upscaled 108x108 patch (2x the 54x54 crop frame) painted entirely green,
+    // including the context border and the gap between the two edit boxes.
+    let setup = Setup::new(solid_image(108, 108, edited_color)).await;
+
+    let base = pattern_image(120, 80);
+    let base_id = setup.keep_png("photo.png", &base).await;
+
+    // Simulate a 2-stage rounded guide (77x52 for 120x80: |77*80 - 52*120|*2 = 160 > 120)
+    // with a bright red marker inside the first box.
+    let mut guide = solid_image(77, 52, Rgba([20, 20, 20, 255]));
+    for y in 14..25 {
+        for x in 20..26 {
+            guide.put_pixel(x, y, Rgba([255, 0, 0, 255]));
+        }
+    }
+    setup.sent.sent(&[data_url(&guide)]);
+
+    let result = setup
+        .call(json!({
+            "prompt": "Paint the two marked signs green. Keep everything else identical to image 1.",
+            "images": [{"file_id": base_id}, {"attached": 1}],
+            "crop_edit": true,
+            "size": "2K",
+            "edit_boxes": [
+                {"ymin": 250, "xmin": 250, "ymax": 500, "xmax": 350},
+                {"ymin": 250, "xmin": 450, "ymax": 500, "xmax": 550}
+            ]
+        }))
+        .await;
+    assert!(result.is_success(), "{}", result.output());
+
+    // Inspect the actual OpenRouter `/images` HTTP payload.
+    let requests = setup.state.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 1);
+    let sent = &requests[0];
+    assert_eq!(sent["model"], "google/gemini-nano-banana-3");
+    assert_eq!(sent["resolution"], "2K");
+    assert!(sent.get("size").is_none());
+
+    let refs = sent["input_references"].as_array().unwrap();
+    assert_eq!(refs.len(), 2);
+    let crop_base = decode_data_url(refs[0]["image_url"]["url"].as_str().unwrap());
+    let crop_guide = decode_data_url(refs[1]["image_url"]["url"].as_str().unwrap());
+
+    // Union of boxes [30..42, 20..40] and [54..66, 20..40] is [30..66, 20..40] (36x20).
+    // Quarter-span padding adds 9 px on each side -> 54x54 square at (21, 3).
+    assert_eq!(crop_base.dimensions(), (54, 54));
+    assert_eq!(crop_guide.dimensions(), (54, 54));
+    for cy in 0..54 {
+        for cx in 0..54 {
+            assert_eq!(crop_base.get_pixel(cx, cy), base.get_pixel(21 + cx, 3 + cy));
+        }
+    }
+    // Center of the red marker (base x=36, y=30 -> crop x=15, y=27) stays red in the aligned guide crop.
+    let marker = crop_guide.get_pixel(15, 27);
+    assert!(marker[0] > 200 && marker[1] < 50 && marker[2] < 50);
+
+    // Inspect tool result metadata & saved PNG pixels.
+    let output: Value = serde_json::from_str(&result.output()).unwrap();
+    assert_eq!(output["file"]["mime"], "image/png");
+    assert_eq!(output["locked_pixels"], true);
+    assert_eq!(
+        output["sources"],
+        json!([{"file_id": base_id}, {"attached": 1}])
+    );
+
+    let saved = setup
+        .read_kept_png(output["file"]["id"].as_str().unwrap())
+        .await;
+    assert_eq!(saved.dimensions(), (120, 80));
+
+    for y in 0..80 {
+        for x in 0..120 {
+            let in_box_a = (30..42).contains(&x) && (20..40).contains(&y);
+            let in_box_b = (54..66).contains(&x) && (20..40).contains(&y);
+            if in_box_a || in_box_b {
+                assert_eq!(
+                    *saved.get_pixel(x, y),
+                    edited_color,
+                    "selected pixel ({x}, {y}) was not updated"
+                );
+            } else {
+                assert_eq!(
+                    saved.get_pixel(x, y),
+                    base.get_pixel(x, y),
+                    "outside pixel ({x}, {y}) changed (must stay lossless, with no feathering bleed)"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn crop_edit_clamps_non_square_span_and_defaults_to_full_image_when_off() {
+    let setup = Setup::new(solid_image(120, 48, Rgba([200, 100, 50, 255]))).await;
+    let base = pattern_image(120, 48);
+    setup.sent.sent(&[data_url(&base)]);
+
+    // Wide box (96 px wide on a 120x48 banner) exceeds short side 48, so crop clamps to 120x48;
+    // fal ignores `size` because its profile has `supports_resolution == false`.
+    let result = setup
+        .call(json!({
+            "prompt": "Recolor the banner stripe.",
+            "model": "fal:fal-ai/flux-2/edit",
+            "images": [{"attached": 1}],
+            "crop_edit": true,
+            "size": "2K",
+            "edit_boxes": [{"ymin": 250, "xmin": 100, "ymax": 750, "xmax": 900}]
+        }))
+        .await;
+    assert!(result.is_success(), "{}", result.output());
+
+    {
+        let fal_edits = setup.fal.edits.lock().unwrap();
+        assert_eq!(fal_edits.len(), 1);
+        assert_eq!(fal_edits[0].resolution, None);
+        assert!(fal_edits[0].edit_boxes.is_empty());
+        let sent_crop = decode_data_url(&fal_edits[0].images[0]);
+        assert_eq!(sent_crop.dimensions(), (120, 48));
+    }
+
+    let output: Value = serde_json::from_str(&result.output()).unwrap();
+    let saved = setup
+        .read_kept_png(output["file"]["id"].as_str().unwrap())
+        .await;
+    for y in 0..48 {
+        for x in 0..120 {
+            let inside = (12..108).contains(&x) && (12..36).contains(&y);
+            if inside {
+                assert_eq!(*saved.get_pixel(x, y), Rgba([220, 40, 180, 255]));
+            } else {
+                assert_eq!(saved.get_pixel(x, y), base.get_pixel(x, y));
+            }
+        }
+    }
+
+    // Without `crop_edit` (defaults to false), full uncropped image and explicit pixel `size` are sent.
+    let full = setup
+        .call(json!({
+            "prompt": "Add warm evening light across the banner.",
+            "images": [{"attached": 1}],
+            "size": "1024x1024"
+        }))
+        .await;
+    assert!(full.is_success(), "{}", full.output());
+    let requests = setup.state.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["size"], "1024x1024");
+    let full_sent = decode_data_url(
+        requests[0]["input_references"][0]["image_url"]["url"]
+            .as_str()
+            .unwrap(),
+    );
+    assert_eq!(full_sent.dimensions(), (120, 48));
+}
+
+#[tokio::test]
+async fn crop_edit_rejects_incompatible_options_and_unsafe_inputs() {
+    let setup = Setup::new(solid_image(32, 32, Rgba([0, 0, 0, 255]))).await;
+    let base = pattern_image(40, 20);
+    let square = pattern_image(20, 20);
+    setup
+        .sent
+        .sent(&[data_url(&base), data_url(&square), data_url(&base)]);
+
+    let box_ok = json!([{"ymin": 100, "xmin": 100, "ymax": 600, "xmax": 600}]);
+    let cases = [
+        (
+            json!({"prompt": "edit", "images": [{"attached": 1}], "crop_edit": true}),
+            "crop_edit requires edit_boxes",
+        ),
+        (
+            json!({"prompt": "edit", "crop_edit": true, "edit_boxes": box_ok}),
+            "clean base and at most one aligned guide",
+        ),
+        (
+            json!({
+                "prompt": "edit",
+                "images": [{"attached": 1}, {"attached": 2}, {"attached": 3}],
+                "crop_edit": true,
+                "edit_boxes": box_ok
+            }),
+            "clean base and at most one aligned guide",
+        ),
+        (
+            json!({
+                "prompt": "edit",
+                "images": [{"attached": 1}],
+                "crop_edit": true,
+                "edit_boxes": box_ok,
+                "aspect_ratio": "16:9"
+            }),
+            "Omit mask, markup, aspect_ratio and style",
+        ),
+        (
+            json!({
+                "prompt": "edit",
+                "images": [{"attached": 1}],
+                "crop_edit": true,
+                "edit_boxes": box_ok,
+                "output_format": "jpeg"
+            }),
+            "lossless PNG",
+        ),
+        (
+            json!({
+                "prompt": "edit",
+                "images": [{"attached": 1}],
+                "crop_edit": true,
+                "edit_boxes": box_ok,
+                "size": "9000x1024"
+            }),
+            "at most 8192 per side",
+        ),
+        (
+            json!({
+                "prompt": "edit",
+                "images": [{"attached": 1}],
+                "crop_edit": true,
+                "edit_boxes": box_ok,
+                "size": "4097x4096"
+            }),
+            "16777216 pixels",
+        ),
+        (
+            json!({
+                "prompt": "edit",
+                "images": [{"attached": 1}, {"attached": 2}],
+                "crop_edit": true,
+                "edit_boxes": box_ok
+            }),
+            "same aspect ratio as image 1",
+        ),
+        (
+            json!({
+                "prompt": "edit",
+                "images": [{"attached": 2}],
+                "crop_edit": true,
+                "edit_boxes": [{"ymin": 100, "xmin": 1, "ymax": 600, "xmax": 2}]
+            }),
+            "contains no pixels",
+        ),
+    ];
+
+    for (args, expected) in cases {
+        let res = setup.call(args).await;
+        assert!(!res.is_success(), "expected failure containing {expected}");
+        assert!(
+            res.output().contains(expected),
+            "expected {expected:?} in {:?}",
+            res.output()
+        );
+    }
+
+    assert!(setup.state.requests.lock().unwrap().is_empty());
+}

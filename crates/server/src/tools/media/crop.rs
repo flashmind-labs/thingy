@@ -1,0 +1,238 @@
+//! Local image edits. Only the cropped pictures leave the server.
+
+use std::io::Cursor;
+
+use anyhow::{Context, Result, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use flashmind::types::{EDIT_BOX_SCALE, EditBox, validate_edit_boxes};
+use image::{
+    DynamicImage, GenericImage, GenericImageView, ImageDecoder, ImageFormat, ImageReader, Limits,
+    RgbaImage,
+    imageops::{FilterType, resize},
+    math::Rect,
+};
+
+use super::job::Made;
+use crate::tools::files::MAX_FILE;
+
+const MAX_SIDE: u32 = 8192;
+const MAX_PIXELS: u32 = 4096 * 4096;
+
+pub(super) struct Crop {
+    base: RgbaImage,
+    frame: Rect,
+    regions: Vec<Rect>,
+}
+
+impl Crop {
+    pub(super) fn prepare(images: Vec<String>, boxes: Vec<EditBox>) -> Result<(Vec<String>, Self)> {
+        ensure!(!boxes.is_empty(), "crop_edit requires edit_boxes");
+        validate_edit_boxes(&boxes).map_err(anyhow::Error::msg)?;
+
+        let mut images = images.into_iter();
+        let base_url = images.next().context("Missing base picture")?;
+        let guide_url = images.next();
+        ensure!(
+            images.next().is_none(),
+            "crop_edit takes a clean base and at most one aligned guide in images."
+        );
+
+        let base = picture(&base_url).context("image 1")?;
+        let (width, height) = base.dimensions();
+        let regions = boxes
+            .into_iter()
+            .map(|bounds| region(bounds, width, height))
+            .collect::<Result<Vec<_>>>()?;
+        let frame = frame(&regions, width, height)?;
+        let mut crops = vec![crop_url(&base, frame)?];
+
+        if let Some(url) = guide_url {
+            let guide = picture(&url).context("image 2")?;
+            let (w, h) = guide.dimensions();
+            // Both pictures may be rounded independently to whole pixels when scaled down.
+            let lhs = u64::from(w) * u64::from(height);
+            let rhs = u64::from(h) * u64::from(width);
+            let tolerance = u64::from(width) + u64::from(height) + u64::from(w) + u64::from(h);
+            ensure!(
+                lhs.abs_diff(rhs) * 2 < tolerance,
+                "The guide must have the same aspect ratio as image 1."
+            );
+            let guide = fit(guide, width, height)?;
+            crops.push(crop_url(&guide, frame)?);
+        }
+
+        Ok((
+            crops,
+            Self {
+                base,
+                frame,
+                regions,
+            },
+        ))
+    }
+
+    pub(super) fn composite(mut self, mut made: Made) -> Result<Made> {
+        let frame = self.frame;
+        let patch = decode(&made.data).context("Invalid edited crop")?;
+        let patch = fit(patch, frame.width, frame.height)?;
+
+        for region in self.regions {
+            let pixels = patch.view(
+                region.x - frame.x,
+                region.y - frame.y,
+                region.width,
+                region.height,
+            );
+            self.base.copy_from(&*pixels, region.x, region.y)?;
+        }
+
+        made.data = png(&self.base)?;
+        made.media_type = "image/png".into();
+        Ok(made)
+    }
+}
+
+pub(super) fn valid_size(size: &str) -> bool {
+    if matches!(size, "0.5K" | "1K" | "2K" | "4K" | "512px") {
+        return true;
+    }
+
+    let Some((width, height)) = size.split_once(['x', 'X']) else {
+        return false;
+    };
+
+    match (width.parse(), height.parse()) {
+        (Ok(width), Ok(height)) => safe_dimensions(width, height),
+        _ => false,
+    }
+}
+
+fn safe_dimensions(width: u32, height: u32) -> bool {
+    (1..=MAX_SIDE).contains(&width)
+        && (1..=MAX_SIDE).contains(&height)
+        && u64::from(width) * u64::from(height) <= u64::from(MAX_PIXELS)
+}
+
+fn picture(url: &str) -> Result<RgbaImage> {
+    ensure!(url.starts_with("data:image/"), "Expected an attached image");
+    let (_, encoded) = url
+        .split_once(";base64,")
+        .context("Expected an attached image")?;
+    ensure!(
+        encoded.len() as u64 <= MAX_FILE.saturating_mul(4).div_ceil(3) + 4,
+        "Image file is too large"
+    );
+    decode(&STANDARD.decode(encoded)?)
+}
+
+fn decode(data: &[u8]) -> Result<RgbaImage> {
+    ensure!(data.len() as u64 <= MAX_FILE, "Image file is too large");
+    let mut reader = ImageReader::new(Cursor::new(data)).with_guessed_format()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder()?;
+    let (width, height) = decoder.dimensions();
+    ensure!(
+        safe_dimensions(width, height),
+        "Image is too large for crop editing"
+    );
+    let color = decoder.color_type();
+    ensure!(
+        color.bytes_per_pixel() == color.channel_count(),
+        "Crop editing requires 8-bit images"
+    );
+
+    let orientation = decoder.orientation()?;
+    let mut image = DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    Ok(image.into_rgba8())
+}
+
+fn fit(image: RgbaImage, width: u32, height: u32) -> Result<RgbaImage> {
+    if image.dimensions() == (width, height) {
+        return Ok(image);
+    }
+
+    // The vertical pass allocates an Rgba32F buffer of `image.width() * height` pixels.
+    ensure!(
+        safe_dimensions(width, height)
+            && u64::from(image.width()) * u64::from(height) <= u64::from(MAX_PIXELS) * 2,
+        "Image is too large to resize"
+    );
+    Ok(resize(&image, width, height, FilterType::Lanczos3))
+}
+
+fn png(image: &RgbaImage) -> Result<Vec<u8>> {
+    let mut bytes = Cursor::new(Vec::new());
+    image.write_to(&mut bytes, ImageFormat::Png)?;
+    Ok(bytes.into_inner())
+}
+
+fn crop_url(image: &RgbaImage, frame: Rect) -> Result<String> {
+    let crop = image
+        .view(frame.x, frame.y, frame.width, frame.height)
+        .to_image();
+    Ok(format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(png(&crop)?)
+    ))
+}
+
+fn region(bounds: EditBox, width: u32, height: u32) -> Result<Rect> {
+    // Select pixel centers in [min, max). Use integer math for exact half-pixel edges.
+    let scale = u64::from(EDIT_BOX_SCALE);
+    let edge = |coord: u16, side: u32| {
+        u32::try_from((u64::from(coord) * u64::from(side) + (scale - 1) / 2) / scale)
+            .expect("normalized box edge cannot exceed u32 image side")
+    };
+    let x = edge(bounds.xmin, width);
+    let y = edge(bounds.ymin, height);
+    let width = edge(bounds.xmax, width).saturating_sub(x);
+    let height = edge(bounds.ymax, height).saturating_sub(y);
+    ensure!(width > 0 && height > 0, "An edit box contains no pixels");
+    Ok(Rect {
+        x,
+        y,
+        width,
+        height,
+    })
+}
+
+fn frame(regions: &[Rect], width: u32, height: u32) -> Result<Rect> {
+    let mut bounds = *regions.first().context("crop_edit requires edit_boxes")?;
+
+    for region in &regions[1..] {
+        let right = (bounds.x + bounds.width).max(region.x + region.width);
+        let bottom = (bounds.y + bounds.height).max(region.y + region.height);
+        bounds.x = bounds.x.min(region.x);
+        bounds.y = bounds.y.min(region.y);
+        bounds.width = right - bounds.x;
+        bounds.height = bottom - bounds.y;
+    }
+
+    // Add a quarter of the longer span on each side. Keep a square whenever the selection fits.
+    let span = bounds.width.max(bounds.height);
+    let padded = span + 2 * span.div_ceil(4);
+    let side = if span <= width.min(height) {
+        padded.min(width).min(height)
+    } else {
+        padded
+    };
+    let w = side.min(width);
+    let h = side.min(height);
+    Ok(Rect {
+        x: bounds
+            .x
+            .saturating_sub((w - bounds.width) / 2)
+            .min(width - w),
+        y: bounds
+            .y
+            .saturating_sub((h - bounds.height) / 2)
+            .min(height - h),
+        width: w,
+        height: h,
+    })
+}

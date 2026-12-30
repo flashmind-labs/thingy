@@ -1,6 +1,7 @@
 //! Making pictures, videos and audio with the services the server has a key for, through
 //! flashmind's providers. A video or a 3D model shows the user a card first; the rest do not.
 
+mod crop;
 mod input;
 mod job;
 mod meshy;

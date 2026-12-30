@@ -1,6 +1,7 @@
 //! `image_gen`, `video_gen` and `media_models`.
 
 use super::{
+    crop::{self, Crop},
     input::{self, LoadedPicture, Picture, SentPictures},
     job::{Made, first_file},
     services::{Making, Picked, Services, VoiceList},
@@ -198,6 +199,8 @@ struct ImageArgs {
     images: Vec<Picture>,
     #[serde(default)]
     edit_boxes: Vec<EditBox>,
+    #[serde(default)]
+    crop_edit: bool,
     mask: Option<Picture>,
     markup: Option<Picture>,
     aspect_ratio: Option<String>,
@@ -206,6 +209,42 @@ struct ImageArgs {
     style: Option<String>,
     output_format: Option<ImageOutputFormat>,
     name: Option<String>,
+}
+
+impl ImageArgs {
+    fn validate_crop(&self) -> Result<(), &'static str> {
+        if self.edit_boxes.is_empty() {
+            return Err("crop_edit requires edit_boxes.");
+        }
+
+        if !(1..=2).contains(&self.images.len()) {
+            return Err("crop_edit takes a clean base and at most one aligned guide in images.");
+        }
+
+        if self.mask.is_some()
+            || self.markup.is_some()
+            || self.aspect_ratio.is_some()
+            || self.style.is_some()
+        {
+            return Err("Omit mask, markup, aspect_ratio and style for crop_edit.");
+        }
+
+        if !matches!(self.output_format, None | Some(ImageOutputFormat::Png)) {
+            return Err("crop_edit saves a lossless PNG. Omit output_format or use png.");
+        }
+
+        if self
+            .size
+            .as_deref()
+            .is_some_and(|size| !crop::valid_size(size))
+        {
+            return Err(
+                "Give crop_edit a size such as 1K, 2K, 4K or 1024x1024 (at most 8192 per side and 16777216 pixels).",
+            );
+        }
+
+        Ok(())
+    }
 }
 
 struct ImageTool {
@@ -238,10 +277,15 @@ impl Tool for ImageTool {
             "properties": {
                 "prompt": { "type": "string", "minLength": 1, "description": "For a new picture, what it shows; with `images`, the specific operations on `image 1` (using `image 2` color regions when present) and a positive clause keeping unmarked parts identical to `image 1`" },
                 "images": { "type": "array", "maxItems": 4, "items": input::schema("A picture to work from"), "description": "Pictures in order (`image 1`, `image 2`, ...): clean base picture first, optional color-marked guide second" },
+                "crop_edit": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "When requested, edit only a crop around edit_boxes. Give the clean base and optionally an aligned guide. Keep full-image coordinates out of prompt. Use size for the patch where supported. Omit mask, markup, aspect_ratio and style. Saves a full-size PNG with every pixel outside the boxes unchanged."
+                },
                 "edit_boxes": {
                     "type": "array",
                     "maxItems": MAX_EDIT_BOXES,
-                    "description": "Normalized 0..1000 boxes on `image 1` whose interiors may change; pixels outside these feathered regions stay identical to `image 1`. Give only for local region edits when locking unmarked pixels, never for whole-image lighting or style changes",
+                    "description": "Normalized 0..1000 boxes on `image 1` whose interiors may change. Edges are exact for crop_edit and feathered otherwise. Give only for local region edits when locking unmarked pixels, never for whole-image lighting or style changes",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -283,6 +327,12 @@ impl Tool for ImageTool {
             Ok(args) => args,
             Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
         };
+
+        if args.crop_edit
+            && let Err(reason) = args.validate_crop()
+        {
+            return Ok(ToolResult::failure(id, reason));
+        }
 
         if !args.edit_boxes.is_empty() {
             if args.images.is_empty() {
@@ -351,6 +401,18 @@ impl Tool for ImageTool {
         let locked_pixels = !args.edit_boxes.is_empty();
         let sources: Vec<Picture> = loaded.iter().map(|pic| pic.source.clone()).collect();
         let images: Vec<String> = loaded.into_iter().map(|pic| pic.url).collect();
+        // Only one compositor owns the boxes. Flashmind feathers them on full-image edits.
+        let (images, edit_boxes, crop) = if args.crop_edit {
+            match tokio::task::spawn_blocking(move || Crop::prepare(images, args.edit_boxes))
+                .await?
+            {
+                Ok((images, crop)) => (images, Vec::new(), Some(crop)),
+                Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
+            }
+        } else {
+            (images, args.edit_boxes, None)
+        };
+
         let prompt = args.prompt;
         let name = file_name(args.name.as_deref(), &prompt);
         let stream = if images.is_empty() {
@@ -378,7 +440,7 @@ impl Tool for ImageTool {
                     output_format: args
                         .output_format
                         .filter(|_| profile.supports_output_format),
-                    edit_boxes: args.edit_boxes,
+                    edit_boxes,
                 },
                 ImageEditOptions {
                     markup,
@@ -389,6 +451,10 @@ impl Tool for ImageTool {
 
         let made = async {
             let made = first_file(stream, &ctx).await?;
+            let made = match crop {
+                Some(crop) => tokio::task::spawn_blocking(move || crop.composite(made)).await??,
+                None => made,
+            };
             let mut output = self.media.keep(made, &name, &picked).await?;
             output["prompt"] = json!(prompt);
 
@@ -703,3 +769,7 @@ impl Tool for ModelsTool {
         Ok(ToolResult::success(id, result.to_string()))
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/tools_media.rs"]
+mod tests;
