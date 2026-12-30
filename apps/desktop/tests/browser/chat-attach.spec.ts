@@ -48,8 +48,8 @@ test("the + picks files and pictures on a computer", { tag: "@webkit" }, async (
   await expect(page.locator(".dthumb")).toHaveCount(1);
 
   // High-res PNG <= 4096 stays lossless full size; > 4096 bounds to 4096; > 2 MiB noisy PNG falls back safely to JPEG.
-  await page.evaluate(async () => {
-    const pasteCanvas = async (width: number, height: number, noisy: boolean, name: string) => {
+  const pasteCanvas = (width: number, height: number, noisy: boolean, name: string) =>
+    page.evaluate(async ({ width, height, noisy, name }) => {
       const canvas = document.createElement("canvas");
       canvas.width = width;
       canvas.height = height;
@@ -73,11 +73,12 @@ test("the + picks files and pictures on a computer", { tag: "@webkit" }, async (
       const dt = new DataTransfer();
       dt.items.add(new File([blob], name, { type: "image/png" }));
       document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
-    };
-    await pasteCanvas(3000, 2000, false, "hires.png");
-    await pasteCanvas(5000, 2500, false, "oversize.png");
-    await pasteCanvas(1100, 1100, true, "noisy.png");
-  });
+    }, { width, height, noisy, name });
+  await pasteCanvas(3000, 2000, false, "hires.png");
+  await expect(page.locator(".dthumb")).toHaveCount(2);
+  await pasteCanvas(5000, 2500, false, "oversize.png");
+  await expect(page.locator(".dthumb")).toHaveCount(3);
+  await pasteCanvas(1100, 1100, true, "noisy.png");
   await expect(page.locator(".dthumb")).toHaveCount(4);
 
   await page.locator("#ask").fill("Look at these");
