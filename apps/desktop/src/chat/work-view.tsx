@@ -14,6 +14,8 @@ import { AvatarFace } from "../ui/avatar.tsx";
 import { invoke } from "../ui/tauri.ts";
 import { contentMarkdown } from "./copy-markdown.ts";
 import { promptLinks } from "./turnrows.ts";
+import { openMenu } from "../ui/menu.ts";
+import { MOBILE } from "../ui/platform.ts";
 import { writeClipboard } from "../ui/parts.ts";
 import { liveText } from "./karaoke.ts";
 import { clock, thoughtLabel } from "./turn-format.ts";
@@ -23,7 +25,7 @@ import { RouteView } from "./route-view.tsx";
 import { ShownView } from "./shown-view.tsx";
 import { legDetail, pinDetail, tripPath, type MapCard, type TripCard, type TripMode, type TripStop } from "./shown-state.ts";
 import { OpenUiMap, type MapLine } from "../ui/openui-map.tsx";
-import { Sources } from "./sources-view.tsx";
+import { Sources, type Source } from "./sources-view.tsx";
 import { AgentsCard, useArrival, WorkStepRow, WorkStepsRow } from "./step-rows.tsx";
 import { ChartView } from "./chart-view.tsx";
 import { AudioPlayer, VideoPlayer } from "./player.tsx";
@@ -88,6 +90,18 @@ function useHeldFile(file: { id: string } | null): boolean {
 
 const SHARED_END = "The shared chat ends here. Your own messages start below.";
 
+function linkMenu(event: React.MouseEvent) {
+  if (MOBILE || !(event.target instanceof Element)) return;
+
+  const link = event.target.closest(".said a[href], .dreplytext a[href]");
+  if (!(link instanceof HTMLAnchorElement) || !webUrl(link.href)) return;
+
+  const address = link.href;
+  openMenu(event.nativeEvent, link.host, [
+    { label: "Copy link address", on: () => void writeClipboard(address).catch(error => console.warn(error)) },
+  ]);
+}
+
 const TurnRow = memo(function TurnRow({ view, turnIndex, locked, docked, shared }: { view: TurnView; turnIndex: number; locked: boolean; docked: boolean; shared: boolean }) {
   const { turn, copied } = view;
   const origin: TextOrigin = copied ? "shared" : shared ? "beside_shared" : "own", replyOrigin = origin === "own" && view.readShared ? "beside_shared" : origin;
@@ -97,9 +111,9 @@ const TurnRow = memo(function TurnRow({ view, turnIndex, locked, docked, shared 
   const actions = view.actions && <Arriving live={live.current} className="dreplyacts"><ReplyActionsView value={view.actions} /></Arriving>;
   const promptText = turnState(turn).question ?? "";
 
-  return <div className={`turn dcoderlog${copied ? " copied" : ""}`} data-at={view.at ?? undefined} ref={element => placeTurnElement(turn, element)}>
+  return <div className={`turn dcoderlog${copied ? " copied" : ""}`} data-at={view.at ?? undefined} onContextMenu={linkMenu} ref={element => placeTurnElement(turn, element)}>
     {view.system !== null && <div className="dsystem" role="separator">{view.system}</div>}
-    {view.prompt !== null && <Prompt turn={turn} html={view.prompt} mentions={view.mentions} origin={origin} fresh={view.fresh} locked={locked} onShown={() => setView(turn, { fresh: false })} />}
+    {view.prompt !== null && <Prompt sources={view.sources} turn={turn} html={view.prompt} mentions={view.mentions} origin={origin} fresh={view.fresh} locked={locked} onShown={() => setView(turn, { fresh: false })} />}
     {view.steered && <div className="dmuted dsteered">Sent during the reply</div>}
     {view.pictures && <PromptPictures images={view.pictures} turnIndex={turnIndex} promptText={promptText} />}
     {view.files && <div className="dachips"><Files files={view.files} /></div>}
@@ -212,11 +226,14 @@ function cleanEditDirectivesHtml(html: string): string {
 
 /// What the user said, or the person who shared the chat. A prompt sent just now fades in once.
 /// Edit opens the user's own as a field in its place.
-function Prompt({ turn, html, mentions, origin, fresh, locked, onShown }: { turn: Turn; html: string; mentions: readonly Mention[]; origin: TextOrigin; fresh: boolean; locked: boolean; onShown(): void }) {
+function Prompt({ sources, turn, html, mentions, origin, fresh, locked, onShown }: { sources: readonly Source[]; turn: Turn; html: string; mentions: readonly Mention[]; origin: TextOrigin; fresh: boolean; locked: boolean; onShown(): void }) {
   const box = useArrival<HTMLDivElement>(fresh);
   const safe = useMemo(
-    () => markMentions(promptLinks(cleanEditDirectivesHtml(drawnHtml(html, origin))), mentions),
-    [html, origin, mentions],
+    () => {
+      const content = cleanEditDirectivesHtml(drawnHtml(html, origin));
+      return markMentions(origin === "own" ? promptLinks(content, sources) : content, mentions);
+    },
+    [html, origin, mentions, sources],
   );
   const shown = useHeld(safe, box);
   const theirs = origin === "shared";
@@ -227,7 +244,10 @@ function Prompt({ turn, html, mentions, origin, fresh, locked, onShown }: { turn
     if (!ref) return;
     const mention = mentions[Number(ref.dataset.mention)];
     if (mention) openMention(mention);
-  }}><b>{theirs ? "Them" : "You"}</b><div className="said" dangerouslySetInnerHTML={{ __html: shown }} />{!locked && !theirs && <button type="button" className="dcopy dprompt-edit-open" data-act="editPrompt" aria-label="Edit message" title="Edit" onClick={() => setEditing(true)}><Icon name="edit" /></button>}</div>;
+  }}><b>{theirs ? "Them" : "You"}</b><div className="said" onErrorCapture={event => {
+    const image = event.target;
+    if (image instanceof HTMLImageElement && image.matches(".dlink-icon img")) image.hidden = true;
+  }} dangerouslySetInnerHTML={{ __html: shown }} />{!locked && !theirs && <button type="button" className="dcopy dprompt-edit-open" data-act="editPrompt" aria-label="Edit message" title="Edit" onClick={() => setEditing(true)}><Icon name="edit" /></button>}</div>;
 }
 
 /// What the turn did and wrote, in order: boxes of thoughts and tool calls

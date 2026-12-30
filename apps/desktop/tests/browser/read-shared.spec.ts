@@ -88,10 +88,39 @@ test("a chat opened from history holds the turns that read one, and no others", 
 
 // ---------- Where links go ----------
 
+test("sent links show the source title or a readable path and keep the destination", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  const url = "https://example.com/blog/one-week-with-tools?view=full#details";
+  await page.route("https://example.com/favicon.ico?size=16", route => route.abort());
+  await page.route("https://example.org/favicon.ico?size=16", route => route.fulfill({
+    contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="8"/></svg>',
+  }));
+  const message = { ...user(url, 1), html: `<p>read this<br><a href="${url}">${url}</a><br>could it be useful for me?</p>` };
+  await open(page, { open_session: [message, reply('<p><a href="https://example.test/guide">Guide</a></p>', false), { ...message, at: 2, html: message.html.replaceAll("example.com", "example.org") }],
+    session_sources: [{ message: 1, sources: [{ url, title: "One week with Tools" }] }] });
+
+  const links = page.locator(".said a");
+  await expect(links).toHaveText(["One week with Tools", "One week with tools"]);
+  await expect(links.first()).toHaveAttribute("href", url);
+  await expect(links.first()).toHaveAttribute("title", url);
+  await expect(links.first().locator("img")).toHaveAttribute("hidden", "");
+  await expect(links.first().locator(".dlink-icon")).toHaveAttribute("data-initial", "E");
+  await expect(links.last().locator("img")).toHaveJSProperty("naturalWidth", 16);
+
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await links.first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Copy link address" }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(url);
+  await page.getByRole("link", { name: "Guide" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Copy link address" }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("https://example.test/guide");
+});
+
 test("a link with a host in other letters shows its real address", async ({ page }) => {
   const href = "https://p\u0430ges.example/a", shown = "xn--pges-53d.example/a", link = `<p><a href="${href}">${href}</a></p>`, pictured = `${link}<p><img src="${href}" alt="Chart"></p>`;
   await open(page, { open_session: [{ ...user("One", 1), html: link, copied: true }, reply(pictured, false, { copied: true }), user("Two", 2), reply(pictured, true)] });
   await expect(page.locator(".dlinkto")).toHaveText([shown, shown, shown]);
+  await expect(page.locator(".said .dlink-icon")).toHaveCount(0);
   await expect(page.locator(".dheldpic b")).toHaveText([shown, shown]);
 });
 

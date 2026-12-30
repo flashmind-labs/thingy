@@ -1,5 +1,8 @@
 // Markdown answers in a Thingy chat and a coding agent's session: copy
 // controls for their code blocks and quotes.
+import { parse } from "tldts";
+import type { Source } from "./sources-view.tsx";
+import { sourceSite } from "../ui/format.ts";
 import { contentMarkdown } from "./copy-markdown.ts";
 import { copy, writeClipboard } from "../ui/parts.ts";
 import { COPY_ICON, ICON } from "../ui/icons.tsx";
@@ -46,8 +49,7 @@ export function answerHtml(html: string): string {
   return answer.innerHTML;
 }
 
-/// Marks each link whose words are its own web address, which shows cut short in a chip with the
-/// whole address as its title. The text stays whole, so Copy and Find still see all of it.
+/// Keep the full text of compact reply links for Copy and Find.
 function markBareLinks(root: ParentNode) {
   for (const link of root.querySelectorAll("a")) {
     const text = link.textContent.trim();
@@ -57,13 +59,46 @@ function markBareLinks(root: ParentNode) {
   }
 }
 
-/// A sent message's HTML with its bare links marked, as a reply's are.
-export function promptLinks(html: string): string {
+export function promptLinks(html: string, sources: readonly Source[]): string {
   if (!/<a\b/.test(html)) return html;
 
   const prompt = document.createElement("template");
   prompt.innerHTML = html;
-  markBareLinks(prompt.content);
+
+  for (const link of prompt.content.querySelectorAll<HTMLAnchorElement>("a[href]")) {
+    const text = link.textContent.trim();
+    if (link.childElementCount || !/^https?:\/\//i.test(text) || !URL.canParse(text)) continue;
+
+    const url = new URL(text);
+    if (url.href !== link.href || url.username || url.password) continue;
+
+    const title = sources.find(source => source.url === text || source.url === url.href)?.title.trim();
+    const slug = url.pathname.split("/").filter(Boolean).at(-1);
+    const site = sourceSite(url.href);
+    const label = slug && /^[a-z0-9]+(?:-[a-z0-9]+)+$/i.test(slug) && slug.length <= 72
+      ? slug.charAt(0).toUpperCase() + slug.slice(1).replaceAll("-", " ")
+      : url.host;
+
+    link.classList.add("dlink-mention");
+    link.title = text;
+    link.textContent = title && title !== text && title.length <= 100 ? title : label;
+    const icon = document.createElement("span");
+    icon.className = "dlink-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.dataset.initial = site.charAt(0).toUpperCase();
+
+    if (url.protocol === "https:" && !url.port && parse(url.hostname).isIcann) {
+      const image = document.createElement("img");
+      image.alt = "";
+      image.loading = "lazy";
+      image.referrerPolicy = "no-referrer";
+      image.src = new URL("/favicon.ico?size=16", url.origin).href;
+      icon.append(image);
+    }
+
+    link.prepend(icon);
+  }
+
   return prompt.innerHTML;
 }
 
