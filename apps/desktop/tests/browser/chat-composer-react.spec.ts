@@ -309,7 +309,9 @@ test("@ picks people, apps, chats, routines and skills, and the message carries 
 });
 
 test("memory preview waits 400 ms after the last edit", async ({ page }) => {
-  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [], preview_memories: ["Likes quiet cafes"] });
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [], preview_memories: ["Likes quiet cafes", "Avoids dairy", "Prefers tea", "Enjoys reading"],
+    list_memories: ["Likes quiet cafes", "Avoids dairy"].map((content, index) => ({ id: String(index), content, category: "General", source: "user", updated: "2026-01-01" })),
+    list_memory_reads: [], list_memory_scopes: [], list_memory_history: [] });
   await page.evaluate(() => window.__navigation.open({ chat: { session: "example" } }));
   const ask = page.locator("#ask");
   await expect(ask).toBeVisible();
@@ -330,7 +332,18 @@ test("memory preview waits 400 ms after the last edit", async ({ page }) => {
   expect(await calls()).toEqual([]);
   await page.clock.fastForward(1);
   await expect(page.getByText("Likes quiet cafes")).toBeVisible();
+  const preview = page.getByRole("group", { name: "Related memories" });
+  await expect(preview.getByText("Related memories")).toHaveCount(0);
+  await expect(preview.getByRole("button")).toHaveCount(3);
+  const attach = page.locator("#ask").locator("..").locator(".dattach");
+  expect(await attach.evaluate(el => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(await preview.evaluate(el => el.getBoundingClientRect().bottom));
+  await preview.getByText("+2").click();
+  await expect(preview.getByText("Prefers tea")).toBeVisible();
   expect(await calls()).toEqual([{ draft: "Find a cafe" }]);
   await ask.fill("");
   await expect(page.getByText("Likes quiet cafes")).toHaveCount(0);
+  await ask.fill("Find a cafe");
+  await page.clock.fastForward(400);
+  await preview.getByText("Avoids dairy").click();
+  await expect(page.getByRole("option", { selected: true })).toContainText("Avoids dairy");
 });

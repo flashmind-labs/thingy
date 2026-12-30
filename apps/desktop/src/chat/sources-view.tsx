@@ -15,19 +15,21 @@ export const Sources = memo(function Sources({ items, open }: { items: readonly 
 
 export type MemoryReference = Pick<Memory, "id" | "content">;
 
-export const ReplyMemories = memo(function ReplyMemories({ items }: { items: readonly MemoryReference[] }) {
-  const [all, setAll] = useState(false);
-  const shown = all ? items : items.slice(0, 3), more = items.length - shown.length;
+type Tag = MemoryReference | Pick<Memory, "content">;
 
-  function open(id: string) {
-    askMemory(id);
+export const MemoryTags = memo(function MemoryTags({ items, limit = 3 }: { items: readonly Tag[]; limit?: number }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? items : items.slice(0, limit), more = items.length - shown.length;
+
+  function open(item: Tag) {
+    askMemory("id" in item ? item.id : item);
 
     if (windowHooks) windowHooks.settingsAway("memories");
     else renderMemories();
   }
 
   return <>
-    {shown.map(({ id, content }) => <button type="button" className="dsrc" key={id} title={content} onClick={() => open(id)}><span>{content}</span></button>)}
+    {shown.map(item => <button type="button" className="dsrc" key={"id" in item ? item.id : item.content} title={item.content} onClick={() => open(item)}><span>{item.content}</span></button>)}
     {more > 0 && <button type="button" className="dsrc more" aria-label={`Show ${plural(more, "more memory", "more memories")}`} onClick={() => setAll(true)}>+{more}</button>}
   </>;
 });

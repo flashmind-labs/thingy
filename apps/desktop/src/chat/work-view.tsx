@@ -25,7 +25,7 @@ import { RouteView } from "./route-view.tsx";
 import { ShownView } from "./shown-view.tsx";
 import { legDetail, pinDetail, tripPath, type MapCard, type TripCard, type TripMode, type TripStop } from "./shown-state.ts";
 import { OpenUiMap, type MapLine } from "../ui/openui-map.tsx";
-import { ReplyMemories, Sources, type Source } from "./sources-view.tsx";
+import { MemoryTags, Sources, type Source } from "./sources-view.tsx";
 import { AgentsCard, useArrival, WorkStepRow, WorkStepsRow } from "./step-rows.tsx";
 import { ChartView } from "./chart-view.tsx";
 import { AudioPlayer, VideoPlayer } from "./player.tsx";
@@ -121,7 +121,7 @@ const TurnRow = memo(function TurnRow({ view, turnIndex, locked, docked, shared 
     {view.work && <WorkFlow value={view.work} origin={replyOrigin} />}
     {view.sent && <HoldPictures value={holdsPictures(replyOrigin)}><SentBox sent={view.sent} live={live.current} /></HoldPictures>}
     {view.sources.length > 0 && <Arriving live={live.current} className="dsources" label="Sources"><Sources items={view.sources} open={url => void invoke("open_url", { url }).catch(() => {})} /></Arriving>}
-    {view.memories.length > 0 && <Arriving live={live.current} className="dsources dmemories" label="Memories in context"><ReplyMemories items={view.memories} /></Arriving>}
+    {view.memories.length > 0 && <Arriving live={live.current} className="dsources dmemories" label="Memories in context"><MemoryTags items={view.memories} /></Arriving>}
     {view.approval && !docked && <Arriving live={live.current} className="dcard"><Approval key={view.approval.queryId} value={view.approval} docked={false} /></Arriving>}
     {view.answered !== null && <div className="dmuted">{view.answered.said}</div>}
     {view.secret && <SecretCard value={view.secret} />}

@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore, type RefObject } from "react";
 import { invoke } from "../ui/tauri.ts";
+import { MemoryTags } from "./sources-view.tsx";
 
 const preference = "memory-preview";
 
@@ -53,7 +54,7 @@ export function MemoryPreview({ field }: { field: RefObject<HTMLTextAreaElement 
         if (ask?.value.trim() !== draft) return;
         try {
           const memories = await invoke<string[]>("preview_memories", { draft });
-          if (current === revision && ask.value.trim() === draft) setHits(memories);
+          if (current === revision && ask.value.trim() === draft) setHits([...new Set(memories)]);
         } catch {
           // A preview is optional, including on older servers.
         }
@@ -72,8 +73,7 @@ export function MemoryPreview({ field }: { field: RefObject<HTMLTextAreaElement 
   }, [active, field]);
 
   if (!active || !hits.length) return null;
-  return <div className="memory-preview" role="group" aria-label="Related memories">
-    Related memories
-    {hits.map((text, index) => <span key={index} title={text}>{text}</span>)}
+  return <div className="memory-preview dmemories" role="group" aria-label="Related memories">
+    <MemoryTags items={hits.map(content => ({ content }))} limit={2} />
   </div>;
 }

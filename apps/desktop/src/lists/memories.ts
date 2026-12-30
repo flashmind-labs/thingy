@@ -203,8 +203,10 @@ export function shortDate(day: string | null | undefined) {
 
 let memoriesPage: BarPageSlot | null = null;
 /// The memory to select once the list is read.
-let asked: string | null = null;
-export function askMemory(id: string) { asked = id; }
+// Draft previews carry only text. Saved replies carry the memory ID.
+type MemoryTarget = string | Pick<Memory, "content">;
+let asked: MemoryTarget | null = null;
+export function askMemory(target: MemoryTarget) { asked = target; }
 
 export function renderMemories() {
   S.view = "memories";
@@ -237,12 +239,12 @@ export async function loadMemories() {
     M.error = String(e);
   }
 
-  const id = asked;
+  const target = asked;
   asked = null;
   if (S.view !== "memories") return;
   drawMemories();
   // The draw puts the list in its order.
-  const found = id === null ? -1 : M.list.findIndex(m => m.id === id);
+  const found = target === null ? -1 : M.list.findIndex(m => typeof target === "string" ? m.id === target : m.content === target.content);
   if (found > 0) { M.sel = found; drawMemories(); }
 }
 
