@@ -580,7 +580,7 @@ function shapeHistory(entries: unknown[], copiedUntil: number | null, readShared
         turns.push({
           role: "user",
           text: content,
-          html: renderMarkdownHtml(content),
+          html: renderMarkdownHtml(content, "other"),
           at,
           images: [],
           model: typeof auto?.model === "string" ? auto.model : "",
@@ -625,7 +625,7 @@ function shapeHistory(entries: unknown[], copiedUntil: number | null, readShared
         }
 
         if (content) {
-          steps.push({ kind: "text", html: renderMarkdownHtml(content) });
+          steps.push({ kind: "text", html: renderMarkdownHtml(content, copied(raw[2]) ? "other" : "thingy") });
         }
 
         turns.push({
@@ -657,7 +657,7 @@ function shapeHistory(entries: unknown[], copiedUntil: number | null, readShared
       turns.push({
         role: "user",
         text: content,
-        html: renderMarkdownHtml(content),
+        html: renderMarkdownHtml(content, "other"),
         at,
         images: [],
         model: typeof entry.model === "string" ? entry.model : "",
@@ -667,7 +667,7 @@ function shapeHistory(entries: unknown[], copiedUntil: number | null, readShared
     } else if (role === "assistant") {
       const steps: unknown[] = [];
       if (content) {
-        steps.push({ kind: "text", html: renderMarkdownHtml(content) });
+        steps.push({ kind: "text", html: renderMarkdownHtml(content, copied(at) ? "other" : "thingy") });
       }
       turns.push({
         role: "assistant",
@@ -1346,7 +1346,7 @@ export async function webInvoke<T = unknown>(
 
     case "prompt_markup":
     case "document_html":
-      return renderMarkdownHtml(strArg(args, "text")) as T;
+      return renderMarkdownHtml(strArg(args, "text"), "other") as T;
 
     // ---------- Lists: Memories, Profile, Routines, Skills, Bots, Dashboards, Webhooks ----------
     case "list_memory_scopes":

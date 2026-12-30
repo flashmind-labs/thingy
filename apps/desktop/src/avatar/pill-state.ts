@@ -294,7 +294,8 @@ export function openUiBlocks(reply: string): string[] {
 export function plain(markdown: string): string {
   return flat(markdown
     .replace(BLOCKS, "")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/!\[[^\]]*\]\((?:\([^()]*\)|[^()])*(?:\)|$)/g, "")
+    .replace(/\[([^\]]+)\]\((?:\([^()]*\)|[^()])*(?:\)|$)/g, "$1")
     .replace(/(\*\*|__|`)/g, "")
     .replace(/^\s{0,3}(#{1,6}|[-*+]|\d+\.)\s+/gm, ""));
 }

@@ -289,6 +289,7 @@ function typeHtml(el: HTMLElement, html: string, held: boolean) {
   now.html = html;
   now.held = held;
   now.total = textLength(html);
+  now.shown = Math.min(now.shown, now.total);
   if (now.frame !== null) return;
 
   const step = () => {

@@ -6,6 +6,40 @@ fn renders_markdown_and_drops_scripts() {
     assert!(html.contains("<strong>hi</strong>"));
     assert!(!html.contains("script"));
     assert!(!html.contains("javascript:"));
+
+    // While a reply streams an inline link or image, its half-written URL stays out of the HTML.
+    let pending = to_html(
+        "Added MCP. [Sign in](https://auth.example.com/oauth/authorize?response_type=code&scope=read+write",
+    );
+    assert!(pending.contains(">Sign in</a>"), "{pending}");
+    assert!(!pending.contains("href="), "{pending}");
+    assert!(!pending.contains("auth.example.com"), "{pending}");
+
+    let nested_paren = to_html("Read [Topic](https://en.wikipedia.org/wiki/Topic_(overview)");
+    assert!(nested_paren.contains(">Topic</a>"), "{nested_paren}");
+    assert!(!nested_paren.contains("href="), "{nested_paren}");
+    assert!(!nested_paren.contains("wikipedia.org"), "{nested_paren}");
+
+    let closed = to_html("Read [Topic](https://en.wikipedia.org/wiki/Topic_(overview))");
+    assert!(
+        closed.contains("href=\"https://en.wikipedia.org/wiki/Topic_(overview)\""),
+        "{closed}"
+    );
+
+    let pending_image = to_html("Chart:\n\n![Sales](https://cdn.example.com/chart.png?token=abc");
+    assert_eq!(pending_image, "<p>Chart:</p>\n");
+
+    let in_code = to_html("```md\n[Sign in](https://auth.example.com/oauth\n");
+    assert!(
+        in_code.contains("https://auth.example.com/oauth"),
+        "{in_code}"
+    );
+
+    let user_raw = prompt_html("[Sign in](https://auth.example.com/oauth");
+    assert!(
+        user_raw.contains("https://auth.example.com/oauth"),
+        "{user_raw}"
+    );
 }
 
 #[test]

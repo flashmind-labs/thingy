@@ -3,7 +3,7 @@
 //! becomes MathML, which WebKit draws natively. ```product blocks become
 //! product cards.
 
-use std::{cell::LazyCell, ops::Range};
+use std::{borrow::Cow, cell::LazyCell, ops::Range};
 
 use pulldown_cmark::{
     CodeBlockKind, CowStr, Event, LinkType, Options, Parser, Tag, TagEnd, TextMergeStream, html,
@@ -106,6 +106,12 @@ impl Mark {
         format!("row-{}-{i};", self.0)
     }
 
+    /// Stands in for the target of a link whose URL is still streaming. The
+    /// cleaner drops any attribute holding the mark, leaving `<a>label</a>`.
+    fn pending_url(&self) -> String {
+        format!("https://{}.invalid", self.0)
+    }
+
     /// The class without its mark, or None for one the message wrote. The
     /// mark must open the value: quotes the message left open can put marked
     /// markup later in a value of its own.
@@ -159,7 +165,11 @@ fn render(markdown: &str, author: Author) -> String {
         | Options::ENABLE_GFM
         | Options::ENABLE_MATH;
     let mark = Mark::new();
-    let source = Formulas::new(markdown).text;
+    let markdown = match author {
+        Author::Thingy => close_pending_link(markdown, &mark),
+        Author::User | Author::File => Cow::Borrowed(markdown),
+    };
+    let source = Formulas::new(&markdown).text;
     let mut rows = Vec::new();
     let parsed = Parser::new_ext(&source, options)
         .into_offset_iter()
@@ -541,6 +551,447 @@ fn closed(block: &str) -> bool {
         return false;
     };
     lines.last().is_some_and(|last| open.closed_by(last))
+}
+
+/// An inline link or image at the end of `markdown` whose target is still
+/// being written.
+enum PendingLink {
+    /// `[label](...`, with `(` at `dest_open`.
+    Link { dest_open: usize },
+    /// `![alt](...`, with `!` at `start`.
+    Image { start: usize },
+}
+
+#[derive(Clone, Copy)]
+struct BracketOpener {
+    start: usize,
+    is_image: bool,
+    active: bool,
+}
+
+enum LinkDest {
+    Closed(usize),
+    Pending,
+    Invalid,
+}
+
+/// Hides the target of a trailing unclosed inline link or image while a reply
+/// streams: a link shows its label without an `href` until `)` arrives, and an
+/// incomplete image waits so its half-written URL does not show or fetch.
+fn close_pending_link<'a>(markdown: &'a str, mark: &Mark) -> Cow<'a, str> {
+    if !markdown.contains("](") {
+        return Cow::Borrowed(markdown);
+    }
+
+    let Some((block_start, tail)) = tail_outside_fences(markdown) else {
+        return Cow::Borrowed(markdown);
+    };
+
+    if !tail.contains("](") {
+        return Cow::Borrowed(markdown);
+    }
+
+    match find_pending_link(tail) {
+        Some(PendingLink::Link { dest_open }) => {
+            let prefix = &markdown[..block_start + dest_open];
+            let pending = mark.pending_url();
+            let mut out = String::with_capacity(prefix.len() + pending.len() + 2);
+            out.push_str(prefix);
+            out.push('(');
+            out.push_str(&pending);
+            out.push(')');
+            Cow::Owned(out)
+        }
+        Some(PendingLink::Image { start }) => Cow::Borrowed(&markdown[..block_start + start]),
+        None => Cow::Borrowed(markdown),
+    }
+}
+
+/// The last non-blank block of `markdown` when it is not inside an open fence,
+/// with its byte offset in `markdown`.
+fn tail_outside_fences(markdown: &str) -> Option<(usize, &str)> {
+    let mut fenced: Option<Fence> = None;
+    let mut block_start = 0;
+    let mut offset = 0;
+
+    for line in markdown.split_inclusive('\n') {
+        let next = offset + line.len();
+
+        if let Some(fence) = &fenced {
+            if fence.closed_by(line) {
+                fenced = None;
+                block_start = next;
+            }
+
+            offset = next;
+            continue;
+        }
+
+        if let Some(fence) = Fence::open(line) {
+            fenced = Some(fence);
+            offset = next;
+            continue;
+        }
+
+        if line.trim_start_matches([' ', '\t', '>']).trim().is_empty() {
+            block_start = next;
+        }
+
+        offset = next;
+    }
+
+    if fenced.is_some() {
+        return None;
+    }
+
+    Some((block_start, &markdown[block_start..]))
+}
+
+/// Finds an unclosed `[label](...` or `![alt](...` reaching the end of `tail`.
+fn find_pending_link(tail: &str) -> Option<PendingLink> {
+    let bytes = tail.as_bytes();
+    let table = has_table_delimiter(tail);
+    let mut openers: Vec<BracketOpener> = Vec::new();
+    let mut bare_invalid_before = 0usize;
+    let mut i = 0;
+
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if bytes.get(i + 1) == Some(&b'[') => {
+                let end = tail[i + 2..].find("\\]")?;
+                i += 2 + end + 2;
+            }
+            b'\\' if bytes.get(i + 1) == Some(&b'(') => {
+                let end = tail[i + 2..].find("\\)")?;
+                i += 2 + end + 2;
+            }
+            b'\\' => {
+                i += if bytes.get(i + 1).is_some_and(u8::is_ascii_punctuation) {
+                    2
+                } else {
+                    1
+                };
+            }
+            b'`' => {
+                let ticks = bytes[i..].iter().take_while(|&&b| b == b'`').count();
+                let end = find_closing_ticks(bytes, i + ticks, ticks)?;
+                i = end;
+            }
+            b'<' if tail[i..].starts_with("<!--") => {
+                let end = tail[i + 4..].find("-->")?;
+                i += 4 + end + 3;
+            }
+            b'$' if bytes.get(i + 1) == Some(&b'$') => {
+                let end = tail[i + 2..].find("$$")?;
+                i += 2 + end + 2;
+            }
+            b'|' if table => {
+                openers.clear();
+                i += 1;
+            }
+            b'!' if bytes.get(i + 1) == Some(&b'[') => {
+                openers.push(BracketOpener {
+                    start: i,
+                    is_image: true,
+                    active: true,
+                });
+                i += 2;
+            }
+            b'[' => {
+                openers.push(BracketOpener {
+                    start: i,
+                    is_image: false,
+                    active: true,
+                });
+                i += 1;
+            }
+            b']' => {
+                let Some(opener) = openers.pop() else {
+                    i += 1;
+                    continue;
+                };
+
+                if bytes.get(i + 1) != Some(&b'(') {
+                    i += 1;
+                    continue;
+                }
+
+                let dest_start = i + 2;
+
+                match parse_inline_dest(&bytes[dest_start..], dest_start, &mut bare_invalid_before)
+                {
+                    LinkDest::Closed(rel_end) if opener.active => {
+                        if !opener.is_image {
+                            for earlier in &mut openers {
+                                if !earlier.is_image {
+                                    earlier.active = false;
+                                }
+                            }
+                        }
+
+                        i = dest_start + rel_end;
+                    }
+                    LinkDest::Pending if opener.active => {
+                        return Some(if opener.is_image {
+                            PendingLink::Image {
+                                start: opener.start,
+                            }
+                        } else {
+                            PendingLink::Link { dest_open: i + 1 }
+                        });
+                    }
+                    LinkDest::Pending => return None,
+                    LinkDest::Closed(_) | LinkDest::Invalid => i += 1,
+                }
+            }
+            _ => i += 1,
+        }
+    }
+
+    None
+}
+
+/// The byte offset past the next run of exactly `ticks` backticks, or `None`
+/// when the inline code span is still open.
+fn find_closing_ticks(bytes: &[u8], mut i: usize, ticks: usize) -> Option<usize> {
+    while i < bytes.len() {
+        if bytes[i] != b'`' {
+            i += 1;
+            continue;
+        }
+
+        let run = bytes[i..].iter().take_while(|&&b| b == b'`').count();
+
+        if run == ticks {
+            return Some(i + run);
+        }
+
+        i += run;
+    }
+
+    None
+}
+
+/// Whether `block` has a GFM table delimiter line, so `|` splits cells.
+fn has_table_delimiter(block: &str) -> bool {
+    block.lines().skip(1).any(|line| {
+        let trimmed = line.trim_start_matches([' ', '\t', '>']).trim();
+        trimmed.contains('|')
+            && trimmed.contains('-')
+            && trimmed
+                .bytes()
+                .all(|b| matches!(b, b'|' | b'-' | b':' | b' ' | b'\t'))
+    })
+}
+
+/// Parses what follows `](` in CommonMark: optional space, a `<...>` or
+/// balanced-paren destination, optional title in quotes or parens, and `)`.
+fn parse_inline_dest(bytes: &[u8], offset: usize, bare_invalid_before: &mut usize) -> LinkDest {
+    let Some(mut i) = skip_spnl(bytes, 0) else {
+        return LinkDest::Invalid;
+    };
+
+    if i == bytes.len() {
+        return LinkDest::Pending;
+    }
+
+    if bytes[i] == b')' {
+        return LinkDest::Closed(i + 1);
+    }
+
+    if bytes[i] == b'<' {
+        i += 1;
+
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\\' => {
+                    if i + 1 == bytes.len() {
+                        return LinkDest::Pending;
+                    }
+
+                    i += if bytes[i + 1].is_ascii_punctuation() {
+                        2
+                    } else {
+                        1
+                    };
+                }
+                b'>' => {
+                    i += 1;
+                    return parse_after_dest(bytes, i);
+                }
+                b'<' | b'\n' | b'\r' => return LinkDest::Invalid,
+                _ => i += 1,
+            }
+        }
+
+        return LinkDest::Pending;
+    }
+
+    if offset + i < *bare_invalid_before {
+        return LinkDest::Invalid;
+    }
+
+    let mut depth = 0usize;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+
+        if b == b'\\' {
+            if i + 1 == bytes.len() {
+                return LinkDest::Pending;
+            }
+
+            if bytes[i + 1].is_ascii_punctuation() {
+                i += 2;
+                continue;
+            }
+        }
+
+        if b == b'(' {
+            if depth >= 32 {
+                return LinkDest::Invalid;
+            }
+
+            depth += 1;
+            i += 1;
+        } else if b == b')' {
+            if depth == 0 {
+                return LinkDest::Closed(i + 1);
+            }
+
+            depth -= 1;
+            i += 1;
+        } else if matches!(b, b' ' | b'\t' | b'\n' | b'\r') {
+            if depth > 0 {
+                return LinkDest::Invalid;
+            }
+
+            let result = parse_after_dest(bytes, i);
+
+            if matches!(result, LinkDest::Invalid) {
+                *bare_invalid_before = (*bare_invalid_before).max(offset + i);
+            }
+
+            return result;
+        } else if b < 0x20 || b == 0x7f {
+            return LinkDest::Invalid;
+        } else {
+            i += 1;
+        }
+    }
+
+    LinkDest::Pending
+}
+
+/// Parses optional whitespace and an optional title after a link destination.
+fn parse_after_dest(bytes: &[u8], i: usize) -> LinkDest {
+    if i == bytes.len() {
+        return LinkDest::Pending;
+    }
+
+    if bytes[i] == b')' {
+        return LinkDest::Closed(i + 1);
+    }
+
+    if !matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
+        return LinkDest::Invalid;
+    }
+
+    let Some(mut i) = skip_spnl(bytes, i) else {
+        return LinkDest::Invalid;
+    };
+
+    if i == bytes.len() {
+        return LinkDest::Pending;
+    }
+
+    if bytes[i] == b')' {
+        return LinkDest::Closed(i + 1);
+    }
+
+    let close = match bytes[i] {
+        b'"' => b'"',
+        b'\'' => b'\'',
+        b'(' => b')',
+        _ => return LinkDest::Invalid,
+    };
+    i += 1;
+
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                if i + 1 == bytes.len() {
+                    return LinkDest::Pending;
+                }
+
+                i += if bytes[i + 1].is_ascii_punctuation() {
+                    2
+                } else {
+                    1
+                };
+            }
+            b'(' if close == b')' => return LinkDest::Invalid,
+            b if b == close => {
+                let Some(after) = skip_spnl(bytes, i + 1) else {
+                    return LinkDest::Invalid;
+                };
+
+                if after == bytes.len() {
+                    return LinkDest::Pending;
+                }
+
+                return if bytes[after] == b')' {
+                    LinkDest::Closed(after + 1)
+                } else {
+                    LinkDest::Invalid
+                };
+            }
+            b'\n' | b'\r' => {
+                let Some(next_line) = skip_one_newline(bytes, i) else {
+                    return LinkDest::Invalid;
+                };
+                i = next_line;
+            }
+            _ => i += 1,
+        }
+    }
+
+    LinkDest::Pending
+}
+
+/// Skips spaces, tabs, and at most one line ending; `None` on a blank line.
+fn skip_spnl(bytes: &[u8], mut i: usize) -> Option<usize> {
+    while matches!(bytes.get(i), Some(b' ' | b'\t')) {
+        i += 1;
+    }
+
+    if matches!(bytes.get(i), Some(b'\n' | b'\r')) {
+        i = skip_one_newline(bytes, i)?;
+    }
+
+    Some(i)
+}
+
+/// Skips one line ending and any indent/blockquote prefix on the next line;
+/// `None` when that next line is blank.
+fn skip_one_newline(bytes: &[u8], mut i: usize) -> Option<usize> {
+    if bytes.get(i) == Some(&b'\r') {
+        i += 1;
+    }
+
+    if bytes.get(i) == Some(&b'\n') {
+        i += 1;
+    }
+
+    while matches!(bytes.get(i), Some(b' ' | b'\t' | b'>')) {
+        i += 1;
+    }
+
+    if matches!(bytes.get(i), Some(b'\n' | b'\r')) {
+        return None;
+    }
+
+    Some(i)
 }
 
 fn safe_style(style: &str) -> bool {

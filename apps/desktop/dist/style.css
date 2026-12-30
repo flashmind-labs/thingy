@@ -76,7 +76,7 @@ button { font: inherit; color: inherit; cursor: default }
 .dbody li > ul, .dbody li > ol, .dbody :is(ul, ol):last-child { margin-bottom: 0 }
 .dbody p { margin: 0 0 8px } .dbody p:last-child { margin: 0 }
 .dbody strong { font-weight: 600 }
-.dbody a { color: var(--accent); overflow-wrap: anywhere }
+.dbody :is(a[href], .dcoderen.agent.running a) { color: var(--accent); overflow-wrap: anywhere }
 .dbody code { font-family: var(--mono); font-size: 12.5px; background: var(--elev); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px }
 .dbody pre { margin: 0 0 8px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--elev); border: 1px solid var(--border); overflow: auto }
 .dbody pre code { border: 0; padding: 0; background: none }

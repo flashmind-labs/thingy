@@ -78,3 +78,69 @@ test("in the web app, HTML in a message changes nothing outside it", async ({ pa
   expect.soft(await messages.locator("a[href]").evaluateAll(links => links.map(link => link.getAttribute("href")))).toEqual(["https://example.com"]);
   expect.soft(await messages.locator("img[src]").count()).toBe(0);
 });
+
+test("while a reply streams an inline link or image URL, only the link label shows until it closes", async ({ page }) => {
+  const sessionId = "11111111-2222-4333-8444-555555555555";
+  const answer = (value: unknown) => ({ body: Buffer.from(encode(value)), contentType: "application/msgpack" });
+  const answers: Record<string, unknown> = {
+    ListSessions: [{ id: sessionId, title: "Example chat", pinned: false, updated_at: Date.now() }],
+    GetSession: [],
+    SyncSession: { more: false, turns: [] },
+  };
+  let chatStream: { id: number; send: (frame: unknown) => void } | null = null;
+
+  await servePages(page);
+  await page.route("https://app.test/v1/server", route => route.fulfill(answer({ id: "0".repeat(64), login: false })));
+  await page.route("https://app.test/v1/session", route => route.fulfill(answer({ token: "example", expires_in: 3600 })));
+  await page.route("https://cdn.test/**", route => route.fulfill({ body: "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/>", contentType: "image/svg+xml" }));
+  await page.routeWebSocket("wss://app.test/v1/ws", socket => {
+    const send = (frame: unknown) => socket.send(Buffer.from(encode(frame)));
+    socket.onMessage(data => {
+      if (typeof data === "string") return;
+      const frame = decode(data) as Request;
+      if (frame.type === "auth" && frame.zstd) send({ type: "authed", server: "example", key: "example", guest: false });
+      if (frame.type !== "request") return;
+      const { id, op } = frame;
+      if (op === "Chat") {
+        chatStream = { id, send };
+        send({ type: "frame", id, body: encode([7, "run-1", sessionId]) });
+        return;
+      }
+      if (op in answers) send({ type: "reply", id, body: encode(answers[op]) });
+      else send({ type: "error", id, status: 404, refused: null, error: [2] });
+    });
+  });
+
+  await page.goto("https://app.test/web.html");
+  await page.getByRole("button", { name: "Example chat" }).first().click();
+  await page.locator("#ask").fill("Connect app");
+  await page.locator("#ask").press("Enter");
+  await expect.poll(() => chatStream !== null).toBe(true);
+
+  const emitDelta = (delta: string) => {
+    chatStream!.send({ type: "frame", id: chatStream!.id, body: encode([0, delta]) });
+  };
+
+  const oauthStart = "https://auth.test/oauth/authorize?response_type=code&client_id=00000000-0000-0000-0000-000000000000&scope=";
+  const oauthScopes = Array.from({ length: 24 }, (_, i) => `area-${i}%3Aread+area-${i}%3Awrite`).join("+");
+  const fullUrl = `${oauthStart}${oauthScopes}&note=(test)`;
+
+  emitDelta(`MCP added. [Sign in to Example](${oauthStart}${oauthScopes}&note=(test)`);
+
+  const reply = page.locator(".dcoderen.agent .dreplytext");
+  await expect(reply).toHaveText("MCP added. Sign in to Example");
+  await expect(reply.locator("a")).toHaveText("Sign in to Example");
+  await expect(reply.locator("a[href]")).toHaveCount(0);
+
+  // Close the link (after the inner balanced paren) and start streaming an image URL.
+  emitDelta(") Ready. ![Diagram](https://cdn.test/diagram.svg?token=partial");
+  await expect(reply).toHaveText("MCP added. Sign in to Example Ready.");
+  await expect(reply.locator("a[href]")).toHaveAttribute("href", fullUrl);
+  await expect(reply.locator("img")).toHaveCount(0);
+
+  emitDelta(")");
+  await expect(reply.locator("img")).toHaveAttribute("src", "https://cdn.test/diagram.svg?token=partial");
+
+  chatStream!.send({ type: "frame", id: chatStream!.id, body: encode([5, "completed"]) });
+  chatStream!.send({ type: "done", id: chatStream!.id });
+});
