@@ -140,7 +140,6 @@ html, body.cbody { background: var(--ink) }
 #pane-box .dcoderen.agent.md li { padding-left: 4px }
 #pane-box .dcoderen.agent.md li + li { margin-top: 2px }
 #pane-box .dcoderen.agent.md li::marker { color: var(--muted) }
-#pane-box .dcoderen.agent.md .dreplytext a { text-decoration-thickness: 1px; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px }
 /* A table is ruled rows with no box. Separate borders: WebKit drops the rules between rows of a collapsed table drawn as a block. */
 #pane-box .dcoderen.agent.md .dreplytext > table { width: fit-content; border-collapse: separate; border-spacing: 0; margin: 14px 0 20px; font-size: 14.5px; line-height: 21px; font-variant-numeric: tabular-nums }
 #pane-box .dcoderen.agent.md .dreplytext > table :is(th, td) { padding: 5px 28px 5px 0; border: 0; border-bottom: 1px solid var(--border) }

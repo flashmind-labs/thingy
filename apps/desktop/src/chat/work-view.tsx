@@ -13,6 +13,7 @@ import { COPY_ICON, ICON, Icon } from "../ui/icons.tsx";
 import { AvatarFace } from "../ui/avatar.tsx";
 import { invoke } from "../ui/tauri.ts";
 import { contentMarkdown } from "./copy-markdown.ts";
+import { promptLinks } from "./turnrows.ts";
 import { writeClipboard } from "../ui/parts.ts";
 import { liveText } from "./karaoke.ts";
 import { clock, thoughtLabel } from "./turn-format.ts";
@@ -198,7 +199,7 @@ function openMention(mention: Mention) {
 /// What the user said, or the person who shared the chat. A prompt sent just now fades in once.
 /// Edit opens the user's own as a field in its place.
 function Prompt({ turn, html, mentions, origin, fresh, locked, onShown }: { turn: Turn; html: string; mentions: readonly Mention[]; origin: TextOrigin; fresh: boolean; locked: boolean; onShown(): void }) {
-  const box = useArrival<HTMLDivElement>(fresh), safe = useMemo(() => markMentions(drawnHtml(html, origin), mentions), [html, origin, mentions]), shown = useHeld(safe, box);
+  const box = useArrival<HTMLDivElement>(fresh), safe = useMemo(() => markMentions(promptLinks(drawnHtml(html, origin)), mentions), [html, origin, mentions]), shown = useHeld(safe, box);
   const theirs = origin === "shared";
   const [editing, setEditing] = useState(false);
   if (editing) return <PromptEditor turn={turn} locked={locked} close={() => setEditing(false)} />;

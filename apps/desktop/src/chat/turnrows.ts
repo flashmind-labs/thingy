@@ -25,10 +25,11 @@ function isWide(table: HTMLTableElement): boolean {
 /// An answer with copy controls for code blocks and quotes, and its wide tables marked. It edits
 /// the parsed HTML, since text in an attribute can look like a tag.
 export function answerHtml(html: string): string {
-  if (!/<(pre|blockquote|table)\b/.test(html)) return html;
+  if (!/<(pre|blockquote|table|a)\b/.test(html)) return html;
 
   const answer = document.createElement("template");
   answer.innerHTML = html;
+  markBareLinks(answer.content);
 
   for (const block of answer.content.querySelectorAll("pre")) {
     block.classList.add("dcode");
@@ -43,6 +44,27 @@ export function answerHtml(html: string): string {
   }
 
   return answer.innerHTML;
+}
+
+/// Marks each link whose words are its own web address, which shows cut short in a chip with the
+/// whole address as its title. The text stays whole, so Copy and Find still see all of it.
+function markBareLinks(root: ParentNode) {
+  for (const link of root.querySelectorAll("a")) {
+    const text = link.textContent.trim();
+    if (!/^https?:\/\/\S+$/.test(text)) continue;
+    link.classList.add("dlink-bare");
+    link.title = text;
+  }
+}
+
+/// A sent message's HTML with its bare links marked, as a reply's are.
+export function promptLinks(html: string): string {
+  if (!/<a\b/.test(html)) return html;
+
+  const prompt = document.createElement("template");
+  prompt.innerHTML = html;
+  markBareLinks(prompt.content);
+  return prompt.innerHTML;
 }
 
 /// Copies the code block or quote containing the button.
