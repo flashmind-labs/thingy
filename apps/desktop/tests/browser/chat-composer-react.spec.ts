@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openDesktop } from "./harness.ts";
+import { openDesktop, startReply } from "./harness.ts";
 
 test("chat updates keep the composer, draft, caret and scroll", async ({ page }) => {
   const history = [{ role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "text", html: "<p>Answer</p>" }], replies: [], model: "" }];
@@ -219,4 +219,74 @@ test.describe("on a phone", () => {
     await expect(ask).toHaveValue("");
   });
 
+});
+
+test("@ picks people, apps, chats, routines and skills, and the message carries which", { tag: "@webkit" }, async ({ page }) => {
+  const chat = (id: string, title: string, updated_at: number) => ({ id, title, pinned: false, updated_at, archived: false, unread: false });
+  await openDesktop(page, {
+    steer_run: "taken", open_session: [], session_agents: [], session_files: [], session_sources: [],
+    get_user_profile: { people: [{ id: "person-1", name: "Ana Example", relation: "Sister" }, { id: "person-2", name: "Anton Sample", relation: "" }] },
+    list_apps: [{ slug: "gmail", name: "Gmail", connected: true }, { slug: "github", name: "GitHub", connected: false }],
+    list_sessions: [chat("live-chat", "Another plan", 3), chat("trip", "Trip plan", 2)],
+    list_crons: [{ id: "routine-1", label: "Morning summary", schedule: "0 8 * * *" }],
+    list_skills: [{ id: "skill-1", name: "Write in my voice", description: "For emails", enabled: true }],
+  });
+  const menu = page.getByRole("listbox", { name: "Mention" }), options = menu.getByRole("option"), ask = page.locator("#ask");
+  const sent = (command: string) => page.evaluate(name => window.__navigation.calls().filter(call => call.command === name).map(call => [call.args.message, call.args.mentions]), command);
+
+  // In a new chat the menu fits in the window.
+  await ask.pressSequentially("Hi @");
+  await expect(options).toHaveCount(7);
+  const box = (await menu.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(900);
+  await ask.pressSequentially("gm");
+  await ask.press("Tab");
+  // Send with the menu open sends what is typed, and closes it.
+  await ask.pressSequentially("and @an");
+  await expect(menu).toBeVisible();
+  await page.locator("#sendAsk").click();
+  await expect(menu).toHaveCount(0);
+  await expect.poll(() => sent("send_prompt")).toEqual([["Hi @Gmail and @an", [{ kind: "app", id: "gmail" }]]]);
+
+  const reply = await startReply(page, "Hello");
+  await reply({ kind: "started", run_id: "run-1", session_id: "live-chat" });
+
+  // Not in an address, and Escape closes only the menu.
+  await ask.pressSequentially("me@an");
+  await expect(menu).toHaveCount(0);
+  await ask.fill("");
+  await ask.pressSequentially("Ask @");
+  await expect(menu).toBeVisible();
+  await ask.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(ask).toHaveValue("Ask @");
+  await expect(ask).toBeFocused();
+
+  // Return picks what is lit and does not send. The open chat is not listed.
+  await ask.fill("");
+  await ask.pressSequentially("Ask @an");
+  await expect(options).toHaveText([/Ana Example/, /Anton Sample/]);
+  await ask.press("ArrowDown");
+  await ask.press("ArrowUp");
+  await ask.press("Enter");
+  await expect(ask).toHaveValue("Ask @Ana Example ");
+  await expect(menu).toHaveCount(0);
+  await ask.pressSequentially("about @trip p");
+  await options.first().click();
+  await expect(ask).toHaveValue("Ask @Ana Example about @Trip plan ");
+  expect(await sent("steer_run")).toEqual([]);
+
+  const mentions = [{ kind: "person", id: "person-1" }, { kind: "chat", id: "trip" }], message = "Ask @Ana Example about @Trip plan";
+  await ask.press("Enter");
+  await expect.poll(() => sent("steer_run")).toEqual([[message, mentions]]);
+
+  // The next message can start with a pick too.
+  for (let picked = 0; picked < 2; picked++) {
+    await ask.pressSequentially("@ana");
+    await expect(menu).toBeVisible();
+    await ask.press("Tab");
+    await ask.press("Enter");
+    await expect(ask).toHaveValue("");
+  }
 });

@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 fn message(session_id: Uuid) -> Message {
     Message {
+        mentions: Vec::new(),
         session_id,
         request_id: Uuid::new_v4(),
         message: "Halloween events today in Tokyo".into(),

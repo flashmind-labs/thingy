@@ -452,6 +452,7 @@ impl Harness {
 
 fn message(session_id: Uuid, text: &str, files: Vec<Upload>) -> Chat {
     Chat {
+        mentions: Vec::new(),
         browser: false,
         trips: false,
         openui: false,

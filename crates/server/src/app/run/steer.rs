@@ -4,7 +4,10 @@
 //! messages go in where the run pauses before a model request: after the
 //! tool calls running now finish, or when the model would end the turn.
 
-use super::attached::{Describing, Reader, Reading};
+use super::{
+    attached::{Describing, Reader, Reading},
+    mentions,
+};
 use crate::{agent::live::LiveRun, protocol::Upload};
 use anyhow::anyhow;
 use chrono::{DateTime, TimeDelta, Utc};
@@ -266,7 +269,7 @@ async fn take(
 
     for mut steer in steers {
         let message = mem::take(&mut steer.message);
-        let reading = match reader {
+        let mut reading = match reader {
             Some(reader) => {
                 reader
                     .read(&message.text, &message.images, &message.files)
@@ -274,6 +277,12 @@ async fn take(
             }
             None => Reading::default(),
         };
+
+        if let Some(reader) = reader {
+            let picked = mentions::read(reader.user, &message.mentions).await;
+            reading.parts.extend(picked);
+        }
+
         let mut entry = ConversationEntry::user_with_parts(message.text.clone(), reading.parts);
 
         // The chat tells its messages apart by the millisecond.

@@ -402,6 +402,7 @@ impl Server {
         mut steer: Option<Steer>,
     ) -> Turn {
         let chat = Chat {
+            mentions: Vec::new(),
             browser: false,
             trips: false,
             openui: false,
@@ -449,6 +450,7 @@ impl Server {
                     {
                         let client = Arc::clone(client);
                         let request = SteerRunWith {
+                            mentions: Vec::new(),
                             run_id: run_id.clone(),
                             id: Uuid::new_v4(),
                             message: steer.message,

@@ -249,6 +249,7 @@ async function sendFromDashboard(text: string) {
       message: prompt,
       images: [],
       files: [],
+      mentions: [],
       thinking: thinkingToSend(board.chat_id ?? null, false),
       model: modelToSend(board.chat_id ?? null, false),
       botId: null,

@@ -40,11 +40,11 @@ use thingy_server::{
         GetSessionFiles, GetSessionImages, GetToolOutput, GetUpdates, GetUsageBreakdown, Health,
         Highlight, HistoryEntry, InviteDevice, LinkDevice, ListCrons, ListDevices, ListHighlights,
         ListMcpServers, ListPlaces, ListSecrets, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES,
-        MeetingHeard, MeetingLine, MeetingName, MemorySource, MessageBody, Notice, PeekInvite,
-        RefreshOnePassword, RemoveDevice, RemoveHighlight, RunEvent, SecretText, Session,
-        SetAgents, SetCustomInstructions, SetOnePassword, SpokenTurns, SteerRunWith, Steered,
-        SuggestPrompts, TranscribeMeeting, Update, UpdateLocation, UpdatePlace, Upload, UsageGroup,
-        UsageSubject, WatchBrowser,
+        MeetingHeard, MeetingLine, MeetingName, MemorySource, Mention, MentionKind, MessageBody,
+        Notice, PeekInvite, RefreshOnePassword, RemoveDevice, RemoveHighlight, RunEvent,
+        SecretText, Session, SetAgents, SetCustomInstructions, SetOnePassword, SpokenTurns,
+        SteerRunWith, Steered, SuggestPrompts, TranscribeMeeting, Update, UpdateLocation,
+        UpdatePlace, Upload, UpsertPersonProfile, UsageGroup, UsageSubject, WatchBrowser,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
         http as wire,
@@ -490,6 +490,7 @@ async fn saved_instructions_reach_the_next_turns_system_prompt() {
     );
 
     let chat = Chat {
+        mentions: Vec::new(),
         browser: false,
         trips: false,
         openui: false,
@@ -535,6 +536,7 @@ async fn streams_tools_reconnects_idempotency_and_user_isolation() {
 
     let session = Uuid::new_v4();
     let chat = Chat {
+        mentions: Vec::new(),
         browser: false,
         trips: false,
         openui: false,
@@ -683,6 +685,7 @@ async fn cancellation_busy_session_and_invalid_input() {
 
     let session_id = Uuid::new_v4();
     let slow = Chat {
+        mentions: Vec::new(),
         browser: false,
         trips: false,
         openui: false,
@@ -712,6 +715,7 @@ async fn cancellation_busy_session_and_invalid_input() {
     let slow_run = started(&mut slow_events).await;
 
     let busy = Chat {
+        mentions: Vec::new(),
         browser: false,
         trips: false,
         openui: false,
@@ -744,6 +748,7 @@ async fn cancellation_busy_session_and_invalid_input() {
     ));
 
     let empty = Chat {
+        mentions: Vec::new(),
         browser: false,
         trips: false,
         openui: false,
@@ -802,6 +807,7 @@ async fn cancellation_busy_session_and_invalid_input() {
 
     tokio::time::sleep(Duration::from_millis(200)).await;
     let steer = |images| SteerRunWith {
+        mentions: Vec::new(),
         run_id: slow_run.clone(),
         id: Uuid::new_v4(),
         message: String::new(),
@@ -928,6 +934,7 @@ async fn crash_recovery_and_memory_updates_are_durable_and_scoped() {
 /// Runs one `memory` call in a new chat and returns what it said.
 async fn memory(c: &Client, arguments: serde_json::Value) -> String {
     let chat = Chat {
+        mentions: Vec::new(),
         browser: false,
         trips: false,
         openui: false,
@@ -1281,6 +1288,7 @@ async fn a_routine_sees_its_chat_and_replies_in_it() {
     let session = Uuid::new_v4();
     let mut replies = c
         .stream(&Chat {
+            mentions: Vec::new(),
             browser: false,
             trips: false,
             openui: false,
@@ -1360,6 +1368,7 @@ async fn chat_with_a_turn(c: &Client) -> Uuid {
     let session = Uuid::new_v4();
     let mut replies = c
         .stream(&Chat {
+            mentions: Vec::new(),
             browser: false,
             trips: false,
             openui: false,
@@ -1389,6 +1398,111 @@ async fn chat_with_a_turn(c: &Client) -> Uuid {
         .unwrap();
     drain(&mut replies).await;
     session
+}
+
+#[tokio::test]
+async fn picks_of_the_at_menu_reach_the_model_and_only_the_users_own() {
+    let h = Harness::new().await;
+    let c = h.client().await;
+    let own = chat_with_a_turn(&c).await.to_string();
+    let others = Uuid::new_v4();
+    User::for_test(h.db.store().await.unwrap(), "bob")
+        .create_run(others, "request", "hello")
+        .await
+        .unwrap();
+    let others = others.to_string();
+    let person = c
+        .call(&UpsertPersonProfile {
+            id: None,
+            entity_id: None,
+            name: "Ana Example".into(),
+            relation: "sister".into(),
+            summary: String::new(),
+            aliases: Vec::new(),
+            facts: vec!["Lives in Lisbon".into()],
+            relations: Vec::new(),
+        })
+        .await
+        .unwrap();
+    let routine = c
+        .call(&CreateCron {
+            label: "Morning summary".into(),
+            prompt: "Sum up my mail".into(),
+            schedule: "0 8 * * *".into(),
+            bot_id: None,
+        })
+        .await
+        .unwrap();
+    let mention = |kind, id: &str| Mention {
+        kind,
+        id: id.to_owned(),
+    };
+    let session = Uuid::new_v4();
+    let text = "Ask @Ana Example about @Trip plan";
+    let mut replies = c
+        .stream(&Chat {
+            mentions: vec![
+                mention(MentionKind::Person, &person.id),
+                mention(MentionKind::App, "gmail"),
+                mention(MentionKind::Chat, &own),
+                mention(MentionKind::Chat, &others),
+                mention(MentionKind::Routine, &routine),
+                mention(MentionKind::Skill, "gone"),
+                mention(MentionKind::Unknown, "anything"),
+            ],
+            browser: false,
+            trips: false,
+            openui: false,
+            session_id: session,
+            request_id: Uuid::new_v4(),
+            message: text.into(),
+            images: Vec::new(),
+            model: None,
+            thinking: None,
+            platform: None,
+            files: Vec::new(),
+            research: false,
+            voice: None,
+            spoken: false,
+            screen: None,
+            progress: false,
+            secrets: false,
+            choices: false,
+            agents: false,
+            read_shared: false,
+            tool_arguments: false,
+            thinking_pick: None,
+            model_pick: None,
+            bot_id: None,
+        })
+        .await
+        .unwrap();
+    let events = drain(&mut replies).await;
+    assert!(matches!(events.last(), Some(RunEvent::RunFinished { .. })));
+
+    let parts = h.provider.parts.lock().unwrap().clone();
+    let note = parts
+        .iter()
+        .find_map(|part| match part {
+            ContentPart::Text { text } if text.contains("picked these by name") => Some(text),
+            _ => None,
+        })
+        .expect("the model reads what was picked");
+    for known in ["Lives in Lisbon", "\"Gmail\"", &own, &routine] {
+        assert!(note.contains(known), "{known} is missing: {note}");
+    }
+    assert!(!note.contains(&others), "another user's chat: {note}");
+    assert_eq!(note.matches("\n- ").count(), 4, "{note}");
+
+    // The chat shows the message as it was typed.
+    let history = c
+        .call(&GetSession {
+            id: session.to_string(),
+            slim: false,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(&history[0], HistoryEntry::User { content, .. } if content == text));
 }
 
 #[tokio::test]
@@ -1561,6 +1675,7 @@ async fn a_routine_waits_for_its_busy_chat_instead_of_opening_another() {
     let session = Uuid::new_v4();
     let mut slow = c
         .stream(&Chat {
+            mentions: Vec::new(),
             browser: false,
             trips: false,
             openui: false,
@@ -1710,6 +1825,7 @@ async fn mapped(c: &Client, ask: &str) -> (String, bool) {
 async fn drawn(c: &Client, tool: &str, ask: &str) -> (String, bool) {
     let mut replies = c
         .stream(&Chat {
+            mentions: Vec::new(),
             browser: false,
             trips: true,
             openui: false,
@@ -2121,6 +2237,7 @@ async fn a_linked_computer_shares_the_account_until_removed() {
 
     // A chat from the computer gets no phone tools.
     let chat = Chat {
+        mentions: Vec::new(),
         browser: false,
         trips: false,
         openui: false,
@@ -2177,6 +2294,7 @@ async fn a_client_follows_its_log_and_fetches_only_what_is_new() {
     let session = Uuid::new_v4();
     let mut replies = c
         .stream(&Chat {
+            mentions: Vec::new(),
             browser: false,
             trips: false,
             openui: false,
@@ -2547,6 +2665,7 @@ async fn a_spoken_message_runs_as_its_transcript_and_is_marked_spoken() {
     let c = h.client().await;
     let session = Uuid::new_v4();
     let chat = Chat {
+        mentions: Vec::new(),
         browser: false,
         trips: false,
         openui: false,
@@ -2643,6 +2762,7 @@ async fn a_heic_photo_reaches_the_model_and_the_chat_as_an_upright_jpeg() {
     };
     let mut replies = c
         .stream(&Chat {
+            mentions: Vec::new(),
             browser: false,
             trips: false,
             openui: false,
@@ -2784,6 +2904,7 @@ async fn the_agent_has_the_user_sign_in_to_its_browser() {
     .await;
     let c = h.client().await;
     let ask = |browser: bool, session_id: Uuid| Chat {
+        mentions: Vec::new(),
         browser,
         trips: false,
         openui: false,
@@ -3106,6 +3227,7 @@ async fn charts_and_cards_come_from_the_reply_only_in_an_app_that_draws_them() {
     for (openui, spoken) in [(false, false), (true, false), (true, true)] {
         let mut replies = c
             .stream(&Chat {
+                mentions: Vec::new(),
                 browser: false,
                 trips: false,
                 openui,

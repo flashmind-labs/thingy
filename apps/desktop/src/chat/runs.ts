@@ -34,6 +34,7 @@ import { changesBots } from "../lists/bots-state.ts";
 import { refreshDashboards } from "../lists/dashboards.ts";
 import { changesDashboards } from "../lists/dashboards-state.ts";
 import { canSteer, enqueue, releaseSending, sendQueued, setAsk, steer, steerQueued } from "./queue.ts";
+import { mentionsIn } from "./mentions.tsx";
 import { attachmentsWait, carries, deniesCard, route, type QueuedPrompt } from "./queue-state.ts";
 import { useReconnecting } from "../ui/server-connection.tsx";
 import { cancelDictation } from "./dictation.ts";
@@ -475,7 +476,7 @@ export async function sendPrompt(prompt: QueuedPrompt) {
   scrollDown();
   await stopping.get(id);
   const uploads = files.map(({ name, mime, data }) => ({ name, mime, data }));
-  await runTurn(id, turn, invoke("send_prompt", { session: id, message, images: pics, files: uploads, thinking, model, botId: S.botId ?? null, onEvent: follow(id, turn) }));
+  await runTurn(id, turn, invoke("send_prompt", { session: id, message, images: pics, files: uploads, mentions: mentionsIn(message), thinking, model, botId: S.botId ?? null, onEvent: follow(id, turn) }));
 }
 
 // Chats whose run, started on another device, the bar is looking up or following.

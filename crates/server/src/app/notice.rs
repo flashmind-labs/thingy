@@ -1,7 +1,9 @@
 //! Notices for a user's devices and the messages that start a turn.
 
 use crate::{
-    protocol::{ApprovalDecision, DeviceKind, LiveFrame, LiveSource, Notice, Platform, Upload},
+    protocol::{
+        ApprovalDecision, DeviceKind, LiveFrame, LiveSource, Mention, Notice, Platform, Upload,
+    },
     routines::wake::Woken,
 };
 use flashmind::types::{Model, ReasoningLevel};
@@ -88,6 +90,8 @@ pub struct Message {
     pub images: Vec<String>,
     /// Other files sent with the message, such as a PDF.
     pub files: Vec<Upload>,
+    /// What the user picked in the app's `@` menu.
+    pub mentions: Vec<Mention>,
     /// The recording a held reply came as; `message` holds its transcript.
     pub voice: Option<Upload>,
     /// Said aloud in live mode; `message` is what was heard.

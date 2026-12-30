@@ -2,7 +2,7 @@
 
 use crate::{
     agent::steps::started_arguments,
-    protocol::{Event, RunEvent, Steered, Upload},
+    protocol::{Event, Mention, RunEvent, Steered, Upload},
 };
 use flashmind::core::CancellationToken;
 use serde_json::Value;
@@ -41,6 +41,8 @@ pub struct SteerMessage {
     /// `data:image/...;base64,` URIs.
     pub images: Vec<String>,
     pub files: Vec<Upload>,
+    /// What the user picked in the app's `@` menu.
+    pub mentions: Vec<Mention>,
 }
 
 impl SteerMessage {

@@ -39,6 +39,7 @@ pub(super) fn commands(asked: &[Request]) -> Vec<&str> {
 /// What the user typed in `chat`.
 fn typed(chat: Uuid) -> Message {
     Message {
+        mentions: Vec::new(),
         session_id: chat,
         request_id: Uuid::new_v4(),
         message: "do it".into(),

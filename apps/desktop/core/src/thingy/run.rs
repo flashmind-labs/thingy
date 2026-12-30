@@ -22,7 +22,8 @@ use std::{mem, time::Duration};
 use thingy_proto::{
     ActiveRun, AnswerApproval, ApiError, Chart, Chat, ChatLive, DeleteTurnsFrom, DeviceAnswer,
     DeviceQuery, DeviceResult, Event, GetEvents, GetSession, HistoryEntry, LiveFrame, LiveSource,
-    MAX_UPLOAD, ReasoningLevel, Run, RunEvent, Upload, WebSource, agent_of_step, client::Replies,
+    MAX_UPLOAD, Mention, ReasoningLevel, Run, RunEvent, Upload, WebSource, agent_of_step,
+    client::Replies,
 };
 use thingy_proto::{
     AnswerChoice, AnswerSecret, ChoiceAnswer, ChoiceOption, CommandSession, SecretAnswer,
@@ -299,6 +300,8 @@ pub struct Sent {
     pub message: String,
     pub images: Vec<DataImage>,
     pub files: Vec<FileUpload>,
+    /// What the user picked in the `@` menu.
+    pub mentions: Vec<Mention>,
     /// A spoken message, which the server transcribes into `message`.
     pub voice: Option<Upload>,
     /// Said aloud in live mode.
@@ -318,6 +321,7 @@ impl Sent {
     fn text(message: String, thinking: Option<ReasoningLevel>, model: Option<String>) -> Self {
         Self {
             message,
+            mentions: Vec::new(),
             images: Vec::new(),
             files: Vec::new(),
             voice: None,
@@ -345,6 +349,7 @@ impl Sent {
             model_pick: self.model,
             platform: Some(crate::link::current_platform()),
             files,
+            mentions: self.mentions,
             research: false,
             voice: self.voice,
             spoken: self.spoken,
@@ -564,26 +569,20 @@ impl Thingy {
     /// and files sent with it are not resent.
     pub async fn rerun(&self, session: String, prompt: Retried, sink: RunSink<'_>) -> Result<()> {
         let prompts = self.saved_prompts(session.clone()).await?;
-        let Some(timestamp) = retried_at(&prompts, &prompt) else {
-            self.post(
-                chat_id(Some(&session)),
-                Sent::text(prompt.text, prompt.thinking, prompt.model),
-                sink,
-            )
+
+        if let Some(timestamp) = retried_at(&prompts, &prompt) {
+            self.call(DeleteTurnsFrom {
+                session_id: session.clone(),
+                timestamp,
+            })
             .await?;
-            return Ok(());
+        }
+
+        let sent = Sent {
+            mentions: prompt.mentions,
+            ..Sent::text(prompt.text, prompt.thinking, prompt.model)
         };
-        self.call(DeleteTurnsFrom {
-            session_id: session.clone(),
-            timestamp,
-        })
-        .await?;
-        self.post(
-            chat_id(Some(&session)),
-            Sent::text(prompt.text, prompt.thinking, prompt.model),
-            sink,
-        )
-        .await?;
+        self.post(chat_id(Some(&session)), sent, sink).await?;
         Ok(())
     }
 
@@ -1056,6 +1055,8 @@ pub struct Retried {
     /// has it from the server; a prompt drawn as it was sent has none yet.
     pub at: Option<i64>,
     pub text: String,
+    /// What the user picked in the `@` menu for it.
+    pub mentions: Vec<Mention>,
     /// The thinking level the user fixed for the chat; `None` uses Settings > Models > Chat.
     pub thinking: Option<ReasoningLevel>,
     /// The OpenRouter model id picked for this turn; `None` uses Settings > Models > Chat.

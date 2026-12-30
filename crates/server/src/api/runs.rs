@@ -94,6 +94,7 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
         woken: None,
         images: req.images,
         files: req.files,
+        mentions: req.mentions,
         answer: None,
         model,
         thinking: req.thinking_pick,
@@ -141,6 +142,7 @@ pub(super) async fn chat_live(cx: Cx, req: ChatLive, sink: Sink<Event>) -> Reply
         choices: req.choices,
     };
     let message = Message {
+        mentions: Vec::new(),
         session_id: req.session_id,
         request_id: req.request_id,
         message: req.message,
@@ -310,8 +312,20 @@ pub(super) async fn cancel_run(cx: Cx, CancelRun { id }: CancelRun) -> Reply<()>
 
 /// Sends a message into a running run; answers once the run takes it, or
 /// `Ended` when it ended first.
-pub(super) async fn steer_run(cx: Cx, SteerRun { run_id, message }: SteerRun) -> Reply<Steered> {
-    steer(&cx, &run_id, message.into()).await
+pub(super) async fn steer_run(
+    cx: Cx,
+    SteerRun {
+        run_id,
+        message,
+        mentions,
+    }: SteerRun,
+) -> Reply<Steered> {
+    let message = SteerMessage {
+        text: message,
+        mentions,
+        ..SteerMessage::default()
+    };
+    steer(&cx, &run_id, message).await
 }
 
 /// `steer_run` for a message with pictures and files.
@@ -325,6 +339,7 @@ pub(super) async fn steer_run_with(cx: Cx, mut req: SteerRunWith) -> Reply<Steer
         text: req.message,
         images: req.images,
         files: req.files,
+        mentions: req.mentions,
     };
     steer(&cx, &req.run_id, message).await
 }
@@ -555,6 +570,7 @@ pub(super) async fn answer_approval(cx: Cx, req: AnswerApproval) -> Reply<Run> {
     }
 
     let message = Message {
+        mentions: Vec::new(),
         session_id,
         request_id: Uuid::nil(),
         message: decision.as_ref().to_owned(),

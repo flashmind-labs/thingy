@@ -994,6 +994,7 @@ fn history_label(history: &History) -> String {
 /// The message the turn context is built for: a typed desktop prompt.
 fn eval_message(chat: Uuid, prompt: &str) -> Message {
     Message {
+        mentions: Vec::new(),
         session_id: chat,
         request_id: Uuid::new_v4(),
         message: prompt.to_owned(),

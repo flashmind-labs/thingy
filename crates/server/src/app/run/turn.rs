@@ -16,7 +16,8 @@ use super::{
     IDLE_TIMEOUT, LIVE_BLIND, MEMORY_RECALL_TIMEOUT, PickedIn, RESUMED, SCHEDULED_TASK_CHARS,
     TOOL_IDLE_TIMEOUT,
     attached::{self, Reader, Reading},
-    failure_on, gave_up, keep_stopped, languages_line, linked, prompt, recover, register_web_tools,
+    failure_on, gave_up, keep_stopped, languages_line, linked, mentions, prompt, recover,
+    register_web_tools,
     steer::{self, Pass, Taken},
 };
 use crate::account::user::Recall;
@@ -1247,8 +1248,15 @@ impl App {
 
             part
         };
-        let preparing = async { tokio::join!(building_context, reading_linked) };
-        let Some((context, linked_page)) = cancel.run_until_cancelled(preparing).await else {
+        let preparing = async {
+            tokio::join!(
+                building_context,
+                reading_linked,
+                mentions::read(user, &message.mentions)
+            )
+        };
+        let Some((context, linked_page, mentioned)) = cancel.run_until_cancelled(preparing).await
+        else {
             let ran = answer.map(|_| Ran {
                 conversation: &mut conversation,
                 started: turn_started,
@@ -1305,6 +1313,7 @@ impl App {
             return self.stopped_early(user, run, message, live, ran).await;
         };
         parts.extend(linked_page);
+        parts.extend(mentioned);
 
         if let Some(sight) = &message.sight {
             parts.extend(images::sight_parts(sight));

@@ -81,6 +81,7 @@ pub(super) fn known_chat(
 /// `text` as a message said aloud, with nothing to see.
 fn said_message(text: String) -> Sent {
     Sent {
+        mentions: Vec::new(),
         message: text,
         images: Vec::new(),
         files: Vec::new(),

@@ -9,6 +9,7 @@ import { refreshHints } from "../bar/hints.ts";
 import { invoke } from "../ui/tauri.ts";
 import { modelToSend } from "./model.ts";
 import { thinkingToSend } from "./thinking.ts";
+import { mentionsIn } from "./mentions.tsx";
 import type { AskFile } from "./attach.ts";
 import { refreshSession } from "./history.ts";
 import { savedAt } from "./history-state.ts";
@@ -67,7 +68,7 @@ export async function rerun(turn: Turn) {
   scrollDown();
   await stopping.get(id);
   let refused = false;
-  await runTurn(id, fresh, invoke("rerun_prompt", { session: id, at, text: question, thinking: thinkingToSend(id, false), model: modelToSend(id, false), onEvent: follow(id, fresh) }).catch((error: unknown) => { refused = true; throw error; }));
+  await runTurn(id, fresh, invoke("rerun_prompt", { session: id, at, text: question, mentions: mentionsIn(question), thinking: thinkingToSend(id, false), model: modelToSend(id, false), onEvent: follow(id, fresh) }).catch((error: unknown) => { refused = true; throw error; }));
   // The server can refuse to drop the turn, as for one that came with a shared chat: what it
   // still has comes back, with the reason under the prompt.
   if (refused && S.session === id && S.view === "chat") await refreshSession(id);

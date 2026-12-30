@@ -1935,6 +1935,17 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .dthinkpick:not([data-pick="default"]):not([data-pick="auto"]) { color: var(--accent) }
 .dthinkico { display: grid; place-items: center }
 .dinput .dmodel { position: relative; flex: none; align-self: flex-end; margin-bottom: 2px }
+/* The prompt's @ menu, over the prompt or under it. */
+.dmention { position: absolute; left: 0; z-index: 60; width: min(420px, 100%); box-sizing: border-box; padding: 6px 0; overflow-y: auto; scrollbar-width: thin; border: 1px solid var(--border-hi); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-pop); font-size: 13px; line-height: 20px }
+.dmention[data-side="above"] { bottom: calc(100% + 8px) }
+.dmention[data-side="below"] { top: calc(100% + 8px) }
+.dmention .hd { padding: 8px 16px 3px; font-size: 12px; line-height: 16px; color: var(--dim) }
+.dmention .it { display: flex; align-items: center; gap: 10px; min-height: 32px; margin: 0 6px; padding: 5px 10px; border-radius: var(--radius-sm); cursor: default }
+.dmention .it[aria-selected="true"] { background: color-mix(in srgb, var(--fg) 9%, transparent) }
+.dmention .it svg { flex: none; color: var(--muted) }
+.dmention .nm { flex: 0 1 auto; min-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.dmention .nm b { font-weight: 600; color: var(--accent) }
+.dmention small { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted) }
 .dmodel-pill { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; max-width: 240px; height: 28px; padding: 0 8px; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font: inherit; font-size: 12px; line-height: 1; white-space: nowrap }
 .dmodel-pill:hover, .dmodel-pill[aria-expanded="true"] { color: var(--fg); background: var(--elev) }
 .dmodel-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }

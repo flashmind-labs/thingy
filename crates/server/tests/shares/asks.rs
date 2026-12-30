@@ -790,6 +790,7 @@ impl Harness {
         }
 
         let steer = SteerRun {
+            mentions: Vec::new(),
             run_id: run.expect("the run"),
             message: "go on".into(),
         };
@@ -1179,6 +1180,7 @@ async fn the_result_of_a_deleted_run_still_makes_a_routine_ask() {
     // the user deletes the run.
     h.model.script(&[&read(shared)], Then::Reply);
     let run = Message {
+        mentions: Vec::new(),
         session_id: own,
         request_id: Uuid::new_v4(),
         message: "the task".into(),

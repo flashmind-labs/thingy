@@ -1,7 +1,8 @@
 use crate::{
+    agent::live::SteerMessage,
     agent::models::ModelChoices,
     app::{App, Draws, Message, ServerTools},
-    protocol::{DeviceKind, Steered},
+    protocol::{DeviceKind, Mention, MentionKind, Steered},
     store::{Account, CreateRun, StoredBody, TestDb},
 };
 use async_trait::async_trait;
@@ -76,6 +77,7 @@ impl LlmProvider for Lister {
 
 fn message(session_id: Uuid) -> Message {
     Message {
+        mentions: Vec::new(),
         session_id,
         request_id: Uuid::new_v4(),
         message: ASKED.into(),
@@ -137,7 +139,14 @@ async fn a_message_sent_during_a_run_reaches_the_model_after_its_tool_calls() {
         .expect("the model starts");
 
     // Sent while the model works on its tool calls: it waits for them.
-    let taken = live.steer(STEERED.into());
+    let taken = live.steer(SteerMessage {
+        text: STEERED.into(),
+        mentions: vec![Mention {
+            kind: MentionKind::App,
+            id: "gmail".into(),
+        }],
+        ..SteerMessage::default()
+    });
     go.add_permits(1);
     let taken = timeout(Duration::from_secs(30), taken)
         .await
@@ -169,6 +178,20 @@ async fn a_message_sent_during_a_run_reaches_the_model_after_its_tool_calls() {
         "the message comes after the result: {second:?}"
     );
     assert_eq!(second.last().map(|(role, _)| *role), Some(Role::User));
+
+    // What the user picked in it goes with it.
+    let parts = provider
+        .parts
+        .lock()
+        .expect("the parts are available")
+        .clone();
+    let picked = parts.iter().any(|(text, parts)| {
+        text == STEERED
+            && parts.iter().any(
+                |part| matches!(part, ContentPart::Text { text } if text.contains("\"Gmail\"")),
+            )
+    });
+    assert!(picked, "{parts:?}");
 
     // The chat keeps it as the user's message, in order.
     let kept = user

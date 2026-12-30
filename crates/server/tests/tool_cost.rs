@@ -57,6 +57,7 @@ impl LlmProvider for Recorder {
 
 fn message(cron_id: Option<String>) -> Message {
     Message {
+        mentions: Vec::new(),
         session_id: Uuid::new_v4(),
         request_id: Uuid::new_v4(),
         message: "Hello".into(),

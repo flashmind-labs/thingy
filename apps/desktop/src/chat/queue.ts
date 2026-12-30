@@ -6,6 +6,7 @@
 // leaves one with pictures or files to wait for that, and the ones typed after
 // it too. A prompt typed while an approval card waits is not queued: it denies the card and goes out. One
 // queued before the card showed waits for its answer.
+import { mentionsIn } from "./mentions.tsx";
 import { chatAsk } from "./chat-shell.tsx";
 import { here, live, queued, S } from "../bar/core.ts";
 import { refreshHints } from "../bar/hints.ts";
@@ -96,11 +97,11 @@ const inFlight: InFlight[] = [];
 
 /// Asks the server to put the prompt in its reply, and answers once it is.
 async function sendInto({ runId, prompt, steerId }: InFlight): Promise<SteerOutcome> {
-  const message = prompt.text;
+  const message = prompt.text, mentions = mentionsIn(message);
   const files = prompt.files.map(({ name, mime, data }) => ({ name, mime, data }));
   const asked: Promise<unknown> = carries(prompt)
-    ? invoke("steer_run_with", { runId, steerId, message, images: prompt.pics, files })
-    : invoke("steer_run", { runId, message });
+    ? invoke("steer_run_with", { runId, steerId, message, images: prompt.pics, files, mentions })
+    : invoke("steer_run", { runId, message, mentions });
   const answer = await asked.catch(() => "failed");
   return answer === "taken" || answer === "ended" || answer === "unsupported" ? answer : "failed";
 }

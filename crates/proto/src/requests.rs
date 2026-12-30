@@ -70,6 +70,7 @@ requests! {
     /// no such tool.
     /// `openui` says the app draws `StockChart` and `Cards` in OpenUI blocks;
     /// only then is the turn told to use them.
+    /// `mentions` are what the user picked in the app's `@` menu for this message.
     2 Chat {
         session_id: Uuid,
         request_id: Uuid,
@@ -113,6 +114,8 @@ requests! {
         read_shared: bool,
         #[serde(default)]
         tool_arguments: bool,
+        #[serde(default)]
+        mentions: Vec<Mention>,
     } => Stream<Event>
     3 GetRun { id: String } => Call<Run>
     4 CancelRun { id: String } => Call<()>
@@ -1451,7 +1454,7 @@ requests! {
     /// there. The answer waits until the run takes it: `Ended` when the run
     /// ended or stopped before it could, so the app sends it as a prompt.
     /// Servers from before it do not answer it.
-    437 SteerRun { run_id: String, message: String } => Call<Steered>
+    437 SteerRun { run_id: String, message: String, #[serde(default)] mentions: Vec<Mention> } => Call<Steered>
     /// Stops one agent the caller's running run `run_id` spawned, by the
     /// `call_id` of its `spawn_agent` call; the run goes on, and the agent's
     /// step ends with what it did so far. `false` when no such agent runs.
@@ -1832,6 +1835,8 @@ requests! {
         message: String,
         images: Vec<String>,
         files: Vec<Upload>,
+        #[serde(default)]
+        mentions: Vec<Mention>,
     } => Call<Steered>
     /// Takes back the message `id` sent with `SteerRunWith`, as `DropSteer`
     /// does one sent with `SteerRun`.

@@ -17,7 +17,7 @@ use thingy_proto::{
     ApiError, ArchiveSession, CancelRun, Chart, ChartRange, ChatPick, ContextUsage, DeleteSession,
     DeleteTurnsFrom, DistanceTo, DropSteer, DropSteerWith, FindPicture, GetChatPick,
     GetContextUsage, GetRouteCard, GetSessionAgents, GetSessionFiles, GetSessionSources,
-    GetShownCard, ListActiveRuns, PinSession, ReadSession, ReasoningLevel, RenameSession,
+    GetShownCard, ListActiveRuns, Mention, PinSession, ReadSession, ReasoningLevel, RenameSession,
     RouteCard, SentFiles, Session, SessionMatch, SetChatPick, ShownCard, SteerRun, SteerRunWith,
     Steered, StockChart, StopAgent, TurnAgent, TurnSources, UnreadSession,
 };
@@ -35,6 +35,7 @@ pub async fn send_prompt(
     message: String,
     images: Vec<DataImage>,
     files: Vec<FileUpload>,
+    mentions: Vec<Mention>,
     thinking: Option<ReasoningLevel>,
     model: Option<String>,
     bot_id: Option<String>,
@@ -44,6 +45,7 @@ pub async fn send_prompt(
         message,
         images,
         files,
+        mentions,
         voice: None,
         spoken: false,
         screen: None,
@@ -76,6 +78,7 @@ pub async fn rerun_prompt(
     session: String,
     at: Option<i64>,
     text: String,
+    mentions: Vec<Mention>,
     thinking: Option<ReasoningLevel>,
     model: Option<String>,
     on_event: Channel<BarEvent>,
@@ -85,6 +88,7 @@ pub async fn rerun_prompt(
     let prompt = Retried {
         at,
         text,
+        mentions,
         thinking,
         model,
     };
@@ -184,8 +188,21 @@ pub enum Steer {
 
 /// Sends `message` into run `run_id`, answering once the run takes it.
 #[tauri::command]
-pub async fn steer_run(thingy: Service<'_>, run_id: String, message: String) -> Result<Steer> {
-    steered(thingy.call(SteerRun { run_id, message }).await)
+pub async fn steer_run(
+    thingy: Service<'_>,
+    run_id: String,
+    message: String,
+    mentions: Vec<Mention>,
+) -> Result<Steer> {
+    steered(
+        thingy
+            .call(SteerRun {
+                run_id,
+                message,
+                mentions,
+            })
+            .await,
+    )
 }
 
 /// Sends `message` with its images and files into run `run_id`, as
@@ -198,6 +215,7 @@ pub async fn steer_run_with(
     message: String,
     images: Vec<DataImage>,
     files: Vec<FileUpload>,
+    mentions: Vec<Mention>,
 ) -> Result<Steer> {
     let request = SteerRunWith {
         run_id,
@@ -205,6 +223,7 @@ pub async fn steer_run_with(
         message,
         images: image_uris(images)?,
         files: uploads(files)?,
+        mentions,
     };
     steered(thingy.call(request).await)
 }

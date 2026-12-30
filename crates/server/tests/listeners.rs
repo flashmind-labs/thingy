@@ -1247,6 +1247,7 @@ async fn a_message_naming_a_day_out_of_reach_still_gets_a_reply() {
 
 fn typed(chat: Uuid, text: &str) -> Message {
     Message {
+        mentions: Vec::new(),
         session_id: chat,
         request_id: Uuid::new_v4(),
         message: text.into(),

@@ -19,7 +19,33 @@ use crate::{AutoPick, EmailRef, ReasoningLevel};
 use std::time::SystemTime;
 use uuid::Uuid;
 
+/// What a [`Mention`] points at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MentionKind {
+    /// `id` is a `PersonProfile::id`.
+    Person,
+    /// `id` is an `AppIntegration::slug` or a `McpServer::id`.
+    App,
+    /// `id` is a `Session::id`.
+    Chat,
+    /// `id` is a `Cron::id`.
+    Routine,
+    /// `id` is a `Skill::id`.
+    Skill,
+    /// A kind this build does not know; the server ignores it.
+    #[serde(other)]
+    Unknown,
+}
+
 ffi_structs! {
+    /// Something of the user's they picked in a message's `@` menu, so the
+    /// assistant knows exactly which one the message means.
+    pub struct Mention {
+        pub kind: MentionKind,
+        pub id: String,
+    }
+
     /// Something from one of the user's apps worth knowing, as `ListUpdates`
     /// lists it.
     pub struct AppUpdate {

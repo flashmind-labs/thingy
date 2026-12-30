@@ -390,6 +390,7 @@ async fn wake_target(
         None => false,
     };
     let message = Message {
+        mentions: Vec::new(),
         session_id: target.chat.unwrap_or_else(Uuid::new_v4),
         request_id: Uuid::new_v4(),
         message: event.message(),

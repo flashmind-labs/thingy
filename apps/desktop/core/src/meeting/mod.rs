@@ -680,6 +680,7 @@ impl Meetings {
         };
         let chat = Uuid::new_v4();
         let sent = Sent {
+            mentions: Vec::new(),
             message: ASK.to_owned(),
             images: Vec::new(),
             files: vec![FileUpload {

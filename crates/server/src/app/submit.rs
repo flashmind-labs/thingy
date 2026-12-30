@@ -247,6 +247,7 @@ impl App {
 
             let user = self.user_for(&account);
             let message = Message {
+                mentions: Vec::new(),
                 session_id: cut.chat,
                 request_id: Uuid::new_v4(),
                 message: cut.message.clone(),

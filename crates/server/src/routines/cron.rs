@@ -338,6 +338,7 @@ pub(crate) async fn submit(
     };
     let chat = origin.unwrap_or_else(Uuid::new_v4);
     let msg = || Message {
+        mentions: Vec::new(),
         session_id: chat,
         request_id: Uuid::new_v4(),
         message: task.text.to_owned(),

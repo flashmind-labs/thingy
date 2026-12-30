@@ -272,6 +272,7 @@ impl Harness {
 
 fn typed(chat: Uuid, text: &str) -> Message {
     Message {
+        mentions: Vec::new(),
         session_id: chat,
         request_id: Uuid::new_v4(),
         message: text.into(),

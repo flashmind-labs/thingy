@@ -289,6 +289,7 @@ mod live_watch {
 
     fn asked(session_id: Uuid, spoken: bool) -> Message {
         Message {
+            mentions: Vec::new(),
             session_id,
             request_id: Uuid::new_v4(),
             message: "what do I press?".into(),
@@ -656,6 +657,7 @@ mod pictures_on_disk {
             }
         });
         let message = Message {
+            mentions: Vec::new(),
             session_id: Uuid::new_v4(),
             request_id: Uuid::new_v4(),
             message: "what colour is the right of shot.png?".into(),

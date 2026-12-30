@@ -3,6 +3,7 @@
 mod attached;
 mod eval;
 mod linked;
+mod mentions;
 pub(crate) use eval::History;
 mod plan;
 mod prompt;

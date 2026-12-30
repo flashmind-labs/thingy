@@ -297,6 +297,7 @@ impl Talk<'_> {
         }
 
         let message = Message {
+            mentions: Vec::new(),
             session_id: self.chat,
             request_id: Uuid::new_v4(),
             message: job,

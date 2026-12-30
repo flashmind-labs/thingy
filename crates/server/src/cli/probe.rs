@@ -59,6 +59,7 @@ pub async fn run(server: &str, command: ProbeCommand) -> Result<()> {
 /// Sends `message` as the first turn of a new chat and prints what comes back.
 async fn chat(c: &Client, message: String) -> Result<()> {
     let request = Chat {
+        mentions: Vec::new(),
         browser: false,
         trips: false,
         openui: false,

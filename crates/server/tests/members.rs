@@ -278,6 +278,7 @@ async fn say_with(
     pick: ChatPick,
 ) -> Option<String> {
     let chat = Chat {
+        mentions: Vec::new(),
         browser: true,
         trips: false,
         session_id,

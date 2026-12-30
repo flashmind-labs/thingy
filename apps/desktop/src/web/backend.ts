@@ -1167,6 +1167,7 @@ export async function webInvoke<T = unknown>(
         thinking: null,
         platform: platformWire(),
         files: uploads(args.files),
+        mentions: Array.isArray(args.mentions) ? args.mentions : [],
         research: false,
         voice: null,
         spoken: false,
@@ -1208,6 +1209,7 @@ export async function webInvoke<T = unknown>(
       return webInvoke<T>("send_prompt", {
         session: sessionId,
         message: strArg(args, "text"),
+        mentions: args.mentions,
         thinking: args.thinking,
         model: args.model,
         onEvent: args.onEvent,
@@ -1262,6 +1264,7 @@ export async function webInvoke<T = unknown>(
       return (await client.call("SteerRun", {
         run_id: strArg(args, "runId"),
         message: strArg(args, "message"),
+        mentions: Array.isArray(args.mentions) ? args.mentions : [],
       })) as T;
 
     case "drop_steer":
@@ -1274,6 +1277,7 @@ export async function webInvoke<T = unknown>(
         message: strArg(args, "message"),
         images: Array.isArray(args.images) ? args.images : [],
         files: uploads(args.files),
+        mentions: Array.isArray(args.mentions) ? args.mentions : [],
       })) as T;
 
     case "drop_steer_with":
