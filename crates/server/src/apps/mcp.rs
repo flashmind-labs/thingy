@@ -217,17 +217,12 @@ impl McpSlot {
         tool: &str,
         arguments: Value,
     ) -> Result<McpToolCallResult> {
-        let result = self
-            .bounded(
-                registry,
-                server,
-                registry.call_tool(server, tool, arguments),
-            )
-            .await;
-        // The tools are made from `current_mcp_tools` on every run, so the
-        // queued register and unregister ops are not needed.
-        registry.drain_pending_ops();
-        result
+        self.bounded(
+            registry,
+            server,
+            registry.call_tool(server, tool, arguments),
+        )
+        .await
     }
 
     /// Marks a background read of addresses as started; false when one runs.

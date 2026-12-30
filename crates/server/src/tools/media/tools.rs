@@ -17,15 +17,17 @@ use async_trait::async_trait;
 use flashmind::{
     tools::list_models::list_models,
     types::{
-        FrameImage, ImageEditRequest, ImageGenRequest, ToolRegistry, VideoGenRequest,
+        EDIT_BOX_SCALE, EditBox, FrameImage, ImageEditRequest, ImageGenRequest, ImageOutputFormat,
+        MAX_EDIT_BOXES, ToolRegistry, VideoGenRequest,
         llm::ModelCategory,
         tool::{Tool, ToolContext, ToolResult},
+        validate_edit_boxes,
     },
 };
 use rust_decimal::Decimal;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{io::Cursor, sync::Arc};
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// The names the apps have drawn results of since before these tools.
@@ -185,36 +187,6 @@ pub(super) fn failed(id: &str, picked: &Picked, error: &anyhow::Error) -> ToolRe
     )
 }
 
-const MAX_EDIT_BOXES: usize = 16;
-const BOX_SCALE: u16 = 1000;
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct EditBox {
-    ymin: u16,
-    xmin: u16,
-    ymax: u16,
-    xmax: u16,
-}
-
-impl EditBox {
-    fn validate(self, index: usize) -> Result<(), String> {
-        if self.ymax > BOX_SCALE || self.xmax > BOX_SCALE {
-            return Err(format!(
-                "edit_boxes[{index}] coordinates must be between 0 and {BOX_SCALE}."
-            ));
-        }
-
-        if self.ymin >= self.ymax || self.xmin >= self.xmax {
-            return Err(format!(
-                "edit_boxes[{index}] must have ymin < ymax and xmin < xmax."
-            ));
-        }
-
-        Ok(())
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ImageArgs {
@@ -224,8 +196,12 @@ struct ImageArgs {
     images: Vec<Picture>,
     #[serde(default)]
     edit_boxes: Vec<EditBox>,
+    mask: Option<Picture>,
     aspect_ratio: Option<String>,
     size: Option<String>,
+    quality: Option<String>,
+    style: Option<String>,
+    output_format: Option<ImageOutputFormat>,
     name: Option<String>,
 }
 
@@ -266,18 +242,22 @@ impl Tool for ImageTool {
                     "items": {
                         "type": "object",
                         "properties": {
-                            "ymin": { "type": "integer", "minimum": 0, "maximum": BOX_SCALE },
-                            "xmin": { "type": "integer", "minimum": 0, "maximum": BOX_SCALE },
-                            "ymax": { "type": "integer", "minimum": 0, "maximum": BOX_SCALE },
-                            "xmax": { "type": "integer", "minimum": 0, "maximum": BOX_SCALE }
+                            "ymin": { "type": "integer", "minimum": 0, "maximum": EDIT_BOX_SCALE },
+                            "xmin": { "type": "integer", "minimum": 0, "maximum": EDIT_BOX_SCALE },
+                            "ymax": { "type": "integer", "minimum": 0, "maximum": EDIT_BOX_SCALE },
+                            "xmax": { "type": "integer", "minimum": 0, "maximum": EDIT_BOX_SCALE }
                         },
                         "required": ["ymin", "xmin", "ymax", "xmax"],
                         "additionalProperties": false
                     }
                 },
+                "mask": input::schema("Optional PNG mask picture where transparent pixels mark editable areas (OpenAI only)"),
                 "model": { "type": "string", "description": "As service:model (for example fal:alibaba/qwen-image-3.5/edit or venice:qwen-image-3-5-edit). Leave out for the default; pass it whenever the user specifies a model" },
                 "aspect_ratio": { "type": "string", "description": "Such as 1:1, 16:9 or 9:16" },
                 "size": { "type": "string", "description": "Such as 1024x1024 or 2K, where the model takes one" },
+                "quality": { "type": "string", "description": "Quality tier such as standard, hd or high, where the model takes one" },
+                "style": { "type": "string", "description": "Style preset for a new picture, such as natural or vivid, where the model takes one" },
+                "output_format": { "type": "string", "enum": ["png", "jpeg", "webp"], "description": "Output image format, where the model takes one" },
                 "name": { "type": "string", "maxLength": 100, "description": "A short file name; from the prompt when left out" }
             },
             "required": ["prompt"],
@@ -308,18 +288,16 @@ impl Tool for ImageTool {
                 ));
             }
 
-            if args.edit_boxes.len() > MAX_EDIT_BOXES {
-                return Ok(ToolResult::failure(
-                    id,
-                    format!("At most {MAX_EDIT_BOXES} edit_boxes are allowed."),
-                ));
+            if let Err(reason) = validate_edit_boxes(&args.edit_boxes) {
+                return Ok(ToolResult::failure(id, reason));
             }
+        }
 
-            for (index, region) in args.edit_boxes.iter().enumerate() {
-                if let Err(reason) = region.validate(index) {
-                    return Ok(ToolResult::failure(id, reason));
-                }
-            }
+        if args.mask.is_some() && args.images.is_empty() {
+            return Ok(ToolResult::failure(
+                id,
+                "mask requires at least one base picture in `images`.",
+            ));
         }
 
         let making = match args.images.is_empty() {
@@ -334,10 +312,20 @@ impl Tool for ImageTool {
             Ok(loaded) => loaded,
             Err(reason) => return Ok(ToolResult::failure(id, reason)),
         };
-        let base_bytes = (!args.edit_boxes.is_empty())
-            .then(|| loaded.first().map(|pic| pic.bytes.clone()))
-            .flatten();
-        let edit_boxes = args.edit_boxes;
+        let mask = match &args.mask {
+            Some(picture) => match self.media.load(picture).await {
+                Ok(url) => {
+                    if !url.starts_with("data:image/png;") {
+                        return Ok(ToolResult::failure(id, "mask must be a PNG picture."));
+                    }
+
+                    Some(url)
+                }
+                Err(reason) => return Ok(ToolResult::failure(id, reason)),
+            },
+            None => None,
+        };
+        let locked_pixels = !args.edit_boxes.is_empty();
         let sources: Vec<Picture> = loaded.iter().map(|pic| pic.source.clone()).collect();
         let images: Vec<String> = loaded.into_iter().map(|pic| pic.url).collect();
         let prompt = args.prompt;
@@ -348,18 +336,18 @@ impl Tool for ImageTool {
                 prompt: prompt.clone(),
                 size: args.size,
                 aspect_ratio: args.aspect_ratio,
-                quality: None,
-                style: None,
+                quality: args.quality,
+                style: args.style,
                 n: None,
                 input_references: Vec::new(),
-                output_format: None,
+                output_format: args.output_format,
             })
         } else {
             // fal edit endpoints size from the input picture or custom options and reject these.
-            let (resolution, aspect_ratio) = if picked.service == Service::Fal {
-                (None, None)
+            let (resolution, aspect_ratio, quality) = if picked.service == Service::Fal {
+                (None, None, None)
             } else {
-                (args.size, args.aspect_ratio)
+                (args.size, args.aspect_ratio, args.quality)
             };
             picked.client.edit_image(ImageEditRequest {
                 model: picked.model.clone(),
@@ -367,27 +355,15 @@ impl Tool for ImageTool {
                 images,
                 resolution,
                 aspect_ratio,
-                quality: None,
-                mask: None,
-                output_format: None,
+                quality,
+                mask,
+                output_format: args.output_format,
+                edit_boxes: args.edit_boxes,
             })
         };
 
         let made = async {
-            let mut made = first_file(stream, &ctx).await?;
-
-            if let Some(base) = base_bytes {
-                let boxes = edit_boxes.clone();
-                let edited_bytes = made.data;
-                let stitched = tokio::task::spawn_blocking(move || {
-                    stitch_edit_boxes(&base, &edited_bytes, &boxes)
-                })
-                .await
-                .context("pixel-lock stitch task failed")??;
-                made.data = stitched;
-                made.media_type = "image/png".to_owned();
-            }
-
+            let made = first_file(stream, &ctx).await?;
             let mut output = self.media.keep(made, &name, &picked).await?;
             output["prompt"] = json!(prompt);
 
@@ -395,7 +371,7 @@ impl Tool for ImageTool {
                 output["sources"] = json!(sources);
             }
 
-            if !edit_boxes.is_empty() {
+            if locked_pixels {
                 output["locked_pixels"] = json!(true);
             }
 
@@ -705,92 +681,4 @@ impl Tool for ModelsTool {
         });
         Ok(ToolResult::success(id, result.to_string()))
     }
-}
-
-/// Composites `edited_bytes` onto `base_bytes` inside `boxes` (normalized `0..1000`) with
-/// padding and smoothstep feathering, keeping untouched pixels identical to `base_bytes`.
-fn stitch_edit_boxes(base_bytes: &[u8], edited_bytes: &[u8], boxes: &[EditBox]) -> Result<Vec<u8>> {
-    use image::{ImageFormat, imageops::FilterType};
-
-    let base = image::load_from_memory(base_bytes)
-        .context("could not decode base picture")?
-        .to_rgba8();
-    let (width, height) = base.dimensions();
-    let edited_raw = image::load_from_memory(edited_bytes)
-        .context("could not decode edited picture")?
-        .to_rgba8();
-    let edited = if edited_raw.dimensions() == (width, height) {
-        edited_raw
-    } else {
-        image::imageops::resize(&edited_raw, width, height, FilterType::Lanczos3)
-    };
-
-    let max_dim = width.max(height) as f32;
-    let pad = (max_dim * 0.025).max(8.0);
-    let feather = (max_dim * 0.035).max(12.0);
-    let scale = f32::from(BOX_SCALE);
-
-    struct PixelBounds {
-        x0: f32,
-        y0: f32,
-        x1: f32,
-        y1: f32,
-    }
-
-    let pixel_boxes: Vec<PixelBounds> = boxes
-        .iter()
-        .map(|b| PixelBounds {
-            x0: (f32::from(b.xmin) / scale) * (width as f32) - pad,
-            y0: (f32::from(b.ymin) / scale) * (height as f32) - pad,
-            x1: (f32::from(b.xmax) / scale) * (width as f32) + pad,
-            y1: (f32::from(b.ymax) / scale) * (height as f32) + pad,
-        })
-        .collect();
-
-    let mut out = base;
-
-    for (x, y, base_px) in out.enumerate_pixels_mut() {
-        let fx = x as f32 + 0.5;
-        let fy = y as f32 + 0.5;
-        let mut alpha = 0.0_f32;
-
-        for region in &pixel_boxes {
-            let dx = (region.x0 - fx).max(0.0).max(fx - region.x1);
-            let dy = (region.y0 - fy).max(0.0).max(fy - region.y1);
-            let dist = dx.hypot(dy);
-
-            if dist <= 0.0 {
-                alpha = 1.0;
-                break;
-            }
-
-            if dist < feather {
-                let t = dist / feather;
-                let smooth = 1.0 - t * t * (3.0 - 2.0 * t);
-                alpha = alpha.max(smooth);
-            }
-        }
-
-        if alpha <= 0.0 {
-            continue;
-        }
-
-        let ed_px = edited.get_pixel(x, y);
-
-        if alpha >= 1.0 {
-            *base_px = *ed_px;
-            continue;
-        }
-
-        for ch in 0..4 {
-            let b = f32::from(base_px.0[ch]);
-            let e = f32::from(ed_px.0[ch]);
-            base_px.0[ch] = (b + (e - b) * alpha).round().clamp(0.0, 255.0) as u8;
-        }
-    }
-
-    let mut png = Vec::new();
-    out.write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
-        .context("could not encode stitched picture")?;
-    Ok(png)
 }

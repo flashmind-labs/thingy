@@ -23,10 +23,9 @@ pub(super) enum Picture {
     FileId(String),
 }
 
-/// A picture read for a media call, with its raw bytes and the id or attachment place it came from.
+/// A picture read for a media call, with its `data:` URL and the id or attachment place it came from.
 pub(super) struct LoadedPicture {
     pub(super) url: String,
-    pub(super) bytes: Vec<u8>,
     pub(super) source: Picture,
 }
 
@@ -79,10 +78,8 @@ pub(super) async fn load(
 
             if !now.is_empty() {
                 let url = nth(&now, *place)?.clone();
-                let bytes = decode_data_url(&url)?;
                 return Ok(LoadedPicture {
                     url,
-                    bytes,
                     source: Picture::Attached(*place),
                 });
             }
@@ -105,18 +102,8 @@ pub(super) async fn load(
     let mime = image_mime(&data).ok_or("That file is not a PNG, JPEG, WebP or GIF picture.")?;
     Ok(LoadedPicture {
         url: format!("data:{mime};base64,{}", STANDARD.encode(&data)),
-        bytes: data,
         source,
     })
-}
-
-fn decode_data_url(url: &str) -> Result<Vec<u8>, String> {
-    let (_, body) = url
-        .split_once(";base64,")
-        .ok_or("Attached picture is not base64 encoded.")?;
-    STANDARD
-        .decode(body)
-        .map_err(|_| "Attached picture base64 data is invalid.".to_owned())
 }
 
 fn nth<T>(pictures: &[T], place: usize) -> Result<&T, String> {

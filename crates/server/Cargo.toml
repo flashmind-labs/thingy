@@ -25,7 +25,7 @@ chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 # Reads server-sent events.
 eventsource-stream = "0.2"
-flashmind = { version = "0.7.0", default-features = false, features = ["core", "llm", "mcp", "composio", "cron", "js", "memory-postgres", "subagent", "mistral-realtime", "http-compression", "http2", "request-compression"] }
+flashmind = { version = "0.7.1", default-features = false, features = ["core", "llm", "mcp", "composio", "cron", "js", "memory-postgres", "subagent", "mistral-realtime", "http-compression", "http2", "request-compression", "image-edit"] }
 futures = "0.3"
 hex = "0.4"
 hmac = "0.12"

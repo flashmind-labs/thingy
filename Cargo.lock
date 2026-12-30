@@ -1872,9 +1872,9 @@ checksum = "5905ec755cc8386d7928353e4d356d2be3e89e81e5ca01fe630a1ca4d08dc175"
 
 [[package]]
 name = "flashmind"
-version = "0.7.0"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5c19176d33137a443e31e13baf5d1a603cbb1e6e7b543d9191414c2e43f35bd"
+checksum = "42d05e10484b6f62babd1981ca0c3cf9c5e61a3abdb7074a0f7342be670cba6b"
 dependencies = [
  "flashmind-core",
  "flashmind-cron",
@@ -1886,9 +1886,9 @@ dependencies = [
 
 [[package]]
 name = "flashmind-core"
-version = "0.8.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8683dbeb95c6c0ec5263b9199102068137ba22a129bd652c8c18a501cf9e068d"
+checksum = "4f3e234b0a77b8354024a0518cf1875bb014163e06b8e579e7f3aff4606d885a"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -1910,16 +1910,15 @@ dependencies = [
 
 [[package]]
 name = "flashmind-cron"
-version = "0.7.0"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "370e3a682502b3ea059c1a61abb13b33eb0b2856547a75b0f2691bc00cc39ca6"
+checksum = "a017132731b015ff8f6b15ea967d44ce2dcece364810ce8882ef1f26feb65b14"
 dependencies = [
  "anyhow",
  "async-trait",
  "chrono",
  "chrono-tz",
  "flashmind-types",
- "nom 8.0.0",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
@@ -1932,9 +1931,9 @@ dependencies = [
 
 [[package]]
 name = "flashmind-llm"
-version = "0.8.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "50da70182aa8e9cbe8bf4a7eca7e2612ce8b2c1d76d0c13018e32e7030dc070f"
+checksum = "52e28021040eb7020665e877b774ac4fa9e8fd3b41d0090048c967c703bec23c"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -1968,14 +1967,13 @@ dependencies = [
 
 [[package]]
 name = "flashmind-memory"
-version = "0.7.0"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f9d9a075a0aca3413852009ee436e21040978a773a321b0aef113e4eceb4706e"
+checksum = "885b46a1f8d356b6ee215d77f9bba1bf6b07ecabc1f29fbbcf52004b6ebd12f7"
 dependencies = [
  "anyhow",
  "async-trait",
  "chrono",
- "flashmind-types",
  "futures-util",
  "metrics 0.25.1",
  "pgvector",
@@ -1994,9 +1992,9 @@ dependencies = [
 
 [[package]]
 name = "flashmind-tools"
-version = "0.8.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "16426e7323f5475d0db35f5fb809f15d8919b3e53b7d20328e288cf2bff8ddf2"
+checksum = "6054bc1ba80c50fac90b00b809c09a682ff6e3e7eb38b2352bd02aeee6665c71"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2014,7 +2012,6 @@ dependencies = [
  "ignore",
  "libc",
  "metrics 0.25.1",
- "ratelimit",
  "regex",
  "reqwest",
  "rmcp",
@@ -2030,14 +2027,13 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
- "webpki-roots 1.0.12",
 ]
 
 [[package]]
 name = "flashmind-types"
-version = "0.8.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "641fef834e374274cf0b061f9a834123259359abadf7621c859f4b0ab5f7d3e6"
+checksum = "57337bde97f9ffa36580d97022df450a080d6014e76e9bb8a7e0e4003250ba96"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2045,6 +2041,7 @@ dependencies = [
  "chrono",
  "futures-core",
  "futures-util",
+ "image",
  "regex",
  "rust_decimal",
  "serde",

@@ -1073,11 +1073,7 @@ impl CustomTool {
 
                 reread.map(|offered| offered.tools)
             }
-            None => {
-                let reread = self.reach.registry.reconnect(server).await;
-                self.reach.registry.drain_pending_ops();
-                reread
-            }
+            None => self.reach.registry.reconnect(server).await,
         };
 
         let after = match reread {

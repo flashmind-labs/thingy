@@ -250,7 +250,6 @@ impl Live {
             })
             .await?;
         let tools = registry.reconnect(name).await?;
-        registry.drain_pending_ops();
         let instructions = registry
             .get_config(name)
             .await

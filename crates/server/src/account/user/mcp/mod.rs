@@ -246,8 +246,6 @@ impl User {
             }
 
             let registry = self.mcp_registry().await;
-            // Tools are rebuilt from `current_mcp_tools` every run; the queued ops are not needed.
-            registry.drain_pending_ops();
             tools = app_tools(&self.mcp, &registry, &accounts);
             // Every account is the same server, so the first one's instructions stand for all.
             let said = rows
@@ -300,7 +298,6 @@ impl User {
 
         if !custom_rows.is_empty() {
             let registry = self.custom_registry().await;
-            registry.drain_pending_ops();
             let reach = Ways {
                 registry: registry.clone(),
                 direct: self.direct_mcp.clone(),
@@ -405,7 +402,6 @@ impl User {
             self.delete_mcp_server(name).await?;
         }
 
-        registry.drain_pending_ops();
         Ok(existed)
     }
 
@@ -427,7 +423,6 @@ impl User {
                 .mcp
                 .bounded(&registry, &name, registry.reconnect(&name))
                 .await;
-            registry.drain_pending_ops();
 
             if let Err(error) = reconnected {
                 log::warn!("mcp: keep-alive reconnect failed; server={name} error={error:#}");

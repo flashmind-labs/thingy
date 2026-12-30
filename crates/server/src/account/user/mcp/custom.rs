@@ -609,7 +609,6 @@ impl User {
     async fn close_custom(&self, id: &str) {
         if let Some(registry) = self.custom_mcp.get() {
             let _ = registry.remove(id).await;
-            registry.drain_pending_ops();
         }
 
         self.direct_mcp.close(id).await;
@@ -748,7 +747,6 @@ impl User {
 
             let with_token = custom.transport.bearer().is_some();
             let connected = registry.connect(config).await;
-            registry.drain_pending_ops();
 
             if let Err(error) = connected {
                 log::warn!(
@@ -947,7 +945,6 @@ impl User {
         let result = registry
             .complete_auth(&flow.server, code, state, issuer)
             .await;
-        registry.drain_pending_ops();
 
         if let Err(error) = result {
             permit.finish(custom_mcp::outcome_of(&error));
@@ -1163,7 +1160,6 @@ impl User {
 
         if with_token || !signs_in || row.credentials.is_some() {
             let connected = registry.connect(config.clone()).await;
-            registry.drain_pending_ops();
 
             match connected {
                 Ok(tools) => {
