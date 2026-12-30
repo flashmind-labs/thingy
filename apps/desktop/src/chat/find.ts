@@ -183,7 +183,7 @@ const BLOCK = "p,pre,li,h1,h2,h3,h4,h5,h6,td,th,blockquote,summary,.dcoderen,.du
 
 /// Text that is not the chat's own words: buttons, except the sources and
 /// files a reply names, a prompt's label for screen readers, and closed folds.
-const SKIPPED = 'script,style,button:not(.dsrc,.dfile,.dachip),.dsrc i,textarea,.dcoderen.user > b,.dagent,[hidden],[aria-hidden="true"],.dthink:not(.open) .bd,.dtrun:not(.open) .bd';
+const SKIPPED = 'script,style,button:not(.dsrc,.dfile,.dachip),.dsrc i,textarea,.dcoderen.user > b,.dagent,[hidden],[aria-hidden="true"],.dthink:not(.open) .bd,.dtrun:not(.open) .bd,.ditems';
 
 /** Match across inline markup, but never across separate messages or paragraphs. */
 export function matchingRanges(root: HTMLElement, pattern: RegExp | null): Range[][] {

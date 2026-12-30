@@ -6,7 +6,7 @@ const FADE_MS = 360;
 /// The highlights text passes through, newest first, as `::highlight()` rules in `window.css`.
 const STAGES = ["reply-new-1", "reply-new-2", "reply-new-3", "reply-new-4", "reply-new-5", "reply-new-6", "reply-new-7", "reply-new-8"] as const;
 /// What shows whole or is drawn over, as `patchHtml` leaves it untyped.
-const UNTYPED = "pre, svg, picture, video, audio, iframe, .oui-block";
+const UNTYPED = "pre, svg, picture, video, audio, iframe, .oui-block, .ditems";
 
 interface Mark { length: number; at: number }
 interface Fade { marks: Mark[]; ranges: { stage: string; range: Range }[] }

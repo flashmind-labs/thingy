@@ -6,15 +6,12 @@ import type { ChatBody } from "../ui/turn.ts";
 import { chatAsk } from "./chat-shell.tsx";
 import { atBottom } from "./logscroll.ts";
 import { leaveReadMode, openReply, pageOf, readMode, replyChanged, turnPage } from "./read-mode.ts";
-import { bodyOf, headings, scrollToTop, showPage, titlesOf } from "./reply-dom.ts";
+import { bodyOf, headings, itemHeadings, scrollToTop, showPage, STEP, titlesOf } from "./reply-dom.ts";
 
 // The sections of a long reply: a list of them that marks the one being read.
 
 /// How far below the top of the chat, in pixels, a heading counts as reached.
 const REACHED = 120;
-
-/// Asks a reply for the section after or before the one it is at.
-const STEP = "reply-step";
 
 export interface ReplySections {
   titles: readonly string[];
@@ -122,7 +119,7 @@ export function stepReply(body: ChatBody, step: 1 | -1): boolean {
   const view = body.getBoundingClientRect();
   const text = [...body.querySelectorAll<HTMLElement>(".dreplytext")].reverse().find(reply => {
     const own = reply.getBoundingClientRect();
-    return headings(reply).length > 0 && own.bottom > view.top && own.top < view.bottom;
+    return (headings(reply).length > 0 || itemHeadings(reply).length > 0) && own.bottom > view.top && own.top < view.bottom;
   });
   return !!text && !text.dispatchEvent(new CustomEvent<number>(STEP, { detail: step, cancelable: true }));
 }

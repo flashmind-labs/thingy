@@ -142,6 +142,36 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 :root[data-hidden] .dcoderen.agent.writing .dreplytext > :is(p, h1, h2, h3, h4, h5, h6, blockquote):last-child::after,
 :root[data-hidden] .dcoderen.agent.writing .dreplytext > :is(ul, ol):last-child > li:last-child::after { animation-play-state: paused }
 
+/* Hidden pages and unselected `###` items stay in the DOM for Copy and Find (`data-all-pages`). */
+.dbody:not([data-all-pages]) .dreplytext > [data-off-page] { display: none !important }
+.dbody:not([data-all-pages]) .dreplytext[data-items="one"] > h3[data-item-head]:not([data-off-page]) { height: 0; margin: 0; padding: 0; border: 0; overflow: hidden; opacity: 0; pointer-events: none }
+.ditems { margin: 12px 0 10px; -webkit-user-select: none; user-select: none }
+.ditems:first-child { margin-top: 0 }
+.ditems-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--border); font-size: 13px; line-height: 20px; white-space: normal }
+.ditems-pick { position: relative; min-width: 0 }
+.ditems-now { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-height: 30px; padding: 3px 10px; border: 1px solid var(--border-hi, var(--border)); border-radius: var(--radius-sm); background: var(--surface); color: var(--fg); font: inherit; text-align: left; cursor: pointer }
+.ditems-now:hover { background: var(--elev) }
+.ditems-now:focus-visible, .ditems-step:focus-visible, .ditems-list button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.ditems-now b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600 }
+.ditems-tag { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12.5px }
+.ditems-tag::before { content: "\00b7 "; margin-right: 5px; color: var(--dim) }
+.ditems-now svg { flex: none; color: var(--muted); transform: rotate(90deg); transition: transform .15s }
+.ditems-bar.open .ditems-now svg { transform: rotate(270deg) }
+.ditems-list { display: none; position: absolute; top: calc(100% + 5px); left: 0; z-index: 10; min-width: min(260px, 78vw); max-width: min(360px, 88vw); max-height: min(46vh, 360px); overflow-y: auto; padding: 4px; border: 1px solid var(--border-hi, var(--border)); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-pop) }
+.ditems-bar.open .ditems-list { display: grid; gap: 2px }
+.ditems-list button { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 7px 10px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font: inherit; text-align: left; cursor: pointer }
+.ditems-list button:hover { background: var(--elev); color: var(--fg) }
+.ditems-list button[aria-current="true"] { background: var(--elev); color: var(--fg); font-weight: 600 }
+.ditems-list button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.ditems-list button > small { flex: none; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums }
+.ditems-sep { height: 1px; margin: 3px 4px; background: var(--border) }
+.ditems-right { flex: none; display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums }
+.ditems-place { margin-right: 2px; white-space: nowrap }
+.ditems-step { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 1px solid var(--border); border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer }
+.ditems-step:hover:not(:disabled) { border-color: var(--border-hi, var(--border)); background: var(--elev); color: var(--fg) }
+.ditems-step:disabled { opacity: .35; cursor: default }
+.ditems-step.prev svg { transform: rotate(180deg) }
+
 .dbtn[hidden] { display: none }
 .dbtn { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 11px; border-radius: var(--radius-sm); border: 1px solid transparent; background: color-mix(in srgb, var(--fg) 9%, var(--surface));
   color: var(--fg); font-size: 12.5px; font-weight: 500; transition: background-color 120ms ease, color 120ms ease, transform 120ms ease }

@@ -182,3 +182,79 @@ test("Read mode shows a long reply on its own, and scrolling past it goes to the
   await expect(prompts.last()).toBeInViewport();
   await expect(prompts.last()).toContainText("One more");
 });
+
+test("Markdown h3 item sections render as an inline dropdown switcher with Find and Copy @webkit", async ({ page }) => {
+  const table = (cpu: string, gpu: string) =>
+    `<table><thead><tr><th>Hardware</th><th>Spec</th></tr></thead><tbody><tr><td>CPU</td><td>${cpu}</td></tr><tr><td>GPU</td><td>${gpu}</td></tr></tbody></table>`;
+  const html = [
+    "<p>Three hosts accepted SSH.</p>",
+    "<h3>compute-01 · No GPU</h3>",
+    table("Xeon 8462Y+", "None"),
+    "<h3>compute-02 · 8x H100</h3>",
+    table("EPYC 9654", "8x H100 80 GB"),
+    "<h3>compute-03 · 4x L40S</h3>",
+    table("Xeon 6542Y", "4x L40S 48 GB"),
+    "<hr>",
+    "<p>The fourth host rejected the login. Which username does it use?</p>",
+  ].join("");
+  const turns = [
+    { role: "user", text: "Check all hosts", at: 1, images: [], model: "", thinking: "" },
+    { role: "assistant", steps: [{ kind: "text", html }], replies: [], model: "" },
+  ];
+  await openDesktop(page, { open_session: turns, session_agents: [], session_files: [], session_sources: [] }, "simple");
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: async (value: string) => { Reflect.set(window, "copiedItems", value); } },
+  }));
+
+  const nav = page.getByRole("navigation", { name: "Items in this reply" });
+  const visibleTables = page.locator("#body .dreplytext table:visible");
+  const trigger = nav.locator(".ditems-now");
+
+  await expect(nav).toContainText("1 of 3");
+  await expect(trigger).toContainText("compute-01");
+  await expect(visibleTables).toHaveCount(1);
+  await expect(visibleTables.first()).toContainText("Xeon 8462Y+");
+  await expect(page.locator("#body p", { hasText: "Three hosts accepted SSH." })).toBeVisible();
+  await expect(page.locator("#body p", { hasText: "Which username does it use?" })).toBeVisible();
+
+  // Stepping and picking from the dropdown switch the shown item while keeping intro and outro visible.
+  await nav.getByRole("button", { name: "Next item" }).click();
+  await expect(nav).toContainText("2 of 3");
+  await expect(trigger).toContainText("compute-02");
+  await expect(visibleTables).toHaveCount(1);
+  await expect(visibleTables.first()).toContainText("8x H100 80 GB");
+
+  await trigger.click();
+  await nav.locator(".ditems-list").getByRole("button", { name: /Show all/ }).click();
+  await expect(visibleTables).toHaveCount(3);
+  await expect(page.locator("#body .dreplytext h3:visible")).toHaveCount(3);
+
+  await trigger.click();
+  await nav.locator(".ditems-list").getByRole("button", { name: /compute-01/ }).click();
+  await expect(visibleTables).toHaveCount(1);
+  await expect(visibleTables.first()).toContainText("Xeon 8462Y+");
+
+  // Find reaches hidden items (both table cells and heading names) and switches the dropdown.
+  await page.keyboard.press("Meta+f");
+  const searchBox = page.getByRole("search", { name: "Search conversation" }).getByRole("textbox");
+  await searchBox.fill("4x L40S 48 GB");
+  await expect(trigger).toContainText("compute-03");
+  await expect(visibleTables).toHaveCount(1);
+  await expect(visibleTables.first()).toContainText("4x L40S 48 GB");
+  await searchBox.fill("compute-02");
+  await expect(trigger).toContainText("compute-02");
+  await expect(visibleTables.first()).toContainText("8x H100 80 GB");
+  await page.keyboard.press("Escape");
+
+  // Copy exports pure Markdown for all items without dropdown UI controls.
+  await page.locator('.dreplyacts [data-act="copyReply"]').click();
+  const copied = String(await page.evaluate(() => Reflect.get(window, "copiedItems")));
+  expect(copied).toContain("### compute-01 · No GPU");
+  expect(copied).toContain("### compute-02 · 8x H100");
+  expect(copied).toContain("### compute-03 · 4x L40S");
+  expect(copied).toContain("Which username does it use?");
+  expect(copied).not.toContain("Show all");
+  expect(copied).not.toContain("3 of 3");
+});

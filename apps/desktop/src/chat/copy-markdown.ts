@@ -14,7 +14,7 @@ markdown.addRule("tableCell", {
 /// picture that was not loaded leaves its address as words, so no copy of it loads by itself.
 function withoutControls(copy: ParentNode) {
   for (const picture of copy.querySelectorAll<HTMLElement>(".dheldpic")) picture.replaceWith(`[${picture.getAttribute("aria-label")?.replace("Load picture", "Picture") ?? "Picture"}]`);
-  for (const control of copy.querySelectorAll("button, .dlinkto")) control.remove();
+  for (const control of copy.querySelectorAll("button, .dlinkto, .ditems")) control.remove();
 }
 
 /// The markdown of what `element`, a whole reply or a quote, holds, without its copy buttons.

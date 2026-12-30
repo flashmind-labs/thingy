@@ -518,13 +518,13 @@ async fn saved_instructions_reach_the_next_turns_system_prompt() {
     };
     let mut replies = c.stream(&chat).await.unwrap();
     drain(&mut replies).await;
-    assert!(
-        h.provider
-            .system
-            .lock()
-            .unwrap()
-            .ends_with("\n\nCall me Sam.")
-    );
+    let system = h.provider.system.lock().unwrap().clone();
+    assert!(system.ends_with("\n\nCall me Sam."));
+    assert!(system.contains("## Markdown and UI shortcuts"));
+    assert!(system.contains("Item dropdowns (`###`)"));
+    assert!(system.contains("Paginated sections (`##`)"));
+    assert!(!system.contains("## Reply length"));
+    assert!(!system.contains("under 60 words"));
 }
 
 #[tokio::test]

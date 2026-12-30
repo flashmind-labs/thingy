@@ -3,7 +3,7 @@ import { releaseClick } from "../ui/followend.ts";
 import type { ChatBody } from "../ui/turn.ts";
 import { drawEarlier } from "./history.ts";
 import { updateChatNavigation } from "./navigation-view.tsx";
-import { bodyOf, headings, LEAD, scrollToTop, sectionOf, showPage, titlesOf } from "./reply-dom.ts";
+import { bodyOf, headings, LEAD, revealItemOf, scrollToTop, sectionOf, showPage, titlesOf } from "./reply-dom.ts";
 import { turnElement, turnsOf, viewOf, type Turn } from "./transcript.ts";
 import { askText } from "./turns.ts";
 
@@ -115,6 +115,7 @@ export function closeReadMode() {
 
 /// Makes the place of `node` in a chat show: its page in the reply being read, or the whole chat.
 export function showPlaceOf(node: Node) {
+  revealItemOf(node);
   const { open } = readMode.getState(), element = node.parentElement;
   if (!open || !element || !open.body.contains(node)) return;
   if (!open.text.contains(node)) return leaveReadMode();

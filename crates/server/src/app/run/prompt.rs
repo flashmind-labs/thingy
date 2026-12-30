@@ -172,10 +172,9 @@ const PARTS: &[Part] = &[
         when: |_| true,
         text: include_str!("../../../prompts/assistant/output.md"),
     },
-    // Last, after the long parts, so the model keeps to it.
     Part {
         when: |_| true,
-        text: include_str!("../../../prompts/assistant/length.md"),
+        text: include_str!("../../../prompts/assistant/markdown.md"),
     },
 ];
 

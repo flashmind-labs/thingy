@@ -49,11 +49,16 @@ function grow(live: Node, next: Node) {
 /// Marks a block of a reply that is on another of its pages. The page sets it
 /// on what shows; the markup never has it.
 export const OFF_PAGE = "data-off-page";
+/// Marks an `<h3>` heading that names one item in an inline item dropdown.
+export const ITEM_HEAD = "data-item-head";
 
 /// A node without what it holds or its page mark.
 function shell(node: Node): Node {
   const copy = node.cloneNode(false);
-  if (isElement(copy)) copy.removeAttribute(OFF_PAGE);
+  if (isElement(copy)) {
+    copy.removeAttribute(OFF_PAGE);
+    copy.removeAttribute(ITEM_HEAD);
+  }
   return copy;
 }
 

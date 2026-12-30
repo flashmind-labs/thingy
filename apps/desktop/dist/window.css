@@ -156,11 +156,12 @@ html, body.cbody { background: var(--ink) }
 #pane-box .dcoderen.agent.md .dreplytext :not(pre) > code { padding: 2px 5px; border: 0; border-radius: 6px; font-size: .875em }
 #pane-box .dcoderen.agent.md .dreplytext > blockquote { margin: 16px 0; padding: 2px 0 2px 18px; border-left-width: 3px }
 #pane-box .dcoderen.agent.md .dreplytext > hr { margin: 28px 0 }
-#pane-box .dcoderen.agent.md .dreplytext > :is(:first-child, [data-off-page] + :not([data-off-page])) { margin-top: 0; padding-top: 0; border-top: 0 }
+#pane-box .dcoderen.agent.md .dreplytext[data-items] > hr { margin: 14px 0 }
+#pane-box .dcoderen.agent.md .dreplytext > :is(:first-child, [data-off-page] + :not([data-off-page], hr)) { margin-top: 0; padding-top: 0; border-top: 0 }
+#pane-box .dcoderen.agent.md .dreplytext[data-items="one"] > h3[data-item-head] + * { margin-top: 4px }
 #pane-box .dcoderen.agent.md .dreplytext > :last-child { margin-bottom: 0 }
 
 /* A long reply's sections: beside it where there is room, else one line above it that opens the list. */
-.dbody:not([data-all-pages]) .dreplytext > [data-off-page] { display: none !important }
 .dsections { position: sticky; top: -24px; z-index: 2; margin-bottom: 12px; border-bottom: 1px solid var(--border); background: var(--ink); font-size: 13px; line-height: 19px; white-space: normal; -webkit-user-select: none; user-select: none }
 .dsections button { border: 0; background: transparent; color: var(--muted); font: inherit; text-align: left; cursor: pointer }
 .dsections button:hover:not(:disabled) { color: var(--fg) }
