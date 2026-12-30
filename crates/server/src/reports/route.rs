@@ -212,7 +212,7 @@ async fn keep(store: &ReportStore, manifest: &Manifest, body: Bytes) -> Result<S
 
 /// Cloudflare's `CF-Connecting-IP` when the peer is Cloudflare, this machine
 /// or a private network and the header reads, else the peer's address.
-fn client_ip(headers: &HeaderMap, peer: Option<IpAddr>) -> Option<IpAddr> {
+pub(crate) fn client_ip(headers: &HeaderMap, peer: Option<IpAddr>) -> Option<IpAddr> {
     if !peer.is_some_and(from_cloudflare) {
         return peer;
     }

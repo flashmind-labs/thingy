@@ -45,6 +45,8 @@ struct Seen {
     model: String,
     /// All the messages it held, as one text.
     text: String,
+    /// All tools offered to the model (deferred or loaded).
+    tools: Vec<String>,
     /// The tools whose schemas the model does not get until they are found.
     deferred: Vec<String>,
     /// The tools a search in the chat found.
@@ -140,6 +142,7 @@ impl LlmProvider for Scripted {
             self.seen.lock().unwrap().push(Seen {
                 model: request.model.to_string(),
                 text: texts.collect::<Vec<_>>().join("\n---\n"),
+                tools: request.tools.iter().map(|tool| tool.name.clone()).collect(),
                 deferred: request
                     .tools
                     .iter()
@@ -925,4 +928,133 @@ async fn work_left_running_wakes_its_chat_once_when_it_ends() {
         .await
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&again.stdout), "404");
+}
+
+#[tokio::test]
+async fn a_webhook_reads_added_mcp_tools_and_waits_for_a_busy_chat() {
+    let h = Harness::new().await;
+    let schema = json!({"type": "object", "properties": {}});
+    let tools = json!([
+        {
+            "name": "list_messages",
+            "description": "Reads SMS messages.",
+            "inputSchema": schema,
+            "annotations": { "readOnlyHint": true }
+        },
+        {
+            "name": "send_sms",
+            "description": "Sends an SMS.",
+            "inputSchema": schema
+        }
+    ]);
+    let server = mcp_server(tools, "SMS_OK", None).await;
+    h.user
+        .add_custom_mcp("Twilio", &server, None, None)
+        .await
+        .unwrap();
+
+    let local = Local::start(h.app.clone(), &h.key, Pulse::manual())
+        .await
+        .expect("local http starts");
+    let client =
+        thingy_server::protocol::client::Client::new(local.url(), h.key.clone()).expect("a client");
+    let chat = Uuid::new_v4();
+    let made = client
+        .call(&thingy_server::protocol::CreateWebhook {
+            name: "SMS".into(),
+            custom_domain: None,
+            secret: None,
+            generate_secret: false,
+            prompt: Some("Verify via Twilio".into()),
+            chat_id: Some(chat.to_string()),
+            bot_id: None,
+        })
+        .await
+        .expect("webhook created")
+        .webhook;
+
+    let url = format!("{}{}", local.url(), made.url);
+    let http = reqwest::Client::new();
+
+    // Busy chat: two deliveries arrive while another turn is mid-reply.
+    let CreateRun::Created(busy) = h
+        .app
+        .submit(&h.user, typed(chat, "hang:busy"))
+        .await
+        .unwrap()
+    else {
+        panic!("the chat was busy");
+    };
+    timeout(Duration::from_secs(5), h.model.hanging.acquire())
+        .await
+        .expect("busy turn started")
+        .unwrap()
+        .forget();
+
+    for marker in ["FIRST_SMS", "SECOND_SMS"] {
+        let res = http
+            .post(&url)
+            .json(&json!({"type": "sms", "body": marker}))
+            .send()
+            .await
+            .expect("webhook post");
+        assert_eq!(res.status(), 202);
+    }
+
+    // Both calls were accepted immediately, not dropped.
+    let calls = client
+        .call(&thingy_server::protocol::ListWebhookCalls {
+            webhook: made.id.clone(),
+            before: None,
+        })
+        .await
+        .expect("webhook log");
+    assert_eq!(calls.calls.len(), 2);
+    assert!(
+        calls
+            .calls
+            .iter()
+            .all(|call| call.outcome == thingy_server::protocol::WebhookCallOutcome::Accepted)
+    );
+
+    // Once the busy turn ends, both queued deliveries run in FIFO order, and
+    // each webhook turn gets the read-only MCP tool without the acting one.
+    h.app.cancel(&busy.id).await;
+    let webhook_turns = timeout(Duration::from_secs(5), async {
+        loop {
+            let turns: Vec<Seen> = h
+                .model
+                .seen
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|seen| seen.asked.contains("Verify via Twilio"))
+                .cloned()
+                .collect();
+
+            if turns.len() == 2 {
+                break turns;
+            }
+
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("both queued webhook deliveries ran");
+
+    assert!(webhook_turns[0].asked.contains("FIRST_SMS"));
+    assert!(webhook_turns[1].asked.contains("SECOND_SMS"));
+    for turn in &webhook_turns {
+        assert!(
+            turn.tools
+                .iter()
+                .any(|name| name == "MCP_TWILIO_LIST_MESSAGES"),
+            "expected read-only MCP tool, got {:?}",
+            turn.tools
+        );
+        assert!(
+            !turn.tools.iter().any(|name| name == "MCP_TWILIO_SEND_SMS"),
+            "acting MCP tool must not be offered on a webhook turn"
+        );
+    }
 }

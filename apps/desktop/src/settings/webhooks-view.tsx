@@ -6,8 +6,8 @@ import { cachedBots, loadBotsCache } from "../lists/bots.ts";
 import type { Bot } from "../lists/bots-state.ts";
 import type { CloudflareState } from "./cloudflare-state.ts";
 import {
-  checkCreate, checkEdit, checkPublicUrl, enabledRequest, normalizeUrl, refusal, withPublicUrl, withSavedWebhook, withoutWebhook,
-  type CreatedWebhook, type Signing, type UpdateWebhookRequest, type Webhook, type WebhookDraft, type WebhookError, type WebhooksState,
+  checkCreate, checkEdit, checkPublicUrl, enabledRequest, normalizeUrl, outcomeText, refusal, withPage, withPublicUrl, withSavedWebhook, withoutWebhook,
+  type CallLog, type CreatedWebhook, type Signing, type UpdateWebhookRequest, type Webhook, type WebhookCalls, type WebhookDraft, type WebhookError, type WebhooksState,
 } from "./webhooks-state.ts";
 
 type StateEdit = (edit: (state: WebhooksState) => WebhooksState) => void;
@@ -128,11 +128,11 @@ function AddForm({ bots, update, close, created }: { bots: Bot[]; update: StateE
   </form>;
 }
 
-/// What a webhook's row shows below its name: nothing more, its edit form,
+/// What a webhook's row shows below its name: nothing more, its log, its edit form,
 /// or the question before it is deleted.
-type RowMode = { kind: "view" } | { kind: "edit"; draft: WebhookDraft } | { kind: "delete" };
+type RowMode = { kind: "view" } | { kind: "log" } | { kind: "edit"; draft: WebhookDraft } | { kind: "delete" };
 
-/// One webhook: its name, URL and state, with Copy, Edit, Delete and whether it is on.
+/// One webhook: its name, URL and state, with Copy, Log, Edit, Delete and whether it is on.
 function WebhookRow({ webhook, bots, update }: { webhook: Webhook; bots: Bot[]; update: StateEdit }) {
   const [mode, setMode] = useState<RowMode>({ kind: "view" });
   const [error, setError] = useState<WebhookError | null>(null);
@@ -181,15 +181,17 @@ function WebhookRow({ webhook, bots, update }: { webhook: Webhook; bots: Bot[]; 
     <div className="dsecret-top">
       <Icon name="webhook" size={16} />
       <span className="tt"><b>{webhook.name}</b><small className="dmono">{webhook.url}</small><small>{facts}</small></span>
-      {mode.kind === "view" && <>
+      {(mode.kind === "view" || mode.kind === "log") && <>
         <CopyAction label="Copy URL" text={webhook.url} />
+        <IconAction icon={mode.kind === "log" ? "x" : "scroll"} label={mode.kind === "log" ? "Hide calls" : "Show calls"} disabled={busy} run={() => { setError(null); setMode({ kind: mode.kind === "log" ? "view" : "log" }); }} />
         <IconAction icon="edit" label="Edit" disabled={busy} run={edit} />
         <IconAction icon="remove" label="Delete" disabled={busy} run={() => { setError(null); setMode({ kind: "delete" }); }} />
         <button type="button" className="dswitch" role="switch" aria-label={`Use ${webhook.name}`} aria-checked={webhook.enabled} disabled={busy} onClick={() => void send(enabledRequest(webhook, !webhook.enabled))} />
       </>}
     </div>
     {mode.kind !== "edit" && webhook.prompt !== null && <div className="dmuted dsecret-under">{webhook.prompt}</div>}
-    {mode.kind === "view" && error && <div className="derr dsecret-under" role="alert">{error.message}</div>}
+    {(mode.kind === "view" || mode.kind === "log") && error && <div className="derr dsecret-under" role="alert">{error.message}</div>}
+    {mode.kind === "log" && <CallsLog id={webhook.id} />}
     {mode.kind === "edit" && <form className="dsecret-edit" aria-label={`Edit ${webhook.name}`} onSubmit={e => { e.preventDefault(); save(mode.draft); }}>
       <WebhookFields id={`webhook-${webhook.id}`} draft={mode.draft} signing={webhook.has_secret ? SIGNED : UNSIGNED} bots={bots} busy={busy} error={error} focus={true} change={draft => setMode({ kind: "edit", draft })} />
       <FormEnd submit="Save" busy={busy ? "Saving…" : null} ready={true} error={mistake(error, "form")} cancel={close} />
@@ -201,6 +203,49 @@ function WebhookRow({ webhook, bots, update }: { webhook: Webhook; bots: Bot[]; 
         <button type="button" className="dbtn warn small" onClick={() => void remove()}>Delete</button>
       </>}
     </div>}
+  </div>;
+}
+
+/// Who called a webhook in the last 7 days, newest first, a page at a time.
+function CallsLog({ id }: { id: string }) {
+  const [log, setLog] = useState<CallLog>({ kind: "loading" });
+  const [older, setOlder] = useState<{ busy: boolean; error: string }>({ busy: false, error: "" });
+
+  useEffect(() => {
+    let live = true;
+    invoke<WebhookCalls | null>("list_webhook_calls", { id, before: null }).then(
+      page => { if (live) setLog(shown => withPage(shown, page)); },
+      error => { if (live) setLog({ kind: "failed", message: refusal(error).message }); },
+    );
+    return () => { live = false; };
+  }, [id]);
+
+  const showOlder = async (before: number) => {
+    setOlder({ busy: true, error: "" });
+    try {
+      const page = await invoke<WebhookCalls | null>("list_webhook_calls", { id, before });
+      setLog(shown => withPage(shown, page));
+      setOlder({ busy: false, error: "" });
+    } catch (error) { setOlder({ busy: false, error: refusal(error).message }); }
+  };
+
+  if (log.kind === "loading") return <div className="dmuted dsecret-under" role="status"><Spinner /> Reading the calls…</div>;
+  if (log.kind === "unsupported") return <div className="dmuted dsecret-under">Update the server to see the calls.</div>;
+  if (log.kind === "failed") return <div className="derr dsecret-under" role="alert">{log.message}</div>;
+
+  const last = log.calls.at(-1);
+  if (last === undefined) return <div className="dmuted dsecret-under">No calls in the last 7 days.</div>;
+
+  return <div className="dhook-calls">
+    <ul aria-label="Calls in the last 7 days">{log.calls.map(call => <li key={call.id}>
+      <time dateTime={new Date(call.at).toISOString()}>{formatTime(call.at)}</time>
+      <span><b className="dmono">{call.address ?? "Unknown address"}</b><small>{[call.event, call.agent].filter(part => part !== null).join(" · ")}</small></span>
+      <span className={call.outcome === "accepted" ? "dmuted" : "derr"}>{outcomeText(call.outcome)}</span>
+    </li>)}</ul>
+    <div className="dhook-end">
+      <span className={older.error ? "derr" : "dmuted"} role={older.error ? "alert" : undefined}>{older.error || "Calls are kept for 7 days."}</span>
+      {log.more && <button type="button" className="dbtn quiet small" disabled={older.busy} onClick={() => void showOlder(last.id)}>{older.busy ? "Reading…" : "Show older"}</button>}
+    </div>
   </div>;
 }
 
@@ -245,4 +290,8 @@ function mistake(error: WebhookError | null, field: WebhookError["field"]): stri
 
 function formatDate(ms: number): string {
   return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function formatTime(ms: number): string {
+  return new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
 }

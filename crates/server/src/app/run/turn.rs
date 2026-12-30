@@ -963,7 +963,20 @@ impl App {
         let mut said = mcp.said;
         said.extend(composio.said);
         let app_tools: Vec<_> = composio.tools.into_iter().chain(mcp.tools).collect();
-        let app_tools = if untrusted {
+        let webhook_turn = message
+            .woken
+            .as_ref()
+            .is_some_and(|woken| woken.rule == wake::Rule::Webhook);
+        let app_tools = if webhook_turn {
+            // Webhook turns are untrusted, but may read through added MCP servers
+            // whose tools are marked read-only (e.g., verifying a webhook against its source).
+            app_tools
+                .into_iter()
+                .filter(|tool| {
+                    permissions::is_strictly_read_only(tool.name(), &composio.hinted, &said)
+                })
+                .collect()
+        } else if untrusted {
             permissions::read_tools_only(app_tools, &composio.hinted)
         } else {
             app_tools

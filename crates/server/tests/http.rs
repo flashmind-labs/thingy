@@ -12,8 +12,9 @@ use thingy_server::{
     api::{http, peer},
     app::{App, Reach, ServerTools, UserNotice},
     protocol::{
-        AckNotice, AppEvent, GetCustomInstructions, Health, ListSessions, Notice,
-        SetCustomInstructions,
+        AckNotice, AppEvent, CreateWebhook, GetCustomInstructions, Health, ListSessions,
+        ListWebhookCalls, Notice, SecretText, SetCustomInstructions, UpdateWebhook,
+        WebhookCallOutcome,
         client::{Client, Events},
     },
     push::Pulse,
@@ -409,4 +410,119 @@ async fn an_iroh_client_connects_again_after_the_server_restarts() {
     })
     .await
     .expect("the client reaches the restarted server");
+}
+
+#[tokio::test]
+async fn a_webhook_logs_its_calls_for_seven_days() {
+    let h = Harness::new().await;
+    let c = h.client();
+    let made = c
+        .call(&CreateWebhook {
+            name: "Deploys".into(),
+            custom_domain: None,
+            secret: Some(SecretText::new("fake-secret")),
+            generate_secret: false,
+            prompt: None,
+            chat_id: None,
+            bot_id: None,
+        })
+        .await
+        .expect("the webhook is made")
+        .webhook;
+    let read = ListWebhookCalls {
+        webhook: made.id.clone(),
+        before: None,
+    };
+
+    let url = format!("{}{}", h.apps.url(), made.url);
+    let _ = thingy_proto::https::crypto_provider().install_default();
+    let http = reqwest::Client::new();
+    let post = |secret: &'static str| {
+        http.post(&url)
+            .header("CF-Connecting-IP", "203.0.113.7")
+            .header("User-Agent", "Deployer/1.0")
+            .header("X-Webhook-Secret", secret)
+            .body(r#"{"type": "deploy.failed"}"#)
+            .send()
+    };
+
+    assert_eq!(post("wrong").await.expect("an answer").status(), 401);
+    assert_eq!(post("fake-secret").await.expect("an answer").status(), 202);
+    c.call(&UpdateWebhook {
+        id: made.id.clone(),
+        name: None,
+        custom_domain: None,
+        clear_custom_domain: false,
+        secret: None,
+        clear_secret: false,
+        prompt: None,
+        clear_prompt: false,
+        bot_id: None,
+        clear_bot: false,
+        enabled: Some(false),
+    })
+    .await
+    .expect("the webhook is switched off");
+    assert_eq!(post("fake-secret").await.expect("an answer").status(), 404);
+
+    let log = c.call(&read).await.expect("the log answers");
+    let outcomes: Vec<_> = log.calls.iter().map(|call| call.outcome).collect();
+    assert_eq!(
+        outcomes,
+        [
+            WebhookCallOutcome::Off,
+            WebhookCallOutcome::Accepted,
+            WebhookCallOutcome::BadSignature
+        ]
+    );
+    assert!(!log.more);
+    for call in &log.calls {
+        assert_eq!(call.address.as_deref(), Some("203.0.113.7"));
+        assert_eq!(call.agent.as_deref(), Some("Deployer/1.0"));
+        assert_eq!(call.event.as_deref(), Some("deploy.failed"));
+    }
+
+    // Another account does not read it.
+    let others = h.app.store.webhook_calls("bob", &made.id, None).await;
+    assert!(others.expect("the log is looked up").is_none());
+
+    // Two calls grow old: one is a week old, the other nearly.
+    let mut db = h._db.connection().await.expect("a connection");
+    for (call, age) in [
+        (&log.calls[2], "7 days"),
+        (&log.calls[1], "6 days 23 hours"),
+    ] {
+        sqlx::query("UPDATE webhook_calls SET at = now() - $2::text::interval WHERE id = $1")
+            .bind(call.id)
+            .bind(age)
+            .execute(&mut db)
+            .await
+            .expect("the call is older");
+    }
+    let left = c.call(&read).await.expect("the log answers");
+    assert_eq!(left.calls.len(), 2);
+    assert_eq!(h.app.store.purge_webhook_calls().await.expect("a purge"), 1);
+
+    // A log longer than a page comes in parts, each call once.
+    sqlx::query(
+        "INSERT INTO webhook_calls (webhook_id, outcome)
+         SELECT $1, 'accepted' FROM generate_series(1, 60)",
+    )
+    .bind(&made.id)
+    .execute(&mut db)
+    .await
+    .expect("more calls");
+    let first = c.call(&read).await.expect("the log answers");
+    assert!(first.more);
+    let last = first.calls.last().expect("a full page").id;
+    let rest = c
+        .call(&ListWebhookCalls {
+            webhook: made.id,
+            before: Some(last),
+        })
+        .await
+        .expect("the older calls answer");
+    assert!(!rest.more);
+    assert_eq!(first.calls.len() + rest.calls.len(), 62);
+    assert!(rest.calls.iter().all(|call| call.id < last));
 }

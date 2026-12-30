@@ -117,6 +117,7 @@ sample_values! {
     AddressProblem => [AddressProblem::Missing, AddressProblem::NotHttps,
         AddressProblem::PublishAgain, AddressProblem::Unknown]
     ModelUse => [ModelUse::Chat, ModelUse::Voice, ModelUse::Unknown]
+    WebhookCallOutcome => [WebhookCallOutcome::Accepted, WebhookCallOutcome::BadSignature, WebhookCallOutcome::Unknown]
     AgentName => [AgentName::ChatTurn, AgentName::MemoryKeeper, AgentName::Unknown]
     UsageGroup => [UsageGroup::Agent, UsageGroup::Model, UsageGroup::Provider, UsageGroup::Chat]
     UsageSubject => [

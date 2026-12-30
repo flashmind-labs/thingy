@@ -16,6 +16,7 @@ import type { BarEvent } from "../chat/runs.ts";
 import { THINKING_LEVELS, type ThinkingLevel } from "../chat/thinking-state.ts";
 import type { BrowserAct, BrowserView } from "../chat/browser-state.ts";
 import { parseMapCard, parseTripCard } from "../chat/shown-state.ts";
+import type { WebhookCall } from "../settings/webhooks-state.ts";
 
 export class WebChannel<T = unknown> {
   private static nextId = 1;
@@ -709,6 +710,9 @@ function peopleView(people: ServerPeople): People {
     invites: people.invites.map(invite => ({ ...invite, expires_at: at(invite.expires_at) })),
   };
 }
+
+/// `ListWebhookCalls`' answer as it is on the wire.
+interface WireWebhookCalls { calls: (Omit<WebhookCall, "at"> & { at: WireTime })[]; more: boolean }
 
 function parseExpiresIn(expiresAt: unknown, fallback = 600): number {
   if (typeof expiresAt === "number" && Number.isFinite(expiresAt)) {
@@ -1478,6 +1482,10 @@ export async function webInvoke<T = unknown>(
       })) as T;
     case "delete_webhook":
       return (await client.call("DeleteWebhook", { id: strArg(args, "id") })) as T;
+    case "list_webhook_calls": {
+      const page = await client.call<WireWebhookCalls>("ListWebhookCalls", { webhook: strArg(args, "id"), before: typeof args.before === "number" ? args.before : null });
+      return { ...page, calls: page.calls.map(call => ({ ...call, at: call.at.secs_since_epoch * 1000 })) } as T;
+    }
 
     case "list_people":
       // A server from before people does not know the request: null, as the app answers.

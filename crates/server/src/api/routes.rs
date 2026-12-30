@@ -271,6 +271,7 @@ pub fn router() -> Router {
         .call(super::webhooks::create_webhook)
         .call(super::webhooks::update_webhook)
         .call(super::webhooks::delete_webhook)
+        .call(super::webhooks::list_webhook_calls)
         .call(super::webhooks::set_public_url)
         .call(super::listeners::list_listeners)
         .stream(super::listeners::watch_listener)

@@ -1,10 +1,17 @@
 //! Inbound webhooks configured per user.
 
 use super::Store;
+use crate::protocol::{WebhookCall, WebhookCallOutcome, WebhookCalls};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use sqlx::Row;
+use std::time::SystemTime;
 use uuid::Uuid;
+
+/// How many days the calls of a webhook are kept.
+const CALL_DAYS: i32 = 7;
+/// How many calls one page of the log holds.
+const CALLS_PAGE: usize = 50;
 
 /// One configured inbound webhook.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +52,17 @@ pub struct UpdateWebhook<'a> {
     pub chat_id: Option<Option<&'a str>>,
     pub bot_id: Option<Option<&'a str>>,
     pub enabled: Option<bool>,
+}
+
+/// One call of a webhook, to be put in its log.
+#[derive(Debug, Clone)]
+pub struct NewWebhookCall<'a> {
+    pub webhook_id: &'a str,
+    pub address: Option<&'a str>,
+    /// The caller's `User-Agent`.
+    pub agent: Option<&'a str>,
+    pub event: Option<&'a str>,
+    pub outcome: WebhookCallOutcome,
 }
 
 fn decode_row(row: sqlx::postgres::PgRow) -> Result<WebhookRow> {
@@ -197,5 +215,78 @@ impl Store {
             .await?;
 
         Ok(())
+    }
+
+    /// Puts a call in its webhook's log.
+    pub async fn add_webhook_call(&self, call: NewWebhookCall<'_>) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO webhook_calls (webhook_id, address, agent, event, outcome)
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(call.webhook_id)
+        .bind(call.address)
+        .bind(call.agent)
+        .bind(call.event)
+        .bind(<&str>::from(call.outcome))
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    /// One page of the log of a webhook owned by `user_id`, newest first, of the calls older
+    /// than call `before`. `None` when the user has no such webhook.
+    pub async fn webhook_calls(
+        &self,
+        user_id: &str,
+        webhook_id: &str,
+        before: Option<i64>,
+    ) -> Result<Option<WebhookCalls>> {
+        if self.get_webhook(user_id, webhook_id).await?.is_none() {
+            return Ok(None);
+        }
+
+        let rows = sqlx::query(
+            "SELECT id, at, address, agent, event, outcome FROM webhook_calls
+             WHERE webhook_id = $1 AND ($2::bigint IS NULL OR id < $2)
+               AND at > now() - make_interval(days => $3)
+             ORDER BY id DESC LIMIT $4",
+        )
+        .bind(webhook_id)
+        .bind(before)
+        .bind(CALL_DAYS)
+        // One more than a page tells whether there are older calls.
+        .bind(i64::try_from(CALLS_PAGE + 1)?)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let more = rows.len() > CALLS_PAGE;
+        let calls = rows
+            .into_iter()
+            .take(CALLS_PAGE)
+            .map(|row| {
+                Ok(WebhookCall {
+                    id: row.try_get("id")?,
+                    at: SystemTime::from(row.try_get::<DateTime<Utc>, _>("at")?),
+                    address: row.try_get("address")?,
+                    agent: row.try_get("agent")?,
+                    event: row.try_get("event")?,
+                    outcome: row.try_get::<&str, _>("outcome")?.parse()?,
+                })
+            })
+            .collect::<Result<_>>()?;
+
+        Ok(Some(WebhookCalls { calls, more }))
+    }
+
+    /// Deletes the calls older than `CALL_DAYS` from the logs of all webhooks.
+    pub async fn purge_webhook_calls(&self) -> Result<u64> {
+        let purged =
+            sqlx::query("DELETE FROM webhook_calls WHERE at <= now() - make_interval(days => $1)")
+                .bind(CALL_DAYS)
+                .execute(&self.pool)
+                .await?;
+
+        Ok(purged.rows_affected())
     }
 }

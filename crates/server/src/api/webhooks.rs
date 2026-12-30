@@ -5,12 +5,13 @@ use crate::{
     app::App,
     memory::memories::clip,
     protocol::{
-        ApiError, CreateWebhook, CreatedWebhook, DeleteWebhook, ListWebhooks, SetPublicUrl,
-        UpdateWebhook as UpdateWebhookReq, WebhookInfo, WebhooksState,
+        ApiError, CreateWebhook, CreatedWebhook, DeleteWebhook, ListWebhookCalls, ListWebhooks,
+        SetPublicUrl, UpdateWebhook as UpdateWebhookReq, WebhookCallOutcome, WebhookCalls,
+        WebhookInfo, WebhooksState,
     },
     routines::callback::{self, Ended},
     routines::events::{AppEvent, DedupeKey, EventApp, EventKind, Source, submit},
-    store::{NewWebhook, UpdateWebhook, WebhookRow},
+    store::{NewWebhook, NewWebhookCall, UpdateWebhook, WebhookRow},
     tools::webhooks::validate_custom_domain,
 };
 use axum::{
@@ -25,7 +26,7 @@ use hmac::{Hmac, Mac};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::Sha256;
-use std::{sync::Arc, time::SystemTime};
+use std::{net::IpAddr, sync::Arc, time::SystemTime};
 use uuid::Uuid;
 
 /// Maximum accepted inbound webhook body (1 MiB).
@@ -34,13 +35,16 @@ pub(crate) const MAX_BODY_BYTES: usize = 1024 * 1024;
 const PREVIEW_CHARS: usize = 500;
 /// Maximum characters of payload handed directly to a woken webhook turn.
 const WAKE_PAYLOAD_CHARS: usize = 4000;
+/// Maximum characters of the caller's program and of the event name kept in the log.
+const LOGGED_CHARS: usize = 200;
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// Handles `POST /webhooks/{token}`.
+/// Handles `POST /webhooks/{token}`, called from the address `caller` when it is known.
 pub(crate) async fn receive(
     app: Arc<App>,
     token: String,
+    caller: Option<IpAddr>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
@@ -57,14 +61,8 @@ pub(crate) async fn receive(
     }
 
     let webhook = match app.store.get_webhook_by_token(&token).await {
-        Ok(Some(row)) if row.enabled => row,
-        Ok(_) => {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(json!({ "error": "webhook not found" })),
-            )
-                .into_response();
-        }
+        Ok(Some(row)) => row,
+        Ok(None) => return not_found(),
         Err(error) => {
             log::warn!("webhooks: lookup failed: {error:#}");
             return (
@@ -75,9 +73,31 @@ pub(crate) async fn receive(
         }
     };
 
+    let raw: Value = serde_json::from_slice(&body).unwrap_or_else(|_| {
+        let text = String::from_utf8_lossy(&body);
+        json!({ "text": text })
+    });
+    let event_name = event_name(&headers, &raw);
+    let logged = |outcome| {
+        log_call(
+            &app,
+            &webhook,
+            caller,
+            &headers,
+            event_name.as_deref(),
+            outcome,
+        )
+    };
+
+    if !webhook.enabled {
+        logged(WebhookCallOutcome::Off).await;
+        return not_found();
+    }
+
     if let Some(secret) = webhook.secret.as_deref()
         && !verify_secret(secret, &headers, &body)
     {
+        logged(WebhookCallOutcome::BadSignature).await;
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid webhook signature or secret" })),
@@ -86,7 +106,7 @@ pub(crate) async fn receive(
     }
 
     let delivery_id = delivery_id(&headers);
-    let event = build_event(&webhook, &delivery_id, &headers, &body);
+    let event = build_event(&webhook, &delivery_id, event_name.as_deref(), raw);
 
     if let Err(error) = app.store.touch_webhook_triggered(&webhook.id).await {
         log::warn!("webhooks: failed to update last_triggered_at: {error:#}");
@@ -100,6 +120,7 @@ pub(crate) async fn receive(
         .prompt
         .as_deref()
         .is_some_and(|text| !text.trim().is_empty());
+    let mut outcome = WebhookCallOutcome::Accepted;
     let direct_wake = webhook.bot_id.is_some() || has_prompt || chat.is_some();
 
     if direct_wake && let Some(user) = app.user(&webhook.user_id) {
@@ -122,20 +143,35 @@ pub(crate) async fn receive(
                 "payload": raw_text,
             }),
         };
-        if let Err(error) = crate::routines::wake::wake_webhook(
+        let woken = crate::routines::wake::wake_or_queue_webhook(
             &app,
             &user,
+            &webhook.id,
             webhook.bot_id.as_deref(),
             chat,
             wake_event,
         )
-        .await
-        {
-            log::warn!("webhooks: failed to wake webhook {}: {error:#}", webhook.id);
+        .await;
+
+        match woken {
+            Ok(crate::routines::wake::WebhookWake::Accepted) => {}
+            Ok(crate::routines::wake::WebhookWake::Dropped) => {
+                log::warn!(
+                    "webhooks: delivery not started (server restarting or queue full); webhook_id={}",
+                    webhook.id
+                );
+                outcome = WebhookCallOutcome::Failed;
+            }
+            Err(error) => {
+                log::warn!("webhooks: failed to wake webhook {}: {error:#}", webhook.id);
+                outcome = WebhookCallOutcome::Failed;
+            }
         }
     } else {
         submit(&app, &webhook.user_id, event).await;
     }
+
+    logged(outcome).await;
 
     (
         StatusCode::ACCEPTED,
@@ -145,6 +181,44 @@ pub(crate) async fn receive(
         })),
     )
         .into_response()
+}
+
+fn not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({ "error": "webhook not found" })),
+    )
+        .into_response()
+}
+
+/// Puts a call in the webhook's log. A log that cannot be written stops no delivery.
+async fn log_call(
+    app: &App,
+    webhook: &WebhookRow,
+    caller: Option<IpAddr>,
+    headers: &HeaderMap,
+    event: Option<&str>,
+    outcome: WebhookCallOutcome,
+) {
+    let address = caller.map(|ip| ip.to_canonical().to_string());
+    let agent =
+        header_str(headers, header::USER_AGENT.as_str()).map(|agent| clip(agent, LOGGED_CHARS));
+    // Postgres keeps no NUL in a text, and JSON can hold one.
+    let event = event.map(|event| clip(&event.replace('\0', ""), LOGGED_CHARS));
+
+    let call = NewWebhookCall {
+        webhook_id: &webhook.id,
+        address: address.as_deref(),
+        agent: agent.as_deref(),
+        event: event.as_deref(),
+        outcome,
+    };
+    if let Err(error) = app.store.add_webhook_call(call).await {
+        log::warn!(
+            "webhooks: failed to log a call of {}: {error:#}",
+            webhook.id
+        );
+    }
 }
 
 /// What the address of a `wake_me` call says; any other webhook's is not read.
@@ -300,23 +374,22 @@ fn delivery_id(headers: &HeaderMap) -> String {
         .unwrap_or_else(|| Uuid::new_v4().to_string())
 }
 
+/// What the caller names the event it sends, in a header or the payload.
+fn event_name(headers: &HeaderMap, raw: &Value) -> Option<String> {
+    header_str(headers, "x-github-event")
+        .or_else(|| header_str(headers, "x-webhook-event"))
+        .or_else(|| raw.get("event").and_then(Value::as_str))
+        .or_else(|| raw.get("type").and_then(Value::as_str))
+        .map(str::to_owned)
+}
+
 fn build_event(
     webhook: &WebhookRow,
     delivery_id: &str,
-    headers: &HeaderMap,
-    body: &[u8],
+    event_name: Option<&str>,
+    raw: Value,
 ) -> AppEvent {
-    let raw: Value = serde_json::from_slice(body).unwrap_or_else(|_| {
-        let text = String::from_utf8_lossy(body);
-        json!({ "text": text })
-    });
-
-    let event_type = header_str(headers, "x-github-event")
-        .or_else(|| header_str(headers, "x-webhook-event"))
-        .or_else(|| raw.get("event").and_then(Value::as_str))
-        .or_else(|| raw.get("type").and_then(Value::as_str));
-
-    let summary = match event_type {
+    let summary = match event_name {
         Some(kind) => format!("Webhook {}: {}", webhook.name, kind),
         None => format!("Webhook {}", webhook.name),
     };
@@ -601,6 +674,17 @@ pub(super) async fn delete_webhook(cx: Cx, DeleteWebhook { id }: DeleteWebhook) 
         true => Ok(()),
         false => Err(ApiError::NotFound {}),
     }
+}
+
+pub(super) async fn list_webhook_calls(
+    cx: Cx,
+    ListWebhookCalls { webhook, before }: ListWebhookCalls,
+) -> Reply<WebhookCalls> {
+    cx.app
+        .store
+        .webhook_calls(cx.user.id(), &webhook, before)
+        .await?
+        .ok_or(ApiError::NotFound {})
 }
 
 pub(super) async fn set_public_url(

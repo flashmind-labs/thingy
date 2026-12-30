@@ -313,7 +313,7 @@ pub struct Remembered {
 }
 
 /// Deletes memories of every user whose days ended a while ago, and switches off skills nobody
-/// loaded for `SKILL_IDLE`, once an hour.
+/// loaded for `SKILL_IDLE`, and empties the webhooks' logs of old calls, once an hour.
 pub fn start_purge(app: Arc<App>) {
     tokio::spawn(async move {
         let mut interval = interval(PURGE_SWEEP);
@@ -331,6 +331,12 @@ pub fn start_purge(app: Arc<App>) {
                 Ok(0) => {}
                 Ok(retired) => log::info!("switched off {retired} unused skills"),
                 Err(error) => log::warn!("unable to switch off unused skills: {error}"),
+            }
+
+            match app.store.purge_webhook_calls().await {
+                Ok(0) => {}
+                Ok(purged) => log::info!("purged {purged} old webhook calls"),
+                Err(error) => log::warn!("unable to purge old webhook calls: {error}"),
             }
         }
     });

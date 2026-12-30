@@ -497,6 +497,7 @@ pub fn run_with(context: tauri::Context) {
             settings::webhooks::create_webhook,
             settings::webhooks::update_webhook,
             settings::webhooks::delete_webhook,
+            settings::webhooks::list_webhook_calls,
             settings::webhooks::set_public_url,
             settings::webhooks::get_cloudflare,
             settings::webhooks::connect_cloudflare,

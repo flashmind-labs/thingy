@@ -109,6 +109,34 @@ pub enum ModelUse {
     Unknown,
 }
 
+/// What came of a call of a webhook.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::IntoStaticStr,
+    strum::EnumString,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum WebhookCallOutcome {
+    /// Thingy took the event.
+    Accepted,
+    /// Refused: its signature or secret was missing or wrong.
+    BadSignature,
+    /// Refused: the webhook was switched off.
+    Off,
+    /// Taken, but Thingy did not start on it: its chat was busy, or something broke.
+    Failed,
+    /// An outcome this app does not know.
+    #[serde(other)]
+    Unknown,
+}
+
 ffi_structs! {
     /// The models the assistant runs on, and whether the caller, its owner,
     /// may change them.
@@ -334,6 +362,27 @@ ffi_structs! {
         pub last_triggered_at: Option<SystemTime>,
         pub created_at: SystemTime,
         pub updated_at: SystemTime,
+    }
+
+    /// One call of a webhook, as its log lists it.
+    pub struct WebhookCall {
+        /// Rises with each call, to ask for the calls before this one.
+        pub id: i64,
+        pub at: SystemTime,
+        /// The caller's IP address; `None` when the server did not see it.
+        pub address: Option<String>,
+        /// The caller's `User-Agent`.
+        pub agent: Option<String>,
+        /// What the caller named the event.
+        pub event: Option<String>,
+        pub outcome: WebhookCallOutcome,
+    }
+
+    /// One page of a webhook's log, newest first.
+    pub struct WebhookCalls {
+        pub calls: Vec<WebhookCall>,
+        /// Whether there are older calls.
+        pub more: bool,
     }
 
     /// The server's public URL, local HTTP origin, and the caller's webhooks.

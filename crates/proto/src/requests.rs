@@ -2161,4 +2161,8 @@ requests! {
     /// Replaces what the caller picked for `chat`. A turn still runs on what its own request
     /// says, so an app sends the picks along.
     631 SetChatPick { chat: Uuid, pick: ChatPick } => Call<()>
+    /// The calls of the caller's webhook `webhook` in the last 7 days, newest first, a page at a
+    /// time: those before call `before`, or the latest. Servers from before it do not answer it,
+    /// and the app says so.
+    640 ListWebhookCalls { webhook: String, before: Option<i64> } => Call<WebhookCalls>
 }

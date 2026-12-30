@@ -10,7 +10,8 @@ use serde::Serialize;
 use thingy_desktop_core::thingy::epoch_ms;
 use thingy_proto::{
     ApiError, CloudflarePublished, CloudflareState, CreateWebhook, CreatedWebhook, DeleteWebhook,
-    ListWebhooks, SecretText, SetPublicUrl, UpdateWebhook, WebhookInfo, WebhooksState,
+    ListWebhookCalls, ListWebhooks, SecretText, SetPublicUrl, UpdateWebhook, WebhookCall,
+    WebhookCallOutcome, WebhookCalls, WebhookInfo, WebhooksState,
 };
 
 /// One inbound webhook as Settings lists it. Times are epoch milliseconds.
@@ -45,6 +46,46 @@ impl From<WebhookInfo> for WebhookView {
             last_triggered_at: info.last_triggered_at.map(epoch_ms),
             created_at: epoch_ms(info.created_at),
             updated_at: epoch_ms(info.updated_at),
+        }
+    }
+}
+
+/// One call in a webhook's log. The time is epoch milliseconds.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct WebhookCallView {
+    pub id: i64,
+    pub at: u64,
+    pub address: Option<String>,
+    pub agent: Option<String>,
+    pub event: Option<String>,
+    pub outcome: WebhookCallOutcome,
+}
+
+impl From<WebhookCall> for WebhookCallView {
+    fn from(call: WebhookCall) -> Self {
+        Self {
+            id: call.id,
+            at: epoch_ms(call.at),
+            address: call.address,
+            agent: call.agent,
+            event: call.event,
+            outcome: call.outcome,
+        }
+    }
+}
+
+/// One page of a webhook's log, newest first.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct WebhookCallsView {
+    pub calls: Vec<WebhookCallView>,
+    pub more: bool,
+}
+
+impl From<WebhookCalls> for WebhookCallsView {
+    fn from(page: WebhookCalls) -> Self {
+        Self {
+            calls: page.calls.into_iter().map(WebhookCallView::from).collect(),
+            more: page.more,
         }
     }
 }
@@ -154,6 +195,24 @@ pub async fn update_webhook(
 #[tauri::command]
 pub async fn delete_webhook(thingy: Service<'_>, id: String) -> Result<()> {
     plain(thingy.call(DeleteWebhook { id }).await)
+}
+
+/// A page of the calls of webhook `id`, those before call `before` or the latest; `None` on
+/// servers from before the log.
+#[tauri::command]
+pub async fn list_webhook_calls(
+    thingy: Service<'_>,
+    id: String,
+    before: Option<i64>,
+) -> Result<Option<WebhookCallsView>> {
+    let request = ListWebhookCalls {
+        webhook: id,
+        before,
+    };
+    match thingy.call(request).await {
+        Err(e) if unknown_op(&e) => Ok(None),
+        answer => plain(answer).map(|page| Some(WebhookCallsView::from(page))),
+    }
 }
 
 #[tauri::command]

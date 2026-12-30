@@ -135,6 +135,8 @@ pub struct App {
     desktops: Arc<desktop::Desktops>,
     /// Routines whose waiting work is starting (see `crate::routines::waits`).
     pub(crate) resuming: crate::routines::waits::Resuming,
+    /// Bounded per-chat FIFO queues for inbound webhooks waiting on a busy chat.
+    pub(crate) webhook_waiters: crate::routines::wake::WebhookWaiters,
     /// Set once the server starts stopping.
     shutting_down: AtomicBool,
     /// Set once the server stops taking prompts, to let running turns end.
@@ -470,6 +472,7 @@ impl App {
             compactions: PerChat::default(),
             pictures: Pictures::default(),
             resuming: Default::default(),
+            webhook_waiters: Default::default(),
         })
     }
 

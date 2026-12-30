@@ -6,5 +6,6 @@ mod limit;
 mod route;
 mod store;
 
+pub(crate) use route::client_ip;
 pub use route::{Reports, routes};
 pub use store::{R2, ReportStore};

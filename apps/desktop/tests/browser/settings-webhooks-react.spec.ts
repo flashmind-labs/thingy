@@ -15,6 +15,9 @@ async function openWebhooks(page: Page) {
   return sheet;
 }
 
+const accepted = { id: 60, at, address: "203.0.113.7", agent: "TwilioProxy/1.1", event: "message.received", outcome: "accepted" };
+const refused = { id: 11, at: at - 60_000, address: null, agent: null, event: null, outcome: "bad_signature" };
+
 const calls = (page: Page, command: string) => page.evaluate(name => window.__navigation.calls().filter(c => c.command === name).map(c => c.args), command);
 
 test("a webhook is added with a generated secret, shown once", async ({ page }) => {
@@ -42,4 +45,30 @@ test("a webhook is added with a generated secret, shown once", async ({ page }) 
   await expect(secret).toContainText("fake-generated");
   await secret.getByRole("button", { name: "Dismiss" }).click();
   await expect(sheet.getByText("fake-generated")).toHaveCount(0);
+});
+
+test("a webhook shows who called it, a page at a time", async ({ page }) => {
+  await openDesktop(page, { ...base, list_webhook_calls: { calls: [accepted], more: true } });
+  const sheet = await openWebhooks(page);
+  const row = sheet.getByRole("group", { name: "Deploys" });
+  await row.getByRole("button", { name: "Show calls" }).click();
+
+  const log = row.getByRole("list", { name: "Calls in the last 7 days" }).getByRole("listitem");
+  await expect(log).toHaveCount(1);
+  await expect(log).toContainText("203.0.113.7");
+  await expect(log).toContainText("message.received · TwilioProxy/1.1");
+  await expect(log).toContainText("Accepted");
+
+  await page.evaluate(value => window.__navigation.respond("list_webhook_calls", value), { calls: [refused], more: false });
+  await row.getByRole("button", { name: "Show older" }).click();
+  await expect(log).toHaveCount(2);
+  await expect(log.nth(1)).toContainText("Unknown address");
+  await expect(log.nth(1)).toContainText("Refused: wrong signature");
+  await expect(row.getByRole("button", { name: "Show older" })).toHaveCount(0);
+  expect(await calls(page, "list_webhook_calls")).toEqual([{ id: "w1", before: null }, { id: "w1", before: 60 }]);
+
+  await row.getByRole("button", { name: "Hide calls" }).click();
+  await page.evaluate(() => window.__navigation.respond("list_webhook_calls", null));
+  await row.getByRole("button", { name: "Show calls" }).click();
+  await expect(row).toContainText("Update the server to see the calls.");
 });

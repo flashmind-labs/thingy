@@ -20,12 +20,14 @@ use crate::{
         },
     },
     push::{Device, Events, Hub, Pulse, notices},
+    reports::client_ip,
     routines::callback,
 };
 use anyhow::Result;
 use axum::{
+    Extension,
     body::{Body, to_bytes},
-    extract::{Path, Query, State},
+    extract::{ConnectInfo, Path, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -95,7 +97,7 @@ pub async fn serve(
     service: axum::Router,
     stop: impl Future<Output = ()> + Send + 'static,
 ) -> Result<()> {
-    // The peer's address, which the reports route reads.
+    // The peer's address, which the reports and webhooks routes read.
     axum::serve(
         listener,
         service.into_make_service_with_connect_info::<SocketAddr>(),
@@ -174,6 +176,8 @@ async fn webhook(
     State(service): State<Arc<Service>>,
     Path(token): Path<String>,
     Query(work): Query<api::webhooks::EndedWork>,
+    // A request over iroh has none.
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
@@ -185,7 +189,9 @@ async fn webhook(
         return api::webhooks::work_ended(&service.app, &token, work, &body).await;
     }
 
-    api::webhooks::receive(service.app.clone(), token, headers, body).await
+    let peer = peer.map(|Extension(ConnectInfo(address))| address.ip());
+    let caller = client_ip(&headers, peer);
+    api::webhooks::receive(service.app.clone(), token, caller, headers, body).await
 }
 
 async fn server_info(State(service): State<Arc<Service>>) -> Response {

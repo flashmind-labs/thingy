@@ -26,6 +26,44 @@ export interface CreatedWebhook {
   generated_secret: string | null;
 }
 
+/// What came of a call; `unknown` is one this app has no words for.
+export type CallOutcome = "accepted" | "bad_signature" | "off" | "failed" | "unknown";
+
+export interface WebhookCall {
+  id: number;
+  at: number;
+  address: string | null;
+  agent: string | null;
+  event: string | null;
+  outcome: CallOutcome;
+}
+
+/// A page of a webhook's log, newest first.
+export interface WebhookCalls {
+  calls: WebhookCall[];
+  more: boolean;
+}
+
+/// A webhook's log as its row shows it; `unsupported` on servers from before the log.
+export type CallLog = { kind: "loading" } | { kind: "unsupported" } | { kind: "failed"; message: string } | { kind: "shown"; calls: readonly WebhookCall[]; more: boolean };
+
+/// The log with the page that followed what it showed.
+export function withPage(log: CallLog, page: WebhookCalls | null): CallLog {
+  if (page === null) return { kind: "unsupported" };
+  const shown = log.kind === "shown" ? log.calls : [];
+  return { kind: "shown", calls: [...shown, ...page.calls], more: page.more };
+}
+
+export function outcomeText(outcome: CallOutcome): string {
+  switch (outcome) {
+    case "accepted": return "Accepted";
+    case "bad_signature": return "Refused: wrong signature";
+    case "off": return "Refused: webhook off";
+    case "failed": return "Thingy could not start";
+    case "unknown": return "Unknown result";
+  }
+}
+
 /// What a form does with the signing secret: `keep` leaves an added webhook's as it is.
 export type Signing = { kind: "generate" } | { kind: "own"; secret: string } | { kind: "none" } | { kind: "keep" };
 
