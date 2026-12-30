@@ -2,7 +2,9 @@
 
 use super::{Reply, owned_run};
 use crate::{
-    agent::images::{MAX_IMAGE_BYTES, MAX_IMAGES, convert_photos},
+    agent::images::{
+        MAX_IMAGE_BYTES, MAX_IMAGES, MAX_IMAGES_URI_BYTES, convert_photos, validate_image_uris,
+    },
     agent::live::{LiveRun, SteerMessage, SteerRef, Subscription},
     api::router::{Cx, Sink},
     app::{Answer, Draws, Message, Sight, openrouter_model},
@@ -29,7 +31,7 @@ pub(super) async fn chat(cx: Cx, mut req: Chat, sink: Sink<Event>) -> Reply<()> 
         return Err(ApiError::bad_request("the message is empty"));
     }
 
-    check_images(&req.images)?;
+    check_images(&req.images).await?;
     check_files(&req.files)?;
     // A run started now would be cut off by the restart; the app sends it
     // again to the next server.
@@ -221,22 +223,38 @@ fn draws(openui: bool, secrets: bool, choices: bool, browser: bool, trips: bool)
     }
 }
 
-/// Refuses too many images, or one too large.
-fn check_images(images: &[String]) -> Reply<()> {
+/// Refuses too many images, a combined data URI payload past `MAX_IMAGES_URI_BYTES`, or an
+/// invalid or oversized image.
+async fn check_images(images: &[String]) -> Reply<()> {
     if images.len() > MAX_IMAGES {
         return Err(ApiError::bad_request(format!(
             "at most {MAX_IMAGES} images per message"
         )));
     }
 
-    if images.iter().any(|image| image.len() > MAX_IMAGE_BYTES) {
+    let total = images
+        .iter()
+        .fold(0usize, |sum, image| sum.saturating_add(image.len()));
+
+    if total > MAX_IMAGES_URI_BYTES {
         return Err(ApiError::bad_request(format!(
-            "each image must be at most {} MiB",
-            MAX_IMAGE_BYTES >> 20
+            "images may be at most {} MiB in all",
+            MAX_IMAGES_URI_BYTES >> 20
         )));
     }
 
-    Ok(())
+    if images.is_empty() {
+        return Ok(());
+    }
+
+    let owned = images.to_vec();
+    tokio::task::spawn_blocking(move || validate_image_uris(&owned))
+        .await
+        .map_err(|error| {
+            log::warn!("checking attached images failed: {error}");
+            ApiError::Internal {}
+        })?
+        .map_err(ApiError::bad_request)
 }
 
 /// Refuses no live pictures, too many, or one that is too large or no JPEG.
@@ -330,7 +348,7 @@ pub(super) async fn steer_run(
 
 /// `steer_run` for a message with pictures and files.
 pub(super) async fn steer_run_with(cx: Cx, mut req: SteerRunWith) -> Reply<Steered> {
-    check_images(&req.images)?;
+    check_images(&req.images).await?;
     check_files(&req.files)?;
     convert_photos(&mut req.images, &mut req.files).await;
 

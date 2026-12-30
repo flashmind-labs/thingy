@@ -126,10 +126,7 @@ impl Reader<'_> {
         text: &str,
         uris: &[String],
     ) -> (Vec<ContentPart>, Option<InWords>) {
-        let pictures: Vec<ContentPart> = uris
-            .iter()
-            .filter_map(|uri| images::parse_data_uri(uri))
-            .collect();
+        let pictures = images::previews(uris).await;
 
         if pictures.is_empty() {
             return (Vec::new(), None);
@@ -221,7 +218,13 @@ pub(super) async fn keep(
     files: &[Upload],
 ) {
     if !pictures.is_empty() {
-        match user.save_pictures(of, &images::pictures(pictures)).await {
+        let owned = pictures.to_vec();
+        let saved = match tokio::task::spawn_blocking(move || images::pictures(&owned)).await {
+            Ok(decoded) => user.save_pictures(of, &decoded).await,
+            Err(error) => Err(error.into()),
+        };
+
+        match saved {
             Ok(_) => user.changed(&run.session_id),
             Err(error) => log::warn!(
                 "unable to keep a message's pictures: {error}; run_id={}",

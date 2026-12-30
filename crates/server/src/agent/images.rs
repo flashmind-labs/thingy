@@ -5,6 +5,7 @@ use crate::{
     app::Sight,
     apps::kept::{jpeg, opaque},
     protocol::{LiveSource, Upload},
+    tools::image_mime,
 };
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -17,37 +18,161 @@ use flashmind::{
     },
 };
 use futures::{StreamExt, future::join_all};
-use image::{DynamicImage, ImageDecoder, ImageReader, RgbaImage, imageops::FilterType};
+use image::{
+    DynamicImage, ImageDecoder, ImageReader, Limits, RgbaImage, imageops::FilterType,
+    metadata::Orientation,
+};
 use imagesize::ImageType;
 use serde::Deserialize;
-use std::{io::Cursor, sync::Arc};
+use std::{borrow::Cow, io::Cursor, sync::Arc};
 
 /// Most images one message may carry.
 pub const MAX_IMAGES: usize = 8;
-/// Largest data URI accepted per image.
+/// Largest data URI shown to a model or accepted per live frame.
 pub const MAX_IMAGE_BYTES: usize = 2 * 1024 * 1024;
-/// The longest side of a picture shown to the model, the same as the apps send.
+/// Largest combined data URI length accepted across all images in one message.
+pub const MAX_IMAGES_URI_BYTES: usize = 16 * 1024 * 1024;
+/// Longest side accepted for an attached image, in pixels.
+pub const MAX_IMAGE_SIDE: u32 = 8192;
+/// Most pixels accepted in one attached image (32 Mi pixels).
+pub const MAX_IMAGE_PIXELS: u64 = 32 * 1024 * 1024;
+/// The longest side of a picture shown to the model.
 pub(crate) const PICTURE_SIDE: u32 = 2048;
+
+const SMALLER_SIDES: [u32; 7] = [1600, 1280, 1024, 800, 640, 480, 320];
+const JPEG_DATA_URI_PREFIX_BYTES: usize = "data:image/jpeg;base64,".len();
+/// Enough for a 32 Mi-pixel 16-bit RGBA decode buffer (`32 Mi * 8` bytes).
+const MAX_DECODE_ALLOC_BYTES: u64 = 256 * 1024 * 1024;
 
 const SYSTEM: &str = "You describe images for an assistant that cannot see them. \
 First copy out any text in the image exactly, keeping numbers, names, prices and dates. \
 Then describe what the image shows: objects, people, place, layout and anything notable. \
 Be complete but brief, plain text, no preamble.";
 
-/// Parses a `data:image/jpeg;base64,...` URI into an image part.
-pub fn parse_data_uri(uri: &str) -> Option<ContentPart> {
+struct CheckedBytes<'a> {
+    mime: &'static str,
+    base64: &'a str,
+    bytes: Vec<u8>,
+}
+
+fn split_data_uri(uri: &str) -> Option<(&str, &str)> {
     let rest = uri.strip_prefix("data:")?;
     let (header, data) = rest.split_once(',')?;
     let media_type = header.strip_suffix(";base64")?;
+    (media_type.starts_with("image/") && media_type.is_ascii()).then_some((media_type, data))
+}
 
-    if !media_type.starts_with("image/") {
-        return None;
-    }
-
+/// Parses a `data:image/jpeg;base64,...` URI into an image part.
+pub fn parse_data_uri(uri: &str) -> Option<ContentPart> {
+    let (media_type, data) = split_data_uri(uri)?;
     Some(ContentPart::Image {
         media_type: media_type.to_owned(),
         data: data.to_owned(),
     })
+}
+
+fn check_dimensions(width: u32, height: u32) -> std::result::Result<(), String> {
+    if width == 0 || height == 0 {
+        return Err("each image must be at least 1x1 pixels".to_owned());
+    }
+
+    if width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE {
+        return Err(format!(
+            "each image may be at most {MAX_IMAGE_SIDE} pixels per side"
+        ));
+    }
+
+    if u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS {
+        return Err(format!(
+            "each image may be at most {} Mi pixels",
+            MAX_IMAGE_PIXELS >> 20
+        ));
+    }
+
+    Ok(())
+}
+
+fn check_uri_bytes(uri: &str) -> std::result::Result<CheckedBytes<'_>, String> {
+    let Some((media_type, base64)) = split_data_uri(uri) else {
+        return Err("each image must be a base64 image data URI".to_owned());
+    };
+
+    if !matches!(
+        media_type,
+        "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+    ) {
+        return Err("each image must be a PNG, JPEG, WebP or GIF picture".to_owned());
+    }
+
+    let Ok(bytes) = STANDARD.decode(base64) else {
+        return Err("each image must be valid base64".to_owned());
+    };
+
+    let Some(mime) = image_mime(&bytes) else {
+        return Err("each image must be a PNG, JPEG, WebP or GIF picture".to_owned());
+    };
+
+    if media_type != mime {
+        return Err(format!("image data URI says {media_type} but holds {mime}"));
+    }
+
+    let Ok(size) = imagesize::blob_size(&bytes) else {
+        return Err("each image must have readable dimensions".to_owned());
+    };
+    let width = u32::try_from(size.width).unwrap_or(u32::MAX);
+    let height = u32::try_from(size.height).unwrap_or(u32::MAX);
+    check_dimensions(width, height)?;
+
+    Ok(CheckedBytes {
+        mime,
+        base64,
+        bytes,
+    })
+}
+
+fn open_decoder(bytes: &[u8]) -> std::result::Result<impl ImageDecoder + '_, String> {
+    let mut reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|_| "each image must be a readable PNG, JPEG, WebP or GIF picture".to_owned())?;
+    reader.limits(decode_limits());
+    let decoder = reader
+        .into_decoder()
+        .map_err(|_| "each image must be a readable PNG, JPEG, WebP or GIF picture".to_owned())?;
+    let (width, height) = decoder.dimensions();
+    check_dimensions(width, height)?;
+    Ok(decoder)
+}
+
+/// Validates every image data URI in `uris`: supported MIME matching actual bytes, valid base64,
+/// readable image data, and dimensions within `MAX_IMAGE_SIDE` and `MAX_IMAGE_PIXELS`.
+pub(crate) fn validate_image_uris(uris: &[String]) -> std::result::Result<(), String> {
+    for uri in uris {
+        let checked = check_uri_bytes(uri)?;
+        let decoder = open_decoder(&checked.bytes)?;
+        DynamicImage::from_decoder(decoder).map_err(|_| {
+            "each image must be a readable PNG, JPEG, WebP or GIF picture".to_owned()
+        })?;
+    }
+
+    Ok(())
+}
+
+fn decode_limits() -> Limits {
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_SIDE);
+    limits.max_image_height = Some(MAX_IMAGE_SIDE);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC_BYTES);
+    limits
+}
+
+fn swaps_axes(turn: Orientation) -> bool {
+    matches!(
+        turn,
+        Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH
+    )
 }
 
 /// A picture as it is kept: its type, bytes and size in pixels.
@@ -64,23 +189,125 @@ pub fn pictures(uris: &[String]) -> Vec<Picture> {
 }
 
 fn picture(uri: &str) -> Option<Picture> {
-    let ContentPart::Image { media_type, data } = parse_data_uri(uri)? else {
-        return None;
+    let checked = check_uri_bytes(uri).ok()?;
+    let (width, height, turn) = {
+        let mut decoder = open_decoder(&checked.bytes).ok()?;
+        let (width, height) = decoder.dimensions();
+        let turn = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+        (width, height, turn)
     };
-    let data = STANDARD.decode(data).ok()?;
-    let size = imagesize::blob_size(&data).ok()?;
+    let (width, height) = match swaps_axes(turn) {
+        true => (height, width),
+        false => (width, height),
+    };
     Some(Picture {
-        mime: media_type,
-        width: u32::try_from(size.width).ok()?,
-        height: u32::try_from(size.height).ok()?,
-        data,
+        mime: checked.mime.to_owned(),
+        width,
+        height,
+        data: checked.bytes,
     })
+}
+
+/// Bounded, upright image parts (`<= PICTURE_SIDE` per side and `<= MAX_IMAGE_BYTES` data URI)
+/// for the chat model and vision descriptions, in the order of `uris`.
+pub(crate) async fn previews(uris: &[String]) -> Vec<ContentPart> {
+    if uris.is_empty() {
+        return Vec::new();
+    }
+
+    let owned = uris.to_vec();
+
+    match tokio::task::spawn_blocking(move || {
+        owned.iter().filter_map(|uri| preview_part(uri)).collect()
+    })
+    .await
+    {
+        Ok(parts) => parts,
+        Err(error) => {
+            log::warn!("building image previews failed: {error}");
+            Vec::new()
+        }
+    }
+}
+
+fn preview_part(uri: &str) -> Option<ContentPart> {
+    let checked = check_uri_bytes(uri).ok()?;
+    let mut decoder = open_decoder(&checked.bytes).ok()?;
+    let (width, height) = decoder.dimensions();
+    let has_metadata = !matches!(decoder.exif_metadata(), Ok(None))
+        || !matches!(decoder.xmp_metadata(), Ok(None))
+        || !matches!(decoder.iptc_metadata(), Ok(None));
+    let turn = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+
+    if uri.len() <= MAX_IMAGE_BYTES
+        && width <= PICTURE_SIDE
+        && height <= PICTURE_SIDE
+        && turn == Orientation::NoTransforms
+        && !has_metadata
+    {
+        return Some(ContentPart::Image {
+            media_type: checked.mime.to_owned(),
+            data: checked.base64.to_owned(),
+        });
+    }
+
+    let colours = match decoder.color_type().has_color() {
+        true => decoder.icc_profile().ok().flatten(),
+        false => None,
+    };
+    let mut picture = DynamicImage::from_decoder(decoder).ok()?;
+    picture.apply_orientation(turn);
+    let picture = DynamicImage::ImageRgb8(opaque(picture));
+    bounded_jpeg(&picture, colours)
+}
+
+fn bounded_jpeg(picture: &DynamicImage, mut colours: Option<Vec<u8>>) -> Option<ContentPart> {
+    let longest = picture.width().max(picture.height());
+    let first = longest.min(PICTURE_SIDE);
+
+    for side in std::iter::once(first).chain(SMALLER_SIDES.into_iter().filter(|&s| s < first)) {
+        let sized = if side == longest {
+            Cow::Borrowed(picture)
+        } else {
+            Cow::Owned(picture.resize(side, side, FilterType::Triangle))
+        };
+
+        if let Some(icc) = colours.take()
+            && let Some(bytes) = jpeg(&sized, Some(icc))
+            && fits_preview_uri(bytes.len())
+        {
+            return Some(jpeg_part(bytes));
+        }
+
+        if let Some(bytes) = jpeg(&sized, None)
+            && fits_preview_uri(bytes.len())
+        {
+            return Some(jpeg_part(bytes));
+        }
+    }
+
+    None
+}
+
+fn fits_preview_uri(jpeg_bytes: usize) -> bool {
+    JPEG_DATA_URI_PREFIX_BYTES.saturating_add(jpeg_bytes.div_ceil(3).saturating_mul(4))
+        <= MAX_IMAGE_BYTES
+}
+
+fn jpeg_part(jpeg_bytes: Vec<u8>) -> ContentPart {
+    ContentPart::Image {
+        media_type: "image/jpeg".to_owned(),
+        data: STANDARD.encode(jpeg_bytes),
+    }
 }
 
 /// Moves the HEIC photos in `files` to `images` as JPEGs, since models and
 /// most apps cannot show HEIC. One that cannot be converted stays a file.
 pub(crate) async fn convert_photos(images: &mut Vec<String>, files: &mut Vec<Upload>) {
     let mut kept = Vec::with_capacity(files.len());
+    let mut used = images
+        .iter()
+        .fold(0usize, |sum, image| sum.saturating_add(image.len()));
 
     // One at a time: a decoded photo takes a lot of memory.
     for file in std::mem::take(files) {
@@ -94,7 +321,11 @@ pub(crate) async fn convert_photos(images: &mut Vec<String>, files: &mut Vec<Upl
         let data = file.data.clone();
 
         match tokio::task::spawn_blocking(move || photo_uri(&data)).await {
-            Ok(Ok(uri)) => images.push(uri),
+            Ok(Ok(uri)) if used.saturating_add(uri.len()) <= MAX_IMAGES_URI_BYTES => {
+                used = used.saturating_add(uri.len());
+                images.push(uri);
+            }
+            Ok(Ok(_)) => kept.push(file),
             Ok(Err(error)) => {
                 log::warn!("unable to convert a HEIC photo: {error:#}");
                 kept.push(file);

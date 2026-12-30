@@ -34,20 +34,20 @@ use thingy_server::{
     memory::starters::Generator,
     protocol::{
         AddHighlight, AddMcpServer, AgentName, ApiError, AppEvent, BotMemoryEdit, BrowserEvent,
-        BrowserInput, CancelRun, Chat, CreateBot, CreateCron, DeleteLocation, DeletePlace,
-        DeleteTurnsFrom, DeviceKind, DeviceQuery, DistanceTo, Event, ExistingSessions, FindPicture,
-        GetAgents, GetCustomInstructions, GetEvents, GetKitesurf, GetOnePassword, GetRun,
-        GetSession, GetSessionAgents, GetSessionFiles, GetSessionImages, GetSessionMemories,
-        GetToolOutput, GetUpdates, GetUsageBreakdown, Health, Highlight, HistoryEntry,
-        InviteDevice, KitesurfState, LinkDevice, ListBots, ListCrons, ListDevices, ListHighlights,
-        ListMcpServers, ListPlaces, ListSecrets, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES,
-        MeetingHeard, MeetingLine, MeetingName, MemorySource, Mention, MentionKind, MessageBody,
-        Notice, PeekInvite, PinSession, PreviewMemories, RefreshOnePassword, RemoveDevice,
-        RemoveHighlight, ReorderPinnedSessions, RoutineThread, RunCron, RunEvent, SecretText,
-        Session, SetAgents, SetCustomInstructions, SetKitesurf, SetOnePassword, SpokenTurns,
-        SteerRunWith, Steered, SuggestPrompts, TranscribeMeeting, Update, UpdateBot, UpdateCron,
-        UpdateLocation, UpdateMemory, UpdatePlace, Upload, UpsertPersonProfile, UsageGroup,
-        UsageSubject, WatchBrowser,
+        BrowserInput, CancelRun, Chat, ChatLive, CreateBot, CreateCron, DeleteLocation,
+        DeletePlace, DeleteTurnsFrom, DeviceKind, DeviceQuery, DistanceTo, Event, ExistingSessions,
+        FindPicture, GetAgents, GetCustomInstructions, GetEvents, GetFile, GetKitesurf,
+        GetOnePassword, GetRun, GetSession, GetSessionAgents, GetSessionFiles, GetSessionImages,
+        GetSessionMemories, GetToolOutput, GetUpdates, GetUsageBreakdown, Health, Highlight,
+        HistoryEntry, InviteDevice, KitesurfState, LinkDevice, ListBots, ListCrons, ListDevices,
+        ListHighlights, ListMcpServers, ListPlaces, ListSecrets, ListSessions, LiveFrame,
+        LiveSource, MAX_CUSTOM_INSTRUCTIONS_BYTES, MeetingHeard, MeetingLine, MeetingName,
+        MemorySource, Mention, MentionKind, MessageBody, Notice, PeekInvite, PinSession,
+        PreviewMemories, RefreshOnePassword, RemoveDevice, RemoveHighlight, ReorderPinnedSessions,
+        RoutineThread, RunCron, RunEvent, SecretText, Session, SetAgents, SetCustomInstructions,
+        SetKitesurf, SetOnePassword, SpokenTurns, SteerRunWith, Steered, SuggestPrompts,
+        TranscribeMeeting, Update, UpdateBot, UpdateCron, UpdateLocation, UpdateMemory,
+        UpdatePlace, Upload, UpsertPersonProfile, UsageGroup, UsageSubject, WatchBrowser,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
         http as wire,
@@ -80,6 +80,8 @@ struct ProviderStub {
     asked: Mutex<Vec<String>>,
     /// What came with the user messages of the last chat turn.
     parts: Mutex<Vec<ContentPart>>,
+    /// Image parts sent to the vision describer.
+    described: Mutex<Vec<ContentPart>>,
     /// The system prompt of the last chat turn.
     system: Mutex<String>,
     /// Everything but the system prompt that the last chat turn started with.
@@ -153,6 +155,21 @@ impl LlmProvider for ProviderStub {
                     yield Ok(StreamEvent::ToolCallDelta { index, arguments: arguments.to_string() });
                 }
                 yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
+            });
+        }
+
+        if system.starts_with("You describe images") {
+            let parts: Vec<ContentPart> = request
+                .messages
+                .iter()
+                .filter(|m| m.role == Role::User)
+                .filter_map(|m| m.parts.clone())
+                .flatten()
+                .collect();
+            self.described.lock().unwrap().extend(parts);
+            return Box::pin(async_stream::stream! {
+                yield Ok(StreamEvent::ContentDelta("A red-over-blue picture.".into()));
+                yield Ok(StreamEvent::Finished(FinishReason::Stop));
             });
         }
 
@@ -338,6 +355,7 @@ impl Harness {
             tools: Mutex::default(),
             asked: Mutex::default(),
             parts: Mutex::default(),
+            described: Mutex::default(),
             system: Mutex::default(),
             context: Mutex::default(),
             starters: AtomicUsize::new(0),
@@ -881,7 +899,10 @@ async fn cancellation_busy_session_and_invalid_input() {
             .any(|e| matches!(e, RunEvent::RunFinished { status, .. } if status == "cancelled"))
     );
     // A picture alone is a message: refused only as the run has ended.
-    let picture = vec!["data:image/png;base64,AAAA".to_owned()];
+    let picture = vec![
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+            .to_owned(),
+    ];
     assert!(matches!(
         c.call(&steer(picture)).await.unwrap(),
         Steered::Ended {}
@@ -3421,6 +3442,366 @@ async fn a_heic_photo_reaches_the_model_and_the_chat_as_an_upright_jpeg() {
     let files = c.call(&GetSessionFiles { session_id }).await.unwrap();
     let names: Vec<&str> = files[0].files.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(names, ["broken.heic"]);
+
+    // Original JPEG, PNG and WebP data URIs stay untouched in storage while both the chat model
+    // and vision describer receive upright previews bounded to 2048 px and 2 MiB.
+    let rotated_jpeg = {
+        let raw = image::RgbImage::from_fn(2100, 120, |x, _| {
+            if x < 1050 {
+                image::Rgb([240, 20, 10])
+            } else {
+                image::Rgb([10, 20, 240])
+            }
+        });
+        let mut encoded = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, 90)
+            .encode_image(&raw)
+            .unwrap();
+        // EXIF APP1 big-endian TIFF IFD setting Orientation (0x0112) = 6 (Rotate90).
+        let exif_app1: &[u8] = &[
+            0xff, 0xe1, 0x00, 0x22, b'E', b'x', b'i', b'f', 0x00, 0x00, b'M', b'M', 0x00, 0x2a,
+            0x00, 0x00, 0x00, 0x08, 0x00, 0x01, 0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01,
+            0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+        let mut with_exif = Vec::with_capacity(encoded.len() + exif_app1.len());
+        with_exif.extend_from_slice(&encoded[..2]);
+        with_exif.extend_from_slice(exif_app1);
+        with_exif.extend_from_slice(&encoded[2..]);
+        with_exif
+    };
+    let large_png = {
+        use image::ImageEncoder;
+        use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
+
+        // 2100x400 uncompressed RGB8 PNG (~2.4 MiB raw, ~3.2 MiB base64 data URI > 2 MiB).
+        let raw = image::RgbImage::from_fn(2100, 400, |x, y| {
+            image::Rgb([(x % 251) as u8, (y % 239) as u8, ((x + y) % 233) as u8])
+        });
+        let mut out = Vec::new();
+        PngEncoder::new_with_quality(&mut out, CompressionType::Uncompressed, PngFilter::NoFilter)
+            .write_image(raw.as_raw(), 2100, 400, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        out
+    };
+    let small_webp = {
+        let raw = image::RgbaImage::from_pixel(64, 48, image::Rgba([20, 180, 90, 255]));
+        let mut out = Vec::new();
+        image::codecs::webp::WebPEncoder::new_lossless(&mut out)
+            .encode(raw.as_raw(), 64, 48, image::ExtendedColorType::Rgba8)
+            .unwrap();
+        out
+    };
+    // Small upright JPEG carrying EXIF GPS/tag bytes: stored untouched, but EXIF is stripped
+    // before the picture reaches the chat model or vision describer.
+    let gps_marker = b"GPS-SECRET-37.7749N";
+    let small_exif_jpeg = {
+        let raw = image::RgbImage::from_pixel(80, 60, image::Rgb([50, 120, 200]));
+        let mut encoded = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, 85)
+            .encode_image(&raw)
+            .unwrap();
+        let mut payload = vec![
+            b'E', b'x', b'i', b'f', 0x00, 0x00, b'M', b'M', 0x00, 0x2a, 0x00, 0x00, 0x00, 0x08,
+            0x00, 0x01, 0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+        ];
+        payload.extend_from_slice(gps_marker);
+        let seg_len = u16::try_from(payload.len() + 2).unwrap().to_be_bytes();
+        let mut with_exif = Vec::with_capacity(encoded.len() + payload.len() + 4);
+        with_exif.extend_from_slice(&encoded[..2]);
+        with_exif.extend_from_slice(&[0xff, 0xe1, seg_len[0], seg_len[1]]);
+        with_exif.extend_from_slice(&payload);
+        with_exif.extend_from_slice(&encoded[2..]);
+        with_exif
+    };
+
+    let jpeg_uri = format!("data:image/jpeg;base64,{}", STANDARD.encode(&rotated_jpeg));
+    let png_uri = format!("data:image/png;base64,{}", STANDARD.encode(&large_png));
+    let webp_b64 = STANDARD.encode(&small_webp);
+    let webp_uri = format!("data:image/webp;base64,{webp_b64}");
+    let gps_jpeg_uri = format!(
+        "data:image/jpeg;base64,{}",
+        STANDARD.encode(&small_exif_jpeg)
+    );
+    assert!(png_uri.len() > thingy_server::agent::images::MAX_IMAGE_BYTES);
+
+    let orig_session = Uuid::new_v4();
+    let chat_with = |session_id, message: &str, images: Vec<String>| Chat {
+        mentions: Vec::new(),
+        browser: false,
+        trips: false,
+        openui: false,
+        session_id,
+        request_id: Uuid::new_v4(),
+        message: message.into(),
+        images,
+        model: None,
+        thinking: None,
+        platform: None,
+        files: Vec::new(),
+        research: false,
+        voice: None,
+        spoken: false,
+        screen: None,
+        progress: false,
+        secrets: false,
+        choices: false,
+        agents: false,
+        read_shared: false,
+        tool_arguments: false,
+        thinking_pick: None,
+        model_pick: None,
+        bot_id: None,
+    };
+
+    h.provider.described.lock().unwrap().clear();
+    let mut replies = c
+        .stream(&chat_with(
+            orig_session,
+            "Check these four",
+            vec![jpeg_uri, png_uri.clone(), webp_uri, gps_jpeg_uri],
+        ))
+        .await
+        .unwrap();
+    let events = drain(&mut replies).await;
+    assert!(matches!(events.last(), Some(RunEvent::RunFinished { .. })));
+
+    let model_images: Vec<(String, String)> = h
+        .provider
+        .parts
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|part| match part {
+            ContentPart::Image { media_type, data } => Some((media_type.clone(), data.clone())),
+            _ => None,
+        })
+        .collect();
+    let described_images: Vec<(String, String)> = h
+        .provider
+        .described
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|part| match part {
+            ContentPart::Image { media_type, data } => Some((media_type.clone(), data.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(model_images.len(), 4);
+    assert_eq!(described_images.len(), 4);
+
+    for set in [&model_images, &described_images] {
+        for (mime, data) in set {
+            let uri_len = "data:;base64,".len() + mime.len() + data.len();
+            assert!(uri_len <= thingy_server::agent::images::MAX_IMAGE_BYTES);
+            let raw_bytes = STANDARD.decode(data).unwrap();
+            assert!(
+                !raw_bytes.windows(gps_marker.len()).any(|w| w == gps_marker)
+                    && !raw_bytes.windows(6).any(|w| w == b"Exif\0\0"),
+                "EXIF/GPS metadata must not reach models"
+            );
+            let decoded = image::load_from_memory(&raw_bytes).unwrap();
+            assert!(decoded.width() <= 2048 && decoded.height() <= 2048);
+        }
+
+        assert_eq!(set[0].0, "image/jpeg");
+        let oriented = image::load_from_memory(&STANDARD.decode(&set[0].1).unwrap())
+            .unwrap()
+            .into_rgb8();
+        assert_eq!(oriented.dimensions(), (117, 2048));
+        let [top_r, _, top_b] = oriented.get_pixel(60, 30).0;
+        let [bot_r, _, bot_b] = oriented.get_pixel(60, 2010).0;
+        assert!(top_r > 200 && top_b < 60, "EXIF Rotate90 puts red on top");
+        assert!(
+            bot_r < 60 && bot_b > 200,
+            "EXIF Rotate90 puts blue on bottom"
+        );
+
+        assert_eq!(set[1].0, "image/jpeg");
+        let shrunk = image::load_from_memory(&STANDARD.decode(&set[1].1).unwrap()).unwrap();
+        assert_eq!(shrunk.width(), 2048);
+        assert!(shrunk.height() <= 400);
+
+        // Clean small upright WebP needs no preview conversion.
+        assert_eq!(set[2].0, "image/webp");
+        assert_eq!(set[2].1, webp_b64);
+
+        // Small upright JPEG with EXIF was re-encoded without metadata at its original 80x60 size.
+        assert_eq!(set[3].0, "image/jpeg");
+        let stripped = image::load_from_memory(&STANDARD.decode(&set[3].1).unwrap()).unwrap();
+        assert_eq!((stripped.width(), stripped.height()), (80, 60));
+    }
+
+    // Stored pictures preserve original bytes and MIME types untouched.
+    let saved_images = c
+        .call(&GetSessionImages {
+            session_id: orig_session.to_string(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(saved_images[0].images.len(), 4);
+    let read_kept = async |id: &str| {
+        let mut all = Vec::new();
+        let mut offset = 0u64;
+        loop {
+            let part = c
+                .call(&GetFile {
+                    id: id.to_owned(),
+                    offset,
+                })
+                .await
+                .unwrap();
+            all.extend_from_slice(&part.data);
+            offset += part.data.len() as u64;
+            if offset >= part.size || part.data.is_empty() {
+                break all;
+            }
+        }
+    };
+    let [
+        ref kept_jpeg,
+        ref kept_png,
+        ref kept_webp,
+        ref kept_gps_jpeg,
+    ] = saved_images[0].images[..]
+    else {
+        panic!("expected four saved pictures");
+    };
+    assert_eq!(
+        (kept_jpeg.mime.as_str(), kept_jpeg.width, kept_jpeg.height),
+        ("image/jpeg", 120, 2100)
+    );
+    assert_eq!(read_kept(&kept_jpeg.id).await, rotated_jpeg);
+    assert_eq!(
+        (kept_png.mime.as_str(), kept_png.width, kept_png.height),
+        ("image/png", 2100, 400)
+    );
+    assert_eq!(read_kept(&kept_png.id).await, large_png);
+    assert_eq!(
+        (kept_webp.mime.as_str(), kept_webp.width, kept_webp.height),
+        ("image/webp", 64, 48)
+    );
+    assert_eq!(read_kept(&kept_webp.id).await, small_webp);
+    assert_eq!(
+        (
+            kept_gps_jpeg.mime.as_str(),
+            kept_gps_jpeg.width,
+            kept_gps_jpeg.height,
+        ),
+        ("image/jpeg", 80, 60)
+    );
+    assert_eq!(read_kept(&kept_gps_jpeg.id).await, small_exif_jpeg);
+
+    // The next turn in that chat sees the saved descriptions instead of raw image bytes.
+    let mut follow_up = c
+        .stream(&chat_with(orig_session, "What was in them?", Vec::new()))
+        .await
+        .unwrap();
+    drain(&mut follow_up).await;
+    let saved_parts = h.provider.parts.lock().unwrap().clone();
+    assert!(
+        !saved_parts
+            .iter()
+            .any(|part| matches!(part, ContentPart::Image { .. }))
+    );
+    let saved_texts: Vec<&str> = saved_parts
+        .iter()
+        .filter_map(|part| match part {
+            ContentPart::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        saved_texts,
+        [
+            "[Image 1: A red-over-blue picture.]",
+            "[Image 2: A red-over-blue picture.]",
+            "[Image 3: A red-over-blue picture.]",
+            "[Image 4: A red-over-blue picture.]",
+        ]
+    );
+
+    // Boundary checks: > 16 MiB total data URI characters, > 8192 px side, > 32 Mi pixels,
+    // MIME mismatch, and the preserved 2 MiB limit on live frames.
+    let fake_jpeg_uri = |width: u16, height: u16| {
+        let [wh, wl] = width.to_be_bytes();
+        let [hh, hl] = height.to_be_bytes();
+        let bytes = [
+            0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, hh, hl, wh, wl, 0x01, 0x01, 0x11, 0x00, 0xff,
+            0xd9,
+        ];
+        format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes))
+    };
+    let mismatched_mime = format!("data:image/png;base64,{webp_b64}");
+    let over_total: Vec<String> = std::iter::repeat_n(
+        png_uri.clone(),
+        (thingy_server::agent::images::MAX_IMAGES_URI_BYTES / png_uri.len()) + 1,
+    )
+    .collect();
+    assert!(over_total.len() <= thingy_server::agent::images::MAX_IMAGES);
+
+    for bad_images in [
+        over_total,
+        vec![fake_jpeg_uri(8193, 16)],
+        vec![fake_jpeg_uri(8192, 4097)],
+        vec![fake_jpeg_uri(64, 64)],
+        vec!["data:image/png;base64,AAAA".to_owned()],
+        vec![mismatched_mime],
+    ] {
+        let err = c
+            .stream(&chat_with(Uuid::new_v4(), "Too big", bad_images.clone()))
+            .await
+            .unwrap()
+            .next()
+            .await
+            .unwrap_err();
+        assert!(matches!(api_error(err), ApiError::BadRequest { .. }));
+
+        let steer_err = c
+            .call(&SteerRunWith {
+                mentions: Vec::new(),
+                run_id: "ended-run".into(),
+                id: Uuid::new_v4(),
+                message: String::new(),
+                images: bad_images,
+                files: Vec::new(),
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(api_error(steer_err), ApiError::BadRequest { .. }));
+    }
+
+    let mut oversized_frame = vec![0xff, 0xd8, 0xff];
+    oversized_frame.resize(thingy_server::agent::images::MAX_IMAGE_BYTES / 4 * 3 + 1, 0);
+    let live_err = c
+        .stream(&ChatLive {
+            session_id: Uuid::new_v4(),
+            request_id: Uuid::new_v4(),
+            message: "What is on screen?".into(),
+            source: LiveSource::Screen,
+            frames: vec![LiveFrame {
+                jpeg: oversized_frame,
+                age_ms: 0,
+            }],
+            spoken: false,
+            platform: None,
+            thinking_pick: None,
+            model_pick: None,
+            secrets: false,
+            choices: false,
+            browser: false,
+            trips: false,
+            openui: false,
+            read_shared: false,
+            tool_arguments: false,
+        })
+        .await
+        .unwrap()
+        .next()
+        .await
+        .unwrap_err();
+    assert!(matches!(api_error(live_err), ApiError::BadRequest { .. }));
 }
 
 #[tokio::test]
