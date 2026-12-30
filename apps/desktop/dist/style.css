@@ -972,7 +972,7 @@ button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .dlisten-messages { max-height: 300px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-sm) }
 .dlisten-messages pre { margin: 0; padding: 7px 10px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere }
 .dlisten-messages pre + pre { border-top: 1px solid var(--border) }
-.dhook-prompt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-overflow: ellipsis; padding-bottom: 0; margin-bottom: 10px }
+.dsecret-under.dhook-prompt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-overflow: ellipsis; line-height: 18px; max-height: 36px; padding-bottom: 0; margin-bottom: 10px }
 .dhook-calls { padding: 0 14px 10px 42px; font-size: 12.5px }
 .dhook-calls ul { max-height: 360px; margin: 0; padding: 0; overflow-y: auto; list-style: none; border: 1px solid var(--border); border-radius: var(--radius-sm) }
 .dhook-calls li + li { border-top: 1px solid var(--border) }

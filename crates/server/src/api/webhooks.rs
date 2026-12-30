@@ -78,27 +78,33 @@ pub(crate) async fn receive(
         json!({ "text": text })
     });
     let event_name = event_name(&headers, &raw);
-    let logged = |outcome, payload: Option<&str>| {
+    if !webhook.enabled {
         log_call(
             &app,
             &webhook,
             caller,
             &headers,
             event_name.as_deref(),
-            outcome,
-            payload,
+            WebhookCallOutcome::Off,
+            None,
         )
-    };
-
-    if !webhook.enabled {
-        logged(WebhookCallOutcome::Off, None).await;
+        .await;
         return not_found();
     }
 
     if let Some(secret) = webhook.secret.as_deref()
         && !verify_secret(secret, &headers, &body)
     {
-        logged(WebhookCallOutcome::BadSignature, None).await;
+        log_call(
+            &app,
+            &webhook,
+            caller,
+            &headers,
+            event_name.as_deref(),
+            WebhookCallOutcome::BadSignature,
+            None,
+        )
+        .await;
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid webhook signature or secret" })),
@@ -174,7 +180,16 @@ pub(crate) async fn receive(
 
     let stored_payload = (outcome == WebhookCallOutcome::Accepted && !body.is_empty())
         .then(|| String::from_utf8_lossy(&body).into_owned());
-    logged(outcome, stored_payload.as_deref()).await;
+    log_call(
+        &app,
+        &webhook,
+        caller,
+        &headers,
+        event_name.as_deref(),
+        outcome,
+        stored_payload.as_deref(),
+    )
+    .await;
 
     (
         StatusCode::ACCEPTED,
