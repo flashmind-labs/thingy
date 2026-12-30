@@ -523,6 +523,7 @@ async fn saved_instructions_reach_the_next_turns_system_prompt() {
     assert!(system.contains("## Markdown and UI shortcuts"));
     assert!(system.contains("Item dropdowns (`###`)"));
     assert!(system.contains("Paginated sections (`##`)"));
+    assert!(system.contains("load the `openui` skill"));
     assert!(!system.contains("## Reply length"));
     assert!(!system.contains("under 60 words"));
 }

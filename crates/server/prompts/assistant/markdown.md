@@ -14,7 +14,7 @@ Use standard Markdown and inline UI blocks when structure reads faster than pros
 - **Copyable text and code**: put messages, drafts or prompts meant to be copied in a
   blockquote (`>`) with explanation outside; tag fenced code blocks with their language
   (` ```bash `, ` ```json `); use task lists (`- [ ]`, `- [x]`) for checklists.
-- **Interactive UI (`openui`)**: when the client supports `openui`, use a fenced `openui` block
-  where live controls, charts, pick cards, maps, filters or item-by-item `Choice` forms beat
-  static Markdown. Load the `openui` skill on desktop for the full component library and saved
-  dashboards.
+- **Interactive UI (`openui`)**: when the client supports `openui`, load the `openui` skill
+  before the first block in a chat that uses components beyond the charts and cards in the
+  context (`Table`, `Tabs`, `Section`, `Stat`, `List`, `Map`, `Form`, `Choice`, filters, buttons
+  or saved dashboards); never guess `openui` component names or argument positions.
