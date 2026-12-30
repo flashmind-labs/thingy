@@ -44,7 +44,7 @@ export interface Invitation {
 const USES: Record<SharedUse, { title: string; about: string }> = {
   web_search: { title: "Web search", about: "Search and read the web" },
   decisions: { title: "Decisions", about: "Quick checks, such as sorting events and saving memories" },
-  chat_models: { title: "Chat models", about: "Chats and background work on OpenRouter models" },
+  chat_models: { title: "Chat models", about: "Chats and background work without a ChatGPT of their own" },
   memory_search: { title: "Memory search", about: "Find memories and files by meaning" },
   voice: { title: "Voice", about: "Dictation, live mode and reading aloud" },
   media: { title: "Pictures, video and 3D", about: "Make and edit media" },

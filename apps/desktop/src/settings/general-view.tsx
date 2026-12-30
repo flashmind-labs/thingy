@@ -101,8 +101,10 @@ export function VoiceView(p: VoiceProps) {
 }
 
 /// A titled group of rows within a page.
-function Group({ title, children }: { title: string; children: ReactNode }) {
-  return <div className="dset-group" role="group" aria-label={title}><h3 className="dset-gh">{title}</h3>{children}</div>;
+/// A titled card of rows; `action` sits at the right of the title.
+export function Group({ title, action = null, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  const heading = <h3 className="dset-gh">{title}</h3>;
+  return <div className="dset-group" role="group" aria-label={title}>{action ? <div className="dset-ghrow">{heading}{action}</div> : heading}{children}</div>;
 }
 
 /// Working in the background: on, the assistant works in another app while the user keeps their pointer, keyboard
