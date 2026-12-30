@@ -6,6 +6,9 @@ export type MentionKind = (typeof MENTION_KINDS)[number];
 /// A pick as the server takes it (`Mention`).
 export interface Mention { kind: MentionKind; id: string }
 
+/// A picked `@Name` in a prompt's text, `start` to `end`.
+export interface MentionSpan { start: number; end: number; mention: Mention }
+
 /// Something the menu lists: `note` tells it from others of its name.
 export interface MentionItem extends Mention { name: string; note: string }
 
@@ -34,7 +37,7 @@ export function matchAt(name: string, query: string): number {
 }
 
 /// What the menu lists for `query`, grouped by kind: the first few of each while it is empty.
-export function found(items: readonly MentionItem[], query: string): MentionItem[] {
+export function found<T extends MentionItem>(items: readonly T[], query: string): T[] {
   return MENTION_KINDS.flatMap(kind => {
     const all = items.filter(item => item.kind === kind);
     return query ? all.filter(item => matchAt(item.name, query) >= 0) : all.slice(0, FIRST);
@@ -58,19 +61,30 @@ export class Picks {
     }
   }
 
-  /// The picks `text` names, each once, in order. The longest name counts, so "@Ana Example"
-  /// is not also "@Ana".
-  in(text: string): Mention[] {
+  /// Every picked `@Name` in `text`, in order, with its range in `text`. The longest name counts,
+  /// so "@Ana Example" is not also "@Ana".
+  spans(text: string): MentionSpan[] {
     const names = [...this.byName.keys()].sort((a, b) => b.length - a.length);
-    const picked = new Map<string, Mention>();
+    const spans: MentionSpan[] = [];
 
     for (let at = text.indexOf("@"); at >= 0; at = text.indexOf("@", at + 1)) {
+      if (at > 0 && !/[\s([{"'“‘]/.test(text[at - 1])) continue;
       const rest = text.slice(at + 1);
       const name = names.find(name => rest.startsWith(name) && !/^[\p{L}\p{N}]/u.test(rest.slice(name.length)));
       const mention = name === undefined ? undefined : this.byName.get(name);
-      if (name !== undefined && mention) picked.set(name, mention);
+      if (name !== undefined && mention) {
+        spans.push({ start: at, end: at + 1 + name.length, mention });
+        at += name.length;
+      }
     }
 
+    return spans;
+  }
+
+  /// The picks `text` names, each once, in order.
+  in(text: string): Mention[] {
+    const picked = new Map<string, Mention>();
+    for (const { start, end, mention } of this.spans(text)) picked.set(text.slice(start, end), mention);
     return [...picked.values()];
   }
 }

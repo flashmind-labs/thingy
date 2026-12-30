@@ -5,46 +5,68 @@ import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type Ref
 import { z } from "zod/v4";
 import { S } from "../bar/core.ts";
 import { routineWhen } from "../lists/schedule-state.ts";
+import { MAC } from "../settings/app-permissions-view.tsx";
+import { serverIcon } from "../settings/mcp-add-state.ts";
 import { pushLayer } from "../ui/escape.ts";
 import { formatAgo } from "../ui/format.ts";
 import { Icon, type IconName } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
+import { appLogo } from "./approvals.ts";
 import { insert } from "./compose.ts";
-import { found, matchAt, MENTION_KINDS, Picks, typedMention, type Mention, type MentionItem, type MentionKind, type Typed } from "./mentions-state.ts";
+import { found, matchAt, MENTION_KINDS, Picks, typedMention, type Mention, type MentionItem, type MentionKind, type MentionSpan, type Typed } from "./mentions-state.ts";
 
 const picks = new Picks();
 
 /// What the picks in `text` point at, as the server takes them.
 export const mentionsIn = (text: string): Mention[] => picks.in(text);
 
-const KINDS: Record<MentionKind, { label: string; icon: IconName }> = {
-  person: { label: "People", icon: "user" },
-  app: { label: "Apps", icon: "app" },
-  chat: { label: "Chats", icon: "chat" },
-  routine: { label: "Routines", icon: "routine" },
-  skill: { label: "Skills", icon: "skill" },
+/// Every picked `@Name` in `text`, with its range in `text`.
+export const mentionSpans = (text: string): MentionSpan[] => picks.spans(text);
+
+const KINDS: Record<MentionKind, string> = {
+  person: "People",
+  app: "Apps",
+  chat: "Chats",
+  routine: "Routines",
+  skill: "Skills",
 };
 
+interface MenuItem extends MentionItem {
+  icon: IconName;
+  logo: string | null;
+}
+
 const PEOPLE = z.object({ people: z.array(z.object({ id: z.string(), name: z.string(), relation: z.string() })) });
-const APPS = z.array(z.object({ slug: z.string(), name: z.string(), connected: z.boolean() }));
-const SERVERS = z.array(z.object({ id: z.string(), name: z.string(), connected: z.boolean() }));
+const APPS = z.array(z.object({ slug: z.string(), name: z.string(), connected: z.boolean(), logo_url: z.string().nullable().optional() }));
+const SERVERS = z.array(z.object({
+  id: z.string(),
+  name: z.string(),
+  connected: z.boolean(),
+  url: z.string().optional(),
+  icon_url: z.string().nullable().optional(),
+  transport: z.object({ kind: z.string(), proxy: z.string().nullable().optional() }).nullable().optional(),
+}));
 const CHATS = z.array(z.object({ id: z.string(), title: z.string(), updated_at: z.number(), archived: z.boolean().optional() }));
 const ROUTINES = z.array(z.object({ id: z.string(), label: z.string(), schedule: z.string() }));
 const SKILLS = z.array(z.object({ id: z.string(), name: z.string(), description: z.string(), enabled: z.boolean() }));
 
 /// Each list the menu reads and what it lists of it.
-const SOURCES: Record<string, (value: unknown) => MentionItem[]> = {
-  get_user_profile: value => PEOPLE.parse(value).people.map(({ id, name, relation }) => ({ kind: "person", id, name, note: relation })),
-  list_apps: value => APPS.parse(value).filter(app => app.connected).map(({ slug, name }) => ({ kind: "app", id: slug, name, note: "" })),
-  list_mcp_servers: value => SERVERS.parse(value).filter(server => server.connected).map(({ id, name }) => ({ kind: "app", id, name, note: "MCP server" })),
+const SOURCES: Record<string, (value: unknown) => MenuItem[]> = {
+  get_user_profile: value => PEOPLE.parse(value).people.map(({ id, name, relation }) => ({ kind: "person", id, name, note: relation, icon: "user", logo: null })),
+  list_apps: value => APPS.parse(value).filter(app => app.connected).map(({ slug, name, logo_url }) => ({
+    kind: "app", id: slug, name, note: "", icon: slug === MAC ? "laptop" : "app", logo: appLogo({ slug, logo_url: logo_url ?? null }),
+  })),
+  list_mcp_servers: value => SERVERS.parse(value).filter(server => server.connected).map(({ id, name, url, icon_url, transport }) => ({
+    kind: "app", id, name, note: "MCP server", icon: "plug", logo: serverIcon({ url: url ?? "", icon_url: icon_url ?? null, transport: transport ?? null }),
+  })),
   list_sessions: value => CHATS.parse(value).filter(chat => !chat.archived).sort((a, b) => b.updated_at - a.updated_at)
-    .map(({ id, title, updated_at }) => ({ kind: "chat", id, name: title, note: formatAgo(updated_at, "chat") })),
-  list_crons: value => ROUTINES.parse(value).map(({ id, label, schedule }) => ({ kind: "routine", id, name: label, note: routineWhen(schedule) })),
-  list_skills: value => SKILLS.parse(value).filter(skill => skill.enabled).map(({ id, name, description }) => ({ kind: "skill", id, name, note: description })),
+    .map(({ id, title, updated_at }) => ({ kind: "chat", id, name: title, note: formatAgo(updated_at, "chat"), icon: "chat", logo: null })),
+  list_crons: value => ROUTINES.parse(value).map(({ id, label, schedule }) => ({ kind: "routine", id, name: label, note: routineWhen(schedule), icon: "routine", logo: null })),
+  list_skills: value => SKILLS.parse(value).filter(skill => skill.enabled).map(({ id, name, description }) => ({ kind: "skill", id, name, note: description, icon: "skill", logo: null })),
 };
 
 /// What each source last answered, shown while it is read again.
-const lists = new Map<string, MentionItem[]>();
+const lists = new Map<string, MenuItem[]>();
 
 /// Reads every list again, calling `changed` as each answers, so a slow one holds up none of the rest.
 function readLists(changed: () => void) {
@@ -61,6 +83,14 @@ function readLists(changed: () => void) {
 }
 
 const allItems = () => Object.keys(SOURCES).flatMap(command => lists.get(command) ?? []).filter(item => item.kind !== "chat" || item.id !== S.session);
+
+/// The item's logo when it has one and it loads, otherwise its fallback icon.
+function MentionIcon({ item }: { item: MenuItem }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  return item.logo && failed !== item.logo
+    ? <img className="mlogo" src={item.logo} alt="" onError={() => setFailed(item.logo)} />
+    : <Icon name={item.icon} size={15} />;
+}
 
 /// The name with what was typed marked.
 function Marked({ name, query }: { name: string; query: string }) {
@@ -205,13 +235,12 @@ export function MentionMenu({ field }: { field: RefObject<HTMLTextAreaElement | 
     {MENTION_KINDS.map(kind => {
       const first = rows.findIndex(row => row.kind === kind);
       if (first < 0) return null;
-      const { label, icon } = KINDS[kind];
       return <Fragment key={kind}>
-        <div className="hd" role="presentation">{label}</div>
+        <div className="hd" role="presentation">{KINDS[kind]}</div>
         {rows.filter(row => row.kind === kind).map((row, offset) => {
           const index = first + offset;
           return <div className="it" role="option" key={row.id} id={`${listId}-${index}`} data-index={index} aria-selected={index === current} onMouseMove={() => { if (index !== current) setLit(index); }} onClick={() => pick(row)}>
-            <Icon name={icon} size={15} /><Marked name={row.name} query={typed.query} /><small>{row.note}</small>
+            <MentionIcon item={row} /><Marked name={row.name} query={typed.query} /><small>{row.note}</small>
           </div>;
         })}
       </Fragment>;

@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { createDocumentScope } from "../ui/document-root.tsx";
 import { ComposeOverlay, ComposePopup } from "./compose-overlay.tsx";
-import { composeMessage as compose, fenceSpan, imagePath, lineCount, normalizeNewlines, PASTE_PILL_LINES, pillAt, pillsIn, Pastes, snapCaret, snapSelection } from "./compose-text.ts";
+import { composeMessage as compose, fenceSpan, imagePath, lineCount, normalizeNewlines, PASTE_PILL_LINES, pillAt, pillsIn, Pastes, snapCaret, snapSelection, type Span } from "./compose-text.ts";
 import { invoke } from "../ui/tauri.ts";
 
 // A composer's field as flsh's prompt: a long paste is one pill, removed
@@ -22,6 +22,8 @@ export function composeMessage(value: string) {
 export interface ComposeOptions {
   /// Takes a picture whose path was pasted; without it the path stays text.
   images?: (files: File[]) => unknown;
+  /// Ranges of picked `@` mentions in the field's text, highlighted and edited as whole units.
+  mentions?: (value: string) => readonly Span[];
 }
 
 interface Field {
@@ -108,13 +110,24 @@ function later(field: HTMLTextAreaElement) {
 const COPIED = ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontStretch", "letterSpacing", "wordSpacing", "lineHeight", "textTransform", "textIndent", "tabSize",
   "paddingTop", "paddingRight", "paddingBottom", "paddingLeft"] as const;
 
+function mentionsIn(field: HTMLTextAreaElement, value: string, pills: readonly Span[]): readonly Span[] {
+  const f = fields.get(field);
+  if (!f?.opts.mentions) return [];
+  return f.opts.mentions(value).filter(m => !pills.some(p => m.start < p.end && m.end > p.start));
+}
+
+function tokensIn(field: HTMLTextAreaElement): readonly Span[] {
+  const value = field.value, pills = pillsIn(value);
+  return [...pills, ...mentionsIn(field, value, pills)];
+}
+
 function draw(field: HTMLTextAreaElement) {
   const f = fields.get(field);
   if (!f || !field.isConnected) return;
 
-  const value = field.value, pills = pillsIn(value), fence = fenceSpan(value, pastes), layer = f.layer;
+  const value = field.value, pills = pillsIn(value), mentions = mentionsIn(field, value, pills), fence = fenceSpan(value, pastes), layer = f.layer;
 
-  if (!pills.length && !fence) {
+  if (!pills.length && !mentions.length && !fence) {
     layer.hidden = true;
     if (f.active) { overlay.remove([f.slot]); f.active = false; }
     return;
@@ -127,7 +140,7 @@ function draw(field: HTMLTextAreaElement) {
   layer.style.top = `${field.offsetTop + field.clientTop}px`;
   layer.style.width = `${field.clientWidth}px`;
   layer.style.height = `${field.clientHeight}px`;
-  overlay.set([{ slot: f.slot, host: layer, content: createElement(ComposeOverlay, { value, pills, fence }) }]);
+  overlay.set([{ slot: f.slot, host: layer, content: createElement(ComposeOverlay, { value, pills, mentions, fence }) }]);
   f.active = true;
   layer.scrollTop = field.scrollTop;
 }
@@ -197,9 +210,9 @@ function key(field: HTMLTextAreaElement, e: KeyboardEvent) {
   }
 
   if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !e.shiftKey && !e.metaKey && !e.altKey && !e.ctrlKey) {
-    // Over a pill in one step.
+    // Over a pill or mention in one step.
     const at = field.selectionStart, back = e.key === "ArrowLeft";
-    const p = at === field.selectionEnd ? pillAt(pillsIn(field.value), at, back) : null;
+    const p = at === field.selectionEnd ? pillAt(tokensIn(field), at, back) : null;
     if (!p) return;
     e.preventDefault();
     const to = back ? p.start : p.end;
@@ -211,7 +224,7 @@ function key(field: HTMLTextAreaElement, e: KeyboardEvent) {
   if ((e.key !== "Backspace" && e.key !== "Delete") || e.isComposing) return;
   const at = field.selectionStart;
   if (at !== field.selectionEnd) return;
-  const p = pillAt(pillsIn(field.value), at, e.key === "Backspace");
+  const p = pillAt(tokensIn(field), at, e.key === "Backspace");
   if (!p) return;
   e.preventDefault();
   field.setSelectionRange(p.start, p.end);
@@ -228,16 +241,16 @@ document.addEventListener("selectionchange", () => {
 function snap(field: HTMLTextAreaElement) {
   const f = fields.get(field);
   if (!f || f.composing) return;
-  const a = field.selectionStart, b = field.selectionEnd, pills = pillsIn(field.value);
+  const a = field.selectionStart, b = field.selectionEnd, tokens = tokensIn(field);
 
   if (a === b) {
-    const to = snapCaret(pills, a, f.caret);
+    const to = snapCaret(tokens, a, f.caret);
     f.caret = to;
     if (to !== a) field.setSelectionRange(to, to);
     return;
   }
 
-  const s = snapSelection(pills, a, b);
+  const s = snapSelection(tokens, a, b);
   if (s.start !== a || s.end !== b) field.setSelectionRange(s.start, s.end, field.selectionDirection);
 }
 

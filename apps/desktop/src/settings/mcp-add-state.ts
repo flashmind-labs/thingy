@@ -351,7 +351,7 @@ export function processLine(process: McpProcess): ProcessLine {
 }
 
 /// Try the main site's favicon only for direct HTTPS connections on its mcp subdomain.
-export function serverIcon(server: Pick<McpServer, "url" | "icon_url" | "transport">): string | null {
+export function serverIcon(server: { url: string; icon_url: string | null; transport: { kind: string; proxy?: string | null } | null }): string | null {
   if (server.icon_url) return server.icon_url;
   if (server.transport?.kind !== "http" || server.transport.proxy || !URL.canParse(server.url)) return null;
 

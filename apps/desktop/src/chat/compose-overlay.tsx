@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { Pill } from "./compose-text.ts";
+import type { Pill, Span } from "./compose-text.ts";
 
-export function ComposeOverlay({ value, pills, fence }: { value: string; pills: Pill[]; fence: { start: number; end: number } | null }) {
+export function ComposeOverlay({ value, pills, mentions, fence }: { value: string; pills: Pill[]; mentions: readonly Span[]; fence: { start: number; end: number } | null }) {
   const code = useRef<HTMLSpanElement>(null);
   const [outline, setOutline] = useState<{ top: number; height: number } | null>(null);
   useLayoutEffect(() => {
@@ -12,14 +12,20 @@ export function ComposeOverlay({ value, pills, fence }: { value: string; pills: 
     const next = { top: top - layer.getBoundingClientRect().top + layer.scrollTop - 3, height: bottom - top + 6 };
     setOutline(previous => previous?.top === next.top && previous.height === next.height ? previous : next);
   });
+  const marks = [
+    ...pills.map(pill => ({ kind: "pill" as const, start: pill.start, end: pill.end, id: pill.id })),
+    ...mentions.map(mention => ({ kind: "mention" as const, start: mention.start, end: mention.end })),
+  ].sort((a, b) => a.start - b.start);
   const run = (start: number, end: number) => {
     const result: ReactNode[] = [];
     let at = start;
-    for (const pill of pills) {
-      if (pill.start < start || pill.end > end) continue;
-      result.push(value.slice(at, pill.start));
-      result.push(<span key={`${pill.id}:${pill.start}`} className="cx-pill" data-id={pill.id}>{value.slice(pill.start, pill.end)}</span>);
-      at = pill.end;
+    for (const mark of marks) {
+      if (mark.start < start || mark.end > end) continue;
+      result.push(value.slice(at, mark.start));
+      result.push(mark.kind === "pill"
+        ? <span key={`p:${mark.id}:${mark.start}`} className="cx-pill" data-id={mark.id}>{value.slice(mark.start, mark.end)}</span>
+        : <span key={`m:${mark.start}`} className="cx-mention">{value.slice(mark.start, mark.end)}</span>);
+      at = mark.end;
     }
     result.push(value.slice(at, end));
     return result;

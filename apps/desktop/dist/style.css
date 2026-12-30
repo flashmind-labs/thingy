@@ -1334,6 +1334,7 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .cx-field { position: relative; z-index: 1 }
 .cx-layer { position: absolute; z-index: 0; box-sizing: border-box; margin: 0; border: 0; overflow: hidden; pointer-events: none; color: transparent; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal }
 .cx-pill { border-radius: 5px; background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent), 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent) }
+.cx-mention { border-radius: 5px; background: color-mix(in srgb, var(--link) 20%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--link) 20%, transparent), 0 0 0 3px color-mix(in srgb, var(--link) 34%, transparent) }
 .cx-code { position: absolute; left: 2px; right: 2px; border: 1px dashed color-mix(in srgb, var(--fg) 16%, transparent); border-radius: var(--radius-sm) }
 .cx-code::after { content: "sends as code"; position: absolute; right: 8px; top: -8px; padding: 0 4px; background: var(--surface); color: var(--dim); font-size: 10.5px; line-height: 14px }
 .cx-pop { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 20; width: min(480px, 100%); border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev); box-shadow: 0 10px 30px color-mix(in srgb, var(--shade) 35%, transparent); font-size: 12.5px; line-height: 18px; color: var(--muted) }
@@ -1959,6 +1960,7 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .dmention .it { display: flex; align-items: center; gap: 10px; min-height: 32px; margin: 0 6px; padding: 5px 10px; border-radius: var(--radius-sm); cursor: default }
 .dmention .it[aria-selected="true"] { background: color-mix(in srgb, var(--fg) 9%, transparent) }
 .dmention .it svg { flex: none; color: var(--muted) }
+.dmention .it .mlogo { width: 15px; height: 15px; flex: none; object-fit: contain; border-radius: 3px; display: block }
 .dmention .nm { flex: 0 1 auto; min-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .dmention .nm b { font-weight: 600; color: var(--accent) }
 .dmention small { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted) }

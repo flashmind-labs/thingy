@@ -8,6 +8,7 @@ import { createChatBody, disposeChatBody } from "./transcript.ts";
 
 import { attach, attached, drawAttached, unattach } from "./attach.ts";
 import { composeField } from "./compose.ts";
+import { mentionSpans } from "./mentions.tsx";
 import { $, bar, here, live, PANE, queued, S, windowHooks } from "../bar/core.ts";
 import { recentChats } from "../bar/recent-state.ts";
 import { renderLink } from "../bar/link.ts";
@@ -87,7 +88,7 @@ export function renderChat() {
     if (typed !== !!ask.value.trim()) { typed = !typed; refreshHints(); }
   });
   grow(ask);
-  composeField(ask, { images: attach });
+  composeField(ask, { images: attach, mentions: mentionSpans });
   takeDraft(ask);
   focusAsk();
 }
