@@ -37,7 +37,7 @@ use chrono::{DateTime, Utc};
 use flashmind::{
     core::{Agent, CancellationToken, Conversation, ConversationEntry},
     types::{
-        AgentEvent, AgentInput, Model, ReasoningLevel, ToolRegistry,
+        AgentEvent, AgentInput, Model, ReasoningLevel, ToolNamespace, ToolRegistry,
         tool::{Tool, ToolContext, ToolResult},
     },
 };
@@ -276,6 +276,10 @@ impl Tool for Dry {
 
     fn deferred(&self) -> bool {
         self.tool.deferred()
+    }
+
+    fn namespace(&self) -> Option<&ToolNamespace> {
+        self.tool.namespace()
     }
 
     fn humanize(&self, args: &Value) -> String {

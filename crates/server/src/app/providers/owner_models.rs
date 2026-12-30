@@ -840,6 +840,7 @@ impl App {
                 name: "noop".into(),
                 description: "Does nothing.".into(),
                 deferred: false,
+                namespace: None,
                 parameters: serde_json::json!({ "type": "object", "properties": {} }),
             }],
             max_tokens: Some(1),

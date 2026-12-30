@@ -15,7 +15,7 @@ use flashmind::{
     core::{Conversation, EntryKind},
     tools::tool_search::{TOOL_SEARCH, register_tool_search},
     types::{
-        ContentPart, ToolRegistry,
+        ContentPart, ToolNamespace, ToolRegistry,
         tool::{Tool, ToolConcurrency, ToolContext, ToolResult},
     },
 };
@@ -33,6 +33,9 @@ pub(crate) const NAME: &str = TOOL_SEARCH;
 
 /// How many of an added server's tool names its context line shows.
 const SUMMARY_TOOLS: usize = 6;
+
+/// The longest tool namespace name the Responses API takes.
+const MAX_NAMESPACE_CHARS: usize = 64;
 
 /// Safety ceiling for an MCP server's `initialize` instructions.
 pub(crate) const MAX_INSTRUCTIONS_CHARS: usize = 32_768;
@@ -337,8 +340,38 @@ impl Shelved {
     /// One line for the turn's context: label, how its tools' names start, count and what it
     /// covers.
     fn line(&self) -> String {
+        format!(
+            "- {} (`{}`, {} tools): {}",
+            self.group.label,
+            shared_prefix(&self.tools),
+            self.tools.len(),
+            self.about()
+        )
+    }
+
+    /// The group as a provider's hosted tool search shows it until its tools load.
+    fn namespace(&self) -> ToolNamespace {
+        let name = self
+            .group
+            .id
+            .chars()
+            .map(|c| match c {
+                'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '-' => c,
+                _ => '_',
+            })
+            .take(MAX_NAMESPACE_CHARS)
+            .collect();
+
+        ToolNamespace {
+            name,
+            description: format!("{}: {}", self.group.label, self.about()),
+        }
+    }
+
+    /// What the group covers.
+    fn about(&self) -> String {
         let Shelved { group, tools } = self;
-        let about = match &group.about {
+        match &group.about {
             Some(about) => about.clone(),
             None => {
                 let mut names: Vec<String> = tools
@@ -353,14 +386,7 @@ impl Shelved {
 
                 format!("tools such as {}", names.join(", "))
             }
-        };
-
-        format!(
-            "- {} (`{}`, {} tools): {about}",
-            group.label,
-            shared_prefix(tools),
-            tools.len()
-        )
+        }
     }
 }
 
@@ -418,12 +444,6 @@ impl Shelf {
                 continue;
             }
 
-            for name in &tools {
-                if let Some(tool) = registry.get(name).cloned() {
-                    registry.register(Arc::new(Deferred { tool }));
-                }
-            }
-
             if tools.iter().any(|name| used.found.contains(name)) {
                 told.insert(group.id.clone());
             } else if tools.iter().any(|name| used.called.contains(name)) {
@@ -431,7 +451,19 @@ impl Shelf {
                 called.push(group.clone());
             }
 
-            shelved.push(Shelved { group, tools });
+            let group = Shelved { group, tools };
+            let namespace = group.namespace();
+
+            for name in &group.tools {
+                if let Some(tool) = registry.get(name).cloned() {
+                    registry.register(Arc::new(Deferred {
+                        tool,
+                        namespace: namespace.clone(),
+                    }));
+                }
+            }
+
+            shelved.push(group);
         }
 
         let shelved = Arc::new(shelved);
@@ -456,10 +488,8 @@ impl Shelf {
         }
 
         let mut text = format!(
-            "These tools are not loaded yet. Load the ones you need in one `{NAME}` call, \
-             with `select:a,b` when you know their full names or by keywords and `+` with the \
-             start of their names, before calling them; they then stay loaded for the rest of \
-             the chat."
+            "These tools are not loaded yet. Load the ones you need with one `{NAME}` call \
+             before calling them; they then stay loaded for the rest of the chat."
         );
 
         for shelved in self.shelved.iter() {
@@ -534,6 +564,7 @@ fn references(parts: &[ContentPart]) -> impl Iterator<Item = &str> {
 /// A tool the model sees only once it is found.
 struct Deferred {
     tool: Arc<dyn Tool>,
+    namespace: ToolNamespace,
 }
 
 #[async_trait]
@@ -576,6 +607,10 @@ impl Tool for Deferred {
 
     fn deferred(&self) -> bool {
         true
+    }
+
+    fn namespace(&self) -> Option<&ToolNamespace> {
+        Some(&self.namespace)
     }
 
     fn supports_background(&self) -> bool {

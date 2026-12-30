@@ -42,7 +42,7 @@ use async_trait::async_trait;
 use flashmind::{
     core::CancellationToken,
     types::{
-        ToolRegistry,
+        ToolNamespace, ToolRegistry,
         tool::{Tool, ToolContext, ToolResult},
     },
 };
@@ -1080,6 +1080,10 @@ impl Tool for Watched {
 
     fn deferred(&self) -> bool {
         self.tool.deferred()
+    }
+
+    fn namespace(&self) -> Option<&ToolNamespace> {
+        self.tool.namespace()
     }
 
     fn supports_background(&self) -> bool {

@@ -3,7 +3,10 @@
 //! context already gives.
 
 use async_trait::async_trait;
-use flashmind::types::tool::{Tool, ToolContext, ToolResult};
+use flashmind::types::{
+    ToolNamespace,
+    tool::{Tool, ToolContext, ToolResult},
+};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -53,6 +56,10 @@ impl Tool for Described {
 
     fn deferred(&self) -> bool {
         self.inner.deferred()
+    }
+
+    fn namespace(&self) -> Option<&ToolNamespace> {
+        self.inner.namespace()
     }
 
     fn supports_background(&self) -> bool {

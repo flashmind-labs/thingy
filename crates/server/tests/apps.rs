@@ -533,7 +533,10 @@ async fn saved_instructions_reach_the_next_turns_system_prompt() {
         first_context.contains("\n\nCall me Sam."),
         "{first_context}"
     );
-    assert!(first_context.contains("select:a,b"), "{first_context}");
+    assert!(
+        first_context.contains("tool_search") && !first_context.contains("select:a,b"),
+        "{first_context}"
+    );
 
     // Updating or clearing instructions keeps the cached system prompt unchanged.
     c.call(&set("Call me Alex.".into())).await.unwrap();

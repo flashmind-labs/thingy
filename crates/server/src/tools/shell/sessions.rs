@@ -28,7 +28,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use flashmind::types::{
-    ContentPart, ToolRegistry,
+    ContentPart, ToolNamespace, ToolRegistry,
     tool::{Tool, ToolContext, ToolResult},
 };
 use iroh::endpoint::Connection;
@@ -686,6 +686,10 @@ impl Tool for Scrubbed {
 
     fn deferred(&self) -> bool {
         self.tool.deferred()
+    }
+
+    fn namespace(&self) -> Option<&ToolNamespace> {
+        self.tool.namespace()
     }
 
     fn supports_background(&self) -> bool {
