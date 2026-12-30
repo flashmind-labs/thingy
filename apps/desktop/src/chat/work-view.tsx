@@ -12,6 +12,7 @@ import { useStore, type StoreApi } from "zustand";
 import { COPY_ICON, ICON, Icon } from "../ui/icons.tsx";
 import { AvatarFace } from "../ui/avatar.tsx";
 import { invoke } from "../ui/tauri.ts";
+import { contentMarkdown } from "./copy-markdown.ts";
 import { writeClipboard } from "../ui/parts.ts";
 import { liveText } from "./karaoke.ts";
 import { clock, thoughtLabel } from "./turn-format.ts";
@@ -580,8 +581,8 @@ const ReplyActionsView = memo(function ReplyActionsView({ value }: { value: Repl
   const copyReply = async (button: HTMLButtonElement) => {
     const mine = ++generation.current;
     if (timer.current) clearTimeout(timer.current);
-    const texts = button.closest(".turn")?.querySelectorAll<HTMLElement>(":scope > .dcoderen.agent") ?? [];
-    const text = Array.from(texts, el => el.innerText.trim()).filter(Boolean).join("\n\n");
+    const texts = button.closest(".turn")?.querySelectorAll<HTMLElement>(":scope > .dcoderen.agent > .dreplytext") ?? [];
+    const text = Array.from(texts, contentMarkdown).filter(Boolean).join("\n\n");
     try { await writeClipboard(text); if (generation.current === mine) setCopyState("copied"); }
     catch { if (generation.current === mine) setCopyState("failed"); }
     if (generation.current === mine) timer.current = setTimeout(() => setCopyState("idle"), 1200);

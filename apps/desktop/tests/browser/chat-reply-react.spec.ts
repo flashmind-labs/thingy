@@ -97,3 +97,36 @@ test("reply copy reports success and failure without replacing its focused butto
   await expect(button).toBeFocused();
   await expect(page.locator("body > textarea")).toHaveCount(0);
 });
+
+test("a table in a reply copies as a Markdown table, whole or in part", async ({ page }) => {
+  const html = `<p>Two <strong>companies</strong>:</p><table><thead><tr><th>Ticker</th><th align="right">Models</th></tr></thead><tbody>
+<tr><td><strong>AAA</strong></td><td align="right">One | Two</td></tr>
+<tr><td><strong>BBB</strong></td><td align="right">Three</td></tr></tbody></table><p>Both are examples.</p>`;
+  const history = [{ role: "user", text: "Explain", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "text", html }], replies: [], model: "" }];
+  await openDesktop(page, { open_session: history, session_agents: [], session_files: [], session_sources: [] });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (value: string) => { Reflect.set(window, "copiedText", value); } } }));
+
+  const head = "| Ticker | Models |\n| --- | --: |", first = "| **AAA** | One \\| Two |", second = "| **BBB** | Three |";
+  const button = page.locator('.dreplyacts [data-act="copyReply"]');
+  await button.click();
+  await expect(button).toContainText("Copied");
+  expect.soft(await page.evaluate(() => Reflect.get(window, "copiedText"))).toBe(`Two **companies**:\n\n${head}\n${first}\n${second}\n\nBoth are examples.`);
+
+  /// What a copy gives with the text selected from the start of `from` to the end of `to`.
+  const copied = (from: string, to: string) => page.locator(".dreplytext").evaluate((reply, [from, to]) => {
+    const texts: Text[] = [], walker = document.createTreeWalker(reply, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) texts.push(walker.currentNode as Text);
+    const start = texts.find(text => text.data === from)!, end = texts.find(text => text.data === to)!;
+    window.getSelection()!.setBaseAndExtent(start, 0, end, end.length);
+    const event = new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData: new DataTransfer() });
+    reply.dispatchEvent(event);
+    return event.clipboardData!.getData("text/plain");
+  }, [from, to] as const);
+
+  expect.soft(await copied("Ticker", "Three")).toBe(`${head}\n${first}\n${second}`);
+  expect.soft(await copied("BBB", "Three")).toBe(`${head}\n${second}`);
+  expect.soft(await copied("One | Two", "Three")).toBe(`${head}\n|  | One \\| Two |\n${second}`);
+  expect.soft(await copied("BBB", "Both are examples.")).toBe(`${head}\n${second}\n\nBoth are examples.`);
+  expect.soft(await copied("Three", "Three")).toBe("Three");
+});

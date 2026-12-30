@@ -1,6 +1,6 @@
 // Markdown answers in a Thingy chat and a coding agent's session: copy
 // controls for their code blocks and quotes.
-import { quotedMarkdown } from "./copy-markdown.ts";
+import { contentMarkdown } from "./copy-markdown.ts";
 import { copy, writeClipboard } from "../ui/parts.ts";
 import { COPY_ICON, ICON } from "../ui/icons.tsx";
 
@@ -50,7 +50,7 @@ export function copyCode(btn: HTMLElement) {
   const parent = btn.classList.contains("dquote-copy") ? btn.previousElementSibling : btn.parentElement;
   if (!parent) return;
 
-  const text = parent.tagName === "BLOCKQUOTE" ? quotedMarkdown(parent) : parent.querySelector("code")?.textContent ?? "";
+  const text = parent.tagName === "BLOCKQUOTE" ? contentMarkdown(parent) : parent.querySelector("code")?.textContent ?? "";
   const copying = btn.classList.contains("dquote-copy") ? writeClipboard(text).then(() => {
     btn.innerHTML = ICON.check;
     btn.setAttribute("aria-label", "Copied");
