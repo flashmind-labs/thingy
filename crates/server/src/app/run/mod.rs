@@ -7,6 +7,7 @@ mod mentions;
 pub(crate) use eval::History;
 mod plan;
 mod prompt;
+pub(in crate::app) use prompt::user_instructions;
 mod recover;
 mod steer;
 mod turn;
@@ -256,7 +257,7 @@ pub(super) fn provider_status(error: &str) -> Option<u16> {
     })
 }
 
-fn languages_line(languages: &str) -> String {
+pub(in crate::app) fn languages_line(languages: &str) -> String {
     format!(
         "Languages: {languages} Reply in the language of the user's message, never in the \
          language of the screen, a page, a picture or a tool's result. When it mixes \

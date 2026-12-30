@@ -16,8 +16,7 @@ use super::{
     IDLE_TIMEOUT, LIVE_BLIND, MEMORY_RECALL_TIMEOUT, PickedIn, RESUMED, SCHEDULED_TASK_CHARS,
     TOOL_IDLE_TIMEOUT,
     attached::{self, Reader, Reading},
-    failure_on, gave_up, keep_stopped, languages_line, linked, mentions, prompt, recover,
-    register_web_tools,
+    failure_on, gave_up, keep_stopped, linked, mentions, prompt, recover, register_web_tools,
     steer::{self, Pass, Taken},
 };
 use crate::account::user::Recall;
@@ -189,7 +188,7 @@ impl App {
                     .context(chat)
                     .await?
                     .is_some_and(|context| was_live(&context.conversation)));
-        let linked_mac = (message.woken.is_none() && !untrusted && !watches)
+        let linked_mac = (!untrusted && !watches)
             .then(|| self.mac_of(user.id()))
             .flatten()
             .filter(|mac| mac.access.any());
@@ -706,13 +705,14 @@ impl App {
             && !untrusted
             && let Some(browser) = self.browser_of(user, &run.session_id)
         {
-            let sign_in =
-                (message.draws.browser && message.draws.choices).then(|| tools::browser::SignIn {
-                    app: self.clone(),
-                    user: user.id().to_owned(),
-                    run_id: run.id.clone(),
-                    session_id: run.session_id.clone(),
-                });
+            let can_sign_in = (message.draws.browser && message.draws.choices)
+                || (!background && desktop.is_some());
+            let sign_in = can_sign_in.then(|| tools::browser::SignIn {
+                app: self.clone(),
+                user: user.id().to_owned(),
+                run_id: run.id.clone(),
+                session_id: run.session_id.clone(),
+            });
             sights.browser = Some(tools::browser::register(
                 &mut registry,
                 &browser,
@@ -745,8 +745,8 @@ impl App {
             registry.register(Arc::new(tools::sessions::CommandSessionTool {
                 place: place.clone(),
             }));
-            // Only an app that shows secret cards gets to ask for a secret.
-            if message.draws.secrets {
+            // Only an app that shows secret cards, or a connected computer, gets to ask for a secret.
+            if message.draws.secrets || desktop.is_some() {
                 registry.register(Arc::new(tools::sessions::AskSecretTool {
                     place: place.clone(),
                     run_id: run.id.clone(),
@@ -1136,7 +1136,7 @@ impl App {
         }
 
         // The prompt says what the turn's tools offer, so it is set once they are all in. It
-        // stays the same for the same tools, Mac access and languages, for caching.
+        // stays the same across users for the same tools and Mac access, for caching.
         let mac_offer = linked_mac.as_ref().map(|mac| {
             let mut access = mac.access;
             if background {
@@ -1151,7 +1151,7 @@ impl App {
             secrets: allow_builtin(BotTool::Shell) && secrets_offered && !untrusted,
             bot: bot.as_ref(),
         });
-        conversation.set_system(with_chat_lines(user, shared_from.as_deref(), prompt).await);
+        conversation.set_system(with_shared_line(shared_from.as_deref(), prompt));
 
         let turn_label = if is_cron {
             "routine"
@@ -1235,6 +1235,7 @@ impl App {
                 apps: &apps,
                 shelf: &shelf,
                 mac: mac.is_some(),
+                desktop: desktop.is_some(),
                 bot: bot.as_ref(),
                 include_profile: true,
                 sees,
@@ -2654,19 +2655,6 @@ impl App {
     }
 }
 
-/// `prompt` with the lines about this user: their languages, then their instructions.
-async fn with_user_lines(user: &User, prompt: String) -> String {
-    let prompt = with_languages(user, prompt).await;
-
-    match user.custom_instructions().await {
-        Ok(instructions) => prompt::with_instructions(prompt, &instructions),
-        Err(error) => {
-            log::warn!("unable to read the user's instructions: {error}; user={user}");
-            prompt
-        }
-    }
-}
-
 /// Who shared `chat` with the user, if anyone. A turn must not run when this
 /// cannot tell: the model has to know whose text the chat holds.
 pub(super) async fn shared_from(user: &User, chat: Uuid) -> Result<Option<String>> {
@@ -2675,25 +2663,11 @@ pub(super) async fn shared_from(user: &User, chat: Uuid) -> Result<Option<String
         .context("unable to read who shared the chat")
 }
 
-/// `with_user_lines`, and in a chat that `from` shared a line that says so.
-pub(super) async fn with_chat_lines(user: &User, from: Option<&str>, prompt: String) -> String {
-    let prompt = with_user_lines(user, prompt).await;
-
+/// `prompt`, and in a chat that `from` shared a line that says so.
+pub(super) fn with_shared_line(from: Option<&str>, prompt: String) -> String {
     match from {
         Some(from) => format!("{prompt}\n\n{}", shared_chat::prompt_line(from)),
         None => prompt,
-    }
-}
-
-/// The system prompt with the languages the user speaks, when known.
-async fn with_languages(user: &User, prompt: String) -> String {
-    match user.spoken_languages().await {
-        Ok(Some(languages)) => format!("{prompt}\n\n{}", languages_line(&languages)),
-        Ok(None) => prompt,
-        Err(error) => {
-            log::warn!("unable to read the user's languages: {error}; user={user}");
-            prompt
-        }
     }
 }
 

@@ -224,13 +224,10 @@ const USER_INSTRUCTIONS: &str = "## User instructions\n\nThe user wrote these in
     Follow them. Where they set a length, format, tone or language, they win over the rules \
     above, except a bot's own instructions.";
 
-/// `prompt` with the user's own instructions as its last section, when they wrote any.
-pub(crate) fn with_instructions(prompt: String, instructions: &str) -> String {
-    if instructions.is_empty() {
-        return prompt;
-    }
-
-    format!("{prompt}\n\n{USER_INSTRUCTIONS}\n\n{instructions}")
+/// The user's own instructions block, or `None` when empty.
+pub(in crate::app) fn user_instructions(instructions: &str) -> Option<String> {
+    let instructions = instructions.trim();
+    (!instructions.is_empty()).then(|| format!("{USER_INSTRUCTIONS}\n\n{instructions}"))
 }
 
 fn bot_identity(bot: &BotRow) -> String {

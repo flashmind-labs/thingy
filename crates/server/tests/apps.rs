@@ -490,14 +490,15 @@ async fn saved_instructions_reach_the_next_turns_system_prompt() {
         "Call me Sam."
     );
 
-    let chat = Chat {
+    let session_id = Uuid::new_v4();
+    let msg = |message: &str| Chat {
         mentions: Vec::new(),
         browser: false,
         trips: false,
         openui: false,
-        session_id: Uuid::new_v4(),
+        session_id,
         request_id: Uuid::new_v4(),
-        message: "Remember I prefer tea".into(),
+        message: message.into(),
         images: Vec::new(),
         model: None,
         thinking: None,
@@ -517,16 +518,45 @@ async fn saved_instructions_reach_the_next_turns_system_prompt() {
         model_pick: None,
         bot_id: None,
     };
-    let mut replies = c.stream(&chat).await.unwrap();
+    let mut replies = c.stream(&msg("Remember I prefer tea")).await.unwrap();
     drain(&mut replies).await;
-    let system = h.provider.system.lock().unwrap().clone();
-    assert!(system.ends_with("\n\nCall me Sam."));
-    assert!(system.contains("## Markdown and UI shortcuts"));
-    assert!(system.contains("Item dropdowns (`###`)"));
-    assert!(system.contains("Paginated sections (`##`)"));
-    assert!(system.contains("load the `openui` skill"));
-    assert!(!system.contains("## Reply length"));
-    assert!(!system.contains("under 60 words"));
+    let first_system = h.provider.system.lock().unwrap().clone();
+    assert!(!first_system.contains("Call me Sam."));
+    assert!(first_system.contains("## Markdown and UI shortcuts"));
+    assert!(first_system.contains("Item dropdowns (`###`)"));
+    assert!(first_system.contains("Paginated sections (`##`)"));
+    assert!(first_system.contains("load the `openui` skill"));
+    assert!(!first_system.contains("## Reply length"));
+    assert!(!first_system.contains("under 60 words"));
+    let first_context = h.provider.context.lock().unwrap().clone();
+    assert!(
+        first_context.contains("\n\nCall me Sam."),
+        "{first_context}"
+    );
+    assert!(first_context.contains("select:a,b"), "{first_context}");
+
+    // Updating or clearing instructions keeps the cached system prompt unchanged.
+    c.call(&set("Call me Alex.".into())).await.unwrap();
+    drain(&mut c.stream(&msg("Hello again")).await.unwrap()).await;
+    assert_eq!(*h.provider.system.lock().unwrap(), first_system);
+    assert!(
+        h.provider
+            .context
+            .lock()
+            .unwrap()
+            .contains("\n\nCall me Alex.")
+    );
+
+    c.call(&set(String::new())).await.unwrap();
+    drain(&mut c.stream(&msg("One more")).await.unwrap()).await;
+    assert_eq!(*h.provider.system.lock().unwrap(), first_system);
+    assert!(
+        h.provider
+            .context
+            .lock()
+            .unwrap()
+            .contains("User instructions: none.")
+    );
 }
 
 #[tokio::test]

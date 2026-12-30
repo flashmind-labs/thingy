@@ -494,13 +494,16 @@ mod live_watch {
             writing: writing.clone(),
         };
         let linked = linked(Arc::new(watcher), ServerTools::default()).await;
-        let (user, _mac, _sessions) = with_mac_access(&linked, Access::ALL).await;
+        let (user, mac, _sessions) = with_mac_access(&linked, Access::ALL).await;
         let chat = Uuid::new_v4();
-        let on_mac = |requests: &Mutex<Vec<CompletionRequest>>| {
+        let take = |requests: &Mutex<Vec<CompletionRequest>>| {
             std::mem::take(&mut *requests.lock().unwrap_or_else(PoisonError::into_inner))
+        };
+        let has_tool = |batch: &[CompletionRequest], name: &str| {
+            batch
                 .iter()
                 .flat_map(|request| &request.tools)
-                .any(|tool| tool.name == "mac_look")
+                .any(|tool| tool.name == name)
         };
         let next = |resumed| Message {
             sight: None,
@@ -516,14 +519,51 @@ mod live_watch {
             &writing,
         )
         .await;
+        let _ = take(&requests);
         run(&linked.app, &user, next(true), Answers::AtOnce, &writing).await;
-        assert!(!on_mac(&requests));
+        assert!(!has_tool(&take(&requests), "mac_look"));
 
         // An ordinary message in the same chat has its tools, also when carried on.
         run(&linked.app, &user, next(false), Answers::AtOnce, &writing).await;
-        assert!(on_mac(&requests));
+        assert!(has_tool(&take(&requests), "mac_look"));
         run(&linked.app, &user, next(true), Answers::AtOnce, &writing).await;
-        assert!(on_mac(&requests));
+        assert!(has_tool(&take(&requests), "mac_look"));
+
+        // A phone turn reaches the online Mac's tools and desktop skills until the Mac goes offline.
+        let phone = || Message {
+            request_id: Uuid::new_v4(),
+            origin: DeviceKind::Phone {},
+            sight: None,
+            ..asked(Uuid::new_v4(), false)
+        };
+        run(&linked.app, &user, phone(), Answers::AtOnce, &writing).await;
+        let online = take(&requests);
+        for tool in ["mac_look", "run_command", "command_session", "ask_secret"] {
+            assert!(
+                has_tool(&online, tool),
+                "missing {tool} while Mac is online"
+            );
+        }
+        let main = online
+            .iter()
+            .find(|request| request.tools.iter().any(|tool| tool.name == "memory"))
+            .expect("the main turn request");
+        let online_text = format!("{:?}", main.messages);
+        assert!(online_text.contains("Their computer is connected too"));
+        assert!(online_text.contains("openui:"));
+
+        mac.close().await;
+        timeout(WAIT, async {
+            while linked.app.mac_of(user.id()).is_some() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the server drops the closed Mac link");
+        run(&linked.app, &user, phone(), Answers::AtOnce, &writing).await;
+        let offline = take(&requests);
+        assert!(!has_tool(&offline, "mac_look"));
+        assert!(!has_tool(&offline, "ask_secret"));
     }
 }
 

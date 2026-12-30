@@ -8,7 +8,7 @@ use super::{
     super::{App, context::ContextInput, learning::drop_follow_ups, memory_context},
     IDLE_TIMEOUT, TOOL_IDLE_TIMEOUT, failure_message, prompt,
     steer::{self, Pass},
-    turn::{recall_for, saved_memories, shared_from, with_chat_lines},
+    turn::{recall_for, saved_memories, shared_from, with_shared_line},
 };
 use crate::{
     account::user::User,
@@ -478,7 +478,7 @@ impl App {
             bot: None,
         });
         let from = shared_from(user, chat).await?;
-        conversation.set_system(with_chat_lines(user, from.as_deref(), prompt).await);
+        conversation.set_system(with_shared_line(from.as_deref(), prompt));
         let can_map = gates::MAP_TOOLS.iter().any(|tool| registry.contains(tool));
         let can_schedule = gates::SCHEDULE_TOOLS
             .iter()
@@ -494,6 +494,7 @@ impl App {
                     apps: &apps.connected,
                     shelf: &shelf,
                     mac: false,
+                    desktop: false,
                     bot: None,
                     // The profile now may hold what was learned after the cut; the history keeps
                     // the one it had then.

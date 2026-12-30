@@ -24,7 +24,10 @@ pub(super) struct ContextInput<'a> {
     pub(super) message: &'a Message,
     pub(super) apps: &'a [AppIntegration],
     pub(super) shelf: &'a Shelf,
+    /// Whether the turn has the Mac's screen tools.
     pub(super) mac: bool,
+    /// Whether the user's computer is connected and reachable in this turn.
+    pub(super) desktop: bool,
     pub(super) bot: Option<&'a BotRow>,
     pub(super) include_profile: bool,
     /// What a routine's run sees; other turns do not read it.
@@ -74,6 +77,8 @@ pub(super) fn was_live(conversation: &Conversation) -> bool {
 #[derive(Default)]
 struct StatefulSections {
     client: Option<String>,
+    languages: Option<String>,
+    instructions: Option<String>,
     apps: Option<String>,
     bots: Option<String>,
     shelf: Option<String>,
@@ -142,7 +147,24 @@ impl App {
             None
         };
 
-        let desktop_ui = input.message.origin == (DeviceKind::Desktop {})
+        let (spoken, custom) = tokio::join!(user.spoken_languages(), user.custom_instructions());
+        let languages = match spoken {
+            Ok(Some(languages)) => Some(super::run::languages_line(&languages)),
+            Ok(None) => None,
+            Err(error) => {
+                log::warn!("unable to read the user's languages: {error}; user={user}");
+                None
+            }
+        };
+        let instructions = match custom {
+            Ok(instructions) => super::run::user_instructions(&instructions),
+            Err(error) => {
+                log::warn!("unable to read the user's instructions: {error}; user={user}");
+                None
+            }
+        };
+
+        let desktop_ui = (input.message.origin == (DeviceKind::Desktop {}) || input.desktop)
             && input.message.scheduled.is_none()
             && !input.message.spoken
             && input.message.voice.is_none();
@@ -171,7 +193,9 @@ impl App {
         let openui = input.message.draws.openui
             && input.bot.is_none_or(|bot| bot.has_builtin(BotTool::Charts));
         let sections = StatefulSections {
-            client: Some(client_block(input.message, openui)),
+            client: Some(client_block(input.message, openui, input.desktop)),
+            languages,
+            instructions,
             apps: apps_line(input.apps),
             bots,
             shelf: input.shelf.shelved_context(),
@@ -206,6 +230,22 @@ fn assemble_context(
         "client",
         sections.client,
         None,
+    );
+    emit_section(
+        &prev,
+        &mut next,
+        &mut blocks,
+        "languages",
+        sections.languages,
+        Some("Languages: automatic. Reply in the language of the user's message."),
+    );
+    emit_section(
+        &prev,
+        &mut next,
+        &mut blocks,
+        "instructions",
+        sections.instructions,
+        Some("User instructions: none."),
     );
     emit_section(
         &prev,
@@ -349,7 +389,7 @@ do not know; a missing picture is looked for. Keep the reply short: what you loo
 one you would pick, without repeating the cards.";
 
 /// Client platform and rendering capability instructions for the turn.
-fn client_block(message: &Message, openui: bool) -> String {
+fn client_block(message: &Message, openui: bool, desktop: bool) -> String {
     let mut lines = Vec::new();
 
     if let Some(platform) = message.platform {
@@ -360,6 +400,12 @@ fn client_block(message: &Message, openui: bool) -> String {
         lines.push(
             "The user is writing from their computer: phone actions such as alarms, \
              maps, contacts and opening apps are not available in this turn."
+                .to_owned(),
+        );
+    } else if desktop {
+        lines.push(
+            "Their computer is connected too: your computer, browser, file and command tools \
+             reach it in this turn."
                 .to_owned(),
         );
     }

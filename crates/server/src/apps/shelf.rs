@@ -456,9 +456,10 @@ impl Shelf {
         }
 
         let mut text = format!(
-            "These tools are not loaded yet. Find the ones you need with `{NAME}`, by \
-             keywords and `+` with the start of their names, before calling them; they then stay \
-             loaded for the rest of the chat."
+            "These tools are not loaded yet. Load the ones you need in one `{NAME}` call, \
+             with `select:a,b` when you know their full names or by keywords and `+` with the \
+             start of their names, before calling them; they then stay loaded for the rest of \
+             the chat."
         );
 
         for shelved in self.shelved.iter() {
