@@ -1,4 +1,4 @@
-//! Local image edits. Only the cropped pictures leave the server.
+//! Only the crop and its aligned guide go to the image editor.
 
 use std::io::Cursor;
 
@@ -8,7 +8,7 @@ use flashmind::types::{EDIT_BOX_SCALE, EditBox, validate_edit_boxes};
 use image::{
     DynamicImage, GenericImage, GenericImageView, ImageDecoder, ImageFormat, ImageReader, Limits,
     RgbaImage,
-    imageops::{FilterType, resize},
+    imageops::{FilterType, resize, sample_bilinear},
     math::Rect,
 };
 
@@ -16,7 +16,8 @@ use super::job::Made;
 use crate::tools::files::MAX_FILE;
 
 const MAX_SIDE: u32 = 8192;
-const MAX_PIXELS: u32 = 4096 * 4096;
+const MAX_TILE_PIXELS: u32 = 4096 * 4096;
+const MAX_SOURCE_PIXELS: u32 = 32 * 1024 * 1024;
 
 pub(super) struct Crop {
     base: RgbaImage,
@@ -37,17 +38,26 @@ impl Crop {
             "crop_edit takes a clean base and at most one aligned guide in images."
         );
 
-        let base = picture(&base_url).context("image 1")?;
+        let base = picture(&base_url, MAX_SOURCE_PIXELS).context("image 1")?;
+        drop(base_url);
         let (width, height) = base.dimensions();
         let regions = boxes
             .into_iter()
             .map(|bounds| region(bounds, width, height))
             .collect::<Result<Vec<_>>>()?;
         let frame = frame(&regions, width, height)?;
-        let mut crops = vec![crop_url(&base, frame)?];
+        ensure!(
+            safe_dimensions(frame.width, frame.height, MAX_TILE_PIXELS),
+            "The marked area is too large for one tile. Select a smaller area."
+        );
+        let tile = base
+            .view(frame.x, frame.y, frame.width, frame.height)
+            .to_image();
+        let mut crops = vec![tile_url(&tile)?];
+        drop(tile);
 
         if let Some(url) = guide_url {
-            let guide = picture(&url).context("image 2")?;
+            let guide = picture(&url, MAX_TILE_PIXELS).context("image 2")?;
             let (w, h) = guide.dimensions();
             // Both pictures may be rounded independently to whole pixels when scaled down.
             let lhs = u64::from(w) * u64::from(height);
@@ -57,8 +67,14 @@ impl Crop {
                 lhs.abs_diff(rhs) * 2 < tolerance,
                 "The guide must have the same aspect ratio as image 1."
             );
-            let guide = fit(guide, width, height)?;
-            crops.push(crop_url(&guide, frame)?);
+            // Sample only the tile. Scaling a preview to the full photo can allocate
+            // hundreds of megabytes for pixels that will immediately be discarded.
+            let marked = RgbaImage::from_fn(frame.width, frame.height, |x, y| {
+                let u = ((frame.x + x) as f32 + 0.5) / width as f32;
+                let v = ((frame.y + y) as f32 + 0.5) / height as f32;
+                sample_bilinear(&guide, u, v).expect("pixel centers lie inside the validated frame")
+            });
+            crops.push(tile_url(&marked)?);
         }
 
         Ok((
@@ -73,7 +89,7 @@ impl Crop {
 
     pub(super) fn composite(mut self, mut made: Made) -> Result<Made> {
         let frame = self.frame;
-        let patch = decode(&made.data).context("Invalid edited crop")?;
+        let patch = decode(&made.data, MAX_TILE_PIXELS).context("Invalid edited crop")?;
         let patch = fit(patch, frame.width, frame.height)?;
 
         for region in self.regions {
@@ -102,18 +118,18 @@ pub(super) fn valid_size(size: &str) -> bool {
     };
 
     match (width.parse(), height.parse()) {
-        (Ok(width), Ok(height)) => safe_dimensions(width, height),
+        (Ok(width), Ok(height)) => safe_dimensions(width, height, MAX_TILE_PIXELS),
         _ => false,
     }
 }
 
-fn safe_dimensions(width: u32, height: u32) -> bool {
+fn safe_dimensions(width: u32, height: u32, max_pixels: u32) -> bool {
     (1..=MAX_SIDE).contains(&width)
         && (1..=MAX_SIDE).contains(&height)
-        && u64::from(width) * u64::from(height) <= u64::from(MAX_PIXELS)
+        && u64::from(width) * u64::from(height) <= u64::from(max_pixels)
 }
 
-fn picture(url: &str) -> Result<RgbaImage> {
+fn picture(url: &str, max_pixels: u32) -> Result<RgbaImage> {
     ensure!(url.starts_with("data:image/"), "Expected an attached image");
     let (_, encoded) = url
         .split_once(";base64,")
@@ -122,10 +138,10 @@ fn picture(url: &str) -> Result<RgbaImage> {
         encoded.len() as u64 <= MAX_FILE.saturating_mul(4).div_ceil(3) + 4,
         "Image file is too large"
     );
-    decode(&STANDARD.decode(encoded)?)
+    decode(&STANDARD.decode(encoded)?, max_pixels)
 }
 
-fn decode(data: &[u8]) -> Result<RgbaImage> {
+fn decode(data: &[u8], max_pixels: u32) -> Result<RgbaImage> {
     ensure!(data.len() as u64 <= MAX_FILE, "Image file is too large");
     let mut reader = ImageReader::new(Cursor::new(data)).with_guessed_format()?;
     let mut limits = Limits::default();
@@ -136,7 +152,7 @@ fn decode(data: &[u8]) -> Result<RgbaImage> {
     let mut decoder = reader.into_decoder()?;
     let (width, height) = decoder.dimensions();
     ensure!(
-        safe_dimensions(width, height),
+        safe_dimensions(width, height, max_pixels),
         "Image is too large for crop editing"
     );
     let color = decoder.color_type();
@@ -158,8 +174,8 @@ fn fit(image: RgbaImage, width: u32, height: u32) -> Result<RgbaImage> {
 
     // The vertical pass allocates an Rgba32F buffer of `image.width() * height` pixels.
     ensure!(
-        safe_dimensions(width, height)
-            && u64::from(image.width()) * u64::from(height) <= u64::from(MAX_PIXELS) * 2,
+        safe_dimensions(width, height, MAX_TILE_PIXELS)
+            && u64::from(image.width()) * u64::from(height) <= u64::from(MAX_TILE_PIXELS) * 2,
         "Image is too large to resize"
     );
     Ok(resize(&image, width, height, FilterType::Lanczos3))
@@ -171,13 +187,10 @@ fn png(image: &RgbaImage) -> Result<Vec<u8>> {
     Ok(bytes.into_inner())
 }
 
-fn crop_url(image: &RgbaImage, frame: Rect) -> Result<String> {
-    let crop = image
-        .view(frame.x, frame.y, frame.width, frame.height)
-        .to_image();
+fn tile_url(crop: &RgbaImage) -> Result<String> {
     Ok(format!(
         "data:image/png;base64,{}",
-        STANDARD.encode(png(&crop)?)
+        STANDARD.encode(png(crop)?)
     ))
 }
 

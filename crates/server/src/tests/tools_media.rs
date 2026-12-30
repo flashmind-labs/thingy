@@ -465,3 +465,49 @@ async fn crop_edit_rejects_incompatible_options_and_unsafe_inputs() {
 
     assert!(setup.state.requests.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn crop_edit_keeps_a_native_photo_larger_than_the_tile_limit() {
+    let green = Rgba([0, 180, 0, 255]);
+    let setup = Setup::new(solid_image(64, 64, green)).await;
+    let mut bytes = Cursor::new(Vec::new());
+    image::GrayImage::new(4006, 5333)
+        .write_to(&mut bytes, ImageFormat::Png)
+        .unwrap();
+    let original = format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(bytes.into_inner())
+    );
+    let guide = solid_image(769, 1024, Rgba([235, 0, 0, 255]));
+    setup.sent.sent(&[original, data_url(&guide)]);
+
+    let result = setup
+        .call(json!({
+            "prompt": "Make the marked area green.",
+            "images": [{"attached": 1}, {"attached": 2}],
+            "crop_edit": true,
+            "edit_boxes": [{"xmin": 0, "ymin": 0, "xmax": 10, "ymax": 5}]
+        }))
+        .await;
+    assert!(result.is_success(), "{}", result.output());
+    {
+        let requests = setup.state.requests.lock().unwrap();
+        let refs = requests[0]["input_references"].as_array().unwrap();
+        assert_eq!(refs.len(), 2);
+        for picture in refs {
+            let tile = decode_data_url(picture["image_url"]["url"].as_str().unwrap());
+            assert_eq!(tile.dimensions(), (60, 60));
+        }
+    }
+
+    let output: Value = serde_json::from_str(&result.output()).unwrap();
+    let saved = setup
+        .read_kept_png(output["file"]["id"].as_str().unwrap())
+        .await;
+    assert_eq!(saved.dimensions(), (4006, 5333));
+    assert_eq!(*saved.get_pixel(39, 26), green);
+    let unchanged = Rgba([0, 0, 0, 255]);
+    assert_eq!(*saved.get_pixel(40, 26), unchanged);
+    assert_eq!(*saved.get_pixel(39, 27), unchanged);
+    assert_eq!(*saved.get_pixel(4005, 5332), unchanged);
+}
