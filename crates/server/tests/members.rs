@@ -420,6 +420,24 @@ async fn only_the_admin_invites_removes_and_shares() {
 }
 
 #[tokio::test]
+async fn an_unreadable_personal_key_blocks_shared_search() {
+    let server = Server::new().await;
+    let sam = server.join("Sam").await;
+    server.share(SharedUse::ChatModels, true).await;
+    server.share(SharedUse::WebSearch, true).await;
+
+    let mut db = server._db.connection().await.unwrap();
+    sqlx::query("INSERT INTO user_integrations (user_id, provider, secret, last4) VALUES ($1, 'firecrawl', 'broken', 'test')")
+        .bind(&sam.id)
+        .execute(&mut db)
+        .await
+        .unwrap();
+
+    assert_eq!(chat(&sam.client).await, None);
+    assert!(!server.openrouter.offered(&sam.id, "web_search"));
+}
+
+#[tokio::test]
 async fn a_member_uses_only_what_is_shared() {
     let server = Server::new().await;
     let sam = server.join("Sam").await;

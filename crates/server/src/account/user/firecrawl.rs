@@ -15,8 +15,8 @@ use std::{sync::Arc, time::Duration};
 const PROVIDER: &str = "firecrawl";
 
 impl User {
-    /// Search on the user's own Firecrawl key; `None` when they saved none, or it does not open.
-    pub(crate) async fn firecrawl(&self) -> Option<Arc<SearchTool>> {
+    /// Search on the user's own Firecrawl key; `None` when they saved none and an error if it does not open.
+    pub(crate) async fn firecrawl(&self) -> Result<Option<Arc<SearchTool>>, ()> {
         let read = async {
             // An error is not kept, so the next turn reads it again.
             self.saved_firecrawl()
@@ -26,7 +26,7 @@ impl User {
                 })
                 .ok()
         };
-        self.user_firecrawl.get(Duration::MAX, read).await.flatten()
+        self.user_firecrawl.get(Duration::MAX, read).await.ok_or(())
     }
 
     async fn saved_firecrawl(&self) -> Result<Option<Arc<SearchTool>>> {
@@ -36,7 +36,7 @@ impl User {
             .await?;
 
         saved
-            .map(|(key, _)| SearchTool::new(key.expose_secret().to_owned()).map(Arc::new))
+            .map(|(key, _)| SearchTool::personal(key.expose_secret().to_owned()).map(Arc::new))
             .transpose()
     }
 
@@ -71,7 +71,7 @@ impl User {
         };
 
         let key = clean_key(&raw)?;
-        let search = SearchTool::new(key.expose_secret().to_owned())
+        let search = SearchTool::personal(key.expose_secret().to_owned())
             .map_err(internal("use the Firecrawl key"))?;
         self.keep_firecrawl(search).await
     }

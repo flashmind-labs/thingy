@@ -19,6 +19,7 @@ pub struct SearchTool {
     client: Client,
     key: SecretString,
     endpoint: String,
+    personal: bool,
 }
 
 /// What a user's turn reaches the web with: their own Firecrawl key, or else the server's.
@@ -100,7 +101,15 @@ impl SearchTool {
                 .redirect(Policy::none())
                 .build()?,
             key: SecretString::from(key),
+            personal: false,
             endpoint: "https://api.firecrawl.dev/v2/search".into(),
+        })
+    }
+
+    pub(crate) fn personal(key: String) -> Result<Self> {
+        Ok(Self {
+            personal: true,
+            ..Self::new(key)?
         })
     }
 
@@ -160,7 +169,10 @@ impl SearchTool {
 
         if !response.status().is_success() {
             return Err(match response.status().as_u16() {
-                401 | 403 => "Search credentials were rejected. Check the server configuration.",
+                401 | 403 if self.personal => {
+                    "Firecrawl rejected your personal API key. Update it in Settings."
+                }
+                401 | 403 => "Firecrawl rejected the server API key.",
                 402 => "Firecrawl search credits are exhausted.",
                 429 => "Search is rate limited. Try again shortly.",
                 _ => "Firecrawl search is temporarily unavailable.",

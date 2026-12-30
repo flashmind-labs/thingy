@@ -485,7 +485,11 @@ impl App {
     /// What `user`'s turns reach the web with: their own Firecrawl key, or else
     /// the server's when they may use it.
     pub(crate) async fn web_access(&self, user: &User) -> WebAccess {
-        if let Some(search) = user.firecrawl().await {
+        let Ok(personal) = user.firecrawl().await else {
+            return WebAccess::default();
+        };
+
+        if let Some(search) = personal {
             return WebAccess {
                 key: Some(search.key().clone()),
                 search: Some(search),
