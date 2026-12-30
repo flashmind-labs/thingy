@@ -1,19 +1,27 @@
 import { HintView, type HintViewModel } from "../bar/hints-view.tsx";
 import { lazy, Suspense, Fragment, useLayoutEffect, useRef, useState } from "react";
+import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { mark } from "../chat/chats.ts";
-import { FORGOTTEN, MEM_SOURCE, memoryWhen, scopeTag, shortDate, type MemAction, type Memory, type MemoryScope } from "./memories.ts";
-import { MEMORY_SORTS, memorySection, parseMemorySort, type MemorySort } from "./memory-sort-state.ts";
+import { FORGOTTEN, MEM_SOURCE, memoryWhen, scopeTag, shortDate, type MemAction, type MemFilter, type Memory, type MemoryScope } from "./memories.ts";
+import { MEMORY_SORTS, memorySection, type MemorySort } from "./memory-sort-state.ts";
 import { versionNote, type MemoryHistory, type MemoryVersion } from "./memory-history-state.ts";
+import { Dropdown } from "../ui/dropdown.tsx";
 import { ICON, Icon } from "../ui/icons.tsx";
+import { useDialogRef } from "../ui/parts.ts";
 import { DELETED_CHAT, memoryOrigin } from "./memory-origin-state.ts";
 import { MOBILE } from "../ui/platform.ts";
 
 const MemoryImprove = lazy(() => import("./memory-improve.tsx"));
 const MemoryGraph = lazy(() => import("./memory-graph.tsx"));
 
-interface Filter { key: string; label: string; about?: string; ids?: Set<string>; read?: boolean }
+const SCOPE_GROUPS: readonly { kind: MemoryScope["kind"]; title: string }[] = [
+  { kind: "project", title: "Projects" },
+  { kind: "account", title: "Accounts" },
+  { kind: "machine", title: "Machines" },
+];
+
 export function MemoriesShell({ all, filters, picked, count, hints, search, filter, act, pick, menu, openChat, memories, selected, mode, scopes, history, query, today, loaded, total, error, sort, resort }: {
-  filters: Filter[]; picked: string; count: string; hints: HintViewModel;
+  filters: MemFilter[]; picked: string; count: string; hints: HintViewModel;
   search(value: string): void; filter(key: string): void; act(action: MemAction): void; pick(index: number): void; menu(event: globalThis.MouseEvent, index: number): void;
   openChat(memory: Memory): void;
   all: Memory[]; memories: Memory[]; selected: number; mode: "list" | "edit" | "clear" | "graph" | "improve"; scopes: Map<string, MemoryScope>; history: MemoryHistory; query: string; today: string; loaded: boolean; total: number; error: string;
@@ -21,8 +29,12 @@ export function MemoriesShell({ all, filters, picked, count, hints, search, filt
 }) {
   const input = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => { if (!MOBILE) input.current?.focus(); }, [mode === "graph" || mode === "improve"]);
-  const firstRead = filters.findIndex(item => item.read);
   const choose = (key: string) => { filter(key); if (!MOBILE) input.current?.focus(); };
+  const primary = filters.filter(item => !item.scopeKind && !item.read);
+  const scopeFilters = filters.filter(item => item.scopeKind != null);
+  const importFilters = filters.filter(item => item.read === true);
+  const activeFilter = filters.find(item => item.key === picked);
+  const sortOptions = MEMORY_SORTS.map(s => ({ id: s.sort, label: s.label }));
   const tabs = <div className="mg-tabs" role="group" aria-label="Memory view">
     <button aria-pressed={mode === "list"} onClick={() => act("list")}>List</button>
     <button aria-pressed={mode === "graph"} onClick={() => act("graph")}>Graph</button>
@@ -37,8 +49,8 @@ export function MemoriesShell({ all, filters, picked, count, hints, search, filt
     <MemoryGraph memories={all} {...{ tabs, history, openChat, scopes, today }} />
   </Suspense>;
 
-  return <><div className="dinput"><input ref={input} defaultValue={query} id="mfind" placeholder="Search memories" autoComplete="off" spellCheck={false} onChange={event => search(event.currentTarget.value)} /><span className="dmuted" id="mcount">{count}</span>{picked !== FORGOTTEN && <select id="msort" className="dchip" aria-label="Sort memories" value={sort} onChange={event => { resort(parseMemorySort(event.currentTarget.value)); input.current?.focus(); }}>{MEMORY_SORTS.map(s => <option key={s.sort} value={s.sort}>{s.label}</option>)}</select>}{mode === "list" && tabs}<kbd>⌘M</kbd></div>
-    <div id="mchips" className="dtop">{filters.length > 0 && <><div className="dchips dchipbar">{filters.map((item, i) => <span key={item.key} style={{ display: "contents" }}>{i === firstRead && <span className="dsep" />}<button className="dchip" aria-pressed={item.key === picked} data-mf={item.key} onClick={() => choose(item.key)}>{item.label}{item.ids && <> <span className="dmut">{item.ids.size}</span></>}</button></span>)}</div>{filters.find(item => item.key === picked)?.about && <div className="dmuted dpadx">{filters.find(item => item.key === picked)?.about}</div>}</>}</div>
+  return <><div className="dinput"><input ref={input} defaultValue={query} id="mfind" placeholder="Search memories" autoComplete="off" spellCheck={false} onChange={event => search(event.currentTarget.value)} /><span className="dmuted" id="mcount">{count}</span>{picked !== FORGOTTEN && <Dropdown label="Sort memories" options={sortOptions} value={sort} onChange={next => { resort(next); if (!MOBILE) input.current?.focus(); }} />}{mode === "list" && tabs}<kbd>⌘M</kbd></div>
+    <div id="mchips" className="dtop">{filters.length > 0 && <><div className="dchips dchipbar">{primary.map(item => <button key={item.key} className="dchip" aria-pressed={item.key === picked} data-mf={item.key} onClick={() => choose(item.key)}>{item.label}{item.ids && <> <span className="dmut">{item.ids.size}</span></>}</button>)}{(scopeFilters.length > 0 || importFilters.length > 0) && <span className="dsep" />}{scopeFilters.length > 0 && <ScopePicker items={scopeFilters} picked={picked} choose={choose} />}{importFilters.length > 0 && <ImportsPicker items={importFilters} picked={picked} choose={choose} />}</div>{activeFilter?.about && <div className="dmuted dpadx">{activeFilter.about}</div>}</>}</div>
     <div className="dlist top" id="mlist" role="listbox" aria-label="Memories">
       {error && <div className="derr dpad">{error}</div>}
       {mode === "clear" ? <div className="dcard dm8"><div className="dask"><b className="dtitle">Forget everything?</b><div className="dmuted dblock">Thingy will forget all {total} memories. This cannot be undone.</div><div className="dline"><button className="dbtn warn" onClick={() => act("clear-yes")}>Forget all</button><button className="dbtn quiet" onClick={() => act("list")}>Cancel</button></div></div></div>
@@ -48,6 +60,108 @@ export function MemoriesShell({ all, filters, picked, count, hints, search, filt
     </div>
     <div id="mhints"><HintView value={hints} /></div>
   </>;
+}
+
+/// Searchable grouped dropdown for Projects, Accounts, and Machines scopes.
+function ScopePicker({ items, picked, choose }: { items: MemFilter[]; picked: string; choose(key: string): void }) {
+  const [open, setOpen] = useState(false);
+  const [filterText, setFilterText] = useState("");
+  const dialog = useDialogRef<HTMLDivElement>();
+  const active = items.find(item => item.key === picked) ?? null;
+  const needle = filterText.trim().toLowerCase();
+  const visible = needle ? items.filter(item => item.label.toLowerCase().includes(needle)) : items;
+
+  const pick = (key: string) => {
+    setOpen(false);
+    setFilterText("");
+    choose(key === picked ? "all" : key);
+  };
+
+  return <div className="mem-filter-wrap">
+    <DialogTrigger isOpen={open} onOpenChange={next => { setOpen(next); if (!next) setFilterText(""); }}>
+      <Button
+        className="dropdown-trigger dbtn quiet small"
+        data-filtered={active ? true : undefined}
+        aria-label={active ? `Scope: ${active.label}` : `Scope (${items.length})`}
+      >
+        <span>{active ? active.label : "Scope"}</span>
+        <span className="dmut">{active?.ids ? active.ids.size : items.length}</span>
+        <Icon name="caretDown" size={12} />
+      </Button>
+      <Popover ref={dialog} className="dropdown-popover mem-picker-pop" placement="bottom start" offset={6} containerPadding={8} data-keeps-escape="">
+        <Dialog aria-label="Filter by scope" className="mem-picker-dialog">
+          <input
+            type="search"
+            autoFocus={!MOBILE}
+            className="mem-picker-search"
+            placeholder="Filter scopes…"
+            aria-label="Filter scopes"
+            value={filterText}
+            onChange={event => setFilterText(event.currentTarget.value)}
+            onKeyDown={event => { if (event.key === "Enter" && visible[0]) { event.preventDefault(); pick(visible[0].key); } }}
+          />
+          <div className="dropdown-menu">
+            {visible.length === 0 ? <div className="mem-picker-empty">No matching scopes</div>
+              : SCOPE_GROUPS.map(group => {
+                const rows = visible.filter(item => item.scopeKind === group.kind);
+                if (!rows.length) return null;
+                return <div key={group.kind} className="mem-picker-group">
+                  <div className="mem-picker-head">{group.title}</div>
+                  {rows.map(item => (
+                    <button key={item.key} type="button" className="dropdown-option mem-picker-item" data-selected={item.key === picked || undefined} onClick={() => pick(item.key)}>
+                      <span className="dropdown-check"><Icon name="check" size={12} /></span>
+                      <span className="dropdown-label">{item.label}</span>
+                      {item.ids && <span className="dmut">{item.ids.size}</span>}
+                    </button>
+                  ))}
+                </div>;
+              })}
+          </div>
+        </Dialog>
+      </Popover>
+    </DialogTrigger>
+    {active && <button type="button" className="mem-filter-clear" aria-label="Clear scope filter" title="Clear scope" onClick={() => choose("all")}>×</button>}
+  </div>;
+}
+
+/// Compact dropdown for calendar/email read imports.
+function ImportsPicker({ items, picked, choose }: { items: MemFilter[]; picked: string; choose(key: string): void }) {
+  const [open, setOpen] = useState(false);
+  const dialog = useDialogRef<HTMLDivElement>();
+  const active = items.find(item => item.key === picked) ?? null;
+
+  const pick = (key: string) => {
+    setOpen(false);
+    choose(key === picked ? "all" : key);
+  };
+
+  return <div className="mem-filter-wrap">
+    <DialogTrigger isOpen={open} onOpenChange={setOpen}>
+      <Button
+        className="dropdown-trigger dbtn quiet small"
+        data-filtered={active ? true : undefined}
+        aria-label={active ? `Import: ${active.label}` : `Imports (${items.length})`}
+      >
+        <span>{active ? active.label : "Imports"}</span>
+        <span className="dmut">{active?.ids ? active.ids.size : items.length}</span>
+        <Icon name="caretDown" size={12} />
+      </Button>
+      <Popover ref={dialog} className="dropdown-popover mem-picker-pop" placement="bottom start" offset={6} containerPadding={8} data-keeps-escape="">
+        <Dialog aria-label="Filter by import" className="mem-picker-dialog">
+          <div className="dropdown-menu">
+            {items.map(item => (
+              <button key={item.key} type="button" className="dropdown-option mem-picker-item" data-selected={item.key === picked || undefined} onClick={() => pick(item.key)}>
+                <span className="dropdown-check"><Icon name="check" size={12} /></span>
+                <span className="dropdown-label">{item.label}</span>
+                {item.ids && <span className="dmut">{item.ids.size}</span>}
+              </button>
+            ))}
+          </div>
+        </Dialog>
+      </Popover>
+    </DialogTrigger>
+    {active && <button type="button" className="mem-filter-clear" aria-label="Clear import filter" title="Clear import" onClick={() => choose("all")}>×</button>}
+  </div>;
 }
 
 /// Memories marked no longer true, each with why and what it said before.

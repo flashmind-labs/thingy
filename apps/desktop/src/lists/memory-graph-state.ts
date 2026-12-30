@@ -87,3 +87,110 @@ export function mergeOptions(graph: Graph, selected: GraphNode) {
   const adjacent = new Set(selected.facts.flatMap(f => [f.from, f.to]));
   return graph.ordered.filter(n => n.kind === selected.kind && n.scope === selected.scope && !adjacent.has(n.id));
 }
+
+/// Default cap on neighbor entities shown around a focused hub.
+export const DEFAULT_HUB_LIMIT = 30;
+
+/// One or more memories between the same pair of nodes, collapsed into a single
+/// graph edge so parallel relationships stay readable.
+export interface CollapsedEdge {
+  id: string;
+  from: string;
+  to: string;
+  count: number;
+  label: string;
+  edges: Connection[];
+}
+
+export interface VisibleGraph {
+  nodes: GraphNode[];
+  edges: CollapsedEdge[];
+  /// Fact leaf nodes hidden because `showFacts` is off.
+  hiddenFacts: number;
+  /// Neighbor entities omitted in Focused mode because of `limit`.
+  hiddenNeighbors: number;
+}
+
+function edgeLabel(predicate: string, count: number): string {
+  const short = predicate.length > 26 ? `${predicate.slice(0, 25)}…` : predicate;
+  return count > 1 ? `${short} +${count - 1}` : short;
+}
+
+/// Computes the nodes and collapsed edges to render for Focused or Full mode.
+/// Hides `fact` leaf nodes unless `showFacts` is enabled (or a fact is itself focused),
+/// collapses parallel edges between the same two nodes, and caps large focused hubs.
+export function visibleGraph(
+  graph: Graph,
+  options: { focus: string | null; showFacts: boolean; limit: number },
+): VisibleGraph {
+  const { focus, showFacts, limit } = options;
+  const focusNode = focus !== null ? graph.nodes.get(focus) ?? null : null;
+  const rawEdges = focus === null ? graph.edges : focusNode?.facts ?? [];
+  const keepFacts = showFacts || focusNode?.kind === "fact";
+
+  const hiddenFactIds = new Set<string>();
+  const filtered: Connection[] = [];
+  for (const edge of rawEdges) {
+    const a = graph.nodes.get(edge.from);
+    const b = graph.nodes.get(edge.to);
+    if (!a || !b) continue;
+    if (!keepFacts && (a.kind === "fact" || b.kind === "fact")) {
+      if (a.kind === "fact") hiddenFactIds.add(a.id);
+      if (b.kind === "fact") hiddenFactIds.add(b.id);
+      continue;
+    }
+    filtered.push(edge);
+  }
+
+  // Collapse parallel edges between the same pair of nodes.
+  const grouped = new Map<string, Connection[]>();
+  for (const edge of filtered) {
+    const key = edge.from < edge.to ? `${edge.from}\0${edge.to}` : `${edge.to}\0${edge.from}`;
+    const list = grouped.get(key);
+    if (list) list.push(edge);
+    else grouped.set(key, [edge]);
+  }
+
+  let collapsed: CollapsedEdge[] = [];
+  for (const [key, list] of grouped) {
+    const first = list[0];
+    // Orient from focus outward when focused.
+    const from = focus !== null && first.to === focus ? first.to : first.from;
+    const to = from === first.from ? first.to : first.from;
+    collapsed.push({
+      id: `pair:${key}`,
+      from,
+      to,
+      count: list.length,
+      label: edgeLabel(first.link.predicate, list.length),
+      edges: list,
+    });
+  }
+
+  let hiddenNeighbors = 0;
+  const nodeIds = new Set<string>();
+  if (focusNode) nodeIds.add(focusNode.id);
+
+  if (focus !== null && !showFacts && collapsed.length > limit) {
+    collapsed.sort((a, b) => {
+      const na = graph.nodes.get(a.to === focus ? a.from : a.to);
+      const nb = graph.nodes.get(b.to === focus ? b.from : b.to);
+      return b.count - a.count
+        || (nb?.facts.length ?? 0) - (na?.facts.length ?? 0)
+        || (na?.name ?? "").localeCompare(nb?.name ?? "");
+    });
+    hiddenNeighbors = collapsed.length - limit;
+    collapsed = collapsed.slice(0, limit);
+  }
+
+  for (const edge of collapsed) {
+    nodeIds.add(edge.from);
+    nodeIds.add(edge.to);
+  }
+
+  const nodes = [...nodeIds]
+    .map(id => graph.nodes.get(id))
+    .filter((node): node is GraphNode => node !== undefined);
+
+  return { nodes, edges: collapsed, hiddenFacts: hiddenFactIds.size, hiddenNeighbors };
+}

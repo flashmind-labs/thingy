@@ -4,7 +4,7 @@ import { loadMemories, memoryWhen, scopeLabel, type Memory, type MemoryScope } f
 import { MemorySource, Versions } from "./memories-shell.tsx";
 import type { MemoryHistory } from "./memory-history-state.ts";
 import { GraphCanvas } from "./memory-graph-canvas.tsx";
-import { buildGraph, colors, findNodes, graphLinks, mergeOptions, type GraphNode, type Link } from "./memory-graph-state.ts";
+import { buildGraph, colors, DEFAULT_HUB_LIMIT, findNodes, graphLinks, mergeOptions, visibleGraph, type GraphNode, type Link } from "./memory-graph-state.ts";
 import { MOBILE } from "../ui/platform.ts";
 
 type Editor = { kind: "closed" } | { kind: "label"; link: Link; text: string } | { kind: "merge"; duplicate: string };
@@ -30,6 +30,8 @@ export default function MemoryGraph({ tabs, memories, scopes, history, today, op
   const [error, setError] = useState("");
   const [revision, refresh] = useState(0);
   const [full, setFull] = useState(false);
+  const [showFacts, setShowFacts] = useState(false);
+  const [hubLimit, setHubLimit] = useState(DEFAULT_HUB_LIMIT);
   const [query, search] = useState("");
   const [shown, show] = useState(30);
   const [picked, pick] = useState<string | null>(null);
@@ -55,6 +57,7 @@ export default function MemoryGraph({ tabs, memories, scopes, history, today, op
   const select = useCallback((id: string) => {
     pick(id);
     show(30);
+    setHubLimit(DEFAULT_HUB_LIMIT);
     search("");
     edit({ kind: "closed" });
   }, []);
@@ -88,8 +91,12 @@ export default function MemoryGraph({ tabs, memories, scopes, history, today, op
   const busy = saving || loading;
   const scope = active?.facts[0] ? scopes.get(active.facts[0].memory.id) : null;
   const duplicate = editor.kind === "merge" ? duplicates.find(n => n.id === editor.duplicate) : null;
-  const kinds = new Set((full ? graph.edges : active?.facts ?? []).flatMap(e => [e.from, e.to])
-    .map(id => graph.nodes.get(id)?.kind).filter(kind => kind !== undefined));
+  const visible = useMemo(
+    () => active ? visibleGraph(graph, { focus: full ? null : active.id, showFacts, limit: hubLimit }) : null,
+    [graph, active, full, showFacts, hubLimit],
+  );
+  const kinds = new Set((visible?.nodes ?? []).map(node => node.kind));
+  const hasFacts = (visible?.hiddenFacts ?? 0) > 0 || (visible?.nodes.some(node => node.kind === "fact") ?? false);
 
   return <>
     <div className="dinput mg-search">
@@ -110,16 +117,21 @@ export default function MemoryGraph({ tabs, memories, scopes, history, today, op
         <button aria-pressed={!full} onClick={() => setFull(false)}>Focused</button>
         <button aria-pressed={full} onClick={() => setFull(true)}>Full graph</button>
       </div>
-      <span className="dmuted">{full ? graph.nodes.size : new Set(active?.facts.flatMap(e => [e.from, e.to])).size} nodes · {full ? graph.edges.length : active?.facts.length ?? 0} links</span>
+      {hasFacts && <label className="mg-facts-toggle">
+        <input type="checkbox" checked={showFacts} onChange={event => setShowFacts(event.currentTarget.checked)} />
+        <span>Show facts{!showFacts && visible && visible.hiddenFacts > 0 ? ` (${visible.hiddenFacts})` : ""}</span>
+      </label>}
+      <span className="dmuted">{visible ? `${visible.nodes.length} ${showFacts ? "nodes" : "entities"} · ${visible.edges.length} ${visible.edges.length === 1 ? "link" : "links"}` : "0 entities"}</span>
       <button className="dbtn small quiet" disabled={busy} onClick={() => { edit({ kind: "closed" }); void loadMemories(); refresh(r => r + 1); }}>Refresh</button>
     </div>
     {error && <div className="dpad derr" role="alert">{error}</div>}
-    {!active ? <div className="dempty"><b>{loading ? "Loading graph…" : "No connections yet"}</b>
+    {!active || !visible ? <div className="dempty"><b>{loading ? "Loading graph…" : "No connections yet"}</b>
       {!loading && !error && <span className="dmuted">Connections appear as Thingy indexes your memories. Refresh to check again.</span>}</div>
       : <div className="mg-body">
         <div className="mg-workspace">
-          <GraphCanvas graph={graph} active={active.id} full={full} select={select} />
+          <GraphCanvas visible={visible} active={active.id} full={full} select={select} />
           <div className="mg-legend">{[...kinds].map(kind => <span key={kind}><i className="mg-dot" style={{ background: colors[kind] }} />{kind}</span>)}</div>
+          {visible.hiddenNeighbors > 0 && <button type="button" className="dbtn small mg-more" onClick={() => setHubLimit(n => n + 30)}>+{visible.hiddenNeighbors} more entities</button>}
         </div>
         <aside key={active.id} className="mg-inspector" aria-label="Memory details">
           <header><span className="mg-kind"><Dot node={active} />{active.kind}{scope && " · " + scopeLabel(scope)}</span>

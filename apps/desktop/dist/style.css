@@ -642,6 +642,18 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dropdown-option[data-selected] .dropdown-check { visibility: visible }
 .dropdown-option[data-selected] { font-weight: 500 }
 .dropdown-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.mem-filter-wrap { display: inline-flex; align-items: center; gap: 2px }
+.mem-filter-clear { display: inline-grid; place-items: center; width: 22px; height: 22px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); font-size: 14px; line-height: 1; cursor: pointer }
+.mem-filter-clear:hover { background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--fg) }
+.mem-picker-pop { min-width: 240px }
+.mem-picker-dialog { display: flex; flex-direction: column; gap: 4px; outline: none }
+.mem-picker-search { width: 100%; padding: 6px 9px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--ink); color: var(--fg); font: inherit; outline: none }
+.mem-picker-search:focus { border-color: var(--accent) }
+.mem-picker-group { display: flex; flex-direction: column }
+.mem-picker-head { padding: 6px 9px 2px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted) }
+.mem-picker-item { width: 100%; border: 0; background: transparent; color: inherit; font: inherit; text-align: left }
+.mem-picker-item:hover, .mem-picker-item:focus-visible { background: color-mix(in srgb, var(--fg) 8%, transparent) }
+.mem-picker-empty { padding: 12px 8px; text-align: center; color: var(--muted); font-size: 12px }
 .us-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; margin: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; background: var(--border) }
 .us-tiles > div { padding: 12px 14px; background: var(--surface) }
 .us-tiles :is(dt, small) { color: var(--muted); font-size: 12px; line-height: 17px }
@@ -2068,8 +2080,11 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .mg-toolbar, .mg-actions, .mg-legend, .mg-kind, .mg-neighbor, .mg-legend span { display: flex; align-items: center; gap: 8px }
 .mg-toolbar { flex: none; padding: 0 14px 10px; gap: 14px; flex-wrap: wrap }
 .mg-toolbar > button { margin-left: auto }
+.mg-facts-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); cursor: pointer; user-select: none }
+.mg-facts-toggle input { accent-color: var(--accent) }
 .mg-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(260px,34%,330px); border-top: 1px solid var(--border) }
-.mg-workspace { display: flex; flex-direction: column; min-height: 0; background-color: var(--surface) }
+.mg-workspace { position: relative; display: flex; flex-direction: column; min-height: 0; background-color: var(--surface) }
+.mg-more { position: absolute; right: 12px; bottom: 44px; z-index: 4; background: var(--elev); border: 1px solid var(--border) }
 .mg-map { flex: 1; min-height: 0; position: relative; overflow: hidden; background-image: radial-gradient(color-mix(in srgb,var(--muted) 18%,transparent) 1px, transparent 1px); background-size: 20px 20px }
 .mg-canvas { position: absolute; inset: 0; cursor: grab }
 .mg-canvas:active { cursor: grabbing }

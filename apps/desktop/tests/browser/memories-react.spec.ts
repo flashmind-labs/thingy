@@ -77,3 +77,60 @@ test("improvement excludes reviews, requires source opt-in and follows a backgro
   await expect(page.getByText("3 of 3 processed")).toBeVisible();
   await page.getByText("View activity").click();
 });
+
+test("memories groups scopes and imports into compact dropdowns and keeps the graph readable", async ({ page }) => {
+  const memories = [
+    { id: "m1", content: "Works on Atlas", category: "Work", source: "learned", updated: "2026-01-04", valid_from: null, valid_until: null, quote: null },
+    { id: "m2", content: "Deploys Atlas weekly", category: "Work", source: "learned", updated: "2026-01-03", valid_from: null, valid_until: null, quote: null },
+    { id: "m3", content: "Prefers dark theme", category: "Preferences", source: "user", updated: "2026-01-02", valid_from: null, valid_until: null, quote: null },
+    { id: "m4", content: "Dinner on Saturday", category: "Plans", source: "email", updated: "2026-01-01", valid_from: null, valid_until: null, quote: null },
+  ];
+  const alex = { id: "e-alex", name: "Alex", kind: "person", aliases: [] };
+  const atlas = { id: "e-atlas", name: "Atlas", kind: "project", aliases: [] };
+  const graphLinks = [
+    { id: "m1", subject: alex, predicate: "works on", object: atlas, scope: "" },
+    { id: "m2", subject: alex, predicate: "deploys", object: atlas, scope: "" },
+    { id: "m3", subject: alex, predicate: "prefers dark theme", object: null, scope: "" },
+  ];
+
+  await openDesktop(page, {
+    list_memories: memories,
+    list_memory_scopes: [
+      { id: "m1", scope: { kind: "project", name: "atlas" } },
+      { id: "m2", scope: { kind: "project", name: "atlas" } },
+      { id: "m4", scope: { kind: "account", app: "fastmail" } },
+    ],
+    list_memory_reads: [
+      { id: "r1", source: "Google Calendar", finished_at: "2026-01-01T10:00:00Z", memories: ["m4"] },
+    ],
+    list_memory_history: [],
+    list_memory_graph: graphLinks,
+  });
+
+  await page.evaluate(() => window.__navigation.open("memories"));
+  const chips = page.locator("#mchips");
+  // Scopes and imports stay inside dropdowns instead of inline pills.
+  await expect(chips.getByRole("button", { name: "Everything" })).toBeVisible();
+  await expect(chips.getByRole("button", { name: /You/ })).toBeVisible();
+  await expect(chips.getByRole("button", { name: /Project atlas/ })).toHaveCount(0);
+
+  await chips.getByRole("button", { name: /Scope/ }).click();
+  const scopeFilter = page.getByRole("searchbox", { name: "Filter scopes" });
+  await scopeFilter.fill("atlas");
+  await page.getByRole("button", { name: /Project atlas/ }).click();
+  await expect(page.locator("#mcount")).toHaveText("2 of 4");
+  await chips.getByRole("button", { name: "Clear scope filter" }).click();
+  await expect(page.locator("#mcount")).toHaveText("4");
+
+  await chips.getByRole("button", { name: /Imports/ }).click();
+  await page.getByRole("button", { name: /Google Calendar/ }).click();
+  await expect(page.locator("#mcount")).toHaveText("1 of 4");
+
+  // Graph hides single-fact leaves by default and collapses parallel links.
+  await page.getByRole("button", { name: "Graph", exact: true }).click();
+  await expect(page.getByText("2 entities · 1 link")).toBeVisible();
+  const showFacts = page.getByRole("checkbox", { name: /Show facts \(1\)/ });
+  await expect(showFacts).not.toBeChecked();
+  await showFacts.check();
+  await expect(page.getByText("3 nodes · 2 links")).toBeVisible();
+});

@@ -101,13 +101,14 @@ export interface MemoryRead {
   memories: string[];
 }
 
-/// A chip over the list. `ids` are the memories it shows; Everything has none.
-interface MemFilter {
+/// A chip or filter choice over the list. `ids` are the memories it shows; Everything has none.
+export interface MemFilter {
   key: string;
   label: string;
   about?: string;
   ids?: Set<string>;
   read?: boolean;
+  scopeKind?: MemoryScope["kind"];
 }
 
 type MemMode = "list" | "edit" | "clear" | "graph" | "improve";
@@ -164,18 +165,20 @@ export function memFilters(): MemFilter[] {
 
   for (const sc of M.scopes.values()) {
     const key = scopeKey(sc);
-    subjects.set(key, subjects.get(key) ?? { key, label: scopeLabel(sc), about: `What Thingy knows about ${scopeSubject(sc)}.`, ids: new Set() });
+    subjects.set(key, subjects.get(key) ?? { key, label: scopeLabel(sc), about: `What Thingy knows about ${scopeSubject(sc)}.`, ids: new Set(), scopeKind: sc.kind });
   }
 
   for (const m of M.all) { const sc = M.scopes.get(m.id); if (sc) subjects.get(scopeKey(sc))!.ids.add(m.id); }
   const have = new Set(M.all.map(m => m.id));
-  const reads = M.reads.filter(r => r.memories.some(id => have.has(id))).slice(0, 3).map(r => {
+  const reads = M.reads.filter(r => r.memories.some(id => have.has(id))).slice(0, 20).map(r => {
     const at = new Date(r.finished_at), day = readDay(at);
     const when = day === "today" || day === "yesterday" ? day : `on ${day}`;
     return { key: `read:${r.id}`, label: `${r.source}, ${day}`, read: true, ids: new Set(r.memories.filter(id => have.has(id))),
       about: `What Thingy learned or confirmed reading ${r.source} ${when} at ${clock(at.getHours(), at.getMinutes())}.` };
   });
-  const scoped = [...subjects.values()].filter(f => f.ids.size).sort((a, b) => a.label.toLowerCase() < b.label.toLowerCase() ? -1 : 1);
+  const scoped = [...subjects.values()]
+    .filter(f => f.ids.size)
+    .sort((a, b) => b.ids.size - a.ids.size || a.label.toLowerCase().localeCompare(b.label.toLowerCase()));
   const forgotten: MemFilter[] = M.history.forgotten.length
     ? [{ key: FORGOTTEN, label: "Forgotten", about: "What Thingy learned was no longer true, and why.", ids: new Set(M.history.forgotten.map(f => f.memory.id)) }]
     : [];
