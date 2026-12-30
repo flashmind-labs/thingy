@@ -141,14 +141,14 @@ test("while a reply streams an inline link or image URL, only the link label sho
   emitDelta(")");
   await expect(reply.locator("img")).toHaveAttribute("src", "https://cdn.test/diagram.svg?token=partial");
 
-  // A bare address is a chip cut short, with all of it in its title and its text.
-  const bare = "https://docs.test/guides/connecting/an/example/app/with/a/long/path";
-  emitDelta(` Docs: ${bare}`);
-  const chip = reply.locator("a.dlink-bare");
-  await expect(chip).toHaveAttribute("title", bare);
-  await expect(chip).toHaveText(bare);
-  expect(await chip.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
-  await expect(reply.locator("a:not(.dlink-bare)")).toHaveText("Sign in to Example");
+  const bare = "https://github.com/example/project/pull/79";
+  emitDelta(` PR: ${bare}`);
+  const link = reply.locator(`a[href="${bare}"]`);
+  await expect(link).toHaveAttribute("title", bare);
+  await expect(link).toHaveText("example/project#79");
+  await expect(link).toHaveCSS("box-shadow", "none");
+  await expect(link.locator(".dlink-icon.github")).toBeVisible();
+  await expect(reply.getByText("Sign in to Example")).toBeVisible();
 
   chatStream!.send({ type: "frame", id: chatStream!.id, body: encode([5, "completed"]) });
   chatStream!.send({ type: "done", id: chatStream!.id });

@@ -28,11 +28,10 @@ function isWide(table: HTMLTableElement): boolean {
 /// An answer with copy controls for code blocks and quotes, and its wide tables marked. It edits
 /// the parsed HTML, since text in an attribute can look like a tag.
 export function answerHtml(html: string): string {
-  if (!/<(pre|blockquote|table|a)\b/.test(html)) return html;
+  if (!/<(pre|blockquote|table)\b/.test(html)) return html;
 
   const answer = document.createElement("template");
   answer.innerHTML = html;
-  markBareLinks(answer.content);
 
   for (const block of answer.content.querySelectorAll("pre")) {
     block.classList.add("dcode");
@@ -49,23 +48,23 @@ export function answerHtml(html: string): string {
   return answer.innerHTML;
 }
 
-/// Keep the full text of compact reply links for Copy and Find.
-function markBareLinks(root: ParentNode) {
-  for (const link of root.querySelectorAll("a")) {
-    const text = link.textContent.trim();
-    if (!/^https?:\/\/\S+$/.test(text)) continue;
-    link.classList.add("dlink-bare");
-    link.title = text;
-  }
+function linkLabel(url: URL): string {
+  const pull = url.hostname === "github.com" && /^\/([^/]+)\/([^/]+)\/pull\/(\d+)(?:\/|$)/.exec(url.pathname);
+  if (pull) return `${pull[1]}/${pull[2]}#${pull[3]}`;
+
+  const slug = url.pathname.split("/").filter(Boolean).at(-1);
+  return slug && /^[a-z0-9]+(?:-[a-z0-9]+)+$/i.test(slug) && slug.length <= 72
+    ? slug.charAt(0).toUpperCase() + slug.slice(1).replaceAll("-", " ")
+    : url.host;
 }
 
-export function promptLinks(html: string, sources: readonly Source[]): string {
+export function messageLinks(html: string, sources: readonly Source[], author: "user" | "assistant"): string {
   if (!/<a\b/.test(html)) return html;
 
-  const prompt = document.createElement("template");
-  prompt.innerHTML = html;
+  const message = document.createElement("template");
+  message.innerHTML = html;
 
-  for (const link of prompt.content.querySelectorAll<HTMLAnchorElement>("a[href]")) {
+  for (const link of message.content.querySelectorAll<HTMLAnchorElement>("a[href]")) {
     const text = link.textContent.trim();
     if (link.childElementCount || !/^https?:\/\//i.test(text) || !URL.canParse(text)) continue;
 
@@ -73,21 +72,18 @@ export function promptLinks(html: string, sources: readonly Source[]): string {
     if (url.href !== link.href || url.username || url.password) continue;
 
     const title = sources.find(source => source.url === text || source.url === url.href)?.title.trim();
-    const slug = url.pathname.split("/").filter(Boolean).at(-1);
-    const site = sourceSite(url.href);
-    const label = slug && /^[a-z0-9]+(?:-[a-z0-9]+)+$/i.test(slug) && slug.length <= 72
-      ? slug.charAt(0).toUpperCase() + slug.slice(1).replaceAll("-", " ")
-      : url.host;
-
     link.classList.add("dlink-mention");
     link.title = text;
-    link.textContent = title && title !== text && title.length <= 100 ? title : label;
+    link.textContent = title && title !== text && title.length <= 100 ? title : linkLabel(url);
     const icon = document.createElement("span");
     icon.className = "dlink-icon";
     icon.setAttribute("aria-hidden", "true");
-    icon.dataset.initial = site.charAt(0).toUpperCase();
+    icon.dataset.initial = sourceSite(url.href).charAt(0).toUpperCase();
 
-    if (url.protocol === "https:" && !url.port && parse(url.hostname).isIcann) {
+    // A reply must not contact a site just because the assistant linked it.
+    if (url.hostname === "github.com") {
+      icon.classList.add("github");
+    } else if (author === "user" && url.protocol === "https:" && !url.port && parse(url.hostname).isIcann) {
       const image = document.createElement("img");
       image.alt = "";
       image.loading = "lazy";
@@ -99,7 +95,7 @@ export function promptLinks(html: string, sources: readonly Source[]): string {
     link.prepend(icon);
   }
 
-  return prompt.innerHTML;
+  return message.innerHTML;
 }
 
 /// Copies the code block or quote containing the button.

@@ -13,7 +13,7 @@ import { COPY_ICON, ICON, Icon } from "../ui/icons.tsx";
 import { AvatarFace } from "../ui/avatar.tsx";
 import { invoke } from "../ui/tauri.ts";
 import { contentMarkdown } from "./copy-markdown.ts";
-import { promptLinks } from "./turnrows.ts";
+import { messageLinks } from "./turnrows.ts";
 import { openMenu } from "../ui/menu.ts";
 import { MOBILE } from "../ui/platform.ts";
 import { writeClipboard } from "../ui/parts.ts";
@@ -118,7 +118,7 @@ const TurnRow = memo(function TurnRow({ view, turnIndex, locked, docked, shared 
     {view.pictures && <PromptPictures images={view.pictures} turnIndex={turnIndex} promptText={promptText} />}
     {view.files && <div className="dachips"><Files files={view.files} /></div>}
     {view.at !== null && <MessageTime at={view.at} />}
-    {view.work && <WorkFlow value={view.work} origin={replyOrigin} />}
+    {view.work && <WorkFlow sources={view.sources} value={view.work} origin={replyOrigin} />}
     {view.sent && <HoldPictures value={holdsPictures(replyOrigin)}><SentBox sent={view.sent} live={live.current} /></HoldPictures>}
     {view.sources.length > 0 && <Arriving live={live.current} className="dsources" label="Sources"><Sources items={view.sources} open={url => void invoke("open_url", { url }).catch(() => {})} /></Arriving>}
     {view.memories.length > 0 && <Arriving live={live.current} className="dsources dmemories" label="Memories in context"><MemoryTags items={view.memories} /></Arriving>}
@@ -232,7 +232,7 @@ function Prompt({ sources, turn, html, mentions, origin, fresh, locked, onShown 
   const safe = useMemo(
     () => {
       const content = cleanEditDirectivesHtml(drawnHtml(html, origin));
-      return markMentions(origin === "own" ? promptLinks(content, sources) : content, mentions);
+      return markMentions(origin === "own" ? messageLinks(content, sources, "user") : content, mentions);
     },
     [html, origin, mentions, sources],
   );
@@ -256,7 +256,7 @@ function Prompt({ sources, turn, html, mentions, origin, fresh, locked, onShown 
 /// it. The heading heads the first box, the live line ends the last, or
 /// follows the text or question that came after it. While the turn writes
 /// its last text, a caret breathes at that text's end.
-function WorkFlow({ value, origin }: { value: WorkView; origin: TextOrigin }) {
+function WorkFlow({ value, origin, sources }: { sources: readonly Source[]; value: WorkView; origin: TextOrigin }) {
   const endsInText = value.blocks.at(-1)?.kind === "text";
   const trailing = value.live !== null && value.blocks.at(-1)?.kind !== "work";
   const writing = value.running && value.live === null && endsInText;
@@ -264,7 +264,7 @@ function WorkFlow({ value, origin }: { value: WorkView; origin: TextOrigin }) {
   const last = value.blocks.length - 1;
   const draw = (block: WorkBlock, index: number) => {
     switch (block.kind) {
-      case "text": return <Reply key={block.key} html={block.html} origin={origin} face={block.face && origin !== "shared"} writing={writing && index === last} last={index === last} running={value.running && index === last} />;
+      case "text": return <Reply sources={sources} key={block.key} html={block.html} origin={origin} face={block.face && origin !== "shared"} writing={writing && index === last} last={index === last} running={value.running && index === last} />;
       case "choice": return <AnsweredChoiceCard key={block.key} choice={block.choice} />;
       case "work": return <WorkBox key={block.key} box={block.key} work={value} rows={block.rows} heading={index === 0 ? value.heading : null} fold={block.fold} live={index === lastWork ? value.live : null} />;
     }
@@ -280,9 +280,13 @@ const NO_ROWS: readonly WorkRow[] = [];
 /// in a block, not a `display: contents` box: WebKit finds no paragraph end
 /// through one, so a triple click ran on into the next blocks. While it is
 /// written it types out, and goes on to its end unless something follows it.
-const Reply = memo(function Reply({ html: written, origin, face, writing, last, running }: { html: string; origin: TextOrigin; face: boolean; writing: boolean; last: boolean; running: boolean }) {
+const Reply = memo(function Reply({ html: written, sources, origin, face, writing, last, running }: { sources: readonly Source[]; html: string; origin: TextOrigin; face: boolean; writing: boolean; last: boolean; running: boolean }) {
   const box = useRef<HTMLDivElement>(null);
-  const html = useMemo(() => drawnHtml(written, origin), [written, origin]), held = holdsPictures(origin);
+  const held = holdsPictures(origin);
+  const html = useMemo(() => {
+    const content = drawnHtml(written, origin);
+    return origin === "own" ? messageLinks(content, sources, "assistant") : content;
+  }, [written, origin, sources]);
 
   useLayoutEffect(() => {
     if (!box.current) return;
