@@ -98,6 +98,7 @@ function StepDetailsView({ id, args: called, output, retry, running }: { id: str
     <div className="hd">Called with</div>
     {args.kind === "lines" ? <dl>{args.lines.map(line => <Fragment key={line.key}><dt>{line.key}</dt><dd>{line.value}</dd></Fragment>)}</dl>
       : args.kind === "text" ? <pre>{args.text}</pre>
+      : args.kind === "empty" ? <div className="none">Nothing</div>
       : <div className="none">{running ? "Shows once the reply finishes" : "Not kept for this step"}</div>}
     <div className="hd">Returned{output.kind === "text" && output.text.trim() !== "" && <CopyText text={output.text} />}</div>
     <OutputView output={output} retry={retry} running={running} />

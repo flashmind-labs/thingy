@@ -50,6 +50,8 @@ export type BarEvent =
   /// `parent` is the `spawn_agent` call whose agent made the call, `null`
   /// for a call of the turn itself.
   | { kind: "tool_started"; call_id: string; name: string; description: string; parent: string | null }
+  /// What call `call_id` was called with, as JSON.
+  | { kind: "tool_arguments"; call_id: string; arguments: string }
   /// The model and whole task of the agent of `spawn_agent` call `call_id`.
   | { kind: "agent_started"; call_id: string; model: string; task: string }
   | ({ kind: "tool_result"; call_id: string; name: string; success: boolean; parent: string | null; agent: SpawnedAgent | null; output: string } & ToolOutput)
@@ -287,6 +289,11 @@ export function follow(id: string | null, first: Turn) {
           if (at !== turn) drawWork(at);
         }
         drawWork(turn);
+        break;
+      }
+      case "tool_arguments": {
+        const at = holding(ev.call_id);
+        if (giveArguments(turnState(at).steps, new Map([[ev.call_id, ev.arguments]]))) drawWork(at);
         break;
       }
       case "agent_started": {

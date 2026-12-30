@@ -455,11 +455,12 @@ pub(super) fn add_server_calls(
     ));
 
     for (tool_call, call) in calls {
-        live.push(RunEvent::ToolStarted {
-            name: call.name.clone(),
-            call_id: tool_call.id.clone(),
-            description: call.description,
-        });
+        live.tool_started(
+            call.name.clone(),
+            tool_call.id.clone(),
+            call.description,
+            &tool_call.arguments,
+        );
         live.push(RunEvent::ToolResult {
             name: call.name,
             call_id: tool_call.id.clone(),

@@ -352,11 +352,12 @@ impl Show for LiveShow<'_> {
     }
 
     fn started(&self, step: &Started) {
-        self.0.push(RunEvent::ToolStarted {
-            name: Into::<&'static str>::into(step.tool).to_owned(),
-            call_id: step.id.clone(),
-            description: format!("On the Mac: {}", step.description),
-        });
+        self.0.tool_started(
+            Into::<&'static str>::into(step.tool).to_owned(),
+            step.id.clone(),
+            format!("On the Mac: {}", step.description),
+            &step.args,
+        );
     }
 
     fn ended(&self, step: &Step) {

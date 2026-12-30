@@ -456,10 +456,10 @@ impl Turn {
                 name,
                 id,
                 humanized,
-                ..
+                arguments,
             } => {
                 lock(&self.spent(agent)).end_call();
-                self.step_started(agent, &id, name, humanized);
+                self.step_started(agent, &id, name, humanized, &arguments);
             }
             AgentEvent::ToolResult {
                 name,
@@ -473,7 +473,14 @@ impl Turn {
         }
     }
 
-    fn step_started(&self, agent: &str, id: &str, name: String, description: String) {
+    fn step_started(
+        &self,
+        agent: &str,
+        id: &str,
+        name: String,
+        description: String,
+        arguments: &Value,
+    ) {
         let call_id = agent_step_id(agent, id);
         self.record(agent, |record| {
             record.steps.push(Step {
@@ -484,11 +491,8 @@ impl Turn {
                 state: StepState::Running,
             });
         });
-        self.live.push(RunEvent::ToolStarted {
-            name,
-            call_id,
-            description,
-        });
+        self.live
+            .tool_started(name, call_id, description, arguments);
     }
 
     fn step_ended(&self, agent: &str, id: &str, name: String, output: String, success: bool) {
@@ -520,8 +524,13 @@ struct AgentScript {
 
 impl Follow for AgentScript {
     fn started(&self, call: &ToolCall, description: String) {
-        self.turn
-            .step_started(&self.agent, &call.id, call.name.clone(), description);
+        self.turn.step_started(
+            &self.agent,
+            &call.id,
+            call.name.clone(),
+            description,
+            &call.arguments,
+        );
     }
 
     fn ended(&self, call: &ToolCall, result: &ToolResult) {
@@ -574,11 +583,14 @@ impl TurnScripts {
 
 impl Follow for TurnScripts {
     fn started(&self, call: &ToolCall, description: String) {
-        self.push(RunEvent::ToolStarted {
-            name: call.name.clone(),
-            call_id: call.id.clone(),
-            description,
-        });
+        if let Some(live) = &self.live {
+            live.tool_started(
+                call.name.clone(),
+                call.id.clone(),
+                description,
+                &call.arguments,
+            );
+        }
 
         if call.name == SPAWN_AGENT
             && let Some(started) = self

@@ -72,6 +72,7 @@ impl Harness {
             choices: false,
             agents: false,
             read_shared: true,
+            tool_arguments: false,
         };
         let events = client.stream(&get).await.expect("the run");
         self.answer_each(chat, events, decision, || {}).await

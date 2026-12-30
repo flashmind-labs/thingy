@@ -512,6 +512,11 @@ function parseRunEvent(
       onEvent.onmessage({ kind: "read_shared" });
       return;
     }
+    case 17: {
+      // ToolArguments { call_id, arguments }
+      onEvent.onmessage({ kind: "tool_arguments", call_id: String(raw[1] ?? ""), arguments: String(raw[2] ?? "") });
+      return;
+    }
     case 4: {
       // Error { message }
       onEvent.onmessage({ kind: "error", message: String(raw[1] ?? "Run failed") });
@@ -1171,6 +1176,7 @@ export async function webInvoke<T = unknown>(
         bot_id: optStrArg(args, "botId"),
         agents: true,
         read_shared: true,
+        tool_arguments: true,
       };
 
       const { done } = await client.stream<unknown>("Chat", payload, frame => {
@@ -1209,7 +1215,7 @@ export async function webInvoke<T = unknown>(
       const segIdx = { current: 0 };
       const { done } = await client.stream<unknown>(
         "GetEvents",
-        { run_id: runId, after: 0, progress: true, secrets: true, choices: true, agents: true, read_shared: true },
+        { run_id: runId, after: 0, progress: true, secrets: true, choices: true, agents: true, read_shared: true, tool_arguments: true },
         frame => {
           if (onEvent) {
             const runEvent =

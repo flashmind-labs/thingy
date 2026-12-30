@@ -282,6 +282,11 @@ pub fn brief_arguments(arguments: &str) -> String {
     })
 }
 
+/// `arguments` of a call that starts, as the chat shows them once it is saved.
+pub fn started_arguments(arguments: &Value) -> String {
+    brief_arguments(&cap(&arguments.to_string(), MAX_TOOL_ARGUMENTS))
+}
+
 fn brief_value(value: Value) -> Value {
     match value {
         // The apps show a value on one line, so its spaces go before the cut.

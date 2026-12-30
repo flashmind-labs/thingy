@@ -508,6 +508,7 @@ async fn saved_instructions_reach_the_next_turns_system_prompt() {
         choices: false,
         agents: false,
         read_shared: false,
+        tool_arguments: false,
         thinking_pick: None,
         model_pick: None,
         bot_id: None,
@@ -552,6 +553,7 @@ async fn streams_tools_reconnects_idempotency_and_user_isolation() {
         choices: false,
         agents: false,
         read_shared: false,
+        tool_arguments: true,
         thinking_pick: None,
         model_pick: None,
         bot_id: None,
@@ -564,6 +566,19 @@ async fn streams_tools_reconnects_idempotency_and_user_isolation() {
         evts.iter()
             .any(|e| matches!(e, RunEvent::ToolResult { success: true, .. }))
     );
+    // What the call was called with comes before its result.
+    let called = evts.windows(2).find_map(|pair| match pair {
+        [
+            RunEvent::ToolStarted { call_id, .. },
+            RunEvent::ToolArguments {
+                call_id: of,
+                arguments,
+            },
+        ] if call_id == of => Some(arguments),
+        _ => None,
+    });
+    let called: Value = serde_json::from_str(called.expect("the arguments")).unwrap();
+    assert_eq!(called, json!({"action": "store", "content": "Prefers tea"}));
     let text: String = evts
         .iter()
         .filter_map(|e| match e {
@@ -591,6 +606,7 @@ async fn streams_tools_reconnects_idempotency_and_user_isolation() {
             choices: false,
             agents: false,
             read_shared: false,
+            tool_arguments: false,
         })
         .await
         .unwrap();
@@ -685,6 +701,7 @@ async fn cancellation_busy_session_and_invalid_input() {
         choices: false,
         agents: false,
         read_shared: false,
+        tool_arguments: false,
         thinking_pick: None,
         model_pick: None,
         bot_id: None,
@@ -713,6 +730,7 @@ async fn cancellation_busy_session_and_invalid_input() {
         choices: false,
         agents: false,
         read_shared: false,
+        tool_arguments: false,
         thinking_pick: None,
         model_pick: None,
         bot_id: None,
@@ -744,6 +762,7 @@ async fn cancellation_busy_session_and_invalid_input() {
         choices: false,
         agents: false,
         read_shared: false,
+        tool_arguments: false,
         thinking_pick: None,
         model_pick: None,
         bot_id: None,
@@ -770,6 +789,7 @@ async fn cancellation_busy_session_and_invalid_input() {
             choices: false,
             agents: false,
             read_shared: false,
+            tool_arguments: false,
         })
         .await
         .unwrap();
@@ -926,6 +946,7 @@ async fn memory(c: &Client, arguments: serde_json::Value) -> String {
         choices: false,
         agents: false,
         read_shared: false,
+        tool_arguments: false,
         thinking_pick: None,
         model_pick: None,
         bot_id: None,
@@ -1179,6 +1200,7 @@ async fn a_routine_sees_its_chat_and_replies_in_it() {
             choices: false,
             agents: false,
             read_shared: false,
+            tool_arguments: false,
             thinking_pick: None,
             model_pick: None,
             bot_id: None,
@@ -1257,6 +1279,7 @@ async fn chat_with_a_turn(c: &Client) -> Uuid {
             choices: false,
             agents: false,
             read_shared: false,
+            tool_arguments: false,
             thinking_pick: None,
             model_pick: None,
             bot_id: None,
@@ -1457,6 +1480,7 @@ async fn a_routine_waits_for_its_busy_chat_instead_of_opening_another() {
             choices: false,
             agents: false,
             read_shared: false,
+            tool_arguments: false,
             thinking_pick: None,
             model_pick: None,
             bot_id: None,
@@ -1605,6 +1629,7 @@ async fn drawn(c: &Client, tool: &str, ask: &str) -> (String, bool) {
             choices: false,
             agents: false,
             read_shared: false,
+            tool_arguments: false,
             thinking_pick: None,
             model_pick: None,
             bot_id: None,
@@ -2015,6 +2040,7 @@ async fn a_linked_computer_shares_the_account_until_removed() {
         choices: false,
         agents: false,
         read_shared: false,
+        tool_arguments: false,
         thinking_pick: None,
         model_pick: None,
         bot_id: None,
@@ -2070,6 +2096,7 @@ async fn a_client_follows_its_log_and_fetches_only_what_is_new() {
             choices: false,
             agents: false,
             read_shared: false,
+            tool_arguments: false,
             thinking_pick: None,
             model_pick: None,
             bot_id: None,
@@ -2443,6 +2470,7 @@ async fn a_spoken_message_runs_as_its_transcript_and_is_marked_spoken() {
         choices: false,
         agents: false,
         read_shared: false,
+        tool_arguments: false,
         thinking_pick: None,
         model_pick: None,
         bot_id: None,
@@ -2538,6 +2566,7 @@ async fn a_heic_photo_reaches_the_model_and_the_chat_as_an_upright_jpeg() {
             choices: false,
             agents: false,
             read_shared: false,
+            tool_arguments: false,
             thinking_pick: None,
             model_pick: None,
             bot_id: None,
@@ -2674,6 +2703,7 @@ async fn the_agent_has_the_user_sign_in_to_its_browser() {
         choices: true,
         agents: false,
         read_shared: false,
+        tool_arguments: false,
         thinking_pick: None,
         model_pick: None,
         bot_id: None,
@@ -2979,6 +3009,7 @@ async fn charts_and_cards_come_from_the_reply_only_in_an_app_that_draws_them() {
                 trips: false,
                 openui,
                 read_shared: false,
+                tool_arguments: false,
                 session_id: Uuid::new_v4(),
                 request_id: Uuid::new_v4(),
                 message: "Hello".into(),

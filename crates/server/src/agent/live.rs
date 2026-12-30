@@ -1,7 +1,11 @@
 //! Event feed of a running run, kept in memory only while it is active.
 
-use crate::protocol::{Event, RunEvent, Steered, Upload};
+use crate::{
+    agent::steps::started_arguments,
+    protocol::{Event, RunEvent, Steered, Upload},
+};
 use flashmind::core::CancellationToken;
+use serde_json::Value;
 use std::{
     collections::{HashMap, VecDeque},
     mem,
@@ -220,6 +224,25 @@ impl LiveRun {
         // No subscribers is fine, the event stays in the backlog.
         let _ = self.tx.send(event.clone());
         events.push(event);
+    }
+
+    /// Shows that call `call_id` of tool `name` started, and what it was called with.
+    pub(crate) fn tool_started(
+        &self,
+        name: String,
+        call_id: String,
+        description: String,
+        arguments: &Value,
+    ) {
+        self.push(RunEvent::ToolStarted {
+            name,
+            call_id: call_id.clone(),
+            description,
+        });
+        self.push(RunEvent::ToolArguments {
+            call_id,
+            arguments: started_arguments(arguments),
+        });
     }
 
     /// Tells the apps, once a run, that the reply can hold a chat that another person shared.

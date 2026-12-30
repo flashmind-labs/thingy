@@ -41,6 +41,7 @@ pub async fn run(server: &str, command: ProbeCommand) -> Result<()> {
                 choices: false,
                 agents: false,
                 read_shared: false,
+                tool_arguments: false,
             };
             let mut events = c.stream(&request).await?;
             let wait = Duration::from_secs(45);
@@ -78,6 +79,7 @@ async fn chat(c: &Client, message: String) -> Result<()> {
         choices: false,
         agents: false,
         read_shared: false,
+        tool_arguments: false,
         thinking_pick: None,
         model_pick: None,
         bot_id: None,

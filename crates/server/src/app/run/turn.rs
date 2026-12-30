@@ -1175,11 +1175,12 @@ impl App {
             Some(_) => Resume::Denied(&answered),
         };
         let started = |call: &ToolCall| {
-            live.push(RunEvent::ToolStarted {
-                name: call.name.clone(),
-                call_id: call.id.clone(),
-                description: registry.humanize(call),
-            });
+            live.tool_started(
+                call.name.clone(),
+                call.id.clone(),
+                registry.humanize(call),
+                &call.arguments,
+            );
         };
         // The guarded call the run stops on to ask the user, if any.
         let (closed, mut parked) = run_open_calls(&registry, open, resume, cancel, started).await;
@@ -1498,18 +1499,11 @@ impl App {
                                     .as_ref()
                                     .filter(|_| name == SPAWN_AGENT)
                                     .and_then(|agent_turn| agent_turn.started(&id, &arguments));
-                                let started = RunEvent::ToolStarted {
-                                    name,
-                                    call_id: id,
-                                    description: humanized,
-                                };
+                                live.tool_started(name, id, humanized, &arguments);
 
                                 match agent {
-                                    Some(agent) => {
-                                        live.push(started);
-                                        agent
-                                    }
-                                    None => started,
+                                    Some(agent) => agent,
+                                    None => continue,
                                 }
                             }
                             Some(AgentEvent::ToolResult {

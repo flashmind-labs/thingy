@@ -218,6 +218,9 @@ ffi_enum! {
     /// repeat a chat that another person shared, as `TurnInfo::read_shared`;
     /// only a stream asked with `read_shared` carries it. It comes once a run,
     /// before any reply text it is about, and counts for the whole turn.
+    /// `ToolArguments` says what the started call `call_id` was called with, as
+    /// JSON with its secrets blanked and long values cut; only a stream asked
+    /// with `tool_arguments` carries it.
     #[derive(Debug, Clone, PartialEq)]
     pub enum RunEvent {
         0 TextDelta { delta: String }
@@ -237,6 +240,7 @@ ffi_enum! {
         14 Compacted {}
         15 AgentStarted { call_id: String, model: String, task: String }
         16 ReadShared {}
+        17 ToolArguments { call_id: String, arguments: String }
     }
 }
 

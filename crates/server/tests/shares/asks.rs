@@ -1307,6 +1307,7 @@ impl Harness {
             choices: false,
             agents: false,
             read_shared: true,
+            tool_arguments: false,
         };
         all(self.client().stream(&get).await.expect("the run")).await
     }

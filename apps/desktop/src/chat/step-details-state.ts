@@ -13,10 +13,12 @@ export const OUTPUT_MORE = 8000;
 export interface ArgumentLine { key: string; value: string }
 
 /// What the details show of a call's arguments: a line each, the text as
-/// it came when it is not an object, or nothing.
+/// it came when it is not an object, `empty` for a call without any, or
+/// `none` when they are not known.
 export type ArgumentsView =
   | { kind: "lines"; lines: ArgumentLine[] }
   | { kind: "text"; text: string }
+  | { kind: "empty" }
   | { kind: "none" };
 
 export function argumentsView(args: string | null): ArgumentsView {
@@ -25,7 +27,7 @@ export function argumentsView(args: string | null): ArgumentsView {
   if (!fields) return { kind: "text", text: cut(args, VALUE_MAX * 4) };
 
   const lines = Object.entries(fields).map(([key, value]) => ({ key, value: cut(valueText(value), VALUE_MAX) }));
-  return lines.length ? { kind: "lines", lines } : { kind: "none" };
+  return lines.length ? { kind: "lines", lines } : { kind: "empty" };
 }
 
 /// An argument's value: text as it is, anything else as compact JSON.

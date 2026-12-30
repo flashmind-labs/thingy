@@ -183,7 +183,7 @@ test("the web app holds the reply to a prompt", async ({ page }) => {
   const web = await openWeb(page, { ...WEB, GetSession: entries(1, "Earlier") });
   await page.locator("#ask").fill("Look it up");
   await page.locator("#ask").press("Enter");
-  await expect.poll(() => web.asked.find(call => call.op === "Chat")?.body).toMatchObject({ session_id: bytes, read_shared: true, message: "Look it up" });
+  await expect.poll(() => web.asked.find(call => call.op === "Chat")?.body).toMatchObject({ session_id: bytes, read_shared: true, tool_arguments: true, message: "Look it up" });
   for (const event of [[7, "run", ID], [16], [0, MARKDOWN]]) web.event("Chat", event);
   await held(page, page.locator(".turn").last(), outer);
 });

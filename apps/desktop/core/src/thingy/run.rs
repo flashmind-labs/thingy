@@ -7,7 +7,7 @@ use crate::{
     chat::{
         history::{
             AnsweredChoice, MapCard, SUGGEST_REPLIES, SentFile, SentImage, SpawnedAgent, TripCard,
-            suggested_replies, tool_step,
+            arguments_detail, suggested_replies, tool_step,
         },
         markdown,
         products::ProductCard,
@@ -89,6 +89,7 @@ impl LiveAsk {
             trips: true,
             openui: true,
             read_shared: true,
+            tool_arguments: true,
         }
     }
 }
@@ -136,6 +137,12 @@ pub enum BarEvent {
         /// The `spawn_agent` call whose agent made this call, `None` for a
         /// call of the turn itself.
         parent: Option<String>,
+    },
+    /// What call `call_id` was called with, as `history::arguments_detail`
+    /// shows it.
+    ToolArguments {
+        call_id: String,
+        arguments: String,
     },
     /// The model and whole task of the agent of `spawn_agent` call `call_id`.
     AgentStarted {
@@ -348,6 +355,7 @@ impl Sent {
             bot_id: self.bot_id,
             agents: true,
             read_shared: true,
+            tool_arguments: true,
             browser: true,
             trips: true,
             openui: true,
@@ -471,6 +479,7 @@ fn events_of(run_id: String, seq: i64) -> GetEvents {
         choices: true,
         agents: true,
         read_shared: true,
+        tool_arguments: true,
     }
 }
 
@@ -1005,6 +1014,10 @@ impl Thingy {
                     call_id,
                     model,
                     task,
+                },
+                RunEvent::ToolArguments { call_id, arguments } => BarEvent::ToolArguments {
+                    call_id,
+                    arguments: arguments_detail(&arguments),
                 },
                 RunEvent::Compacting {} => BarEvent::Compacting,
                 RunEvent::Compacted {} => BarEvent::Compacted,

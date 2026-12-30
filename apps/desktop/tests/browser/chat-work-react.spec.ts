@@ -33,6 +33,21 @@ test("a step opens to what it was called with and what it returned", async ({ pa
   expect(pageErrors(page)).toEqual([]);
 });
 
+test("a running step shows what it was called with before it returns", async ({ page }) => {
+  await openDesktop(page, { open_session: [], session_agents: [], session_files: [], session_sources: [] });
+  const send = await startReply(page, "Find tea");
+  await send({ kind: "tool_started", call_id: "c1", name: "web_search", description: "Searching the web", parent: null });
+  await send({ kind: "tool_arguments", call_id: "c1", arguments: JSON.stringify({ query: "green tea" }) });
+
+  const row = page.locator("#body .dcoderen.tool.row");
+  await expect(row).toContainText("“green tea”");
+  await row.click();
+  const details = page.locator(".dstepd");
+  await expect(details.locator("dl")).toContainText("green tea");
+  await expect(details).toContainText("Still running");
+  expect(pageErrors(page)).toEqual([]);
+});
+
 test("a saved turn a restart cut off says so under it, with Retry", async ({ page }) => {
   const step = { kind: "tool", name: "web_search", label: null, success: true, route: null, file: null, images: [], products: null, cards: null, chart: null, agent: null, output: "[]", arguments: null };
   const history = [{ role: "user", text: "Find tea", html: "<p>Find tea</p>", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [step], replies: [], model: "", cut_short: true, stopped: "cut_off" }];

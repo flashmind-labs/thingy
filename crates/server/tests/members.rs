@@ -289,6 +289,7 @@ async fn say_in(client: &Client, session_id: Uuid, message: &str) -> Option<Stri
         openui: false,
         agents: false,
         read_shared: false,
+        tool_arguments: false,
         thinking_pick: None,
         model_pick: None,
         bot_id: None,
