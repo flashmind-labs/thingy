@@ -10,8 +10,11 @@ import { panelKind } from "./panel.ts";
 import { useImageEditModels } from "./image-edit-view.tsx";
 
 function AttachmentModelPicker() {
-  const images = useImageEditModels();
+  const { models: images, recent } = useImageEditModels();
   const model = useStore(panelKind, state => state.imageModel);
+  useEffect(() => {
+    if (recent && !panelKind.getState().imageModel) panelKind.setState({ imageModel: recent });
+  }, [recent]);
   return <ModelPicker images={images} modelOverride={model}
     setModelPick={imageModel => panelKind.setState({ imageModel })} />;
 }

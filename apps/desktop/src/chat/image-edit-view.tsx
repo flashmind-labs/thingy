@@ -57,11 +57,24 @@ export function isTransientGuidePicture(
 
 // ---------- Connected model options cache ----------
 
-let cachedModels: readonly ImageEditModelOption[] | null = null;
+const RECENT_MODELS = "thingy.imageEdits.recent";
+
+function recentModels(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(RECENT_MODELS) ?? "[]");
+    return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string").slice(0, 20) : [];
+  } catch { return []; }
+}
+
+function rememberModel(model: string | null) {
+  if (!model) return;
+  const ids = [model, ...recentModels().filter(id => id !== model)].slice(0, 20);
+  try { localStorage.setItem(RECENT_MODELS, JSON.stringify(ids)); } catch { /* Storage is optional. */ }
+}
+
 let fetchingModels: Promise<readonly ImageEditModelOption[]> | null = null;
 
 function loadConnectedEditModels(): Promise<readonly ImageEditModelOption[]> {
-  if (cachedModels) return Promise.resolve(cachedModels);
   if (fetchingModels) return fetchingModels;
 
   fetchingModels = Promise.all([
@@ -73,17 +86,21 @@ function loadConnectedEditModels(): Promise<readonly ImageEditModelOption[]> {
       ? new Set<string>(keys.keys.filter(entry => entry.configured).map(entry => entry.service))
       : null;
     const list = availableEditModels(openrouter, configured);
-    cachedModels = list;
+    const recent = recentModels();
+    const rank = (id: string) => {
+      const index = recent.indexOf(id);
+      return index < 0 ? recent.length : index;
+    };
     fetchingModels = null;
-    return list;
+    return [...list].sort((a, b) => rank(a.id) - rank(b.id));
   });
 
   return fetchingModels;
 }
 
-export function useImageEditModels(): readonly ImageEditModelOption[] {
+export function useImageEditModels() {
   const [models, setModels] = useState<readonly ImageEditModelOption[]>(
-    () => cachedModels ?? availableEditModels(null, null),
+    [],
   );
 
   useEffect(() => {
@@ -94,7 +111,11 @@ export function useImageEditModels(): readonly ImageEditModelOption[] {
     return () => { active = false; };
   }, []);
 
-  return models;
+  const recent = useMemo(() => {
+    const first = models[0]?.id;
+    return first && recentModels().includes(first) ? first : null;
+  }, [models]);
+  return { models, recent };
 }
 
 // ---------- Transcript extraction ----------
@@ -149,6 +170,7 @@ export function entriesFromTurns(turns: readonly TurnView[]): ChatPictureEntry[]
           caption: pic.caption,
           turnIndex,
           prompt: meta.prompt,
+          costUsd: meta.costUsd,
           model: meta.model,
           lockedPixels: meta.lockedPixels,
           sources: meta.sources,
@@ -568,6 +590,7 @@ export function ImageHighlightOverlay({
     const pt = toUnit(event.clientX, event.clientY, event.pressure);
     if (!pt) return;
     event.preventDefault();
+    layer.current?.focus({ preventScroll: true });
     event.currentTarget.setPointerCapture(event.pointerId);
 
     if (tool === "brush") {
@@ -642,20 +665,30 @@ export function ImageHighlightOverlay({
     setDraftBox(null);
   };
 
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (!commandKey(event) || event.altKey || event.key.toLowerCase() !== "z") return;
+      const overlay = layer.current;
+      if (!overlay || overlay.closest("[inert]")) return;
+      const target = event.target;
+      const note = target instanceof HTMLInputElement && target.classList.contains("cc-iedit-region-input");
+      if (note && target.value) return;
+      if (!(target instanceof Node && overlay.contains(target)) && !note) return;
+      event.preventDefault();
+      event.stopPropagation();
+      overlay.focus({ preventScroll: true });
+      setHistory(event.shiftKey ? redoHighlight : undoHighlight);
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [setHistory]);
+
   return <div
     ref={layer}
+    tabIndex={-1}
     className="cc-iedit-layer"
     role="region"
     aria-label="Mark regions on the picture to edit"
-    onKeyDown={event => {
-      if (!commandKey(event.nativeEvent)) return;
-      const key = event.key.toLowerCase();
-      if (key === "z") {
-        event.preventDefault();
-        event.stopPropagation();
-        setHistory(prev => event.shiftKey ? redoHighlight(prev) : undoHighlight(prev));
-      }
-    }}
   >
     <div className="cc-iedit-tools" onPointerDown={e => e.stopPropagation()}>
       <div className="cc-iedit-group" role="group" aria-label="Edit marking mode">
@@ -839,7 +872,7 @@ export function ImageHighlightOverlay({
     </div>)}
 
     {!anyMarks && !draftMark && !draftBox && <div className="cc-iedit-hint" role="status">
-      Click or drag on the picture to mark regions, or describe an overall edit below
+      Click or drag to mark an area.
     </div>}
   </div>;
 }
@@ -867,8 +900,9 @@ export function ImageEditBar({
   onSent(): void;
   onAdded(): void;
 }) {
-  const models = useImageEditModels();
-  const [selectedModel, setSelectedModel] = useState<string>("");
+  const { models, recent } = useImageEditModels();
+  const [pickedModel, setSelectedModel] = useState<string | null>(null);
+  const selectedModel = pickedModel ?? recent ?? "";
   const [customModel, setCustomModel] = useState<string>("");
   const [lockPixels, setLockPixels] = useState<boolean>(true);
   const [overallNote, setOverallNote] = useState<string>("");
@@ -907,6 +941,7 @@ export function ImageEditBar({
         return null;
       }
       if (guide) sentGuideUrls.add(guide);
+      rememberModel(model);
       return { guide, text: prepareImageEditPrompt({
         mentionTag: null, overallNote: text, history, model, lockPixels: lockPixels && hasMarks,
       }) };
@@ -973,6 +1008,7 @@ export function ImageEditBar({
     setHistory(EMPTY_HIGHLIGHTS);
 
     if (mode === "send") {
+      rememberModel(resolvedModel);
       onSent();
       void sendMessage(combined);
     } else {
@@ -1106,6 +1142,7 @@ export function IterationsStrip({
       </span>
       <span className="cc-iters-right">
         {modelLabel && <small className="cc-iters-model">{modelLabel}</small>}
+        {active.costUsd !== null ? <small>${active.costUsd}</small> : active.model && <small>Cost unavailable</small>}
         {compareTarget && <button
           type="button"
           className="dbtn cc-iters-cmp"
@@ -1165,7 +1202,7 @@ function IterationTile({
     onClick={onClick}
   >
     {src ? <img src={src} alt={item.badge} /> : <span className="cc-iter-wait" />}
-    <span className="cc-iter-badge">{item.badge}</span>
+    <span className="cc-iter-badge">{item.badge}{item.costUsd !== null && ` · $${item.costUsd}`}</span>
   </button>;
 }
 

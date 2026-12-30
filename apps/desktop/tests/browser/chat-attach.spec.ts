@@ -123,8 +123,13 @@ test("edit an unsent image with the composer and the image provider picker", asy
   await expect(page.getByLabel("Highlight canvas")).toBeVisible();
   await pencil.click();
   await expect(ask).toHaveValue("Make this blue");
+  await page.evaluate(() => localStorage.setItem("thingy.imageEdits.recent", JSON.stringify(["venice:qwen-image-3-5-edit"])));
   await pencil.click();
   await expect(ask).toHaveAttribute("placeholder", "Describe your changes…");
+  await expect(page.locator("#modelAsk")).toContainText("Venice");
+  for (const selector of [".cc-iedit-tools", ".cc-iedit-hint"]) {
+    await expect(page.locator(selector)).toHaveCSS("background-color", /^rgb\(/);
+  }
   await expect(page.locator("#side-panel .cc-iedit-input")).toHaveCount(0);
   await page.locator("#modelAsk").click();
   const picker = page.getByRole("dialog", { name: "Image editing model" });
@@ -134,6 +139,10 @@ test("edit an unsent image with the composer and the image provider picker", asy
   await picker.getByRole("combobox").press("Enter");
   await expect(page.locator("#modelAsk")).toContainText("Qwen-Image-3 (OpenRouter)");
   await page.getByLabel("Highlight canvas").click();
+  await expect(page.getByLabel("Red box modification")).toBeFocused();
+  await page.keyboard.press("Meta+z");
+  await expect(page.getByLabel("Red box modification")).toHaveCount(0);
+  await page.keyboard.press("Meta+Shift+z");
   await page.getByLabel("Red box modification").fill("Lighten this spot");
   await ask.press("Enter");
   await expect.poll(async () => (await sent(page)).length).toBe(1);
@@ -145,6 +154,11 @@ test("edit an unsent image with the composer and the image provider picker", asy
   expect(message).toContain("Make this blue");
   expect(message).toContain("Lighten this spot");
   expect(message).toContain("edit_boxes");
+  const bubble = page.locator(".dcoderen.user .said").last();
+  await expect(bubble).toContainText("Lighten this spot");
+  await expect(bubble).not.toContainText("Use image 1");
+  await expect(bubble).not.toContainText("edit_boxes");
+  await expect(bubble).not.toContainText("image_gen");
   await expect(page.locator(".dpicwrap")).toHaveCount(1);
   expect(errors).toEqual([]);
 });
@@ -204,6 +218,7 @@ test("iterative image editing shows only the first image card in chat and sends 
     {
       role: "user",
       text: "Edit @cabin-sunset.png\n- Red box [580, 390, 720, 610]: Warm golden light inside the windows\nUse image 1 (the clean @picture file_id) as the base image and image 2 to locate the colored boxes and highlights.",
+      html: "<p>Edit @cabin-sunset.png</p><ul><li>Red box [580, 390, 720, 610]: Warm golden light inside the windows<br>Use image 1 (the @picture file_id) as the base image and image 2 to locate the colored boxes and highlights. Lock unmarked pixels by passing <code>edit_boxes</code>.</li></ul>",
       at: 2,
       images: [{ id: "pic-guide-1", mime: "image/jpeg", width: 64, height: 64 }],
       mentions: [{ kind: "picture", id: "pic-v1", name: "cabin-sunset.png" }],
@@ -231,6 +246,7 @@ test("iterative image editing shows only the first image card in chat and sends 
             caption: "",
             generated: {
               prompt: "Lit cabin windows",
+              cost_usd: "0.024",
               model: "fal:alibaba/qwen-image-3.5/edit",
               locked_pixels: true,
               sources: [{ file_id: "pic-v1" }, { attached: 1 }],
@@ -273,6 +289,10 @@ test("iterative image editing shows only the first image card in chat and sends 
   }, "simple");
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-one" } }));
 
+  const note = page.locator(".dcoderen.user .said").last();
+  await expect(note).toContainText("Red box: Warm golden light inside the windows");
+  await expect(note).not.toContainText("Use image 1");
+
   // Only the first user picture card shows in chat (guide image and duplicate v1/v2 cards do not).
   await expect(page.locator(".dpicwrap")).toHaveCount(1);
   await expect(page.locator(".drpic")).toHaveCount(0);
@@ -287,6 +307,8 @@ test("iterative image editing shows only the first image card in chat and sends 
   await expect(side).toBeVisible();
   await expect(side.locator(".cc-iters")).toContainText("v2");
   await expect(side.getByRole("tab")).toHaveCount(3);
+  await expect(side.getByRole("tab").last()).toContainText("$0.024");
+  await expect(side.locator(".cc-iters-info")).toContainText("$0.024");
 
   // Select Qwen-Image-3.5 (fal) and drop two color-coded region boxes (Red and Blue).
   await side.getByLabel("Image editing model").selectOption("fal:alibaba/qwen-image-3.5/edit");

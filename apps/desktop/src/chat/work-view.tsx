@@ -219,10 +219,10 @@ function openMention(mention: Mention) {
 /// Strips machine-only `image_gen` directives and raw `[ymin, xmin, ymax, xmax]` coordinates
 /// from a user prompt's rendered HTML while keeping the underlying turn text intact.
 function cleanEditDirectivesHtml(html: string): string {
-  if (!html.includes("image 1") && !html.includes("box [")) return html;
-  return html
-    .replace(/\s*\[\d{1,4},\s*\d{1,4},\s*\d{1,4},\s*\d{1,4}\]/g, "")
-    .replace(/(?:<br\s*\/?>|\n|<\/p>\s*<p>)?(?:Use image 1 \(the clean @picture|Edit image 1 \(the @picture)[\s\S]*?(?=<\/p>|$)/i, "");
+  if (!html.includes("image 1 (the ")) return html;
+  const visible = html.replace(/(?:<br\s*\/?>|\n|<\/p>\s*<p>)?(?:Use image 1|Edit image 1) \(the (?:first attached image|(?:clean )?@picture file_id)\) (?:as the base image and image 2 to locate the colored|with image_gen, stating only)[\s\S]*?(?=<\/p>|<\/li>|$)/i, "");
+  if (visible === html) return html;
+  return visible.replace(/(box) \[\d{1,4},\s*\d{1,4},\s*\d{1,4},\s*\d{1,4}\](?=:)/g, "$1");
 }
 
 /// What the user said, or the person who shared the chat. A prompt sent just now fades in once.

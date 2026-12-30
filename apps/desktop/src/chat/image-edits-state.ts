@@ -11,6 +11,7 @@ export type ImageInputRef =
   | { kind: "file_id"; id: string };
 
 export interface GeneratedMeta {
+  costUsd: string | null;
   prompt: string;
   model: string;
   lockedPixels: boolean;
@@ -40,7 +41,9 @@ export function parseGeneratedMeta(raw: unknown): GeneratedMeta | null {
     }
   }
 
-  return { prompt, model, lockedPixels, sources };
+  const costUsd = typeof raw.cost_usd === "string" && /^\d+(?:\.\d+)?$/.test(raw.cost_usd)
+    ? raw.cost_usd : null;
+  return { prompt, model, lockedPixels, sources, costUsd };
 }
 
 // ---------- Iteration chains ----------
@@ -58,6 +61,7 @@ export type ChatPictureEntry =
     }
   | {
       kind: "generated";
+      costUsd: string | null;
       file: PicFile;
       caption: string;
       turnIndex: number;
@@ -68,6 +72,7 @@ export type ChatPictureEntry =
     };
 
 export interface ImageIteration {
+  costUsd: string | null;
   key: string;
   step: number;
   badge: string;
@@ -203,6 +208,7 @@ export function analyzeIterations(entries: readonly ChatPictureEntry[]): Iterati
           badge,
           name: "Original picture",
           prompt: entry.prompt,
+          costUsd: null,
           model: null,
           lockedPixels: false,
           parentKey,
@@ -217,6 +223,7 @@ export function analyzeIterations(entries: readonly ChatPictureEntry[]): Iterati
         badge,
         name: entry.file.name,
         prompt: entry.prompt,
+        costUsd: entry.costUsd,
         model: entry.model || null,
         lockedPixels: entry.lockedPixels,
         parentKey,
@@ -625,8 +632,7 @@ export function availableEditModels(
     if (item.serviceKey === "openrouter") return openrouterConnected === true;
     return configuredKeys?.has(item.serviceKey) === true;
   });
-  const list = filtered.length > 0 ? filtered : CURATED_EDIT_MODELS;
-  return list.map(({ id, label, service }) => ({ id, label, service }));
+  return filtered.map(({ id, label, service }) => ({ id, label, service }));
 }
 
 // ---------- Positive Set-of-Mark prompt preparation ----------

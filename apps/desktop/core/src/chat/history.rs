@@ -430,6 +430,8 @@ pub enum ImageInputRef {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GeneratedImage {
     #[serde(default)]
+    pub cost_usd: Option<String>,
+    #[serde(default)]
     pub prompt: String,
     #[serde(default)]
     pub model: String,
@@ -787,6 +789,8 @@ fn sent_file(name: &str, output: &str) -> Option<SentFile> {
 
 #[derive(Deserialize)]
 struct ImagesOutput {
+    #[serde(default)]
+    cost_usd: Option<String>,
     images: Vec<SentImage>,
     #[serde(default)]
     prompt: Option<String>,
@@ -824,6 +828,7 @@ fn sent_images(name: &str, output: &str) -> Vec<SentImage> {
     }
 
     let generated = GeneratedImage {
+        cost_usd: parsed.cost_usd,
         prompt: parsed.prompt.unwrap_or_default(),
         model: parsed.model.unwrap_or_default(),
         locked_pixels: parsed.locked_pixels,
