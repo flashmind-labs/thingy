@@ -75,6 +75,7 @@ test("kitesurf cdp toggle under integrations turns remote cdp on and off", async
   const settings = await openSettings(page);
   await settings.getByRole("button", { name: /^Apps/ }).click();
   const row = settings.locator("[data-integration=kitesurf]");
+  await expect(row.locator("img")).toHaveJSProperty("naturalWidth", 32);
   await expect(row).toContainText("wss://kitesurf.dev/devtools/browser");
   const toggle = row.getByRole("switch", { name: "Use Kitesurf CDP" });
   await expect(toggle).toHaveAttribute("aria-checked", "false");

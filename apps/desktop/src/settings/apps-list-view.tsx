@@ -399,7 +399,6 @@ function OnePasswordIntegrationRow({ p }: { p: Props }) {
   </>;
 }
 function KitesurfIntegrationRow({ p }: { p: Props }) {
-  const [failedLogo, setFailedLogo] = useState(false);
   const info = p.kitesurf;
   if (!info || !info.can_change) return null;
   const subtitle = info.unavailable
@@ -409,9 +408,7 @@ function KitesurfIntegrationRow({ p }: { p: Props }) {
       : "Run the assistant browser over CDP on wss://kitesurf.dev/devtools/browser instead of local Chrome";
 
   return <div className="dappr" data-integration="kitesurf">
-    {!failedLogo
-      ? <img className="dalogo" src="https://kitesurf.dev/favicon.ico" alt="" onError={() => setFailedLogo(true)} />
-      : <span className="dalogo"><Icon name="globe" size={16} /></span>}
+    <img className="dalogo" src="kitesurf.svg" alt="" />
     <span className="tt"><b>Kitesurf</b>{p.kitesurfError ? <small className="derr" role="alert">{p.kitesurfError}</small> : <small>{subtitle}</small>}</span>
     {info.unavailable
       ? <span className="dmuted">Unavailable</span>
