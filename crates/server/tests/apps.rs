@@ -539,6 +539,7 @@ async fn saved_instructions_reach_the_next_turns_system_prompt() {
     assert!(!first_system.contains("Call me Sam."));
     assert!(first_system.contains("## Markdown and UI shortcuts"));
     assert!(first_system.contains("Item dropdowns (`###`)"));
+    assert!(first_system.contains("### build-box-1 · No GPU"));
     assert!(first_system.contains("Paginated sections (`##`)"));
     assert!(first_system.contains("load the `openui` skill"));
     assert!(!first_system.contains("## Reply length"));
