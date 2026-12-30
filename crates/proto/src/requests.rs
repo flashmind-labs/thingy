@@ -2169,4 +2169,6 @@ requests! {
     /// order given, and any other pinned chats keep their relative order after
     /// them. Unpinned or unknown ids in `ids` are ignored.
     650 ReorderPinnedSessions { ids: Vec<Uuid> } => Call<()>
+    /// Up to four memory texts recalled from the draft alone, in order of relevance.
+    651 PreviewMemories { draft: String } => Call<Vec<String>>
 }

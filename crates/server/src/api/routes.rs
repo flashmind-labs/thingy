@@ -18,9 +18,9 @@ use super::{
         build_memory_relations, clear_memories, delete_memory, delete_skill,
         get_embedding_settings, list_memories, list_memory_audit, list_memory_graph,
         list_memory_history, list_memory_improvements, list_memory_reads, list_memory_scopes,
-        list_skills, merge_memory_entities, pause_memory_improvement, retry_embedding_move,
-        review_memory, set_embedding_model, start_memory_improvement, undo_skill, update_memory,
-        update_memory_relation, update_skill,
+        list_skills, merge_memory_entities, pause_memory_improvement, preview_memories,
+        retry_embedding_move, review_memory, set_embedding_model, start_memory_improvement,
+        undo_skill, update_memory, update_memory_relation, update_skill,
     },
     secrets,
     sessions::{
@@ -97,6 +97,7 @@ pub fn router() -> Router {
         .call(read_session)
         .call(unread_session)
         .call(list_memories)
+        .call(preview_memories)
         .call(delete_memory)
         .call(update_memory)
         .call(clear_memories)

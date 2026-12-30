@@ -2689,7 +2689,7 @@ pub(super) async fn recall_for(
         message: query,
         with_context: &with_context,
         span: memories::mentioned_span(query, Utc::now(), zone),
-        chat,
+        chat: Some(chat),
         compacted: memory_context::compacted_at(conversation),
     };
     let started = std::time::Instant::now();

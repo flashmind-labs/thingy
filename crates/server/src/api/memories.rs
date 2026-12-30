@@ -2,9 +2,9 @@
 
 use super::{ApiError, Reply, found};
 use crate::{
+    account::user::Recall,
     api::router::Cx,
-    memory::profile,
-    memory::skills,
+    memory::{memories::mentioned_span, profile, skills},
     protocol::*,
     store::{Scope, SkillPatch, SkillRow},
 };
@@ -14,6 +14,26 @@ use uuid::Uuid;
 
 pub(super) async fn list_memories(cx: Cx, _: ListMemories) -> Reply<Vec<Memory>> {
     Ok(cx.user.list_memories().await?)
+}
+
+pub(super) async fn preview_memories(
+    cx: Cx,
+    PreviewMemories { draft }: PreviewMemories,
+) -> Reply<Vec<String>> {
+    let recall = Recall {
+        message: &draft,
+        with_context: "",
+        span: mentioned_span(&draft, Utc::now(), cx.user.zone().await),
+        chat: None,
+        compacted: None,
+    };
+    let matches = cx.user.prompt_memories(&recall).await?;
+
+    Ok(matches
+        .into_iter()
+        .take(4)
+        .map(|hit| hit.row.content)
+        .collect())
 }
 
 pub(super) async fn list_memory_reads(cx: Cx, _: ListMemoryReads) -> Reply<Vec<MemoryRead>> {

@@ -51,7 +51,8 @@ pub(crate) struct Recall<'a> {
     pub(crate) with_context: &'a str,
     /// The span of time the message names.
     pub(crate) span: Option<(DateTime<Utc>, DateTime<Utc>)>,
-    pub(crate) chat: Uuid,
+    /// No chat for a draft preview.
+    pub(crate) chat: Option<Uuid>,
     /// When the chat was last compacted; `None` when it never was.
     pub(crate) compacted: Option<DateTime<Utc>>,
 }
@@ -60,11 +61,15 @@ impl Recall<'_> {
     /// Whether the chat still shows what `row` says: it was learned in this chat after its last
     /// compaction, so the transcript holds it.
     fn echoes(&self, row: &MemoryRow) -> bool {
+        let Some(chat) = self.chat else {
+            return false;
+        };
+
         let from_here = row
             .origin
             .as_ref()
             .and_then(|origin| origin.chat(row.source))
-            == Some(self.chat);
+            == Some(chat);
         from_here
             && self
                 .compacted

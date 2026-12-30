@@ -41,11 +41,11 @@ use thingy_server::{
         Highlight, HistoryEntry, InviteDevice, LinkDevice, ListCrons, ListDevices, ListHighlights,
         ListMcpServers, ListPlaces, ListSecrets, ListSessions, MAX_CUSTOM_INSTRUCTIONS_BYTES,
         MeetingHeard, MeetingLine, MeetingName, MemorySource, Mention, MentionKind, MessageBody,
-        Notice, PeekInvite, PinSession, RefreshOnePassword, RemoveDevice, RemoveHighlight,
-        ReorderPinnedSessions, RunEvent, SecretText, Session, SetAgents, SetCustomInstructions,
-        SetOnePassword, SpokenTurns, SteerRunWith, Steered, SuggestPrompts, TranscribeMeeting,
-        Update, UpdateLocation, UpdatePlace, Upload, UpsertPersonProfile, UsageGroup, UsageSubject,
-        WatchBrowser,
+        Notice, PeekInvite, PinSession, PreviewMemories, RefreshOnePassword, RemoveDevice,
+        RemoveHighlight, ReorderPinnedSessions, RunEvent, SecretText, Session, SetAgents,
+        SetCustomInstructions, SetOnePassword, SpokenTurns, SteerRunWith, Steered, SuggestPrompts,
+        TranscribeMeeting, Update, UpdateLocation, UpdatePlace, Upload, UpsertPersonProfile,
+        UsageGroup, UsageSubject, WatchBrowser,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
         http as wire,
@@ -874,6 +874,55 @@ async fn cancellation_busy_session_and_invalid_input() {
     h.app.shutdown().await;
 }
 
+fn memory_fact(content: &str) -> Fact<'_> {
+    Fact {
+        content,
+        category: None,
+        source: MemorySource::User {},
+        valid: None,
+        origin: None,
+        scope: None,
+        at: None,
+        kind: None,
+        refs: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn memory_preview_returns_up_to_four_texts_without_starting_a_chat() {
+    let h = Harness::new().await;
+    let client = h.client().await;
+    let user = h.app.user(&h.alice_id).unwrap();
+    let memories = [
+        "Plays chess",
+        "Collects stamps",
+        "Likes coffee",
+        "Grows tulips",
+        "Studies physics",
+    ];
+
+    for content in memories {
+        user.add_memory(memory_fact(content)).await.unwrap();
+    }
+
+    let preview = async |draft: &str| {
+        client
+            .call(&PreviewMemories {
+                draft: draft.to_owned(),
+            })
+            .await
+            .unwrap()
+    };
+    assert!(preview("   ").await.is_empty());
+    assert_eq!(preview("chess").await, ["Plays chess"]);
+    let matches = preview("chess stamps coffee tulips physics").await;
+    assert_eq!(matches.len(), 4);
+    assert!(matches.iter().all(|text| memories.contains(&text.as_str())));
+    assert!(client.call(&ListSessions {}).await.unwrap().is_empty());
+
+    h.app.shutdown().await;
+}
+
 #[tokio::test]
 async fn crash_recovery_and_memory_updates_are_durable_and_scoped() {
     let db = TestDb::new().await.unwrap();
@@ -887,27 +936,16 @@ async fn crash_recovery_and_memory_updates_are_durable_and_scoped() {
         CreateRun::Created(run) => run,
         _ => panic!("expected new run"),
     };
-    let memory = |content| Fact {
-        content,
-        category: None,
-        source: MemorySource::User {},
-        valid: None,
-        origin: None,
-        scope: None,
-        at: None,
-        kind: None,
-        refs: Vec::new(),
-    };
     let coffee = User::for_test(store.clone(), "alice")
-        .add_memory(memory("coffee"))
+        .add_memory(memory_fact("coffee"))
         .await
         .unwrap();
     User::for_test(store.clone(), "alice")
-        .add_memory(memory("tea"))
+        .add_memory(memory_fact("tea"))
         .await
         .unwrap();
     User::for_test(store.clone(), "bob")
-        .add_memory(memory("water"))
+        .add_memory(memory_fact("water"))
         .await
         .unwrap();
     assert!(
