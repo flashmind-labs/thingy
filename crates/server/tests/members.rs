@@ -988,7 +988,7 @@ async fn cache_sessions_stick_per_chat_and_isolate_subagents_upkeep_and_users() 
         .iter()
         .filter(|call| {
             call.user == server.admin_id
-                && !call.tools.is_empty()
+                && call.tools.iter().any(|name| name == "read_file")
                 && !call.tools.iter().any(|name| name == "spawn_agent")
         })
         .collect();
@@ -1000,6 +1000,18 @@ async fn cache_sessions_stick_per_chat_and_isolate_subagents_upkeep_and_users() 
     );
     assert_ne!(subagent_session, chat_a_session);
     assert_ne!(subagent_session, chat_b_session);
+
+    for background_agent in recorded.iter().filter(|call| {
+        call.user == server.admin_id
+            && !call.tools.is_empty()
+            && !call.tools.iter().any(|name| name == "read_file")
+            && !call.tools.iter().any(|name| name == "spawn_agent")
+    }) {
+        let session = background_agent.session_id.as_ref().unwrap();
+        assert_ne!(session, &chat_a_session);
+        assert_ne!(session, &chat_b_session);
+        assert_ne!(session, &subagent_session);
+    }
 
     let upkeep_sessions: Vec<_> = recorded
         .iter()
