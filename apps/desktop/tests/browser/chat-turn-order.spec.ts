@@ -71,7 +71,12 @@ test("a reply that finishes in another chat asks for a system notification, and 
   await page.evaluate(() => { window.__navigation.respond("active_run", null); window.__navigation.open({ chat: { session: "third-chat" } }); });
   await expect.poll(() => page.locator("#body .turn").count()).toBe(0);
   await sendRoutine({ kind: "finished", status: "completed" });
-  await inbox.evaluate(sender => sender({ kind: "finished", status: "completed" }));
+  await inbox.evaluate(sender => {
+    sender({ kind: "text", segment: 0, html: "<p>Looking now.</p>" });
+    sender({ kind: "tool_started", call_id: "c1", name: "gmail_search", description: "Search mail", parent: null });
+    sender({ kind: "text", segment: 1, html: "<p>Archived <strong>12</strong> emails.</p><ul><li>Two need you.</li></ul><pre><code>ids</code></pre>" });
+    sender({ kind: "finished", status: "completed" });
+  });
 
-  await expect.poll(() => readyReplies(page)).toEqual([{ session: "live-chat", runId: "run-1", title: "Inbox" }]);
+  await expect.poll(() => readyReplies(page)).toEqual([{ session: "live-chat", runId: "run-1", title: "Inbox", body: "Archived 12 emails. Two need you." }]);
 });

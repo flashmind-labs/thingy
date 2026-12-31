@@ -49,6 +49,21 @@ export function answerHtml(html: string): string {
   return answer.innerHTML;
 }
 
+/// The most of a reply that a notification shows, in characters.
+const PREVIEW_CHARACTERS = 160;
+
+/// The start of `html` as one line of plain text, without its code blocks.
+export function replyPreview(html: string): string {
+  const reply = document.createElement("template");
+  reply.innerHTML = html;
+  for (const hidden of reply.content.querySelectorAll("pre, button")) hidden.remove();
+  for (const block of reply.content.querySelectorAll("p, li, h1, h2, h3, h4, h5, h6, th, td, br")) block.after(" ");
+
+  const characters = Array.from((reply.content.textContent ?? "").replace(/\s+/g, " ").trim());
+  if (characters.length <= PREVIEW_CHARACTERS) return characters.join("");
+  return `${characters.slice(0, PREVIEW_CHARACTERS).join("").trimEnd()}…`;
+}
+
 function linkLabel(url: URL): string {
   const pull = url.hostname === "github.com" && /^\/([^/]+)\/([^/]+)\/pull\/(\d+)(?:\/|$)/.exec(url.pathname);
   if (pull) return `${pull[1]}/${pull[2]}#${pull[3]}`;

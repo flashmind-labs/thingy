@@ -38,8 +38,8 @@ impl Told {
     }
 }
 
-/// Shows that the reply of run `run_id` in chat `session` is ready, unless the
-/// chat is on screen.
+/// Shows that the reply of run `run_id` in chat `session` is ready, with `body`
+/// as its text, unless the chat is on screen.
 #[tauri::command]
 pub async fn reply_ready(
     app: AppHandle,
@@ -48,6 +48,7 @@ pub async fn reply_ready(
     session: Uuid,
     run_id: String,
     title: String,
+    body: String,
 ) -> Result<()> {
     let session_id = session.to_string();
 
@@ -57,7 +58,7 @@ pub async fn reply_ready(
 
     let notice = Notice {
         title,
-        body: "Reply ready".to_owned(),
+        body,
         session_id,
         app: None,
         approval: None,

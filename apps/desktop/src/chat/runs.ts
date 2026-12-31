@@ -12,7 +12,7 @@ import type { SpawnedAgent, WebSource } from "./history.ts";
 import { heard } from "../bar/live.ts";
 import { replyActs, stoppedRow } from "./rerun.ts";
 import { QUIET_TOOLS, SPAWN_AGENT, stepLabel } from "./tools.ts";
-import { answerHtml } from "./turnrows.ts";
+import { answerHtml, replyPreview } from "./turnrows.ts";
 import { paneShown } from "../ui/active.ts";
 import { Channel, emit, invoke, IS_TAURI } from "../ui/tauri.ts";
 import { body, drawQueue, forgetChat, keepDown, retireFinished, scrollDown } from "./chat.ts";
@@ -345,7 +345,7 @@ export function follow(id: string | null, first: Turn) {
         if (id && ev.status === "completed" && !chatFocused(id)) {
           const title = chatTitle(id);
           void emit("chat-completed", { id, title }).catch(e => console.warn("notifying chat completion:", e));
-          tellReplyReady(id, title, first);
+          tellReplyReady(id, title, first, turn);
         } else if (id && ev.status !== "waiting") {
           void emit("chat-waiting-cleared", { id }).catch(e => console.warn("clearing waiting chat:", e));
         }
@@ -371,12 +371,15 @@ export function follow(id: string | null, first: Turn) {
 const chatTitle = (id: string) => S.cache.find(row => row.id === id)?.title || "Chat";
 const chatFocused = (id: string) => S.view === "chat" && S.session === id && paneShown() && document.hasFocus();
 
-/// Shows the system notification for the run that began in `turn`. A routine's run has
-/// the server's notice instead, and the phone gets its own.
-function tellReplyReady(session: string, title: string, turn: Turn) {
+/// Shows the system notification for the run that began in `first` and ended in `last`, with
+/// the start of its closing text. A routine's run has the server's notice instead, and the
+/// phone gets its own.
+function tellReplyReady(session: string, title: string, first: Turn, last: Turn) {
   const runId = live.get(session)?.run?.id ?? null;
-  if (!IS_TAURI || MOBILE || runId === null || viewOf(turn).system !== null) return;
-  void invoke("reply_ready", { session, runId, title }).catch(e => console.warn("showing that a reply is ready:", e));
+  if (!IS_TAURI || MOBILE || runId === null || viewOf(first).system !== null) return;
+  const closing = turnState(last).steps.findLast(step => step.kind === "text");
+  const body = (closing && replyPreview(closing.html)) || "Reply ready";
+  void invoke("reply_ready", { session, runId, title, body }).catch(e => console.warn("showing that a reply is ready:", e));
 }
 
 function notifyWaiting(id: string | null, reason: "approval" | "input" | "secret") {
