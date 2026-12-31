@@ -1871,9 +1871,9 @@ dependencies = [
 
 [[package]]
 name = "flashmind-types"
-version = "0.9.4"
+version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbbae8da6a3afa519b04658b5cde2fef027d257ec6ffb88004073c9561317938"
+checksum = "b55e4da397b6e79dd824bed77888052cf92ca2776df6ea3aa0153fdbee5baaf7"
 dependencies = [
  "anyhow",
  "async-trait",
