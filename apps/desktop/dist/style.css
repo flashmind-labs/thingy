@@ -916,7 +916,12 @@ button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .cc-iedit-help p { margin: 0 }
 .cc-iedit-help b { color: var(--fg); font-weight: 600 }
 .cc-iedit-help-wrap:hover .cc-iedit-help, .cc-iedit-help-wrap:focus-within .cc-iedit-help, .cc-iedit-help-wrap.open .cc-iedit-help { opacity: 1; pointer-events: auto; transform: translateY(0) }
-.cc-iedit-err { font-size: 12px; color: var(--err) }
+.cc-iedit-err { display: flex; flex-direction: column; gap: 6px; padding: 7px 10px; border-radius: var(--radius-sm); border: 1px solid color-mix(in srgb, var(--err) 40%, var(--border)); background: color-mix(in srgb, var(--err) 10%, var(--surface)); font-size: 12px; line-height: 1.38; color: var(--err) }
+.cc-iedit-retry-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px }
+.cc-iedit-retry-label { font-size: 11px; color: var(--muted) }
+.cc-iedit-retry { height: 24px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--border-hi); background: var(--elev); color: var(--fg); font: inherit; font-size: 11.5px; font-weight: 500; cursor: pointer; white-space: nowrap }
+.cc-iedit-retry:hover:not(:disabled) { border-color: var(--accent); color: var(--accent) }
+.cc-iedit-retry:disabled { opacity: .45; cursor: default }
 .cc-iedit-foot { display: flex; align-items: flex-end; gap: 8px }
 .cc-iedit-regions { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; max-height: 152px; overflow-y: auto }
 .cc-iedit-region-row { display: flex; align-items: center; gap: 7px; min-height: 34px; padding: 3px 7px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg, var(--ink)); box-sizing: border-box }

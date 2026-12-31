@@ -2195,4 +2195,27 @@ requests! {
     680 GetRecallSensitivity {} => Call<RecallSensitivity>
     /// Sets how closely a memory must match before automatic recall includes it.
     681 SetRecallSensitivity { sensitivity: RecallSensitivity } => Call<RecallSensitivity>
+    /// Runs an image edit directly against the selected image model without a chat LLM turn.
+    /// When the provider refuses or returns no image, answers with `failure` and saves no turn.
+    690 EditImage {
+        session_id: Uuid,
+        request_id: Uuid,
+        base_file_id: Option<String>,
+        base_image: Option<String>,
+        guide_image: Option<String>,
+        user_message: String,
+        prompt: String,
+        model: Option<String>,
+        size: Option<String>,
+        #[serde(default)]
+        edit_boxes: Vec<ImageEditBox>,
+        #[serde(default)]
+        crop_edit: bool,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        mentions: Vec<Mention>,
+        #[serde(default)]
+        bot_id: Option<String>,
+    } => Call<EditImageReply>
 }

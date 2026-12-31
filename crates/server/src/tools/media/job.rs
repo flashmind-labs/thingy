@@ -1,9 +1,13 @@
 //! Waiting for a service to make its file, stopped with the turn.
 
 use anyhow::{Result, anyhow, bail};
-use flashmind::types::{CompletionStream, StreamEvent, tool::ToolContext};
+use flashmind::types::{CompletionStream, FinishReason, StreamEvent, tool::ToolContext};
 use futures::StreamExt;
 use rust_decimal::Decimal;
+use tokio_util::sync::CancellationToken;
+
+/// Maximum streamed text kept when a media model answers with words instead of a file.
+const MAX_REFUSAL_CHARS: usize = 1024;
 
 /// A file a service made.
 #[derive(Debug, PartialEq, Eq)]
@@ -15,15 +19,21 @@ pub(super) struct Made {
 }
 
 /// The first file `stream` yields, with its progress shown on the call.
-pub(super) async fn first_file(
+pub(super) async fn first_file(stream: CompletionStream, ctx: &ToolContext<'_>) -> Result<Made> {
+    first_file_with(stream, ctx.cancel_token(), |line| ctx.progress(line)).await
+}
+
+/// The first file `stream` yields, stopping when `cancel` fires.
+pub(super) async fn first_file_with(
     mut stream: CompletionStream,
-    ctx: &ToolContext<'_>,
+    cancel: &CancellationToken,
+    mut on_progress: impl FnMut(&str),
 ) -> Result<Made> {
-    let cancel = ctx.cancel_token();
     let mut cost = None;
     // Speech comes in pieces, whole once the service says it finished.
     let mut sound = Vec::new();
     let mut sound_type = String::new();
+    let mut notes = String::new();
 
     loop {
         let event = tokio::select! {
@@ -47,8 +57,11 @@ pub(super) async fn first_file(
                     cost,
                 });
             }
-            None | Some(Ok(StreamEvent::Finished(_))) => {
-                return Err(anyhow!("the service finished without sending a file"));
+            Some(Ok(StreamEvent::Finished(reason))) => {
+                return Err(missing_file_error(Some(reason), &notes));
+            }
+            None => {
+                return Err(missing_file_error(None, &notes));
             }
             Some(Err(error)) => return Err(error),
             Some(Ok(StreamEvent::FileAttachment {
@@ -63,10 +76,49 @@ pub(super) async fn first_file(
             Some(Ok(StreamEvent::Usage(usage))) => cost = usage.billed_usd.or(cost),
             Some(Ok(StreamEvent::ContentDelta(text))) => {
                 for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
-                    ctx.progress(line);
+                    on_progress(line);
+                    append_note(&mut notes, line);
                 }
             }
             Some(Ok(_)) => {}
         }
     }
+}
+
+fn append_note(notes: &mut String, line: &str) {
+    if line
+        .get(..15)
+        .is_some_and(|head| head.eq_ignore_ascii_case("revised prompt:"))
+    {
+        return;
+    }
+
+    let used = notes.chars().count();
+    if used >= MAX_REFUSAL_CHARS {
+        return;
+    }
+
+    if !notes.is_empty() {
+        notes.push(' ');
+    }
+
+    let remaining = MAX_REFUSAL_CHARS.saturating_sub(notes.chars().count());
+    notes.extend(line.chars().take(remaining));
+}
+
+fn missing_file_error(reason: Option<FinishReason>, notes: &str) -> anyhow::Error {
+    let notes = notes.trim();
+
+    if matches!(reason, Some(FinishReason::ContentFilter)) {
+        return match notes.is_empty() {
+            true => anyhow!("refused by the model's content filter"),
+            false => anyhow!("refused by the model's content filter: {notes}"),
+        };
+    }
+
+    if !notes.is_empty() {
+        return anyhow!("returned text instead of a file: {notes}");
+    }
+
+    anyhow!("returned no file (likely refused by the model's safety filter)")
 }

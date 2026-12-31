@@ -424,16 +424,6 @@ async fn crop_edit_rejects_incompatible_options_and_unsafe_inputs() {
                 "images": [{"attached": 1}],
                 "crop_edit": true,
                 "edit_boxes": box_ok,
-                "output_format": "jpeg"
-            }),
-            "lossless PNG",
-        ),
-        (
-            json!({
-                "prompt": "edit",
-                "images": [{"attached": 1}],
-                "crop_edit": true,
-                "edit_boxes": box_ok,
                 "size": "9000x1024"
             }),
             "at most 8192 per side",
@@ -526,6 +516,200 @@ async fn crop_edit_keeps_a_native_photo_larger_than_the_tile_limit() {
     assert_eq!(*saved.get_pixel(40, 26), unchanged);
     assert_eq!(*saved.get_pixel(39, 27), unchanged);
     assert_eq!(*saved.get_pixel(4005, 5332), unchanged);
+}
+
+#[tokio::test]
+async fn jpeg_base_photos_save_compact_jpeg_edits_while_transparent_pngs_stay_png() {
+    let edited_color = Rgba([240, 40, 30, 255]);
+    let setup = Setup::new(solid_image(128, 128, edited_color)).await;
+
+    // Pseudo-noisy camera photo encoded as JPEG: must save back as `image/jpeg` (.jpg) in both
+    // `crop_edit` and pixel-locked full-image edits rather than bloating into 32-bit RGBA PNG.
+    let noisy_rgb = image::RgbImage::from_fn(320, 240, |x, y| {
+        let h = x
+            .wrapping_mul(2_654_435_761)
+            .wrapping_add(y.wrapping_mul(2_246_822_519));
+        image::Rgb([
+            ((h >> 16) & 0xff) as u8,
+            ((h >> 8) & 0xff) as u8,
+            (h & 0xff) as u8,
+        ])
+    });
+    let mut jpeg_bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg_bytes, 90)
+        .encode_image(&noisy_rgb)
+        .unwrap();
+    let jpeg_id = setup
+        .user
+        .save_file(self_chat(&setup), "camera.jpg", "image/jpeg", &jpeg_bytes)
+        .await
+        .unwrap();
+
+    let crop_res = setup
+        .call(json!({
+            "prompt": "Use image 1 as the clean base image; inside the red box: brighten the jacket.",
+            "images": [{"file_id": jpeg_id}],
+            "crop_edit": true,
+            "edit_boxes": [{"ymin": 250, "xmin": 250, "ymax": 750, "xmax": 750}]
+        }))
+        .await;
+    assert!(crop_res.is_success(), "{}", crop_res.output());
+    let crop_out: Value = serde_json::from_str(&crop_res.output()).unwrap();
+    assert_eq!(crop_out["file"]["mime"], "image/jpeg");
+    assert_eq!(crop_out["file"]["name"], "brighten-the-jacket.jpg");
+    let crop_size = crop_out["file"]["size"].as_u64().unwrap() as usize;
+    assert!(
+        crop_size < jpeg_bytes.len() * 2,
+        "edited JPEG ({crop_size} B) should stay near base JPEG size ({} B)",
+        jpeg_bytes.len()
+    );
+
+    let lock_res = setup
+        .call(json!({
+            "prompt": "Inside the red box: add sunglasses.",
+            "images": [{"file_id": jpeg_id}],
+            "edit_boxes": [{"ymin": 200, "xmin": 200, "ymax": 600, "xmax": 600}]
+        }))
+        .await;
+    assert!(lock_res.is_success(), "{}", lock_res.output());
+    let lock_out: Value = serde_json::from_str(&lock_res.output()).unwrap();
+    assert_eq!(lock_out["file"]["mime"], "image/jpeg");
+    assert_eq!(lock_out["file"]["name"], "add-sunglasses.jpg");
+
+    // Transparent and opaque PNG bases must stay lossless PNG.
+    let transparent = pattern_image(80, 60);
+    let png_id = setup.keep_png("sticker.png", &transparent).await;
+    let png_res = setup
+        .call(json!({
+            "prompt": "Recolor the center.",
+            "images": [{"file_id": png_id}],
+            "crop_edit": true,
+            "edit_boxes": [{"ymin": 250, "xmin": 250, "ymax": 750, "xmax": 750}]
+        }))
+        .await;
+    assert!(png_res.is_success(), "{}", png_res.output());
+    let png_out: Value = serde_json::from_str(&png_res.output()).unwrap();
+    assert_eq!(png_out["file"]["mime"], "image/png");
+
+    // WebP base must stay WebP.
+    let mut webp_bytes = std::io::Cursor::new(Vec::new());
+    noisy_rgb
+        .write_to(&mut webp_bytes, image::ImageFormat::WebP)
+        .unwrap();
+    let webp_id = setup
+        .user
+        .save_file(
+            self_chat(&setup),
+            "photo.webp",
+            "image/webp",
+            webp_bytes.get_ref(),
+        )
+        .await
+        .unwrap();
+    let webp_res = setup
+        .call(json!({
+            "prompt": "Inside the red box: warm the colors.",
+            "images": [{"file_id": webp_id}],
+            "edit_boxes": [{"ymin": 200, "xmin": 200, "ymax": 600, "xmax": 600}]
+        }))
+        .await;
+    assert!(webp_res.is_success(), "{}", webp_res.output());
+    let webp_out: Value = serde_json::from_str(&webp_res.output()).unwrap();
+    assert_eq!(webp_out["file"]["mime"], "image/webp");
+    assert_eq!(webp_out["file"]["name"], "warm-the-colors.webp");
+}
+
+fn self_chat(setup: &Setup) -> Uuid {
+    setup.chat
+}
+
+#[tokio::test]
+async fn direct_edit_reports_safety_refusals_without_saving_files() {
+    struct RefusingGoogle {
+        mode: &'static str,
+    }
+
+    #[async_trait]
+    impl LlmProvider for RefusingGoogle {
+        fn name(&self) -> &str {
+            "google"
+        }
+
+        fn provider(&self) -> Provider {
+            Provider::Custom("google".into())
+        }
+
+        fn complete(&self, _request: CompletionRequest) -> CompletionStream {
+            unreachable!()
+        }
+
+        fn edit_image(&self, _request: ImageEditRequest) -> CompletionStream {
+            match self.mode {
+                "no_image" => Box::pin(futures::stream::iter([Err(anyhow::anyhow!(
+                    "Google returned no image"
+                ))])),
+                _ => Box::pin(futures::stream::iter([
+                    Ok(StreamEvent::ContentDelta(
+                        "I cannot modify faces in that way.".into(),
+                    )),
+                    Ok(StreamEvent::Finished(FinishReason::ContentFilter)),
+                ])),
+            }
+        }
+    }
+
+    let setup = Setup::new(solid_image(64, 64, Rgba([0, 0, 0, 255]))).await;
+    let base = solid_image(64, 64, Rgba([20, 40, 60, 255]));
+    let base_id = setup.keep_png("portrait.png", &base).await;
+
+    for (mode, needle) in [
+        ("no_image", "Google returned no image"),
+        ("content_filter", "I cannot modify faces in that way"),
+    ] {
+        let google: Arc<dyn LlmProvider> = Arc::new(RefusingGoogle { mode });
+        let services = Services::for_test(
+            vec![(Service::Google, google.clone())],
+            Arc::new(OpenRouterProvider::new("unused".into())),
+        );
+        let media = Media {
+            user: setup.user.clone(),
+            chat: setup.chat,
+            services,
+            sent: SentPictures::default(),
+            voices: Arc::new(NoVoices),
+        };
+        let cancel = CancellationToken::new();
+        let outcome = run_direct_edit(
+            &media,
+            DirectImageEdit {
+                base_file_id: Some(base_id.clone()),
+                guide_attached: false,
+                prompt: "Replace face".into(),
+                model: Some("google:gemini-nano-banana-3".into()),
+                size: None,
+                edit_boxes: Vec::new(),
+                crop_edit: false,
+                name: None,
+            },
+            &cancel,
+        )
+        .await
+        .expect("refusal classifies into DirectEditOutcome::Failed");
+
+        match outcome {
+            DirectEditOutcome::Failed(failure) => {
+                assert!(failure.refusal, "expected refusal=true for {mode}");
+                assert_eq!(failure.service, "Google AI");
+                assert_eq!(failure.model, "google:gemini-nano-banana-3");
+                assert!(
+                    failure.message.contains(needle),
+                    "expected {needle:?} in {:?}",
+                    failure.message
+                );
+            }
+            _ => panic!("expected DirectEditOutcome::Failed"),
+        }
+    }
 }
 
 #[tokio::test]

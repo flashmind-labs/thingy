@@ -1,6 +1,7 @@
 //! Runs one turn of the agent and saves it.
 
 mod attached;
+mod direct_edit;
 mod eval;
 mod linked;
 mod mentions;

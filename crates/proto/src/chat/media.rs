@@ -1,6 +1,7 @@
 //! Files, images and voice sent with a message.
 
 use crate::{Dictate, Duplex, LiveTalk, Transcribe, TranscribeMeeting};
+use uuid::Uuid;
 
 /// The MIME type of a media file `GetAgentFile` reads, by the extension of
 /// `path`, any case; `None` for any other file.
@@ -273,6 +274,33 @@ ffi_structs! {
         /// `seq` in a group.
         pub message: i64,
         pub images: Vec<ImageRef>,
+    }
+
+    /// Normalized 0..=1000 bounding box for pixel-locked or cropped image edits.
+    #[derive(Eq)]
+    pub struct ImageEditBox {
+        pub ymin: u16,
+        pub xmin: u16,
+        pub ymax: u16,
+        pub xmax: u16,
+    }
+
+    /// Why a direct image edit call did not return an edited file.
+    #[derive(Eq)]
+    pub struct ImageEditFailure {
+        pub service: String,
+        pub model: String,
+        pub refusal: bool,
+        pub message: String,
+    }
+
+    /// Result of `EditImage`: either the saved picture in `file`, or `failure` with no turn saved.
+    pub struct EditImageReply {
+        pub session_id: Uuid,
+        pub file: Option<FileRef>,
+        pub model: Option<String>,
+        pub cost_usd: Option<String>,
+        pub failure: Option<ImageEditFailure>,
     }
 }
 

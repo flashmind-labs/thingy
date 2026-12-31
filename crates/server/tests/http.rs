@@ -532,3 +532,58 @@ async fn a_webhook_logs_its_calls_for_seven_days() {
     assert_eq!(first.calls.len() + rest.calls.len(), 62);
     assert!(rest.calls.iter().all(|call| call.id < last));
 }
+
+#[tokio::test]
+async fn direct_edit_image_bypasses_chat_llm_and_drops_empty_failed_sessions() {
+    use thingy_server::protocol::{ApiError, EditImage, ImageEditBox};
+    use uuid::Uuid;
+
+    let h = Harness::new().await;
+    let client = h.client();
+    let session_id = Uuid::new_v4();
+
+    // `Harness::new()` uses `NoModel` (which panics if any chat LLM completion is called).
+    // Without a media provider key, `EditImage` fails cleanly without invoking the chat LLM
+    // and leaves no empty session behind.
+    let error = client
+        .call(&EditImage {
+            session_id,
+            request_id: Uuid::new_v4(),
+            base_file_id: None,
+            base_image: Some(
+                "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+                    .into(),
+            ),
+            guide_image: None,
+            user_message: "- Red box: Brighten".into(),
+            prompt: "Edit image 1: Brighten".into(),
+            model: None,
+            size: None,
+            edit_boxes: vec![ImageEditBox {
+                ymin: 100,
+                xmin: 100,
+                ymax: 500,
+                xmax: 500,
+            }],
+            crop_edit: true,
+            name: None,
+            mentions: Vec::new(),
+            bot_id: None,
+        })
+        .await
+        .expect_err("no media service key configured");
+    let api_error = error.downcast::<ApiError>().expect("an API error");
+    assert!(
+        matches!(api_error, ApiError::BadRequest { .. }),
+        "{api_error:?}"
+    );
+
+    let sessions = client
+        .call(&ListSessions {})
+        .await
+        .expect("listing sessions succeeds");
+    assert!(
+        sessions.is_empty(),
+        "failed direct image edit must not leave an empty chat session: {sessions:?}"
+    );
+}

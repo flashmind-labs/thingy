@@ -943,6 +943,94 @@ export function prepareImageEditPrompt(input: PreparedEditInput): string {
   return [...summaryLines, directives.join(" ")].filter(line => line.length > 0).join("\n");
 }
 
+export interface ImageEditFailureInfo {
+  readonly service: string;
+  readonly model: string;
+  readonly refusal: boolean;
+  readonly message: string;
+}
+
+export interface EditImageReplyInfo {
+  readonly session_id: string;
+  readonly file: PicFile | null;
+  readonly model: string | null;
+  readonly cost_usd: string | null;
+  readonly failure: ImageEditFailureInfo | null;
+}
+
+export interface PreparedDirectEdit {
+  readonly userMessage: string;
+  readonly modelPrompt: string;
+  readonly model: string | null;
+  readonly size: string | null;
+  readonly editBoxes: readonly EditBox1000[];
+  readonly cropEdit: boolean;
+}
+
+/// Builds a direct `EditImage` payload: a clean human-readable `userMessage` for the chat bubble,
+/// and a positive Set-of-Mark `modelPrompt` sent straight to the image model API.
+export function prepareDirectImageEdit(input: PreparedEditInput): PreparedDirectEdit {
+  const overall = input.overallNote.trim();
+  const brushColors = distinctBrushColors(input.history.marks);
+  const totalTargets = input.history.regions.length + brushColors.length;
+  const filledRegions = input.history.regions.filter(
+    r => r.note.trim().length > 0 || totalTargets === 1 || overall.length > 0,
+  );
+  const hasGuide = input.history.regions.length > 0 || input.history.marks.length > 0;
+  const boxes = input.lockPixels && hasGuide ? collectEditBoxes(input.history) : [];
+  if (boxes.length > MAX_EDIT_BOXES) {
+    throw new RangeError(`Up to ${MAX_EDIT_BOXES} marked boxes can lock pixels (got ${boxes.length}).`);
+  }
+  const crop = input.crop && boxes.length > 0;
+  const chosenModel = input.model?.trim() || null;
+  const size = input.resolution && !chosenModel?.startsWith("fal:")
+    ? (chosenModel?.startsWith("openai:") ? "1024x1024" : input.resolution)
+    : null;
+
+  const userLines: string[] = [];
+  if (input.mentionTag) {
+    userLines.push(`Edit ${input.mentionTag}`);
+  }
+  if (!hasGuide && overall) {
+    userLines.push(overall);
+  }
+
+  const promptSteps: string[] = [];
+  for (const region of filledRegions) {
+    const bounds = unitRectToBox1000(region);
+    const change = region.note.trim() || overall || "apply the requested edit here";
+    userLines.push(`- ${region.color.label} box: ${change}`);
+    const loc = bounds && !crop
+      ? ` [${bounds.ymin}, ${bounds.xmin}, ${bounds.ymax}, ${bounds.xmax}]`
+      : "";
+    promptSteps.push(`- Inside the ${region.color.promptWord} box in image 2${loc}: ${change}`);
+  }
+
+  for (const color of brushColors) {
+    const note = (input.history.brushNotes[color.id] ?? "").trim();
+    const change = note || overall || `edit the ${color.promptWord} highlighted area`;
+    userLines.push(`- ${color.label} highlight: ${change}`);
+    promptSteps.push(`- Inside the ${color.promptWord} highlight in image 2: ${change}`);
+  }
+
+  const modelPrompt = hasGuide
+    ? [
+        "Use image 1 as the clean base image and image 2 only as a visual location guide showing colored boxes or highlights. Do not copy or draw any colored boxes, outlines, or highlights from image 2 into the output.",
+        ...promptSteps,
+        "Keep everything outside the marked regions identical to image 1.",
+      ].join("\n")
+    : `Edit image 1: ${overall}\nKeep all unrequested details, composition, and subjects identical to image 1.`;
+
+  return {
+    userMessage: userLines.join("\n"),
+    modelPrompt,
+    model: chosenModel,
+    size,
+    editBoxes: boxes,
+    cropEdit: crop,
+  };
+}
+
 export interface DisplayedEditItem {
   readonly color: RegionColor | null;
   readonly text: string;
@@ -953,16 +1041,31 @@ function matchRegionColorName(raw: string): RegionColor | null {
   return REGION_COLORS.find(c => c.label.toLowerCase() === lower || c.promptWord === lower) ?? null;
 }
 
-/// Extracts structured human-readable edit lines from a prepared `image_gen` edit prompt
+const MARKED_EDIT_LINE_RE = /^-\s+([A-Za-z]+)\s+(?:box(?:\s*\[\d{1,4},\s*\d{1,4},\s*\d{1,4},\s*\d{1,4}\])?|highlight):\s*(.+)$/i;
+
+/// Extracts structured human-readable edit lines from a direct or legacy `image_gen` edit prompt
 /// so user chat bubbles show colored edit targets instead of `@use-image-1` or `Red box:` boilerplate.
 export function parseDisplayedImageEdit(promptText: string): readonly DisplayedEditItem[] | null {
-  if (!/(?:Use image 1|Edit image 1) \(the (?:first attached image|(?:clean )?@picture file_id)\)/i.test(promptText)) {
+  const trimmed = promptText.trim();
+  if (!trimmed) return null;
+
+  const isLegacyDirective = /(?:Use image 1|Edit image 1) \(the (?:first attached image|(?:clean )?@picture file_id)\)/i.test(trimmed);
+  const rawLines = trimmed.split("\n").map(line => line.trim()).filter(Boolean);
+  const startsWithEditMention = rawLines.length >= 2 && /^Edit\s+@\S+$/i.test(rawLines[0]);
+  const allMarkedLines = rawLines.length >= 1 && rawLines.every(line => {
+    const hit = MARKED_EDIT_LINE_RE.exec(line);
+    return hit !== null && matchRegionColorName(hit[1]) !== null;
+  });
+
+  if (!isLegacyDirective && !startsWithEditMention && !allMarkedLines) {
     return null;
   }
 
-  const withoutDirectives = promptText
-    .replace(/\n?(?:Use image 1|Edit image 1) \(the (?:first attached image|(?:clean )?@picture file_id)\)[\s\S]*$/i, "")
-    .trim();
+  const withoutDirectives = isLegacyDirective
+    ? trimmed
+        .replace(/\n?(?:Use image 1|Edit image 1) \(the (?:first attached image|(?:clean )?@picture file_id)\)[\s\S]*$/i, "")
+        .trim()
+    : trimmed;
   if (!withoutDirectives) return null;
 
   const edits: DisplayedEditItem[] = [];
@@ -972,13 +1075,13 @@ export function parseDisplayedImageEdit(promptText: string): readonly DisplayedE
 
     if (/^Edit\s+@\S+$/i.test(line)) continue;
 
-    const mentionOverall = /^@\S+\s+(.+)$/.exec(line);
+    const mentionOverall = isLegacyDirective ? /^@\S+\s+(.+)$/.exec(line) : null;
     if (mentionOverall) {
       edits.push({ color: null, text: mentionOverall[1].trim() });
       continue;
     }
 
-    const boxOrHighlight = /^-\s+([A-Za-z]+)\s+(?:box(?:\s*\[\d{1,4},\s*\d{1,4},\s*\d{1,4},\s*\d{1,4}\])?|highlight):\s*(.+)$/i.exec(line);
+    const boxOrHighlight = MARKED_EDIT_LINE_RE.exec(line);
     if (boxOrHighlight) {
       edits.push({
         color: matchRegionColorName(boxOrHighlight[1]),

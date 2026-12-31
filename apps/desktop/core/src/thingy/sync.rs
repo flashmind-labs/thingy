@@ -331,6 +331,10 @@ impl Chats {
     }
 
     fn apply_to(&self, mut synced: MutexGuard<'_, Synced>, page: UpdatePage) -> Changed {
+        if !page.reset && !synced.outdated && page.last <= synced.last {
+            return Changed::default();
+        }
+
         let mut changed = Changed::default();
         let mut touched = HashSet::new();
         let mut gone = HashSet::new();
@@ -1198,3 +1202,29 @@ async fn catch_up(
 #[cfg(test)]
 #[path = "../tests/thingy_sync.rs"]
 mod tests;
+
+impl Thingy {
+    /// Pulls pending chat updates immediately so a newly saved direct edit is in the local copy.
+    pub async fn sync_now(&self) {
+        for _ in 0..8 {
+            let since = self.chats().cleared();
+            let after = self.chats().last();
+            let Ok(page) = self.call(GetUpdates { after, slim: true }).await else {
+                return;
+            };
+            let more = page.more;
+            let Some(changed) = self.chats().apply_since(since, page) else {
+                return;
+            };
+
+            for id in changed.sessions {
+                self.events().send(CoreEvent::SessionsChanged(Some(id)));
+            }
+
+            if !more {
+                self.events().send(CoreEvent::ChatsSynced);
+                return;
+            }
+        }
+    }
+}

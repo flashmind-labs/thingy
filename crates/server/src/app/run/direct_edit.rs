@@ -1,0 +1,359 @@
+//! Direct `EditImage` execution: calls the selected image model API directly without
+//! running a chat LLM turn, and saves no turn when the model refuses or fails.
+
+use super::{
+    super::{App, learning::drop_follow_ups, submit::Registered},
+    attached,
+};
+use crate::{
+    account::user::User,
+    agent::{
+        live::LiveRun,
+        steps::{self, TurnsByTime},
+    },
+    apps::permissions,
+    protocol::{ApiError, EditImage, EditImageReply, RESTARTING, Run, RunEvent},
+    store::{
+        BotRow, BotTool, CreateRun, FinishedTurn, NewRun, PicturesOf, RunStatus, SessionRef,
+        TurnRecord,
+    },
+    tools::media::{self, DirectEditOutcome, DirectImageEdit, Media, SentPictures},
+};
+use chrono::Utc;
+use flashmind::{
+    core::{CancellationToken, Conversation, ConversationEntry},
+    types::{EditBox, ToolCall},
+};
+use futures::FutureExt;
+use std::{collections::HashMap, sync::Arc, time::SystemTime};
+use uuid::Uuid;
+
+struct CancelOnDrop {
+    cancel: CancellationToken,
+    armed: bool,
+}
+
+impl CancelOnDrop {
+    fn new(cancel: CancellationToken) -> Self {
+        Self {
+            cancel,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        if self.armed {
+            self.cancel.cancel();
+        }
+    }
+}
+
+impl App {
+    pub(crate) async fn edit_image(
+        self: &Arc<Self>,
+        user: &Arc<User>,
+        req: EditImage,
+    ) -> Result<EditImageReply, ApiError> {
+        let chat = req.session_id;
+        let bot: Option<BotRow> = user.chat_bot(chat).await?;
+
+        if let Some(requested) = &req.bot_id
+            && let Some(bound) = &bot
+            && bound.id != *requested
+        {
+            return Err(ApiError::bad_request(
+                "The requested bot does not own this chat.",
+            ));
+        }
+
+        if let Some(bound) = &bot
+            && !bound.has_builtin(BotTool::Files)
+        {
+            return Err(ApiError::bad_request(
+                "This bot does not have permission to edit images.",
+            ));
+        }
+
+        let (app, started_user) = (self.clone(), user.clone());
+        let request_id = req.request_id.to_string();
+        let opener_text = req.user_message.clone();
+        let bot_id = req.bot_id.clone();
+
+        let (run, live) = self
+            .starting
+            .run(
+                chat,
+                async move {
+                    let id = Uuid::new_v4();
+                    let live = Arc::new(LiveRun::new(CancellationToken::new()));
+                    let Some(registered) = Registered::new(&app, id.to_string(), live.clone())
+                    else {
+                        return Err(ApiError::Conflict {
+                            message: RESTARTING.into(),
+                        });
+                    };
+                    let new = NewRun {
+                        id,
+                        chat,
+                        request: &request_id,
+                        message: &opener_text,
+                        bot_id: bot_id.as_deref(),
+                    };
+                    match started_user.create_run_for_bot(new).await? {
+                        CreateRun::Created(run) => {
+                            registered.keep();
+                            Ok((run, live))
+                        }
+                        CreateRun::Existing(_) | CreateRun::Conflict => Err(ApiError::Conflict {
+                            message: "session busy".into(),
+                        }),
+                        CreateRun::Restarting => Err(ApiError::Conflict {
+                            message: RESTARTING.into(),
+                        }),
+                    }
+                }
+                .boxed(),
+            )
+            .await?;
+
+        let mut drop_guard = CancelOnDrop::new(live.cancel.clone());
+        let task_app = self.clone();
+        let task_user = user.clone();
+        let task_live = live.clone();
+
+        let joined = tokio::spawn(async move {
+            let result = task_app
+                .execute_direct_edit(&task_user, &run, &task_live, req)
+                .await;
+            task_app.forget_run(&run.id);
+            task_live.done.cancel();
+            task_app.subagents.turn_ended();
+            result
+        })
+        .await;
+
+        drop_guard.disarm();
+        match joined {
+            Ok(result) => result,
+            Err(error) => {
+                log::error!("direct image edit task panicked: {error}");
+                Err(ApiError::Internal {})
+            }
+        }
+    }
+
+    async fn execute_direct_edit(
+        self: &Arc<Self>,
+        user: &Arc<User>,
+        run: &Run,
+        live: &LiveRun,
+        req: EditImage,
+    ) -> Result<EditImageReply, ApiError> {
+        let chat = req.session_id;
+        let base_file_id = req
+            .base_file_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let base_image = req
+            .base_image
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let guide_image = req
+            .guide_image
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+
+        let mut sent_uris = Vec::new();
+        let mut user_images = Vec::new();
+        if let Some(base) = base_image {
+            sent_uris.push(base.clone());
+            user_images.push(base);
+        }
+        let guide_attached = guide_image.is_some();
+        if let Some(guide) = guide_image {
+            sent_uris.push(guide);
+        }
+
+        let sent = SentPictures::default();
+        sent.sent(&sent_uris);
+        let media = Media {
+            user: user.clone(),
+            chat,
+            services: self.media_services(user),
+            sent,
+            voices: self.openrouter_voices(),
+        };
+        let edit_boxes: Vec<EditBox> = req
+            .edit_boxes
+            .into_iter()
+            .map(|bounds| EditBox {
+                ymin: bounds.ymin,
+                xmin: bounds.xmin,
+                ymax: bounds.ymax,
+                xmax: bounds.xmax,
+            })
+            .collect();
+
+        let outcome = media::run_direct_edit(
+            &media,
+            DirectImageEdit {
+                base_file_id,
+                guide_attached,
+                prompt: req.prompt,
+                model: req.model,
+                size: req.size,
+                edit_boxes,
+                crop_edit: req.crop_edit,
+                name: req.name,
+            },
+            &live.cancel,
+        )
+        .await;
+
+        let (file, model, cost_usd, tool_arguments, tool_output) = match outcome {
+            Ok(DirectEditOutcome::Saved {
+                file,
+                model,
+                cost_usd,
+                tool_arguments,
+                tool_output,
+            }) => (file, model, cost_usd, tool_arguments, tool_output),
+            Ok(DirectEditOutcome::Failed(failure)) => {
+                let _ = user.finish(run, None, RunStatus::Failed).await;
+                live.push(RunEvent::RunFinished {
+                    status: RunStatus::Failed.as_ref().to_owned(),
+                    updated_at: None,
+                });
+                return Ok(EditImageReply {
+                    session_id: chat,
+                    file: None,
+                    model: Some(failure.model.clone()),
+                    cost_usd: None,
+                    failure: Some(failure),
+                });
+            }
+            Ok(DirectEditOutcome::Cancelled) => {
+                let status = self.stopped();
+                let _ = user.finish(run, None, status).await;
+                live.push(RunEvent::RunFinished {
+                    status: status.as_ref().to_owned(),
+                    updated_at: None,
+                });
+                return Err(ApiError::Conflict {
+                    message: "cancelled".into(),
+                });
+            }
+            Err(reason) => {
+                let _ = user.finish(run, None, RunStatus::Failed).await;
+                live.push(RunEvent::RunFinished {
+                    status: RunStatus::Failed.as_ref().to_owned(),
+                    updated_at: None,
+                });
+                return Err(ApiError::bad_request(reason));
+            }
+        };
+
+        let stored_context = user.context(chat).await?;
+        let mut conversation =
+            stored_context.map_or_else(Conversation::new, |context| context.conversation);
+        drop_follow_ups(&mut conversation);
+        permissions::close_open_calls(&mut conversation, permissions::SKIPPED);
+
+        let turn_started = Utc::now();
+        let user_entry = ConversationEntry::user_with_parts(
+            req.user_message.clone(),
+            attached::unread(&user_images, &[]),
+        );
+        let user_ms = user_entry.timestamp.timestamp_millis();
+        conversation.add(user_entry);
+
+        let call_id = format!("direct-edit-{}", Uuid::new_v4().simple());
+        conversation.add(ConversationEntry::assistant_with_tool_calls(
+            String::new(),
+            vec![ToolCall {
+                id: call_id.clone(),
+                name: media::IMAGE.to_owned(),
+                arguments: tool_arguments,
+            }],
+            None,
+        ));
+        conversation.add(ConversationEntry::tool(&call_id, tool_output.to_string()));
+
+        let calls = steps::CallNotes {
+            descriptions: HashMap::from([(call_id, "Making a picture…".to_owned())]),
+            ..steps::CallNotes::default()
+        };
+        let mut turns = TurnsByTime::new();
+        turns.insert(
+            user_ms,
+            TurnRecord {
+                model: model.clone(),
+                ..TurnRecord::default()
+            },
+        );
+        let saved = steps::steps(conversation.entries(), Some(turn_started), &calls, &turns);
+        let finished_turn = FinishedTurn {
+            memories: &[],
+            context: &conversation,
+            prompt_tokens: None,
+            steps: &saved.steps,
+            bump: true,
+            carried: TurnRecord::default(),
+            thoughts: &saved.thoughts,
+        };
+        let finished = user
+            .finish(run, Some(finished_turn), RunStatus::Completed)
+            .await?;
+
+        if let Some(message_id) = finished.as_ref().and_then(|saved| saved.opened) {
+            let of = PicturesOf {
+                chat,
+                message: message_id,
+            };
+            attached::keep(user, run, of, &user_images, &[]).await;
+
+            if !req.mentions.is_empty() {
+                match user.save_mentions(chat, message_id, &req.mentions).await {
+                    Ok(()) => user.changed(&run.session_id),
+                    Err(error) => log::warn!(
+                        "unable to keep direct edit mentions: {error:#}; run_id={}",
+                        run.id
+                    ),
+                }
+            }
+        }
+
+        let session = SessionRef {
+            user: user.id().to_owned(),
+            id: chat,
+        };
+        self.spawn_first_title(session, &req.user_message, &run.id)
+            .await;
+
+        user.changed(&run.session_id);
+        live.push(RunEvent::RunFinished {
+            status: RunStatus::Completed.as_ref().to_owned(),
+            updated_at: finished.map(|saved| SystemTime::from(saved.updated_at)),
+        });
+
+        Ok(EditImageReply {
+            session_id: chat,
+            file: Some(file),
+            model: Some(model),
+            cost_usd,
+            failure: None,
+        })
+    }
+}

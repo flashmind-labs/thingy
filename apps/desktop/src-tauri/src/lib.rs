@@ -325,6 +325,7 @@ pub fn run_with(context: tauri::Context) {
             chat::sessions::saved_prompts,
             chat::sessions::search_sessions,
             chat::sessions::send_prompt,
+            chat::sessions::edit_image,
             chat::sessions::shown_card,
             chat::sessions::session_agents,
             chat::sessions::session_files,

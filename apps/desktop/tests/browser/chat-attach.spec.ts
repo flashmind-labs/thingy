@@ -4,6 +4,13 @@ import { openDesktop, pageErrors, PHONE } from "./harness.ts";
 
 const responses = {
   session_agents: [], session_files: [], session_sources: [], send_prompt: { at: 2 },
+  edit_image: {
+    session_id: "chat-one",
+    file: { id: "pic-edited", name: "edited.png", mime: "image/png", size: 512 },
+    model: "openrouter:qwen/qwen-image-3",
+    cost_usd: "0.03",
+    failure: null,
+  },
   status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [{ id: "chat-one", title: "Example chat", pinned: false, updated_at: Date.now() }],
   open_session: [{ role: "user", text: "Hello", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [{ kind: "text", html: "<p>Hi.</p>" }], replies: [], model: "" }],
 };
@@ -111,6 +118,7 @@ async function openChat(page: Page) {
 const plus = (page: Page) => page.getByRole("button", { name: "Attach" });
 const choose = async (page: Page, item: string) => { await plus(page).click(); await page.getByRole("menuitem", { name: item }).click(); };
 const sent = (page: Page) => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "send_prompt").map(call => call.args));
+const edits = (page: Page) => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "edit_image").map(call => call.args));
 
 /// Draws a line across the paper, from `from` to `to` as parts of its size.
 async function line(page: Page, from: [number, number] = [.2, .3], to: [number, number] = [.8, .6]) {
@@ -248,6 +256,7 @@ test("rejects oversized picture dimensions and 16 MiB single or total limits wit
   await redInput.press("Enter");
   await expect(page.locator(".cc-iedit-err")).toContainText("Attached pictures exceed the 16 MiB encoded message limit.");
   expect(await sent(page)).toEqual([]);
+  expect(await edits(page)).toEqual([]);
   expect(errors).toEqual([]);
 });
 
@@ -320,13 +329,21 @@ test.describe("on a phone", () => {
     await side.getByRole("button", { name: "Apply edit" }).tap();
 
     await expect(side).toHaveCount(0);
-    await expect.poll(async () => (await sent(page)).length).toBe(1);
-    const mobilePayload = (await sent(page))[0] as { message: string; images: string[] };
-    expect(mobilePayload.images[0]).toBe(`data:image/png;base64,${PNG.toString("base64")}`);
-    expect(mobilePayload.images[1]).toMatch(/^data:image\/jpeg;base64,/);
-    expect(mobilePayload.images[1].length).toBeLessThanOrEqual(2 * 1024 * 1024);
-    expect(String(mobilePayload.message)).toContain("Brighten the center");
-    expect(String(mobilePayload.message)).toContain("edit_boxes");
+    await expect.poll(async () => (await edits(page)).length).toBe(1);
+    expect(await sent(page)).toEqual([]);
+    const mobilePayload = (await edits(page))[0] as {
+      baseImage: string;
+      guideImage: string;
+      userMessage: string;
+      prompt: string;
+      editBoxes: unknown[];
+    };
+    expect(mobilePayload.baseImage).toBe(`data:image/png;base64,${PNG.toString("base64")}`);
+    expect(mobilePayload.guideImage).toMatch(/^data:image\/jpeg;base64,/);
+    expect(mobilePayload.guideImage.length).toBeLessThanOrEqual(2 * 1024 * 1024);
+    expect(String(mobilePayload.userMessage)).toContain("Brighten the center");
+    expect(String(mobilePayload.prompt)).toContain("Brighten the center");
+    expect(mobilePayload.editBoxes).toHaveLength(1);
   });
 });
 
@@ -366,6 +383,66 @@ test("self-contained image editor keeps New chat layout steady and supports mode
   const ask = page.locator("#ask");
 
   const samplePng = makeIndexedPng(240, 180, { patch: { x0: 80, y0: 60, x1: 160, y1: 120 } });
+  const samplePngUri = `data:image/png;base64,${samplePng.toString("base64")}`;
+  await page.evaluate(({ samplePngUri }) => {
+    const baseInvoke = window.__TAURI__.core.invoke;
+    let createdTurns: unknown[] | null = null;
+    window.__TAURI__.core.invoke = async <T>(called: string, args?: Record<string, unknown>) => {
+      if (called === "picture") return samplePngUri as T;
+      if (called === "edit_image") {
+        const res = await baseInvoke<T>(called, args);
+        const userMessage = String(args?.userMessage ?? "");
+        createdTurns = [
+          {
+            role: "user",
+            text: userMessage,
+            html: `<p>${userMessage}</p>`,
+            at: 2,
+            images: [{ id: "pic-orig", mime: "image/png", width: 240, height: 180 }],
+            mentions: [],
+            model: String(args?.model ?? ""),
+            thinking: "",
+          },
+          {
+            role: "assistant",
+            steps: [{
+              kind: "tool",
+              name: "image_gen",
+              label: "Making a picture…",
+              success: true,
+              route: null,
+              shown: null,
+              file: null,
+              images: [{
+                file: { id: "pic-edited", name: "edited.png", mime: "image/png", size: 512 },
+                caption: "",
+                generated: {
+                  prompt: String(args?.prompt ?? ""),
+                  cost_usd: "0.03",
+                  model: String(args?.model ?? ""),
+                  locked_pixels: true,
+                  sources: [{ attached: 1 }],
+                },
+              }],
+              products: null,
+              cards: null,
+              chart: null,
+              agent: null,
+              output: "",
+              arguments: null,
+            }],
+            replies: [],
+            model: String(args?.model ?? ""),
+          },
+        ];
+        return res;
+      }
+      if (called === "open_session" && createdTurns) {
+        return createdTurns as T;
+      }
+      return baseInvoke<T>(called, args);
+    };
+  }, { samplePngUri });
   const samplePngB64 = samplePng.toString("base64");
   await page.evaluate(() => localStorage.setItem("thingy.imageEdits.recent", JSON.stringify(["venice:qwen-image-3-5-edit"])));
 
@@ -526,22 +603,27 @@ test("self-contained image editor keeps New chat layout steady and supports mode
   await blueInput.fill("Lighten this spot");
   await blueInput.press("Enter");
 
-  await expect.poll(async () => (await sent(page)).length).toBe(1);
-  expect((await sent(page))[0]).toMatchObject({
-    message: expect.stringContaining("openrouter:qwen/qwen-image-3"),
-    images: [`data:image/png;base64,${samplePng.toString("base64")}`, expect.stringMatching(/^data:image\/jpeg;base64,/)],
+  await expect.poll(async () => (await edits(page)).length).toBe(1);
+  expect(await sent(page)).toEqual([]);
+  const editCall = (await edits(page))[0];
+  expect(editCall).toMatchObject({
+    baseFileId: null,
+    baseImage: samplePngUri,
+    guideImage: expect.stringMatching(/^data:image\/jpeg;base64,/),
+    model: "openrouter:qwen/qwen-image-3",
+    size: "2K",
+    cropEdit: true,
+    userMessage: "- Blue box: Lighten this spot",
   });
-  const message = String((await sent(page))[0].message);
-  expect(message).toContain("- Blue box: Lighten this spot");
-  expect(message).toContain("edit_boxes");
-  expect(message).toContain("`crop_edit`: true");
-  expect(message).toContain('`size`: "2K"');
+  expect(editCall.editBoxes).toHaveLength(1);
+  expect(String(editCall.prompt)).toContain("Lighten this spot");
   const bubble = page.locator(".dcoderen.user .said").last();
   await expect(bubble).toContainText("Lighten this spot");
   await expect(bubble).not.toContainText("Blue box");
   await expect(bubble).not.toContainText("Use image 1");
   await expect(bubble).not.toContainText("edit_boxes");
   await expect(page.locator(".dpicwrap")).toHaveCount(1);
+  await expect(page.locator(".drpic")).toHaveCount(1);
   expect(errors).toEqual([]);
 });
 
@@ -599,17 +681,22 @@ test("draft and saved 4006x5333 crop edits preserve the original bytes and align
   await expect(side.locator(".cc-iedit-count")).toHaveText("1/16");
 
   await draftRed.press("Enter");
-  await expect.poll(async () => (await sent(page)).length).toBe(1);
-  const draftSent = (await sent(page))[0] as { message: string; images: string[] };
-  expect(draftSent.images).toHaveLength(2);
-  expect(draftSent.images[0]).toBe(expectedOriginalUri);
-  expect(draftSent.images[1]).toMatch(/^data:image\/jpeg;base64,/);
-  expect(draftSent.images[1].length).toBeLessThanOrEqual(2 * 1024 * 1024);
-  expect(draftSent.message).toContain("`crop_edit`: true");
-
-  const boxesMatch = /`edit_boxes`: `(\[[^\]]+\])`/.exec(draftSent.message);
-  expect(boxesMatch).not.toBeNull();
-  const [editBox] = JSON.parse(boxesMatch![1]) as [{ ymin: number; xmin: number; ymax: number; xmax: number }];
+  await expect.poll(async () => (await edits(page)).length).toBe(1);
+  expect(await sent(page)).toEqual([]);
+  const draftSent = (await edits(page))[0] as {
+    baseFileId: string | null;
+    baseImage: string;
+    guideImage: string;
+    cropEdit: boolean;
+    editBoxes: { ymin: number; xmin: number; ymax: number; xmax: number }[];
+  };
+  expect(draftSent.baseFileId).toBeNull();
+  expect(draftSent.baseImage).toBe(expectedOriginalUri);
+  expect(draftSent.guideImage).toMatch(/^data:image\/jpeg;base64,/);
+  expect(draftSent.guideImage.length).toBeLessThanOrEqual(2 * 1024 * 1024);
+  expect(draftSent.cropEdit).toBe(true);
+  expect(draftSent.editBoxes).toHaveLength(1);
+  const [editBox] = draftSent.editBoxes;
   expect(Math.abs((editBox.xmin + editBox.xmax) / 2 - 600)).toBeLessThanOrEqual(6);
   expect(Math.abs((editBox.ymin + editBox.ymax) / 2 - 700)).toBeLessThanOrEqual(6);
 
@@ -633,7 +720,7 @@ test("draft and saved 4006x5333 crop edits preserve the original bytes and align
       borderRedDominance: borderPx[0] - borderPx[2],
       outsideNavyBlueDominance: outsidePx[2] - outsidePx[0],
     };
-  }, { guideUri: draftSent.images[1], editBox });
+  }, { guideUri: draftSent.guideImage, editBox });
   expect(guideCheck.width).toBe(1538);
   expect(guideCheck.height).toBe(2048);
   expect(guideCheck.borderRedDominance).toBeGreaterThan(100);
@@ -654,13 +741,21 @@ test("draft and saved 4006x5333 crop edits preserve the original bytes and align
   await expect(side.locator(".cc-iedit-count")).toHaveText("1/16");
   await side.getByRole("button", { name: "Apply edit" }).click();
 
-  await expect.poll(async () => (await sent(page)).length).toBe(2);
-  const savedSent = (await sent(page))[1] as { message: string; mentions: unknown[]; images: string[] };
+  await expect.poll(async () => (await edits(page)).length).toBe(2);
+  expect(await sent(page)).toEqual([]);
+  const savedSent = (await edits(page))[1] as {
+    baseFileId: string;
+    baseImage: string | null;
+    guideImage: string;
+    cropEdit: boolean;
+    mentions: unknown[];
+  };
+  expect(savedSent.baseFileId).toBe("pic-4006");
+  expect(savedSent.baseImage).toBeNull();
   expect(savedSent.mentions).toEqual([{ kind: "picture", id: "pic-4006", name: "picture-1" }]);
-  expect(savedSent.images).toHaveLength(1);
-  expect(savedSent.images[0]).toMatch(/^data:image\/jpeg;base64,/);
-  expect(savedSent.images[0].length).toBeLessThanOrEqual(2 * 1024 * 1024);
-  expect(savedSent.message).toContain("`crop_edit`: true");
+  expect(savedSent.guideImage).toMatch(/^data:image\/jpeg;base64,/);
+  expect(savedSent.guideImage.length).toBeLessThanOrEqual(2 * 1024 * 1024);
+  expect(savedSent.cropEdit).toBe(true);
   expect(errors).toEqual([]);
 });
 
@@ -791,21 +886,101 @@ test("iterative image editing displays every generated picture card with hold-to
       can_change: true,
       keys: [
         { service: "fal", configured: true, source: "saved", last4: "1234" },
+        { service: "google", configured: true, source: "saved", last4: "9999" },
         { service: "open_ai", configured: true, source: "saved", last4: "5678" },
       ],
     },
   }, "simple");
-  await page.evaluate(({ uriOrig, uriV1, uriV2 }) => {
+  const svgV3 = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#c97b36"/></svg>`;
+  const uriV3 = `data:image/svg+xml;base64,${Buffer.from(svgV3).toString("base64")}`;
+  await page.evaluate(({ uriOrig, uriV1, uriV2, uriV3 }) => {
     const baseInvoke = window.__TAURI__.core.invoke;
+    let currentHistory = structuredClone(
+      (window.__navigation.calls().find(() => false), null) as unknown,
+    );
+    void currentHistory;
+    let extraTurns: unknown[] = [];
     window.__TAURI__.core.invoke = async <T>(called: string, args?: Record<string, unknown>) => {
       if (called === "picture") {
         const id = args?.id;
-        return (id === "pic-orig" ? uriOrig : id === "pic-v1" ? uriV1 : uriV2) as T;
+        return (id === "pic-orig" ? uriOrig : id === "pic-v1" ? uriV1 : id === "pic-v3" ? uriV3 : uriV2) as T;
+      }
+      if (called === "open_session") {
+        const base = await baseInvoke<unknown[]>(called, args);
+        return [...base, ...extraTurns] as T;
+      }
+      if (called === "edit_image") {
+        await baseInvoke(called, args);
+        if (args?.model === "google:gemini-nano-banana-3") {
+          return {
+            session_id: "chat-one",
+            file: null,
+            model: "google:gemini-nano-banana-3",
+            cost_usd: null,
+            failure: {
+              service: "Google AI",
+              model: "google:gemini-nano-banana-3",
+              refusal: true,
+              message: "gemini-nano-banana-3 on Google AI refused this edit (Google returned no image).",
+            },
+          } as T;
+        }
+        const userMessage = String(args?.userMessage ?? "");
+        extraTurns = [
+          {
+            role: "user",
+            text: userMessage,
+            html: `<p>${userMessage}</p>`,
+            at: 3,
+            images: [],
+            mentions: Array.isArray(args?.mentions) ? args.mentions : [],
+            model: String(args?.model ?? ""),
+            thinking: "",
+          },
+          {
+            role: "assistant",
+            steps: [{
+              kind: "tool",
+              name: "image_gen",
+              label: "Making a picture…",
+              success: true,
+              route: null,
+              shown: null,
+              file: null,
+              images: [{
+                file: { id: "pic-v3", name: "cabin-lantern.png", mime: "image/png", size: 512 },
+                caption: "",
+                generated: {
+                  prompt: String(args?.prompt ?? ""),
+                  cost_usd: "0.030",
+                  model: String(args?.model ?? ""),
+                  locked_pixels: true,
+                  sources: [{ file_id: String(args?.baseFileId ?? "pic-v2") }],
+                },
+              }],
+              products: null,
+              cards: null,
+              chart: null,
+              agent: null,
+              output: "",
+              arguments: null,
+            }],
+            replies: [],
+            model: String(args?.model ?? ""),
+          },
+        ];
+        return {
+          session_id: "chat-one",
+          file: { id: "pic-v3", name: "cabin-lantern.png", mime: "image/png", size: 512 },
+          model: String(args?.model ?? "openrouter:qwen/qwen-image-3"),
+          cost_usd: "0.030",
+          failure: null,
+        } as T;
       }
       return baseInvoke<T>(called, args);
     };
     window.__navigation.open({ chat: { session: "chat-one" } });
-  }, { uriOrig, uriV1, uriV2 });
+  }, { uriOrig, uriV1, uriV2, uriV3 });
 
   // User edit bubble shows compact source thumbnail chip (v1) + colored edit line without @cabin-sunset.png or Red box: boilerplate.
   const note = page.locator(".dcoderen.user .said").last();
@@ -859,7 +1034,7 @@ test("iterative image editing displays every generated picture card with hold-to
   await expect(sizeGroup.getByRole("button", { name: "1K" })).toBeDisabled();
   await pickModelInEditor("OpenAI", "GPT-Image 2.6");
   await expect(sizeGroup.locator("button")).toHaveText(["Auto", "1024"]);
-  await pickModelInEditor("OpenRouter", "Qwen-Image-3");
+  await pickModelInEditor("Google AI", "Nano Banana 3");
   await sizeGroup.getByRole("button", { name: "4K" }).click();
 
   const canvas = side.getByLabel("Highlight canvas");
@@ -880,21 +1055,45 @@ test("iterative image editing displays every generated picture card with hold-to
   await expect(side.locator(".cc-iedit-count")).toHaveText("2/16");
   await side.getByRole("button", { name: "Apply edit" }).click();
 
-  await expect.poll(async () => (await sent(page)).length).toBe(1);
-  const payload = (await sent(page))[0];
-  expect(payload).toMatchObject({
+  // Model refusal keeps the editor open with boxes, inputs, and 1-click fallback retry buttons, saving 0 chat turns.
+  await expect(side).toBeVisible();
+  await expect(side.locator(".cc-iedit-err")).toContainText("gemini-nano-banana-3 on Google AI refused this edit (Google returned no image).");
+  await expect(side.locator(".cc-iedit-count")).toHaveText("2/16");
+  await expect(side.getByLabel("Red box modification")).toHaveValue("Add warm lantern glow");
+  await expect(side.getByLabel("Blue box modification")).toHaveValue("Add pine tree");
+  expect(await sent(page)).toEqual([]);
+  await expect(page.locator(".drpic")).toHaveCount(2);
+
+  // Clicking a fallback model retries directly with the same boxes, crop scope, and 4K resolution,
+  // clearing the refusal alert and advancing the side panel live to v3 (4 of 4).
+  await side.getByRole("button", { name: "Try Qwen-Image-3 (OpenRouter)", exact: true }).click();
+  await expect(side.locator(".cc-iedit-err")).toHaveCount(0);
+  await expect(side.locator(".cc-iters")).toContainText("v3");
+  await expect(side.getByRole("tab")).toHaveCount(4);
+
+  await expect.poll(async () => (await edits(page)).length).toBe(2);
+  expect(await sent(page)).toEqual([]);
+  const [refusedCall, succeededCall] = await edits(page);
+  expect(refusedCall.model).toBe("google:gemini-nano-banana-3");
+  expect(succeededCall).toMatchObject({
+    baseFileId: "pic-v2",
+    baseImage: null,
+    guideImage: expect.stringMatching(/^data:image\/jpeg;base64,/),
+    model: "openrouter:qwen/qwen-image-3",
+    size: "4K",
+    cropEdit: true,
     mentions: [{ kind: "picture", id: "pic-v2", name: "cabin-windows.png" }],
-    images: [expect.stringMatching(/^data:image\/jpeg;base64,/)],
   });
-  expect(String(payload.message)).toContain("openrouter:qwen/qwen-image-3");
-  expect(String(payload.message)).toContain('`size`: "4K"');
-  expect(String(payload.message)).toContain("`crop_edit`: true");
-  expect(String(payload.message)).toContain("Add warm lantern glow");
-  expect(String(payload.message)).toContain("Add pine tree");
-  expect(String(payload.message)).toContain("edit_boxes");
-  expect(String(payload.message)).not.toContain("Red box [");
+  expect(succeededCall.editBoxes).toHaveLength(2);
+  expect(String(succeededCall.prompt)).toContain("Add warm lantern glow");
+  expect(String(succeededCall.prompt)).toContain("Add pine tree");
+
+  await expect(page.locator(".drpic")).toHaveCount(3);
+  await expect(page.locator(".drpic").nth(2).locator(".iter-badge")).toHaveText("v3 · Hold to compare");
   const lastBubble = page.locator(".dcoderen.user .said").last();
+  await expect(lastBubble.locator(".dedit-source-badge")).toHaveText("v2");
   await expect(lastBubble).toContainText("Add warm lantern glow");
+  await expect(lastBubble).toContainText("Add pine tree");
   await expect(lastBubble).not.toContainText("Red box");
   await expect(lastBubble).not.toContainText("crop_edit");
   await expect(lastBubble).not.toContainText("4K");

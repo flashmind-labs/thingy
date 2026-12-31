@@ -4,10 +4,13 @@ use std::{collections::BTreeMap, io::Cursor};
 
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use flashmind::types::{EDIT_BOX_SCALE, EditBox, ImageEditProfile, Provider, validate_edit_boxes};
+use flashmind::types::{
+    EDIT_BOX_SCALE, EditBox, ImageEditProfile, ImageOutputFormat, Provider, validate_edit_boxes,
+};
 use image::{
     DynamicImage, GenericImage, GenericImageView, ImageDecoder, ImageFormat, ImageReader, Limits,
-    RgbaImage,
+    RgbImage, RgbaImage,
+    codecs::jpeg::JpegEncoder,
     imageops::{FilterType, resize, sample_bilinear},
     math::Rect,
 };
@@ -19,6 +22,62 @@ use crate::tools::files::MAX_FILE;
 const MAX_SIDE: u32 = 8192;
 const MAX_TILE_PIXELS: u32 = 4096 * 4096;
 const MAX_SOURCE_PIXELS: u32 = 32 * 1024 * 1024;
+const JPEG_QUALITY: u8 = 92;
+const JPEG_QUALITY_STEPS: [u8; 4] = [92, 85, 78, 72];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BaseFormat {
+    Jpeg,
+    Png,
+    Webp,
+    Gif,
+}
+
+impl BaseFormat {
+    fn from_mime(mime: &str) -> Option<Self> {
+        let trimmed = mime.trim();
+        if trimmed.eq_ignore_ascii_case("image/jpeg") || trimmed.eq_ignore_ascii_case("image/jpg") {
+            Some(Self::Jpeg)
+        } else if trimmed.eq_ignore_ascii_case("image/png") {
+            Some(Self::Png)
+        } else if trimmed.eq_ignore_ascii_case("image/webp") {
+            Some(Self::Webp)
+        } else if trimmed.eq_ignore_ascii_case("image/gif") {
+            Some(Self::Gif)
+        } else {
+            None
+        }
+    }
+
+    fn from_requested(format: ImageOutputFormat) -> Self {
+        match format {
+            ImageOutputFormat::Jpeg => Self::Jpeg,
+            ImageOutputFormat::Png => Self::Png,
+            ImageOutputFormat::Webp => Self::Webp,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct BaseEncoding {
+    pub format: Option<BaseFormat>,
+    pub bytes: usize,
+}
+
+impl BaseEncoding {
+    pub(super) fn from_data_url(url: &str) -> Self {
+        let Some((header, encoded)) = url
+            .strip_prefix("data:")
+            .and_then(|rest| rest.split_once(";base64,"))
+        else {
+            return Self::default();
+        };
+        Self {
+            format: BaseFormat::from_mime(header),
+            bytes: encoded.len() / 4 * 3,
+        }
+    }
+}
 
 pub(super) struct TileModel {
     pub provider: Provider,
@@ -28,6 +87,7 @@ pub(super) struct TileModel {
 
 pub(super) struct Crop {
     base: RgbaImage,
+    base_encoding: BaseEncoding,
     frame: Rect,
     regions: Vec<Rect>,
 }
@@ -43,6 +103,7 @@ impl Crop {
 
         let mut images = images.into_iter();
         let base_url = images.next().context("Missing base picture")?;
+        let base_encoding = BaseEncoding::from_data_url(&base_url);
         let guide_url = images.next();
         ensure!(
             images.next().is_none(),
@@ -92,13 +153,18 @@ impl Crop {
             crops,
             Self {
                 base,
+                base_encoding,
                 frame,
                 regions,
             },
         ))
     }
 
-    pub(super) fn composite(mut self, mut made: Made) -> Result<Made> {
+    pub(super) fn composite(
+        mut self,
+        mut made: Made,
+        requested: Option<ImageOutputFormat>,
+    ) -> Result<Made> {
         let frame = self.frame;
         let patch = decode(&made.data, MAX_TILE_PIXELS).context("Invalid edited crop")?;
         let patch = fit(patch, frame.width, frame.height)?;
@@ -113,10 +179,130 @@ impl Crop {
             self.base.copy_from(&*pixels, region.x, region.y)?;
         }
 
-        made.data = png(&self.base)?;
-        made.media_type = "image/png".into();
+        let (media_type, data) = encode_rgba(self.base, self.base_encoding, requested)?;
+        made.data = data;
+        made.media_type = media_type;
         Ok(made)
     }
+}
+
+/// Preserves the base image's original encoding (`image/jpeg`, `image/png`, `image/webp`, `image/gif`)
+/// unless `requested` explicitly asks for another output format.
+pub(super) fn normalize_output(
+    mut made: Made,
+    base: BaseEncoding,
+    requested: Option<ImageOutputFormat>,
+) -> Result<Made> {
+    let target = requested.map(BaseFormat::from_requested).or(base.format);
+    let Some(target) = target else {
+        return Ok(made);
+    };
+    let current = BaseFormat::from_mime(&made.media_type);
+
+    if current == Some(target) {
+        match target {
+            BaseFormat::Jpeg
+                if requested.is_some()
+                    || base.bytes == 0
+                    || made.data.len() <= base.bytes.saturating_mul(3) / 2 =>
+            {
+                return Ok(made);
+            }
+            BaseFormat::Webp | BaseFormat::Gif => return Ok(made),
+            _ => {}
+        }
+    }
+
+    let Ok(decoded) = decode(&made.data, MAX_SOURCE_PIXELS) else {
+        return Ok(made);
+    };
+    let (media_type, data) = encode_rgba(decoded, base, requested)?;
+    if current == Some(target) && data.len() >= made.data.len() {
+        return Ok(made);
+    }
+
+    made.data = data;
+    made.media_type = media_type;
+    Ok(made)
+}
+
+fn encode_rgba(
+    image: RgbaImage,
+    base: BaseEncoding,
+    requested: Option<ImageOutputFormat>,
+) -> Result<(String, Vec<u8>)> {
+    let target = requested
+        .map(BaseFormat::from_requested)
+        .or(base.format)
+        .unwrap_or(BaseFormat::Png);
+
+    match target {
+        BaseFormat::Jpeg => {
+            let rgb = DynamicImage::ImageRgba8(image).into_rgb8();
+            let target_max =
+                if requested.is_none() && base.format == Some(BaseFormat::Jpeg) && base.bytes > 0 {
+                    Some(base.bytes.saturating_mul(5) / 4)
+                } else {
+                    None
+                };
+            Ok(("image/jpeg".into(), jpeg_near(&rgb, target_max)?))
+        }
+        BaseFormat::Png => {
+            if has_transparency(&image) {
+                Ok(("image/png".into(), png(&image)?))
+            } else {
+                let rgb = DynamicImage::ImageRgba8(image).into_rgb8();
+                Ok(("image/png".into(), png_rgb(&rgb)?))
+            }
+        }
+        BaseFormat::Webp => {
+            let mut bytes = Cursor::new(Vec::new());
+            if has_transparency(&image) {
+                image.write_to(&mut bytes, ImageFormat::WebP)?;
+            } else {
+                let rgb = DynamicImage::ImageRgba8(image).into_rgb8();
+                rgb.write_to(&mut bytes, ImageFormat::WebP)?;
+            }
+            Ok(("image/webp".into(), bytes.into_inner()))
+        }
+        BaseFormat::Gif => {
+            let mut bytes = Cursor::new(Vec::new());
+            image.write_to(&mut bytes, ImageFormat::Gif)?;
+            Ok(("image/gif".into(), bytes.into_inner()))
+        }
+    }
+}
+
+fn has_transparency(image: &RgbaImage) -> bool {
+    image.pixels().any(|pixel| pixel.0[3] < u8::MAX)
+}
+
+fn jpeg_near(image: &RgbImage, target_max: Option<usize>) -> Result<Vec<u8>> {
+    let Some(limit) = target_max else {
+        return jpeg_with_quality(image, JPEG_QUALITY);
+    };
+
+    let mut last = Vec::new();
+    for quality in JPEG_QUALITY_STEPS {
+        last = jpeg_with_quality(image, quality)?;
+        if last.len() <= limit {
+            return Ok(last);
+        }
+    }
+
+    Ok(last)
+}
+
+fn jpeg_with_quality(image: &RgbImage, quality: u8) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    JpegEncoder::new_with_quality(&mut bytes, quality).encode_image(image)?;
+    Ok(bytes)
+}
+
+fn png_rgb(image: &RgbImage) -> Result<Vec<u8>> {
+    let mut bytes = Cursor::new(Vec::new());
+    image.write_to(&mut bytes, ImageFormat::Png)?;
+    Ok(bytes.into_inner())
 }
 
 pub(super) fn valid_size(size: &str) -> bool {

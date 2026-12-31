@@ -147,26 +147,9 @@ impl App {
             };
             // A woken chat is named after its event, and only if it is kept; a routine's
             // chat after the routine.
-            match self.store.needs_first_title(&session).await {
-                Ok(true) if message.woken.is_none() && message.cron_id.is_none() => {
-                    let (app, text) = (self.clone(), message.message.clone());
-                    tokio::spawn(async move {
-                        let llm = app.llm_for(&session.user, TurnKind::Helpers);
-                        let generator = app.generator_at(&session.user, &llm);
-
-                        let naming = titles::name_first(&app.store, generator, &session, &text);
-                        let naming = as_agent(AgentName::ChatTitler, naming);
-
-                        if for_job(TurnKind::Helpers.into(), naming).await {
-                            // Nobody listening just means no phone is online.
-                            let _ = app
-                                .notifications
-                                .send(UserNotice::changed(&session.user, ""));
-                        }
-                    });
-                }
-                Ok(_) => {}
-                Err(error) => log::warn!("unable to check title: {error}; run_id={}", run.id),
+            if message.woken.is_none() && message.cron_id.is_none() {
+                self.spawn_first_title(session, &message.message, &run.id)
+                    .await;
             }
 
             tokio::spawn(async move {
@@ -315,7 +298,36 @@ impl App {
         self.runs.borrow().get(id).cloned()
     }
 
-    fn forget_run(&self, id: &str) {
+    pub(in crate::app) async fn spawn_first_title(
+        self: &Arc<Self>,
+        session: SessionRef,
+        text: &str,
+        run_id: &str,
+    ) {
+        match self.store.needs_first_title(&session).await {
+            Ok(true) => {
+                let (app, text) = (self.clone(), text.to_owned());
+                tokio::spawn(async move {
+                    let llm = app.llm_for(&session.user, TurnKind::Helpers);
+                    let generator = app.generator_at(&session.user, &llm);
+
+                    let naming = titles::name_first(&app.store, generator, &session, &text);
+                    let naming = as_agent(AgentName::ChatTitler, naming);
+
+                    if for_job(TurnKind::Helpers.into(), naming).await {
+                        // Nobody listening just means no phone is online.
+                        let _ = app
+                            .notifications
+                            .send(UserNotice::changed(&session.user, ""));
+                    }
+                });
+            }
+            Ok(false) => {}
+            Err(error) => log::warn!("unable to check title: {error}; run_id={run_id}"),
+        }
+    }
+
+    pub(in crate::app) fn forget_run(&self, id: &str) {
         self.runs.send_modify(|runs| {
             runs.remove(id);
         });
@@ -410,14 +422,14 @@ impl App {
 }
 
 /// A run among the live ones, taken out again unless it was saved.
-struct Registered<'a> {
+pub(in crate::app) struct Registered<'a> {
     app: &'a App,
     id: Option<String>,
 }
 
 impl<'a> Registered<'a> {
     /// Makes `live` the live run `id`; `None` once the server stopped taking prompts.
-    fn new(app: &'a App, id: String, live: Arc<LiveRun>) -> Option<Self> {
+    pub(in crate::app) fn new(app: &'a App, id: String, live: Arc<LiveRun>) -> Option<Self> {
         let added = app.runs.send_if_modified(|runs| {
             if app.draining() {
                 return false;
@@ -431,7 +443,7 @@ impl<'a> Registered<'a> {
     }
 
     /// The run was saved: it stays until it ends.
-    fn keep(mut self) {
+    pub(in crate::app) fn keep(mut self) {
         self.id = None;
     }
 }

@@ -65,6 +65,7 @@ pub fn router() -> Router {
         .call(health)
         .stream(chat)
         .stream(chat_live)
+        .call(edit_image)
         .call(get_run)
         .call(active_run)
         .call(cancel_run)

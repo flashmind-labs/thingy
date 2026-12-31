@@ -1218,6 +1218,43 @@ export async function webInvoke<T = unknown>(
       return sessionId as T;
     }
 
+    case "edit_image": {
+      const sessionId = optStrArg(args, "session") ?? randomUuid();
+      const raw = await client.call<{
+        session_id: Uint8Array | string;
+        file: unknown;
+        model: string | null;
+        cost_usd: string | null;
+        failure: unknown;
+      }>("EditImage", {
+        session_id: uuidBytes(sessionId),
+        request_id: uuidBytes(randomUuid()),
+        base_file_id: optStrArg(args, "baseFileId"),
+        base_image: optStrArg(args, "baseImage"),
+        guide_image: optStrArg(args, "guideImage"),
+        user_message: strArg(args, "userMessage"),
+        prompt: strArg(args, "prompt"),
+        model: optStrArg(args, "model"),
+        size: optStrArg(args, "size"),
+        edit_boxes: Array.isArray(args.editBoxes) ? args.editBoxes : [],
+        crop_edit: boolArg(args, "cropEdit"),
+        name: optStrArg(args, "name"),
+        mentions: Array.isArray(args.mentions) ? args.mentions : [],
+        bot_id: optStrArg(args, "botId"),
+      });
+      const resolvedId = raw.session_id instanceof Uint8Array
+        ? uuidText(raw.session_id)
+        : String(raw.session_id || sessionId);
+      if (raw.file) currentSession = resolvedId;
+      return {
+        session_id: resolvedId,
+        file: raw.file ?? null,
+        model: raw.model ?? null,
+        cost_usd: raw.cost_usd ?? null,
+        failure: raw.failure ?? null,
+      } as T;
+    }
+
     case "rerun_prompt": {
       const sessionId = strArg(args, "session");
       const at = numArg(args, "at");

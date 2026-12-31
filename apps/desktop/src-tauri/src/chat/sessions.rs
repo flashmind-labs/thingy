@@ -10,17 +10,17 @@ use crate::{
         location, to_bar,
     },
 };
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 use tauri::{Manager, State, WebviewWindow, ipc::Channel};
 use thingy_desktop_core::thingy::{SyncStatus, image_uris, uploads};
 use thingy_proto::{
     ApiError, ArchiveSession, CancelRun, Chart, ChartRange, ChatPick, ContextUsage, DeleteSession,
-    DeleteTurnsFrom, DistanceTo, DropSteer, DropSteerWith, FindPicture, GetChatDraft, GetChatPick,
-    GetContextUsage, GetRouteCard, GetSessionAgents, GetSessionFiles, GetSessionMemories,
-    GetSessionSources, GetShownCard, ListActiveRuns, Mention, PinSession, ReadSession,
-    ReasoningLevel, RenameSession, ReorderPinnedSessions, RouteCard, SentFiles, Session,
-    SessionMatch, SetChatDraft, SetChatPick, ShownCard, SteerRun, SteerRunWith, Steered,
-    StockChart, StopAgent, TurnAgent, TurnMemories, TurnSources, UnreadSession,
+    DeleteTurnsFrom, DistanceTo, DropSteer, DropSteerWith, EditImage, EditImageReply, FindPicture,
+    GetChatDraft, GetChatPick, GetContextUsage, GetRouteCard, GetSessionAgents, GetSessionFiles,
+    GetSessionMemories, GetSessionSources, GetShownCard, ImageEditBox, ListActiveRuns, Mention,
+    PinSession, ReadSession, ReasoningLevel, RenameSession, ReorderPinnedSessions, RouteCard,
+    SentFiles, Session, SessionMatch, SetChatDraft, SetChatPick, ShownCard, SteerRun, SteerRunWith,
+    Steered, StockChart, StopAgent, TurnAgent, TurnMemories, TurnSources, UnreadSession,
 };
 use uuid::Uuid;
 
@@ -62,6 +62,71 @@ pub async fn send_prompt(
         .post(session_id, sent, to_bar(on_event, None))
         .await?;
     Ok(session_id.to_string())
+}
+
+const IMAGE_EDIT_TIMEOUT: Duration = Duration::from_secs(330);
+
+/// Calls the selected image model directly on the server without running a chat LLM turn.
+/// When the provider refuses or returns no image, answers with `failure` and saves no turn.
+#[tauri::command]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a command's arguments are the keys the app invokes it with"
+)]
+pub async fn edit_image(
+    window: WebviewWindow,
+    thingy: Service<'_>,
+    session: Option<String>,
+    base_file_id: Option<String>,
+    base_image: Option<DataImage>,
+    guide_image: Option<DataImage>,
+    user_message: String,
+    prompt: String,
+    model: Option<String>,
+    size: Option<String>,
+    edit_boxes: Vec<ImageEditBox>,
+    crop_edit: bool,
+    name: Option<String>,
+    mentions: Vec<Mention>,
+    bot_id: Option<String>,
+) -> Result<EditImageReply> {
+    let session_id = chat_id(session.as_deref());
+    let base_image = match base_image {
+        Some(image) => image_uris(vec![image])?.into_iter().next(),
+        None => None,
+    };
+    let guide_image = match guide_image {
+        Some(image) => image_uris(vec![image])?.into_iter().next(),
+        None => None,
+    };
+    let reply = thingy
+        .call_within(
+            EditImage {
+                session_id,
+                request_id: Uuid::new_v4(),
+                base_file_id,
+                base_image,
+                guide_image,
+                user_message,
+                prompt,
+                model,
+                size,
+                edit_boxes,
+                crop_edit,
+                name,
+                mentions,
+                bot_id,
+            },
+            IMAGE_EDIT_TIMEOUT,
+        )
+        .await?;
+
+    if reply.file.is_some() {
+        center::remember_for(&window, &thingy, Some(reply.session_id.to_string()));
+        thingy.sync_now().await;
+    }
+
+    Ok(reply)
 }
 
 /// Sends the chat's prompt again, the one at `at` (the server's time for

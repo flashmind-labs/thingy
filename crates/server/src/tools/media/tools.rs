@@ -3,14 +3,14 @@
 use super::{
     crop::{self, Crop},
     input::{self, LoadedPicture, Picture, SentPictures},
-    job::{Made, first_file},
+    job::{Made, first_file, first_file_with},
     services::{Making, Picked, Services, VoiceList},
     speech::{AudioTool, VoicesTool},
 };
 use crate::{
     account::user::User,
     apps::permissions::{ApprovalPayload, Approved, shown_text},
-    protocol::{Approval, ApprovalField, FileRef},
+    protocol::{Approval, ApprovalField, FileRef, ImageEditFailure},
     tools::files::{self, Loaded},
 };
 use anyhow::{Context, Result};
@@ -28,7 +28,9 @@ use flashmind::{
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
+use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 /// The names the apps have drawn results of since before these tools.
@@ -115,14 +117,25 @@ impl Media {
 
     /// Keeps `made` with the chat; the value is the result the apps draw.
     pub(super) async fn keep(&self, made: Made, name: &str, picked: &Picked) -> Result<Value> {
-        let mut output = keep_file(&self.user, self.chat, name, made.media_type, made.data).await?;
+        let (_, output) = self.keep_with_ref(made, name, picked).await?;
+        Ok(output)
+    }
+
+    async fn keep_with_ref(
+        &self,
+        made: Made,
+        name: &str,
+        picked: &Picked,
+    ) -> Result<(FileRef, Value)> {
+        let (kept, mut output) =
+            keep_file_with_ref(&self.user, self.chat, name, made.media_type, made.data).await?;
 
         if let Some(cost) = made.cost {
             output["cost_usd"] = json!(cost.to_string());
         }
 
         output["model"] = json!(format!("{}:{}", picked.service.as_ref(), picked.model));
-        Ok(output)
+        Ok((kept, output))
     }
 }
 
@@ -134,6 +147,17 @@ pub(super) async fn keep_file(
     mime: String,
     data: Vec<u8>,
 ) -> Result<Value> {
+    let (_, output) = keep_file_with_ref(user, chat, name, mime, data).await?;
+    Ok(output)
+}
+
+async fn keep_file_with_ref(
+    user: &User,
+    chat: Uuid,
+    name: &str,
+    mime: String,
+    data: Vec<u8>,
+) -> Result<(FileRef, Value)> {
     let loaded = Loaded {
         name: name.to_owned(),
         mime: Some(mime),
@@ -150,7 +174,8 @@ pub(super) async fn keep_file(
         name: file.name,
         mime: file.mime,
     };
-    Ok(files::output(&kept, file.picture, ""))
+    let output = files::output(&kept, file.picture, "");
+    Ok((kept, output))
 }
 
 /// A line of an approval card.
@@ -168,9 +193,25 @@ fn strip_edit_preamble(prompt: &str) -> &str {
     let mut rest = prompt.trim();
 
     loop {
+        rest = rest.trim_start_matches(['-', '*', ' ', '\t', '\n', '\r']);
         let lower = rest.to_ascii_lowercase();
-        if (lower.starts_with("use image 1") || lower.starts_with("edit image 1"))
-            && let Some(pos) = rest.find([';', '.', '\n', ','])
+        if (lower.starts_with("use image 1")
+            || lower.starts_with("edit image 1")
+            || lower.starts_with("image 1 is "))
+            && let Some(pos) = rest.find([';', '.', '\n', ',', ':'])
+        {
+            let tail = rest[pos + 1..].trim_start();
+            if !tail.is_empty() {
+                rest = tail;
+                continue;
+            }
+        }
+
+        if (lower.starts_with("do not copy")
+            || lower.starts_with("do not draw")
+            || lower.starts_with("never copy")
+            || lower.starts_with("never draw"))
+            && let Some(pos) = rest.find([';', '.', '\n'])
         {
             let tail = rest[pos + 1..].trim_start();
             if !tail.is_empty() {
@@ -264,10 +305,6 @@ impl ImageArgs {
             || self.style.is_some()
         {
             return Err("Omit mask, markup, aspect_ratio and style for crop_edit.");
-        }
-
-        if !matches!(self.output_format, None | Some(ImageOutputFormat::Png)) {
-            return Err("crop_edit saves a lossless PNG. Omit output_format or use png.");
         }
 
         if self
@@ -436,8 +473,13 @@ impl Tool for ImageTool {
             (overlay, None)
         };
         let locked_pixels = !args.edit_boxes.is_empty();
+        let requested_format = args.output_format;
         let sources: Vec<Picture> = loaded.iter().map(|pic| pic.source.clone()).collect();
         let images: Vec<String> = loaded.into_iter().map(|pic| pic.url).collect();
+        let base_encoding = images
+            .first()
+            .map(|url| crop::BaseEncoding::from_data_url(url))
+            .unwrap_or_default();
         // Only one compositor owns the boxes. Flashmind feathers them on full-image edits.
         let (images, edit_boxes, crop) = if args.crop_edit {
             let model = crop::TileModel {
@@ -469,7 +511,7 @@ impl Tool for ImageTool {
                 style: args.style,
                 n: None,
                 input_references: Vec::new(),
-                output_format: args.output_format,
+                output_format: requested_format,
             })
         } else {
             picked.client.edit_image_with_options(
@@ -481,9 +523,7 @@ impl Tool for ImageTool {
                     aspect_ratio: args.aspect_ratio.filter(|_| profile.supports_aspect_ratio),
                     quality: args.quality.filter(|_| profile.supports_quality),
                     mask,
-                    output_format: args
-                        .output_format
-                        .filter(|_| profile.supports_output_format),
+                    output_format: requested_format.filter(|_| profile.supports_output_format),
                     edit_boxes,
                 },
                 ImageEditOptions {
@@ -496,8 +536,16 @@ impl Tool for ImageTool {
         let made = async {
             let made = first_file(stream, &ctx).await?;
             let made = match crop {
-                Some(crop) => tokio::task::spawn_blocking(move || crop.composite(made)).await??,
-                None => made,
+                Some(crop) => {
+                    tokio::task::spawn_blocking(move || crop.composite(made, requested_format))
+                        .await??
+                }
+                None => {
+                    tokio::task::spawn_blocking(move || {
+                        crop::normalize_output(made, base_encoding, requested_format)
+                    })
+                    .await??
+                }
             };
             let mut output = self.media.keep(made, &name, &picked).await?;
             output["prompt"] = json!(prompt);
@@ -516,6 +564,228 @@ impl Tool for ImageTool {
             Ok(output) => ToolResult::success(id, output.to_string()),
             Err(error) => failed(id, &picked, &error),
         })
+    }
+}
+
+/// Parameters for a direct `EditImage` request from the app's image editor.
+pub(crate) struct DirectImageEdit {
+    pub(crate) base_file_id: Option<String>,
+    pub(crate) guide_attached: bool,
+    pub(crate) prompt: String,
+    pub(crate) model: Option<String>,
+    pub(crate) size: Option<String>,
+    pub(crate) edit_boxes: Vec<EditBox>,
+    pub(crate) crop_edit: bool,
+    pub(crate) name: Option<String>,
+}
+
+/// Outcome of a direct `EditImage` request before saving a chat turn.
+pub(crate) enum DirectEditOutcome {
+    Saved {
+        file: FileRef,
+        model: String,
+        cost_usd: Option<String>,
+        tool_arguments: Value,
+        tool_output: Value,
+    },
+    Failed(ImageEditFailure),
+    Cancelled,
+}
+
+/// Runs an image edit directly against the picked media service without invoking the chat LLM.
+pub(crate) async fn run_direct_edit(
+    media: &Media,
+    req: DirectImageEdit,
+    cancel: &CancellationToken,
+) -> Result<DirectEditOutcome, String> {
+    let prompt = req.prompt.trim().to_owned();
+    if prompt.is_empty() {
+        return Err("The edit prompt is empty.".into());
+    }
+
+    if !req.edit_boxes.is_empty() {
+        validate_edit_boxes(&req.edit_boxes)?;
+    }
+
+    if req.crop_edit {
+        if req.edit_boxes.is_empty() {
+            return Err("crop_edit requires edit_boxes.".into());
+        }
+
+        if req
+            .size
+            .as_deref()
+            .is_some_and(|size| !crop::valid_size(size))
+        {
+            return Err(
+                "Give crop_edit a size such as 1K, 2K, 4K or 1024x1024 (at most 8192 per side and 16777216 pixels).".into(),
+            );
+        }
+    }
+
+    let (inputs, lineage_source) = match &req.base_file_id {
+        Some(file_id) => {
+            let mut list = vec![Picture::FileId(file_id.clone())];
+            if req.guide_attached {
+                list.push(Picture::Attached(1));
+            }
+            (list, Picture::FileId(file_id.clone()))
+        }
+        None => {
+            let mut list = vec![Picture::Attached(1)];
+            if req.guide_attached {
+                list.push(Picture::Attached(2));
+            }
+            (list, Picture::Attached(1))
+        }
+    };
+
+    let picked = media
+        .services
+        .pick(req.model.as_deref(), Making::Edit)
+        .map_err(|error| format!("{error:#}"))?;
+    let model_id = format!("{}:{}", picked.service.as_ref(), picked.model);
+    let profile = ImageEditProfile::for_model(&picked.client.provider(), &picked.model);
+    let loaded = media.load_all(&inputs).await?;
+    let locked_pixels = !req.edit_boxes.is_empty();
+    let images: Vec<String> = loaded.into_iter().map(|pic| pic.url).collect();
+    let base_encoding = images
+        .first()
+        .map(|url| crop::BaseEncoding::from_data_url(url))
+        .unwrap_or_default();
+
+    let mut tool_arguments = json!({
+        "prompt": prompt,
+        "model": model_id,
+        "images": [lineage_source],
+    });
+    if let Some(size) = &req.size {
+        tool_arguments["size"] = json!(size);
+    }
+    if req.crop_edit {
+        tool_arguments["crop_edit"] = json!(true);
+    }
+    if !req.edit_boxes.is_empty() {
+        tool_arguments["edit_boxes"] = json!(req.edit_boxes);
+    }
+
+    let (images, edit_boxes, crop) = if req.crop_edit {
+        let model = crop::TileModel {
+            provider: picked.client.provider(),
+            model: picked.model.clone(),
+            parameters: media.services.image_parameters(&picked).await,
+        };
+        let boxes = req.edit_boxes;
+        match tokio::task::spawn_blocking(move || Crop::prepare(images, boxes, &model))
+            .await
+            .map_err(|error| format!("crop preparation failed: {error}"))?
+        {
+            Ok((images, crop)) => (images, Vec::new(), Some(crop)),
+            Err(error) => return Err(format!("{error:#}")),
+        }
+    } else {
+        (images, req.edit_boxes, None)
+    };
+
+    let name = file_name(req.name.as_deref(), &prompt);
+    let stream = picked.client.edit_image_with_options(
+        ImageEditRequest {
+            model: picked.model.clone(),
+            prompt: prompt.clone(),
+            images,
+            resolution: req.size.filter(|_| profile.supports_resolution),
+            aspect_ratio: None,
+            quality: None,
+            mask: None,
+            output_format: None,
+            edit_boxes,
+        },
+        ImageEditOptions::default(),
+    );
+
+    let execution = timeout(Duration::from_secs(PICTURE_SECS), async {
+        let made = first_file_with(stream, cancel, |_| {}).await?;
+        let cost_usd = made.cost.map(|cost| cost.to_string());
+        let made = match crop {
+            Some(crop) => tokio::task::spawn_blocking(move || crop.composite(made, None)).await??,
+            None => {
+                tokio::task::spawn_blocking(move || {
+                    crop::normalize_output(made, base_encoding, None)
+                })
+                .await??
+            }
+        };
+        let (file, mut output) = media.keep_with_ref(made, &name, &picked).await?;
+        output["prompt"] = json!(prompt);
+        output["sources"] = json!([lineage_source]);
+        if locked_pixels {
+            output["locked_pixels"] = json!(true);
+        }
+        anyhow::Ok((file, cost_usd, output))
+    })
+    .await;
+
+    if cancel.is_cancelled() {
+        return Ok(DirectEditOutcome::Cancelled);
+    }
+
+    match execution {
+        Ok(Ok((file, cost_usd, tool_output))) => Ok(DirectEditOutcome::Saved {
+            file,
+            model: model_id,
+            cost_usd,
+            tool_arguments,
+            tool_output,
+        }),
+        Ok(Err(error)) => Ok(DirectEditOutcome::Failed(classify_failure(&picked, &error))),
+        Err(_) => Ok(DirectEditOutcome::Failed(ImageEditFailure {
+            service: picked.service.name().to_owned(),
+            model: model_id,
+            refusal: false,
+            message: format!(
+                "{} timed out after {} minutes with {}.",
+                picked.service.name(),
+                PICTURE_SECS / 60,
+                picked.model
+            ),
+        })),
+    }
+}
+
+fn classify_failure(picked: &Picked, error: &anyhow::Error) -> ImageEditFailure {
+    let raw = format!("{error:#}");
+    let lower = raw.to_ascii_lowercase();
+    let refusal = lower.contains("returned no image")
+        || lower.contains("returned no file")
+        || lower.contains("content filter")
+        || lower.contains("content_filter")
+        || lower.contains("safety")
+        || lower.contains("prohibited")
+        || lower.contains("moderation")
+        || lower.contains("policy")
+        || lower.contains("refused")
+        || lower.contains("blocked")
+        || lower.contains("nsfw")
+        || lower.contains("returned text instead of");
+    let model = format!("{}:{}", picked.service.as_ref(), picked.model);
+    let message = if refusal {
+        format!(
+            "{} on {} refused this edit ({raw}).",
+            picked.model,
+            picked.service.name()
+        )
+    } else {
+        format!(
+            "{} could not edit the image with {}: {raw}",
+            picked.service.name(),
+            picked.model
+        )
+    };
+    ImageEditFailure {
+        service: picked.service.name().to_owned(),
+        model,
+        refusal,
+        message,
     }
 }
 

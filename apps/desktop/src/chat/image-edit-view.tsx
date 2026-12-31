@@ -5,6 +5,7 @@ import {
   type KeyboardEvent, type PointerEvent, type RefObject,
 } from "react";
 import { useStore } from "zustand";
+import { S } from "../bar/core.ts";
 import type { ProviderAuthStatus, ServerKeysStatus } from "../settings/models-state.ts";
 import { pushLayer } from "../ui/escape.ts";
 import { Icon } from "../ui/icons.tsx";
@@ -12,12 +13,13 @@ import { commandKey } from "../ui/platform.ts";
 import { invoke } from "../ui/tauri.ts";
 import { fitSize, type Rect } from "./annotate-state.ts";
 import {
-  MAX_IMAGES, MAX_PIC_CHARS, MAX_TOTAL_PIC_CHARS, PIC_SIDE, TOTAL_PICS_LIMIT_ERROR,
-  attachError, attached, attachPicture, attachedCount, canvasJpeg, drawAttached, picsChars,
-  shrinkSource,
+  MAX_PIC_CHARS, MAX_TOTAL_PIC_CHARS, PIC_SIDE, TOTAL_PICS_LIMIT_ERROR,
+  attachError, attached, canvasJpeg, shrinkSource, unattach,
 } from "./attach.ts";
 import { body } from "./chat.ts";
+import { touch } from "./chats.ts";
 import { chatAsk } from "./chat-shell.tsx";
+import { openSession, refreshSession } from "./history.ts";
 import {
   EDIT_RESOLUTIONS, type EditResolution, EMPTY_HIGHLIGHTS, HIGHLIGHT_SIZES,
   MAX_EDIT_BOXES, REGION_COLORS, RESIZE_DIRS,
@@ -25,20 +27,21 @@ import {
   brushOutline, clampUnit, clearHighlights, collectEditBoxes, createPointRegion,
   cycleRegionColor, distinctBrushColors, findIterationByKey, findIterationForPic,
   guideAttachmentPlace, hasAnyAnnotations, imageContainBox, nextRegionColor,
-  normalizeUnitBox, parseGeneratedMeta, prepareImageEditPrompt, recordHighlightSnapshot,
+  normalizeUnitBox, parseGeneratedMeta, prepareDirectImageEdit, recordHighlightSnapshot,
   redoHighlight, removeBrushColor, removeColorRegion, resizeUnitBox, shortModelLabel,
   snapshotOf, trimMarksWithEraser, undoHighlight, updateBrushNote, updateColorRegion,
   userPictureKey,
-  type ChatPictureEntry, type ColorRegion, type EditMarkTool, type EditScope,
-  type HighlightHistory, type HighlightMark, type HighlightPoint, type HighlightSnapshot,
-  type ImageEditModelOption, type ImageIteration, type IterationAnalysis,
-  type IterationGroup, type RegionColor, type ResizeDir,
+  type ChatPictureEntry, type ColorRegion, type EditImageReplyInfo, type EditMarkTool,
+  type EditScope, type HighlightHistory, type HighlightMark, type HighlightPoint,
+  type HighlightSnapshot, type ImageEditFailureInfo, type ImageEditModelOption,
+  type ImageIteration, type IterationAnalysis, type IterationGroup, type RegionColor,
+  type ResizeDir,
 } from "./image-edits-state.ts";
 import { loadPic, openViewer, type PicRef, type ViewerPic } from "./media.ts";
-import { pickPictureMention } from "./mentions.tsx";
+import { mentionsIn, pickPictureMention } from "./mentions.tsx";
 import { chatModels, ensureChatModelsLoaded } from "./model.ts";
 import { ModelPicker } from "./model-picker.tsx";
-import { send as sendMessage } from "./runs.ts";
+import { setAsk } from "./queue.ts";
 import { peekTranscriptStore, type TurnView } from "./transcript.ts";
 import { turnState } from "./turn-state.ts";
 import { pictureName } from "./viewer-view.tsx";
@@ -1115,6 +1118,13 @@ export function ImageEditBar({
 
   const [wholeNote, setWholeNote] = useState<string>(() => attachedAt !== null ? (chatAsk.current?.value ?? "") : "");
   const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<ImageEditFailureInfo | null>(null);
+  const [applying, setApplying] = useState(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const regionInputs = useRef<Map<string, HTMLInputElement>>(new Map());
   const brushInputs = useRef<Map<string, HTMLInputElement>>(new Map());
 
@@ -1162,24 +1172,27 @@ export function ImageEditBar({
     }
   }, [focusedRegionId, history.regions.length]);
 
-  useEffect(() => { setError(null); }, [history, effectiveScope, wholeNote]);
-
-  const commit = () => {
-    if (!canSubmit || tooManyBoxes) return;
+  useEffect(() => {
     setError(null);
+    setFailure(null);
+  }, [history, effectiveScope, wholeNote]);
 
+  const retryModels = useMemo(() => {
+    if (!failure) return [];
+    const failedId = failure.model || resolvedModel;
+    return models.filter(opt => opt.id !== failedId).slice(0, 3);
+  }, [failure, models, resolvedModel]);
+
+  const commit = async (modelOverride?: string | null) => {
+    if (!canSubmit || tooManyBoxes || applying) return;
+    setError(null);
+    setFailure(null);
+
+    const chosenModel = modelOverride !== undefined ? modelOverride : resolvedModel;
     const fileId = iteration?.fileId ?? picture.file?.id ?? null;
     const targetName = picture.file?.name ?? iteration?.name ?? pictureName(picture);
     const inPlace = attachedAt !== null && fileId === null
       && attachedAt >= 0 && attachedAt < attached.pics.length;
-    const neededPics = (fileId === null && !inPlace ? 1 : 0) + (hasMarks ? 1 : 0);
-
-    if (attachedCount() + neededPics > MAX_IMAGES) {
-      const msg = `Up to ${MAX_IMAGES} attachments in one message`;
-      attachError(msg);
-      setError(msg);
-      return;
-    }
 
     let cleanUrl: string | null = null;
     if (fileId === null) {
@@ -1201,51 +1214,95 @@ export function ImageEditBar({
       }
     }
 
-    const otherPics = inPlace
-      ? attached.pics.filter((_, index) => index !== attachedAt)
-      : attached.pics;
-    if (picsChars(otherPics) + (cleanUrl?.length ?? 0) + (guideUrl?.length ?? 0) > MAX_TOTAL_PIC_CHARS) {
+    if ((cleanUrl?.length ?? 0) + (guideUrl?.length ?? 0) > MAX_TOTAL_PIC_CHARS) {
       attachError(TOTAL_PICS_LIMIT_ERROR);
       setError(TOTAL_PICS_LIMIT_ERROR);
       return;
     }
 
-    if (guideUrl) sentGuideUrls.add(guideUrl);
-
     const mentionTag = fileId !== null ? pickPictureMention(fileId, targetName) : null;
-    const formatted = prepareImageEditPrompt({
+    const chosenSquares = Boolean(chosenModel?.startsWith("openai:"));
+    const chosenSizes = chosenSquares ? EDIT_RESOLUTIONS.slice(0, 1) : EDIT_RESOLUTIONS;
+    const chosenRes = !chosenModel?.startsWith("fal:") && resolution && chosenSizes.includes(resolution)
+      ? resolution
+      : null;
+    const prepared = prepareDirectImageEdit({
       mentionTag,
       overallNote: hasMarks ? "" : wholeNote,
       history,
-      model: resolvedModel,
+      model: chosenModel,
       lockPixels: locked,
       crop,
-      resolution: size,
+      resolution: chosenRes,
     });
+    const mentions = mentionsIn(prepared.userMessage);
+    const wasNewChat = S.session === null;
 
-    if (inPlace && cleanUrl) {
-      attached.pics = [cleanUrl, ...(guideUrl ? [guideUrl] : []), ...otherPics];
-      drawAttached();
-    } else {
-      if (cleanUrl && !attachPicture(cleanUrl)) return;
-      if (guideUrl && !attachPicture(guideUrl)) return;
+    setApplying(true);
+    try {
+      const reply = await invoke<EditImageReplyInfo | null>("edit_image", {
+        session: S.session,
+        baseFileId: fileId,
+        baseImage: cleanUrl,
+        guideImage: guideUrl,
+        userMessage: prepared.userMessage,
+        prompt: prepared.modelPrompt,
+        model: prepared.model,
+        size: prepared.size,
+        editBoxes: prepared.editBoxes,
+        cropEdit: prepared.cropEdit,
+        name: null,
+        mentions,
+        botId: S.botId ?? null,
+      });
+
+      if (!reply) {
+        if (mountedRef.current) setError("The server did not return an edit response.");
+        return;
+      }
+
+      if (reply.failure || !reply.file) {
+        if (mountedRef.current) {
+          if (reply.failure) setFailure(reply.failure);
+          else setError("The image model returned no edited picture.");
+        }
+        return;
+      }
+
+      rememberModel(chosenModel);
+      if (inPlace && attachedAt !== null) {
+        unattach(attachedAt);
+        if (chatAsk.current?.value.trim()) setAsk("");
+      }
+      if (mountedRef.current) {
+        setWholeNote("");
+        setHistory(EMPTY_HIGHLIGHTS);
+      }
+      onSent();
+
+      const sessionId = reply.session_id;
+      if (wasNewChat || S.session !== sessionId) {
+        S.session = sessionId;
+        touch(sessionId, prepared.userMessage || "Image edit");
+        await openSession(sessionId);
+      } else {
+        touch(sessionId);
+        await refreshSession(sessionId);
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (mountedRef.current) setApplying(false);
     }
-
-    const existing = inPlace ? "" : (chatAsk.current?.value ?? "");
-    const combined = [existing, formatted].filter(part => part.trim().length > 0).join("\n\n");
-
-    setWholeNote("");
-    setHistory(EMPTY_HIGHLIGHTS);
-    rememberModel(resolvedModel);
-    onSent();
-    void sendMessage(combined);
   };
 
   const onEnterSubmit = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       event.stopPropagation();
-      commit();
+      void commit();
     }
   };
 
@@ -1335,7 +1392,22 @@ export function ImageEditBar({
       </div>
     </div>
 
-    {(limitError ?? error) && <div className="cc-iedit-err" role="alert">{limitError ?? error}</div>}
+    {(limitError ?? error ?? failure?.message) && <div className="cc-iedit-err" role="alert">
+      <span>{limitError ?? error ?? failure?.message}</span>
+      {failure && retryModels.length > 0 && <div className="cc-iedit-retry-row">
+        <span className="cc-iedit-retry-label">Retry with:</span>
+        {retryModels.map(opt => <button
+          key={opt.id}
+          type="button"
+          className="cc-iedit-retry"
+          disabled={applying}
+          onClick={() => {
+            setSelectedModel(opt.id);
+            void commit(opt.id);
+          }}
+        >{`Try ${opt.label} (${opt.service})`}</button>)}
+      </div>}
+    </div>}
 
     {hasMarks ? <div className="cc-iedit-foot">
       <div className="cc-iedit-regions" role="list" aria-label="Marked region edits">
@@ -1403,9 +1475,9 @@ export function ImageEditBar({
         type="button"
         className="dbtn pri cc-iedit-apply"
         aria-label="Apply edit"
-        disabled={!canSubmit || tooManyBoxes}
-        onClick={commit}
-      ><span>Apply</span><kbd><Icon name="ret" size={11} /></kbd></button>
+        disabled={!canSubmit || tooManyBoxes || applying}
+        onClick={() => void commit()}
+      ><span>{applying ? "Applying…" : "Apply"}</span><kbd><Icon name="ret" size={11} /></kbd></button>
     </div> : <div className="cc-iedit-row">
       <input
         type="text"
@@ -1413,6 +1485,7 @@ export function ImageEditBar({
         aria-label="Describe image modification"
         placeholder="Click or drag on the picture to mark a box, or describe a whole-image change…"
         value={wholeNote}
+        disabled={applying}
         onChange={e => setWholeNote(e.currentTarget.value)}
         onKeyDown={onEnterSubmit}
       />
@@ -1420,9 +1493,9 @@ export function ImageEditBar({
         type="button"
         className="dbtn pri cc-iedit-apply"
         aria-label="Apply edit"
-        disabled={!canSubmit || tooManyBoxes}
-        onClick={commit}
-      ><span>Apply</span><kbd><Icon name="ret" size={11} /></kbd></button>
+        disabled={!canSubmit || tooManyBoxes || applying}
+        onClick={() => void commit()}
+      ><span>{applying ? "Applying…" : "Apply"}</span><kbd><Icon name="ret" size={11} /></kbd></button>
     </div>}
   </div>;
 }

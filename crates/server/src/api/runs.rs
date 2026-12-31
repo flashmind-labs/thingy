@@ -310,6 +310,51 @@ pub(super) fn check_files(files: &[Upload]) -> Reply<()> {
     Ok(())
 }
 
+/// Runs an image edit directly on the chosen media model without invoking the chat LLM.
+pub(super) async fn edit_image(cx: Cx, req: EditImage) -> Reply<EditImageReply> {
+    if req.user_message.trim().is_empty() || req.prompt.trim().is_empty() {
+        return Err(ApiError::bad_request("the edit prompt is empty"));
+    }
+
+    let base_file_id = req
+        .base_file_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let base_image = req
+        .base_image
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if base_file_id.is_some() == base_image.is_some() {
+        return Err(ApiError::bad_request(
+            "give either base_file_id or base_image",
+        ));
+    }
+
+    let mut attached = Vec::new();
+    if let Some(base) = base_image {
+        attached.push(base.to_owned());
+    }
+    if let Some(guide) = req
+        .guide_image
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        attached.push(guide.to_owned());
+    }
+    check_images(&attached).await?;
+
+    if cx.app.draining() {
+        return Err(ApiError::Conflict {
+            message: RESTARTING.into(),
+        });
+    }
+
+    cx.app.edit_image(&cx.user, req).await
+}
+
 pub(super) async fn get_run(cx: Cx, GetRun { id }: GetRun) -> Reply<Run> {
     owned_run(&cx, &id).await
 }
