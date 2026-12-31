@@ -110,44 +110,50 @@ impl App {
             })
             .collect();
 
-        let embeddings = user.embedding_settings().await?;
-        if !embeddings.models.is_empty() {
-            let label_of = |id: &str| {
-                embeddings
-                    .models
-                    .iter()
-                    .find(|choice| choice.id == id)
-                    .map_or_else(|| id.to_owned(), |choice| choice.label.clone())
-            };
-            // A model on its maker's own key takes no OpenRouter routing.
-            let routes = |id: &str| {
-                embeddings
-                    .models
-                    .iter()
-                    .any(|choice| choice.id == id && !choice.direct)
-            };
+        if user
+            .memory_capabilities()
+            .await
+            .is_ok_and(|cap| cap.embedding_models)
+        {
+            let embeddings = user.embedding_settings().await?;
+            if !embeddings.models.is_empty() {
+                let label_of = |id: &str| {
+                    embeddings
+                        .models
+                        .iter()
+                        .find(|choice| choice.id == id)
+                        .map_or_else(|| id.to_owned(), |choice| choice.label.clone())
+                };
+                // A model on its maker's own key takes no OpenRouter routing.
+                let routes = |id: &str| {
+                    embeddings
+                        .models
+                        .iter()
+                        .any(|choice| choice.id == id && !choice.direct)
+                };
 
-            if routes(&embeddings.current) {
-                routed.push(RoutedModel {
-                    purpose: ModelPurpose::Embeddings,
-                    label: "Memory search".to_owned(),
-                    name: label_of(&embeddings.current),
-                    model: embeddings.current.clone(),
-                    tools: false,
-                });
-            }
+                if routes(&embeddings.current) {
+                    routed.push(RoutedModel {
+                        purpose: ModelPurpose::Embeddings,
+                        label: "Memory search".to_owned(),
+                        name: label_of(&embeddings.current),
+                        model: embeddings.current.clone(),
+                        tools: false,
+                    });
+                }
 
-            if let Some(moving) = &embeddings.moving
-                && moving.to != embeddings.current
-                && routes(&moving.to)
-            {
-                routed.push(RoutedModel {
-                    purpose: ModelPurpose::Embeddings,
-                    label: "Memory search (moving to)".to_owned(),
-                    name: label_of(&moving.to),
-                    model: moving.to.clone(),
-                    tools: false,
-                });
+                if let Some(moving) = &embeddings.moving
+                    && moving.to != embeddings.current
+                    && routes(&moving.to)
+                {
+                    routed.push(RoutedModel {
+                        purpose: ModelPurpose::Embeddings,
+                        label: "Memory search (moving to)".to_owned(),
+                        name: label_of(&moving.to),
+                        model: moving.to.clone(),
+                        tools: false,
+                    });
+                }
             }
         }
 

@@ -2229,4 +2229,33 @@ requests! {
     /// The server's owner lets chats run on a direct service, such as Venice, or keeps them
     /// off it. Servers from before it do not answer it.
     701 SetDirectChat { service: ServerServiceKey, allowed: bool } => Call<ProviderAuthStatus>
+    /// The caller's active memory backend and Honcho settings (never the API key).
+    710 GetMemoryBackend {} => Call<MemoryBackendSettings>
+    /// Switches the caller's memory backend or updates their Honcho settings at runtime.
+    /// Switching to `MemoryBackendKind::Honcho` requires a saved or supplied `api_key` and
+    /// verifies the Honcho workspace connection before changing the active backend. When the
+    /// check fails, `BadRequest` says why and the caller's active backend stays unchanged.
+    711 SetMemoryBackend {
+        backend: MemoryBackendKind,
+        #[serde(default)]
+        honcho_base_url: Option<String>,
+        #[serde(default)]
+        honcho_workspace_prefix: Option<String>,
+        #[serde(default)]
+        honcho_save_messages: Option<bool>,
+        #[serde(default)]
+        honcho_timeout_ms: Option<u32>,
+        #[serde(default)]
+        honcho_max_cosine_distance: Option<f64>,
+        #[serde(default)]
+        api_key: Option<SecretText>,
+        #[serde(default)]
+        clear_api_key: bool,
+    } => Call<MemoryBackendSettings>
+    /// Exports all active memories from the caller's current memory backend as a portable bundle.
+    712 ExportMemories {} => Call<MemoryExport>
+    /// Imports portable memories into the caller's current memory backend, skipping duplicates.
+    713 ImportMemories { memories: Vec<ExportedMemory> } => Call<MemoryImportReport>
+    /// Copies active memories from `source` into the caller's current memory backend, skipping duplicates.
+    714 CopyMemoriesFromBackend { source: MemoryBackendKind } => Call<MemoryImportReport>
 }

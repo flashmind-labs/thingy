@@ -73,6 +73,23 @@ provider_key = "sk-or-v1-YOUR-KEY-HERE"
 # main `model` to keep everything on one model.
 # memory_model = { model = "openrouter:anthropic/claude-haiku-5.5", thinking = "off" }
 
+# Optional server defaults for per-user Honcho v3 memory configuration.
+# Every account uses the built-in `native` Postgres memory backend by default
+# and can switch to `honcho` (or back to `native`) at runtime through
+# `GetMemoryBackend` and `SetMemoryBackend` with their own sealed Honcho API key.
+# When a user switches to `honcho`:
+# - Their memories live in `<honcho_workspace_prefix>-<sha256_32(user_id)>` with
+#   separate peers per scope (`user`, `machine`, `project`, `account`).
+# - Native-only features (in-place edits, version history, entity graph, audit,
+#   improvement jobs, temporal date bounds, categories, and local embedding moves)
+#   are disabled explicitly instead of writing to native Postgres.
+# [memory]
+# honcho_base_url = "https://api.honcho.dev"
+# honcho_workspace_prefix = "thingy"
+# honcho_save_messages = true
+# honcho_timeout_ms = 5000
+# honcho_max_cosine_distance = 0.65
+
 # Agents that read admins' chats once they go quiet or a task in them ends:
 # memories and skills.
 # [watchers]

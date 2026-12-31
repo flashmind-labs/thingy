@@ -7,20 +7,15 @@ use crate::{
     memory::memories::embeddings::Cut,
     memory::memories::{
         Change, Exchange, Hit, LEARN_RULES, LearnKind, LearnOp, Learned, READING_LEARN_TIMEOUT,
-        Reading, Remembered, Signal, asks_about_past, clip, crowded_scopes, hit, parse_learn_ops,
-        reading_prompt, settle,
+        Reading, Remembered, clip, hit, parse_learn_ops, reading_prompt, settle,
     },
     memory::starters::Generator,
     protocol::{EmbeddingSettings, MemorySource},
-    store::{
-        Candidates, Fact, MemoryKind, MemoryRef, MemoryRow, Moved, Origin, Scope, Scored,
-        Superseded, time_text,
-    },
+    store::{Fact, MemoryKind, MemoryRef, MemoryRow, Moved, Origin, Scope, Scored, Superseded},
 };
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use flashmind::memory::search::rrf_fuse;
-use std::{collections::HashMap, time::Instant};
+use std::time::Instant;
 use uuid::Uuid;
 
 mod improvements;
@@ -50,276 +45,26 @@ pub(crate) struct Recall<'a> {
     pub(crate) chat: Option<Uuid>,
     /// When the chat was last compacted; `None` when it never was.
     pub(crate) compacted: Option<DateTime<Utc>>,
-}
-
-impl Recall<'_> {
-    /// Whether the chat still shows what `row` says: it was learned in this chat after its last
-    /// compaction, so the transcript holds it.
-    fn echoes(&self, row: &MemoryRow) -> bool {
-        let Some(chat) = self.chat else {
-            return false;
-        };
-
-        let from_here = row
-            .origin
-            .as_ref()
-            .and_then(|origin| origin.chat(row.source))
-            == Some(chat);
-        from_here
-            && self
-                .compacted
-                .is_none_or(|compacted| row.updated_at.as_str() >= time_text(compacted).as_str())
-    }
+    /// Whether the chat already has at least one prior exchange before this prompt.
+    pub(crate) has_prior_turns: bool,
 }
 
 impl User {
-    /// Memories for prompt context, the score being 1 - L2 distance / 2 over unit vectors: the
-    /// closest by meaning above the model's floor and those sharing a rare word with the message,
-    /// fused by rank. Logs and what the chat itself still shows are left out. With a `span` the
-    /// message named, what happened then and also matches leads, and a few more from then follow
-    /// when the message asks about the past.
+    /// Memories for automatic prompt context from the user's active [`crate::memory::provider::MemoryProvider`].
     pub(crate) async fn prompt_memories(&self, recall: &Recall<'_>) -> Result<Vec<Scored>> {
-        /// How many memories by meaning or word one turn adds at most.
-        const TOP: usize = 6;
-        const CANDIDATES: usize = 32;
-        const KEYWORD_CANDIDATES: usize = 10;
-        /// Memories from a named span read, before the cap.
-        const SPAN_CANDIDATES: usize = 40;
-        /// Most memories from the span that match nothing in the message.
-        const SPAN_ONLY: usize = 3;
-        /// The score a memory from the span gets when the message does not match it.
-        const SPAN_SCORE: f32 = 0.5;
-        /// RRF's constant, as commonly used.
-        const RRF_K: f32 = 60.0;
-        /// How much of the message is embedded, and searched for words.
-        const MESSAGE_CHARS: usize = 4000;
-        const KEYWORD_CHARS: usize = 500;
-        let message = clip(recall.message.trim(), MESSAGE_CHARS);
-        let message = message.as_str();
-        let keywords = clip(message, KEYWORD_CHARS);
-
-        if message.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let sensitivity = self.recall_sensitivity().await?;
-        let model = self
-            .store
-            .memory_space(&self.key)
-            .await?
-            .map_or_else(|| self.store.default_embedding_model(), |space| space.model);
-        let (Some(floor), Some(word_floor)) = (
-            model.recall_score(sensitivity),
-            model.keyword_recall_score(sensitivity),
-        ) else {
-            return Ok(Vec::new());
+        let provider = self.memory_provider().await?;
+        let query = crate::memory::provider::PrefetchQuery {
+            message: recall.message,
+            with_context: recall.with_context,
+            span: recall.span,
+            chat: recall.chat,
+            compacted: recall.compacted,
+            has_prior_turns: recall.has_prior_turns,
+            sensitivity: self.recall_sensitivity().await?,
+            today: self.today().await,
+            zone: self.zone().await,
         };
-        let with_context = recall.with_context.trim();
-        let today = self.today().await;
-        let zone = self.zone().await;
-        let alone = self
-            .store
-            .similar_memories(&self.key, message, floor, CANDIDATES);
-        let in_context = async {
-            match with_context != message && !with_context.is_empty() {
-                true => {
-                    self.store
-                        .similar_memories(&self.key, with_context, floor, CANDIDATES)
-                        .await
-                }
-                false => Ok((None, Vec::new())),
-            }
-        };
-        let words = self
-            .store
-            .keyword_memories(&self.key, &keywords, KEYWORD_CANDIDATES);
-        let between = async {
-            match recall.span {
-                Some((from, to)) => {
-                    self.store
-                        .memories_between(&self.key, from, to, zone, SPAN_CANDIDATES)
-                        .await
-                }
-                None => Ok(Vec::new()),
-            }
-        };
-        let ((query, alone), (context_query, in_context), mut words, between) =
-            tokio::try_join!(alone, in_context, words, between)?;
-
-        // Each memory by meaning keeps the better of its two scores.
-        let mut close: Vec<Scored> = Vec::new();
-
-        for found in alone.into_iter().chain(in_context) {
-            match close.iter_mut().find(|known| known.row.id == found.row.id) {
-                Some(known) => known.score = known.score.max(found.score),
-                None => close.push(found),
-            }
-        }
-
-        // When vector embeddings are active, require rare-word keyword hits to clear
-        // the keyword vector floor so accidental common-word overlaps are dropped.
-        let mut word_scores = HashMap::new();
-
-        if let Some(query) = &query {
-            let unscored: Vec<String> = words
-                .iter()
-                .filter(|row| !close.iter().any(|found| found.row.id == row.id))
-                .map(|row| row.id.clone())
-                .collect();
-            word_scores = self
-                .store
-                .vector_scores(&self.key, query, &unscored)
-                .await?;
-
-            if let Some(context_query) = &context_query {
-                for (id, score) in self
-                    .store
-                    .vector_scores(&self.key, context_query, &unscored)
-                    .await?
-                {
-                    word_scores
-                        .entry(id)
-                        .and_modify(|best| *best = best.max(score))
-                        .or_insert(score);
-                }
-            }
-
-            words.retain(|row| {
-                close
-                    .iter()
-                    .find(|found| found.row.id == row.id)
-                    .map(|found| found.score)
-                    .or_else(|| word_scores.get(&row.id).copied())
-                    .is_some_and(|score| score >= word_floor)
-            });
-        }
-
-        close.sort_by(|a, b| b.score.total_cmp(&a.score));
-        let shown = |row: &MemoryRow| {
-            !row.valid.ended(today)
-                && row.valid.from.is_none_or(|from| from <= today)
-                && !recall.echoes(row)
-        };
-        let recalled =
-            |row: &MemoryRow| shown(row) && !row.kind.is_log() && row.merged_into.is_none();
-        let by_meaning: Vec<&str> = close
-            .iter()
-            .filter(|found| recalled(&found.row))
-            .map(|found| found.row.id.as_str())
-            .collect();
-        let by_word: Vec<&str> = words
-            .iter()
-            .filter(|row| recalled(row))
-            .map(|row| row.id.as_str())
-            .collect();
-        let fused: Vec<String> = rrf_fuse(&[by_meaning, by_word], RRF_K)
-            .into_iter()
-            .take(TOP)
-            .map(|(id, _)| id)
-            .collect();
-        let score = |id: &str| {
-            close
-                .iter()
-                .find(|found| found.row.id == id)
-                .map(|found| found.score)
-                .or_else(|| word_scores.get(id).copied())
-                .unwrap_or(floor)
-        };
-        let matched = |id: &str| {
-            fused.iter().any(|fused| fused == id)
-                || close.iter().any(|found| found.row.id == id)
-                || words.iter().any(|row| row.id == id)
-        };
-
-        // What happened then and also matches leads, ended or not and logs included.
-        let mut then = Vec::new();
-        let mut then_only = Vec::new();
-
-        // A merged log's summary stands for it.
-        for row in between
-            .into_iter()
-            .filter(|row| !recall.echoes(row) && row.merged_into.is_none())
-        {
-            match matched(&row.id) {
-                true => then.push(Scored {
-                    score: score(&row.id),
-                    model,
-                    row,
-                }),
-                false => then_only.push(Scored {
-                    score: SPAN_SCORE,
-                    model,
-                    row,
-                }),
-            }
-        }
-
-        then.sort_by(|a, b| b.score.total_cmp(&a.score));
-        let rows: HashMap<&str, &MemoryRow> = close
-            .iter()
-            .map(|found| (found.row.id.as_str(), &found.row))
-            .chain(words.iter().map(|row| (row.id.as_str(), row)))
-            .collect();
-        let mut ranked = then;
-
-        for id in &fused {
-            if ranked.iter().any(|found| found.row.id == *id) {
-                continue;
-            }
-
-            if let Some(row) = rows.get(id.as_str()) {
-                ranked.push(Scored {
-                    row: (*row).clone(),
-                    score: score(id),
-                    model,
-                });
-            }
-        }
-
-        // The rest of then only when the message asks about the past, newest first.
-        if asks_about_past(message) {
-            ranked.extend(then_only.into_iter().take(SPAN_ONLY));
-        }
-
-        // Follow at most two specific entity links from the strongest direct matches,
-        // keeping only neighbors that also clear the recall floor.
-        let mut seeds: Vec<_> = fused.into_iter().take(2).collect();
-        let mut seen: Vec<_> = ranked.iter().map(|hit| hit.row.id.clone()).collect();
-
-        if let Some(query) = &query {
-            for _ in 0..2 {
-                if seeds.is_empty() {
-                    break;
-                }
-
-                let neighbors = self
-                    .store
-                    .ranked_memories(
-                        &self.key,
-                        query,
-                        Candidates::Related {
-                            floor,
-                            seeds: &seeds,
-                            seen: &seen,
-                        },
-                        CANDIDATES,
-                    )
-                    .await?;
-                seeds.clear();
-
-                for hit in neighbors
-                    .into_iter()
-                    .filter(|hit| recalled(&hit.row))
-                    .take(2)
-                {
-                    seeds.push(hit.row.id.clone());
-                    seen.push(hit.row.id.clone());
-                    ranked.push(hit);
-                }
-            }
-        }
-
-        Ok(ranked)
+        provider.prefetch(&query).await
     }
 
     /// Memories that still hold, ranked against `query`; an empty query lists the newest.
@@ -360,79 +105,30 @@ impl User {
         limit: usize,
         ended: bool,
     ) -> Result<Vec<Hit>> {
-        let query = query.trim();
-        let today = self.today().await;
-        let holds = |row: &MemoryRow| !row.valid.ended(today);
-
-        if query.is_empty() {
-            return Ok(self
-                .store
-                .newest_memories(&self.key, today, category, scope, limit)
-                .await?
-                .into_iter()
-                .map(hit)
-                .collect());
-        }
-        // Ended memories still in the store are dropped after the search.
-        let found = self
-            .store
-            .search_memories(&self.key, query, category, scope, limit * 2)
-            .await?;
-        for crowded in crowded_scopes(&found) {
-            self.note_signal(&crowded, Signal::Crowded).await;
-        }
-
-        Ok(found
-            .into_iter()
-            .filter(|found| {
-                found.score >= found.model.score(Cut::Recallable) && (ended || holds(&found.row))
-            })
-            .take(limit)
-            .map(|found| hit(found.row))
-            .collect())
+        let provider = self.memory_provider().await?;
+        provider
+            .search(query, category, scope, limit, ended, self.today().await)
+            .await
     }
 
-    /// Stores a fact, reusing identical text in its scope; similarity only signals curation.
+    /// Stores a fact, reusing identical text in its scope on native; delegates to active provider.
     pub async fn remember(&self, fact: Fact<'_>) -> Result<Remembered> {
-        let scope = fact.scope.clone().unwrap_or_default();
-        let closest = self
-            .store
-            .closest_memory(&self.key, fact.content, &scope, Cut::Near)
-            .await?;
-        let close = closest.is_some();
-        if let Some(found) = closest.filter(|found| {
-            found.score >= found.model.score(Cut::Duplicate)
-                && found
-                    .row
-                    .content
-                    .trim()
-                    .eq_ignore_ascii_case(fact.content.trim())
-                && found.row.valid == fact.valid.unwrap_or_default()
-        }) {
-            // The new text replaces the old one whole, days included.
-            let replacement = Fact {
-                valid: Some(fact.valid.unwrap_or_default()),
-                ..fact.clone()
-            };
-
-            if self.replace_memory(&found.row.id, replacement).await? {
-                return Ok(Remembered {
-                    id: found.row.id,
-                    replaced: true,
-                });
-            }
-            // Deleted meanwhile: add it instead.
-        }
-        let id = self.add_memory(fact).await?;
-
-        if close {
-            self.note_signal(&scope, Signal::Close).await;
+        let provider = self.memory_provider().await?;
+        let caps = provider.capabilities();
+        let fact = Fact {
+            category: if caps.categories {
+                self.category_of(&fact).await
+            } else {
+                None
+            },
+            ..fact
+        };
+        let remembered = provider.remember_fact(fact).await?;
+        if caps.entity_graph {
+            self.queue_indexing(&remembered.id);
         }
 
-        Ok(Remembered {
-            id,
-            replaced: false,
-        })
+        Ok(remembered)
     }
 
     /// A memory that already states `fact`: nearly the same words in its scope, still holding,
@@ -486,21 +182,26 @@ impl User {
         fact: Fact<'_>,
         reason: Option<&str>,
     ) -> Result<bool> {
+        let provider = self.memory_provider().await?;
+        let caps = provider.capabilities();
         let fact = Fact {
-            category: self.category_of(&fact).await,
+            category: if caps.categories {
+                self.category_of(&fact).await
+            } else {
+                None
+            },
             ..fact
         };
-        let replaced = self
-            .store
-            .replace_memory(&self.key, id, fact, reason)
-            .await?;
-        self.queue_indexing(id);
+        let replaced = provider.replace_fact(id, fact, reason).await?;
+        if replaced && caps.entity_graph {
+            self.queue_indexing(id);
+        }
         Ok(replaced)
     }
 
     /// Marks the memory `id` no longer true, keeping it as history with `reason`; returns whether it existed.
     pub(crate) async fn retract_memory(&self, id: &str, reason: &str) -> Result<bool> {
-        self.store.retract_memory(&self.key, id, reason).await
+        self.memory_provider().await?.retract_fact(id, reason).await
     }
 
     /// Memories that happened in `from..to`, or hold then, newest first, ended ones included.
@@ -510,35 +211,25 @@ impl User {
         to: DateTime<Utc>,
         limit: usize,
     ) -> Result<Vec<Hit>> {
-        Ok(self
-            .store
-            .memories_between(&self.key, from, to, self.zone().await, limit)
+        self.memory_provider()
             .await?
-            .into_iter()
-            .map(hit)
-            .collect())
+            .memories_between(from, to, self.zone().await, limit)
+            .await
     }
 
     /// The memories among `ids` that still exist.
     pub(crate) async fn memories_by_ids(&self, ids: &[String]) -> Result<Vec<MemoryRow>> {
-        self.store.memories_by_ids(&self.key, ids).await
+        self.memory_provider().await?.memories_by_ids(ids).await
     }
 
     /// The earlier versions of the memory `id`, newest first.
     pub async fn memory_history(&self, id: &str) -> Result<Vec<Superseded>> {
-        self.store.memory_history(&self.key, id).await
+        self.memory_provider().await?.memory_history(id).await
     }
 
     /// Every earlier version and forgotten memory, newest first.
     pub async fn all_memory_history(&self) -> Result<Vec<Superseded>> {
-        self.store.all_memory_history(&self.key).await
-    }
-
-    /// Counts a curation signal; a failure only delays curation, so it is logged.
-    async fn note_signal(&self, scope: &Scope, signal: Signal) {
-        if let Err(error) = self.store.note_signal(&self.key, scope, signal).await {
-            log::warn!("unable to note a memory signal: {error}; user={self}");
-        }
+        self.memory_provider().await?.all_memory_history().await
     }
 
     /// The memories closest to the latest exchange and those from the hours it names, so a known fact is not stored again.
@@ -559,6 +250,14 @@ impl User {
 
     /// Updates memory from an email or a Slack conversation and returns the changes; failures are logged.
     pub async fn learn_reading(&self, generator: Generator<'_>, reading: &Reading) -> Vec<Learned> {
+        if !self
+            .memory_capabilities()
+            .await
+            .is_ok_and(|cap| cap.native_background_sweeps)
+        {
+            return Vec::new();
+        }
+
         let started = Instant::now();
         let attempt = async {
             let mut known = self
@@ -734,31 +433,50 @@ impl User {
 impl User {
     /// The models the user can pick, their pick and how a move is going.
     pub async fn embedding_settings(&self) -> Result<EmbeddingSettings> {
-        self.store.embedding_settings(&self.key).await
+        self.memory_provider().await?.embedding_settings().await
     }
 
     /// Picks the model, `None` for the server's default, and starts moving the memories to it.
     pub async fn set_embedding_model(&self, model: Option<&str>) -> Result<()> {
-        self.store.set_embedding_model(&self.key, model).await
+        self.memory_provider()
+            .await?
+            .set_embedding_model(model)
+            .await
     }
 
     /// Starts a failed move again.
     pub async fn retry_embedding_move(&self) -> Result<()> {
-        self.store.retry_embedding_move(&self.key).await
+        self.memory_provider().await?.retry_embedding_move().await
     }
 
     /// Moves the memories to the model the user wants, or embeds them again in it.
     pub async fn reembed_memories(&self) -> Result<()> {
-        self.store.reembed_memories(&self.key).await
+        self.memory_provider().await?.reembed_memories().await
     }
 
     /// Starts a move when the server's default changed under a user who picked none.
     pub(crate) async fn reconcile_memory_space(&self) -> Result<()> {
+        if !self
+            .memory_capabilities()
+            .await
+            .is_ok_and(|cap| cap.embedding_models)
+        {
+            return Ok(());
+        }
+
         self.store.reconcile_space(&self.key).await
     }
 
     /// Embeds the next `batch` memories of a move, or ends it.
     pub(crate) async fn move_memories(&self, batch: usize) -> Result<Moved> {
+        if !self
+            .memory_capabilities()
+            .await
+            .is_ok_and(|cap| cap.embedding_models)
+        {
+            return Ok(Moved::Done);
+        }
+
         self.store.move_step(&self.key, batch).await
     }
 
@@ -769,6 +487,14 @@ impl User {
 
     /// Embeds up to `batch` memories missing a vector in the model they are in.
     pub(crate) async fn heal_memory_vectors(&self, batch: usize) -> Result<usize> {
+        if !self
+            .memory_capabilities()
+            .await
+            .is_ok_and(|cap| cap.embedding_models)
+        {
+            return Ok(0);
+        }
+
         self.store.heal_vectors(&self.key, batch).await
     }
 }

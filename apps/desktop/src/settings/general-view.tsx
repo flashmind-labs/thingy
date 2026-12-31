@@ -1,4 +1,6 @@
 import { MemoryPreviewSetting, type RecallSensitivity } from "../chat/memory-preview.tsx";
+import { MemoryBackendSetting } from "../lists/memory-backend.tsx";
+import type { MemoryBackendSettings } from "../lists/memory-backend-state.ts";
 import { useState, type ReactNode } from "react";
 import type { VoiceJob, VoiceModels } from "./voice-models-state.ts";
 import { VoiceModelRows, type VoiceSaving } from "./voice-models-view.tsx";
@@ -11,7 +13,12 @@ import { MOBILE } from "../ui/platform.ts";
 import { Combo, type ComboAfterPick } from "./combo-view.tsx";
 
 interface GeneralProps {
-  settings: MacSettings; busy: ReadonlySet<string>;
+  settings: MacSettings;
+  linked: boolean;
+  memoryBackend: MemoryBackendSettings | null;
+  today: string;
+  onMemoryBackendSaved(next: MemoryBackendSettings | null): void;
+  busy: ReadonlySet<string>;
   autostart(enabled: boolean): void; avatar(enabled: boolean): void; shortcuts(): void; report(): void;
   recall: RecallSensitivity | null; recallBusy: boolean; recallError: string | null;
   pickRecall(sensitivity: RecallSensitivity): void;
@@ -49,6 +56,9 @@ export function GeneralView(p: GeneralProps) {
         </div>
         {p.recallError && <div className="derr" role="alert">{p.recallError}</div>}
       </>}
+    </Group>}
+    {p.linked && p.memoryBackend !== null && <Group title="Memories">
+      <MemoryBackendSetting settings={p.memoryBackend} today={p.today} onSaved={p.onMemoryBackendSaved} />
     </Group>}
     <Group title="Help">
       {!MOBILE && <div className="dtoggle"><span><b>Keyboard shortcuts</b><small>Every shortcut, by where it works</small></span><button className="dbtn" id="openShortcuts" onClick={p.shortcuts}>Show…</button></div>}

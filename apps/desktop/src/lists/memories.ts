@@ -16,6 +16,7 @@ import { latest, STALE } from "../ui/active.ts";
 import { confirmSheet, openMenu } from "../ui/menu.ts";
 import { NO_HISTORY, groupHistory, memoryKind, parseVersion, type MemoryHistory, type MemoryKind, type MemoryVersion } from "./memory-history-state.ts";
 import { MEMORY_SORT_KEY, MONTHS, dayMonth, parseMemorySort, readDay, sortMemories, type MemorySort } from "./memory-sort-state.ts";
+import { parseBackendSettings, type MemoryBackendSettings } from "./memory-backend-state.ts";
 import { MOBILE } from "../ui/platform.ts";
 export { memoryKind, type MemoryKind };
 export { MONTHS, dayMonth, readDay } from "./memory-sort-state.ts";
@@ -125,12 +126,14 @@ interface MemState extends ListState<Memory> {
   reads: MemoryRead[];
   /// Earlier versions and forgotten memories.
   history: MemoryHistory;
+  /// Active memory backend settings; null when the server predates runtime backends.
+  backend: MemoryBackendSettings | null;
   /// all | you | forgotten | scope:<key> | read:<id>
   filter: string;
   /// Kept between launches.
   sort: MemorySort;
 }
-export const M: MemState = { all: [], list: [], sel: 0, query: "", mode: "list", error: "", loaded: false, scopes: new Map(), reads: [], history: NO_HISTORY, filter: "all", sort: storedSort() };
+export const M: MemState = { all: [], list: [], sel: 0, query: "", mode: "list", error: "", loaded: false, scopes: new Map(), reads: [], history: NO_HISTORY, backend: null, filter: "all", sort: storedSort() };
 
 function storedSort(): MemorySort {
   try { return parseMemorySort(localStorage.getItem(MEMORY_SORT_KEY)); } catch { return "topic"; }
@@ -216,27 +219,50 @@ export function renderMemories() {
   loadMemories();
 }
 
+export function resetMemoriesForBackend(next: MemoryBackendSettings | null) {
+  if (next === null) return;
+  const prevKind = M.backend?.backend ?? null;
+  const nextKind = next.backend;
+  M.backend = next;
+  if (nextKind === "honcho" && (M.mode === "graph" || M.mode === "improve" || M.mode === "edit")) {
+    M.mode = "list";
+  }
+  if ((prevKind !== null && prevKind !== nextKind) || (prevKind === null && nextKind === "honcho" && M.loaded)) {
+    M.all = [];
+    M.list = [];
+    M.sel = 0;
+    M.scopes = new Map();
+    M.reads = [];
+    M.history = NO_HISTORY;
+    M.loaded = false;
+  }
+}
+
 const memoryLoad = latest();
 export async function loadMemories() {
-  try {
-    // Subjects and reads only add the chips; a server without them still lists memories.
-    const result = await memoryLoad.run(Promise.all([
-      invoke<(Omit<Memory, "kind" | "at" | "chat" | "chat_deleted"> & { kind?: string | null; at?: string | null; chat?: string | null; chat_deleted?: boolean })[]>("list_memories"),
-      invoke<{ id: string; scope: MemoryScope }[]>("list_memory_scopes").catch(() => []),
-      invoke<MemoryRead[]>("list_memory_reads").catch(() => []),
-      // A server before history does not answer it.
-      invoke<unknown[]>("list_memory_history").catch(() => []),
-    ]));
-    if (result === STALE) return;
-    const [all, scopes, reads, history] = result;
-    M.all = all.map(m => ({ ...m, at: m.at ?? null, kind: memoryKind(m.kind ?? null), chat: m.chat ?? null, chat_deleted: m.chat_deleted ?? false }));
+  // Subjects and reads only add the chips; backend settings resolve independently so a Honcho
+  // outage or revoked key never hides backend capabilities.
+  const result = await memoryLoad.run(Promise.all([
+    invoke<(Omit<Memory, "kind" | "at" | "chat" | "chat_deleted"> & { kind?: string | null; at?: string | null; chat?: string | null; chat_deleted?: boolean })[]>("list_memories")
+      .then(items => ({ ok: true as const, items }), err => ({ ok: false as const, error: String(err) })),
+    invoke<{ id: string; scope: MemoryScope }[]>("list_memory_scopes").catch(() => []),
+    invoke<MemoryRead[]>("list_memory_reads").catch(() => []),
+    // A server before history does not answer it.
+    invoke<unknown[]>("list_memory_history").catch(() => []),
+    invoke<unknown>("get_memory_backend").catch(() => null),
+  ]));
+  if (result === STALE) return;
+  const [listed, scopes, reads, history, rawBackend] = result;
+  resetMemoriesForBackend(parseBackendSettings(rawBackend));
+  if (listed.ok) {
+    M.all = listed.items.map(m => ({ ...m, at: m.at ?? null, kind: memoryKind(m.kind ?? null), chat: m.chat ?? null, chat_deleted: m.chat_deleted ?? false }));
     M.scopes = new Map(scopes.map(x => [x.id, x.scope]));
     M.reads = reads;
     M.history = groupHistory((Array.isArray(history) ? history : []).map(parseVersion).filter((v): v is MemoryVersion => v !== null));
     M.loaded = true;
     M.error = "";
-  } catch (e) {
-    M.error = String(e);
+  } else {
+    M.error = listed.error;
   }
 
   const target = asked;
@@ -259,11 +285,13 @@ export function drawMemories() {
   M.list = sortMemories(shown, M.sort);
   clampSel(M);
   const count = M.loaded ? (q || M.filter !== "all" ? `${M.list.length} of ${M.all.length}` : String(M.all.length)) : "";
+  const canEdit = M.backend?.backend !== "honcho";
   const keys = M.mode === "edit"
     ? hintModel([[ICON.ret, "save"], [`⇧${ICON.ret}`, "new line"], ["esc", "cancel"]])
-    : hintModel([["↑↓", "move"], [ICON.ret, "edit"], ["⌘⌫", "forget"], ...(filters.length ? [["tab", "filter"]] : []), ["esc", "back"]]);
+    : hintModel([["↑↓", "move"], ...(canEdit ? [[ICON.ret, "edit"] as [string, string]] : []), ["⌘⌫", "forget"], ...(filters.length ? [["tab", "filter"] as [string, string]] : []), ["esc", "back"]]);
   flushSync(() => page.show({ view: "memories", props: {
     all: M.all, filters, picked: M.filter, count, hints: keys, memories: M.list, selected: M.sel, mode: M.mode, scopes: M.scopes, history: M.history,
+    backend: M.backend,
     query: M.query, today: dateValue(new Date()), loaded: M.loaded, total: M.all.length, error: M.error, sort: M.sort,
     resort: (sort: MemorySort) => { M.sort = sort; keepSort(sort); M.sel = 0; M.mode = "list"; drawMemories(); },
     search: (value: string) => { M.query = value.trim(); M.sel = 0; M.mode = "list"; drawMemories(); },
@@ -290,7 +318,7 @@ function memMenu(e: MouseEvent, index: number) {
   M.mode = "list";
   drawMemories();
   openMenu(e, "Memory", [
-    { label: "Edit", on: () => void memAction("edit") },
+    ...(M.backend?.backend !== "honcho" ? [{ label: "Edit", on: () => void memAction("edit") }] : []),
     {
       label: "Forget…",
       warn: true,
@@ -316,7 +344,8 @@ export async function memAction(a: MemAction) {
   const m = M.list[M.sel];
 
   if (a === "list" || a === "graph" || a === "improve" || a === "clear" || a === "edit") {
-    if (a === "edit" && !m) return;
+    if (a === "edit" && (!m || M.backend?.backend === "honcho")) return;
+    if ((a === "graph" || a === "improve") && M.backend?.backend === "honcho") return;
     M.mode = a;
     return drawMemories();
   }
@@ -377,6 +406,6 @@ export function memKeys(e: KeyboardEvent, cmd: boolean) {
   }
 
   if (arrowKey(e, M)) return drawMemories();
-  if (e.key === "Enter" && !e.isComposing && M.list.length) { e.preventDefault(); return memAction("edit"); }
+  if (e.key === "Enter" && !e.isComposing && M.list.length && M.backend?.backend !== "honcho") { e.preventDefault(); return memAction("edit"); }
   if (cmd && e.key === "Backspace" && M.list.length) { e.preventDefault(); return memAction("forget"); }
 }

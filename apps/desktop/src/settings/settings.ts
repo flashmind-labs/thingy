@@ -17,6 +17,9 @@ import type { LanguageCode, SpeakingLanguages } from "./speaking-state.ts";
 import { downloadsLater, type PhoneDictation, type PhoneDictationSaving, type SpeechLanguage } from "./phone-dictation-state.ts";
 import type { CompactionSettings } from "./compaction-state.ts";
 import { MOVE_POLL_MS, pickerLocked, type EmbeddingSettings } from "./embedding-state.ts";
+import { parseBackendSettings, type MemoryBackendSettings } from "../lists/memory-backend-state.ts";
+import { M, loadMemories, resetMemoriesForBackend } from "../lists/memories.ts";
+import { dateValue } from "../lists/routines.ts";
 import { type MacAccess } from "./mac-settings-state.ts";
 import { SecretsView } from "./secrets-view.tsx";
 import type { Secret } from "./secrets-state.ts";
@@ -150,6 +153,8 @@ export const SET: {
   recall: RecallSensitivity | null;
   /// The model the user's memories are embedded with; null until the server answered, or when it has no such setting.
   embedding: EmbeddingSettings | null;
+  /// Active runtime memory backend settings; null until loaded or on older servers.
+  memoryBackend: MemoryBackendSettings | null;
   /// The secrets the assistant's commands may use, without values; null until the server answered, or when it does not keep them.
   secrets: Secret[] | null;
   /// Inbound webhooks and the server's public URL; null until the server answered or on older servers.
@@ -162,7 +167,7 @@ export const SET: {
   instructions: string | null;
   /// What the agents used and changed.
   usage: UsageState;
-} = { root: null, token: 0, devices: null, reach: null, path: null, local: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, firecrawl: null, voiceModels: null, speaking: null, phoneDictation: null, compaction: null, recall: null, embedding: null, secrets: null, webhooks: null, listeners: null, people: null, instructions: null, usage: NEW_USAGE };
+} = { root: null, token: 0, devices: null, reach: null, path: null, local: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, firecrawl: null, voiceModels: null, speaking: null, phoneDictation: null, compaction: null, recall: null, embedding: null, memoryBackend: null, secrets: null, webhooks: null, listeners: null, people: null, instructions: null, usage: NEW_USAGE };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
@@ -263,6 +268,14 @@ function loadServerParts(alive: () => boolean) {
   }, e => { console.warn(e); })
     .then(() => { if (alive()) redrawSettings(); });
   readEmbedding(alive);
+  memoryBackendRead.run(invoke<unknown>("get_memory_backend")).then(raw => {
+    if (raw !== STALE) {
+      const parsed = parseBackendSettings(raw);
+      SET.memoryBackend = parsed;
+      if (parsed !== null) resetMemoriesForBackend(parsed);
+    }
+  }, e => { console.warn(e); })
+    .then(() => { if (alive()) redrawSettings(); });
   secretsRead.run(invoke<Secret[] | null>("list_secrets")).then(list => {
     if (list === STALE) return false;
     SET.secrets = list;
@@ -742,7 +755,32 @@ function localView(kind: LocalView): ReactNode {
   const local = SET.local;
   switch (kind) {
     case "general": return local ? createElement(GeneralView, {
-      settings: local.set, busy: generalPending,
+      settings: local.set,
+      linked: local.linked,
+      memoryBackend: SET.memoryBackend,
+      today: dateValue(new Date()),
+      onMemoryBackendSaved: (next: MemoryBackendSettings | null) => {
+        if (next !== null) {
+          const prevBackend = SET.memoryBackend?.backend ?? M.backend?.backend ?? null;
+          memoryBackendRead.cancel();
+          SET.memoryBackend = next;
+          resetMemoriesForBackend(next);
+          if (next.backend === "honcho") {
+            embeddingRead.cancel();
+            if (embeddingPoll !== null) {
+              clearTimeout(embeddingPoll);
+              embeddingPoll = null;
+            }
+            SET.embedding = null;
+          } else if (prevBackend !== "native" || SET.embedding === null) {
+            const token = SET.token;
+            readEmbedding(() => SET.token === token && setShown());
+          }
+          redrawSettings();
+        }
+        if (S.view === "memories") void loadMemories();
+      },
+      busy: generalPending,
       autostart: (enabled: boolean) => void changeGeneral("autostart", "set_autostart", { enabled }),
       avatar: (enabled: boolean) => void changeGeneral("avatar", "set_show_avatar", { enabled }),
       shortcuts: () => windowHooks ? windowHooks.openShortcuts() : toggleShortcuts(),
@@ -917,10 +955,14 @@ async function changeRecallSensitivity(sensitivity: RecallSensitivity) {
 let embeddingSaving = false, embeddingError: string | null = null;
 let embeddingPoll: ReturnType<typeof setTimeout> | null = null;
 const embeddingRead = latest();
+const memoryBackendRead = latest();
 function readEmbedding(alive: () => boolean) {
   embeddingRead.run(invoke<EmbeddingSettings | null>("embedding_settings")).then(e => {
     if (e !== STALE) SET.embedding = e;
-  }, e => { console.warn(e); })
+  }, e => {
+    console.warn(e);
+    SET.embedding = null;
+  })
     .then(() => {
       if (!alive()) return;
       redrawSettings();

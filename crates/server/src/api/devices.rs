@@ -165,6 +165,15 @@ pub(super) async fn join_account(cx: Cx, JoinAccount { code }: JoinAccount) -> R
     }
 
     let target = cx.app.user_for(&inviter.account);
+    let (my_backend, target_backend) =
+        tokio::try_join!(cx.user.memory_backend_kind(), target.memory_backend_kind(),)?;
+    if my_backend != MemoryBackendKind::Native || target_backend != MemoryBackendKind::Native {
+        return Err(ApiError::Conflict {
+            message: "switch both accounts to the native memory backend before joining accounts"
+                .into(),
+        });
+    }
+
     // The joiner's apps stay connected when the target has none of its own.
     let (mine, theirs) = tokio::join!(cx.user.composio_connected(), target.composio_connected());
     let into = MergeInto {
@@ -201,6 +210,10 @@ pub(super) async fn join_account(cx: Cx, JoinAccount { code }: JoinAccount) -> R
         }),
         Merge::Busy => Err(ApiError::Conflict {
             message: "a chat is still running; wait for it or stop it, then join".into(),
+        }),
+        Merge::ExternalMemory => Err(ApiError::Conflict {
+            message: "switch both accounts to the native memory backend and clear any Honcho key on the joining account before joining"
+                .into(),
         }),
     }
 }

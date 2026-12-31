@@ -325,6 +325,7 @@ impl App {
 
         let timezone = user.get_timezone().await.ok();
         let web = self.web_access(user).await;
+        let _ = user.memory_provider().await;
         let tool_memories = tools::memory::Recalled::default();
         let mut registry = tools::registry(
             self.clone(),
@@ -1820,24 +1821,13 @@ impl App {
         // Whether the user corrected the last turn's approach, worth a skill review now.
         let mut corrected = false;
         let keeps_memory = bot.is_none() && !untrusted && (!background || answer.is_some());
-        // A chat's first turn sets where its memory starts, even when it is not captured now.
-        let session = SessionRef {
-            user: user.id().to_owned(),
-            id: chat,
-        };
-
-        if let Err(error) = self.store.init_memory_watermark(&session, turn_from).await {
-            log::warn!(
-                "unable to set the memory watermark: {error:#}; run_id={}",
-                run.id
-            );
-        }
+        let mut skip_until = None;
 
         // A routine waiting on the user is stored once they answer it.
         if !keeps_memory && status != RunStatus::Waiting {
             // A turn the chat does not keep leaves nothing to skip.
             if !left_out {
-                self.skip_capture(user, chat, Utc::now());
+                skip_until = Some(Utc::now());
             }
         } else if status == RunStatus::Completed {
             // What live mode did on the Mac before it handed the request on.
@@ -1956,19 +1946,24 @@ impl App {
             }
         }
 
-        if let Some(capture) = capture {
-            let run_it =
-                TurnScores::worth_keeping(memory_score, corrected) || !capture.live.is_empty();
+        let capture_to_run = if let Some(capture) = capture {
+            let native_sweeps = user
+                .memory_capabilities()
+                .await
+                .is_ok_and(|cap| cap.native_background_sweeps);
+            let run_it = !native_sweeps
+                || TurnScores::worth_keeping(memory_score, corrected)
+                || !capture.live.is_empty();
             log::info!(
                 "memory keeper {}; score={memory_score:?} run_id={}",
                 if run_it { "runs" } else { "skipped" },
                 run.id
             );
 
-            if run_it {
-                self.capture_memories(user, capture);
-            }
-        }
+            run_it.then_some(capture)
+        } else {
+            None
+        };
 
         // Save the turn before clients see the run finish, so they can load it.
         // A stopped turn keeps its pictures rather than wait for their descriptions.
@@ -2204,6 +2199,30 @@ impl App {
         let finished = user
             .finish(run, (!left_out).then_some(turn), status)
             .await?;
+
+        if !left_out {
+            // A chat's first turn inserts its `sessions` row in `finish` above; set or advance
+            // `memory_watermark` only after that row exists.
+            let session = SessionRef {
+                user: user.id().to_owned(),
+                id: chat,
+            };
+
+            if let Err(error) = self.store.init_memory_watermark(&session, turn_from).await {
+                log::warn!(
+                    "unable to set the memory watermark: {error:#}; run_id={}",
+                    run.id
+                );
+            }
+        }
+
+        if let Some(until) = skip_until {
+            self.skip_capture(user, chat, until);
+        }
+
+        if let Some(capture) = capture_to_run {
+            self.capture_memories(user, capture);
+        }
 
         if is_cron {
             let notified = status == RunStatus::Completed && (!quiet || used_grant);
@@ -2733,12 +2752,17 @@ pub(super) async fn recall_for(
     let zone = user.zone().await;
     // The last turn gives a short follow-up like "and her address?" its subject.
     let with_context = memory_context::recall_query(query, conversation);
+    let has_prior_turns = conversation
+        .entries()
+        .iter()
+        .any(|entry| entry.is_assistant() && !entry.content().trim().is_empty());
     let recall = Recall {
         message: query,
         with_context: &with_context,
         span: memories::mentioned_span(query, Utc::now(), zone),
         chat: Some(chat),
         compacted: memory_context::compacted_at(conversation),
+        has_prior_turns,
     };
     let started = std::time::Instant::now();
 

@@ -3,7 +3,9 @@
 
 mod curation;
 mod prompts;
-pub(crate) use curation::{LearnKind, LearnOp, current, languages, parse_learn_ops, profile};
+pub(crate) use curation::{
+    LearnKind, LearnOp, current, languages, parse_learn_ops, profile, speaks_language,
+};
 pub(crate) use prompts::{LEARN_RULES, LOG_MERGE_SYSTEM, log_merge_prompt, reading_prompt};
 pub use prompts::{Reading, ReadingKind};
 

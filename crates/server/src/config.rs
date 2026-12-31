@@ -16,6 +16,12 @@ use crate::{
     account::instance::InstanceConfig,
     memory::watchers::WatchersConfig,
     routines::events::EventsConfig,
+    store::{
+        DEFAULT_HONCHO_BASE_URL, DEFAULT_HONCHO_MAX_COSINE_DISTANCE, DEFAULT_HONCHO_SAVE_MESSAGES,
+        DEFAULT_HONCHO_TIMEOUT_MS, DEFAULT_HONCHO_WORKSPACE_PREFIX, MemoryBackendRow,
+        validate_honcho_base_url, validate_honcho_max_cosine_distance, validate_honcho_timeout_ms,
+        validate_honcho_workspace_prefix,
+    },
     tools::server_shell,
     voice::{VoiceConfig, realtime::LiveConfig},
 };
@@ -154,6 +160,68 @@ pub struct Config {
     /// Where problem reports are kept, and who may send them.
     #[serde(default)]
     pub reports: ReportsConfig,
+    /// Server-wide Honcho connection defaults for users who opt into Honcho at runtime.
+    #[serde(default)]
+    pub memory: MemoryDefaultsConfig,
+}
+
+/// Optional `[memory]` server defaults for per-user runtime Honcho configuration.
+/// Every account starts on `native` until that user opts into `honcho` at runtime.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MemoryDefaultsConfig {
+    /// Default Honcho v3 API origin (`https://api.honcho.dev` when omitted).
+    pub honcho_base_url: String,
+    /// Default Honcho workspace prefix (`thingy` when omitted).
+    pub honcho_workspace_prefix: String,
+    /// Default turn message sync flag (`true` when omitted).
+    pub honcho_save_messages: bool,
+    /// Default Honcho per-request HTTP timeout in milliseconds (`5000` when omitted).
+    pub honcho_timeout_ms: u32,
+    /// Default Honcho conclusion search maximum cosine distance (`0.65` when omitted).
+    pub honcho_max_cosine_distance: f64,
+}
+
+impl Default for MemoryDefaultsConfig {
+    fn default() -> Self {
+        Self {
+            honcho_base_url: DEFAULT_HONCHO_BASE_URL.to_owned(),
+            honcho_workspace_prefix: DEFAULT_HONCHO_WORKSPACE_PREFIX.to_owned(),
+            honcho_save_messages: DEFAULT_HONCHO_SAVE_MESSAGES,
+            honcho_timeout_ms: DEFAULT_HONCHO_TIMEOUT_MS,
+            honcho_max_cosine_distance: DEFAULT_HONCHO_MAX_COSINE_DISTANCE,
+        }
+    }
+}
+
+impl MemoryDefaultsConfig {
+    /// Validates and normalizes every field at startup.
+    pub fn validate(&mut self) -> Result<()> {
+        self.honcho_base_url =
+            validate_honcho_base_url(&self.honcho_base_url).context("[memory].honcho_base_url")?;
+        self.honcho_workspace_prefix =
+            validate_honcho_workspace_prefix(&self.honcho_workspace_prefix)
+                .context("[memory].honcho_workspace_prefix")?;
+        self.honcho_timeout_ms = validate_honcho_timeout_ms(self.honcho_timeout_ms)
+            .context("[memory].honcho_timeout_ms")?;
+        self.honcho_max_cosine_distance =
+            validate_honcho_max_cosine_distance(self.honcho_max_cosine_distance)
+                .context("[memory].honcho_max_cosine_distance")?;
+        Ok(())
+    }
+
+    /// Initial row for a user who has not saved runtime memory backend settings yet.
+    pub fn default_row(&self) -> MemoryBackendRow {
+        MemoryBackendRow {
+            backend: crate::protocol::MemoryBackendKind::Native,
+            honcho_base_url: self.honcho_base_url.clone(),
+            honcho_workspace_prefix: self.honcho_workspace_prefix.clone(),
+            honcho_save_messages: self.honcho_save_messages,
+            honcho_timeout_ms: self.honcho_timeout_ms,
+            honcho_max_cosine_distance: self.honcho_max_cosine_distance,
+            honcho_targets: Vec::new(),
+        }
+    }
 }
 
 /// The config's `[reports]`. With neither `r2` nor `folder` the route
@@ -324,6 +392,8 @@ impl Config {
             ),
             Some(other) => anyhow::bail!("THINGY_INSTANCE is {other:?}: set it to true or false"),
         }
+
+        self.memory.validate()?;
 
         Ok(self)
     }

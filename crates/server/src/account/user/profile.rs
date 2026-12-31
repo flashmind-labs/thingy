@@ -103,27 +103,87 @@ impl User {
     /// Assembles the live user profile from saved timezone, location, places, curated entries,
     /// people profiles, uncurated user memories, and knowledge graph relations.
     pub async fn user_profile(&self) -> Result<UserProfile> {
-        let (
-            saved_tz,
-            location,
-            places,
-            stored_entries,
-            stored_people,
-            memories,
-            audit,
-            curation,
-            today,
-        ) = tokio::try_join!(
-            self.saved_timezone(),
-            self.get_location(),
-            self.list_places(),
-            self.list_profile_entries(),
-            self.list_person_profiles(),
-            self.memory_rows(),
-            self.memory_audit(),
-            self.profile_curation_state(),
-            async { Ok(self.today().await) },
-        )?;
+        let kind = self
+            .memory_backend_kind()
+            .await
+            .unwrap_or(crate::protocol::MemoryBackendKind::Native);
+        let is_native = kind == crate::protocol::MemoryBackendKind::Native;
+        let today = self.today().await;
+
+        let audit_fut = async {
+            if is_native {
+                self.memory_audit().await
+            } else {
+                Ok(crate::protocol::MemoryAudit {
+                    links: Vec::new(),
+                    reviewed: Vec::new(),
+                })
+            }
+        };
+        let memories_fut = async {
+            if is_native {
+                self.memory_rows().await
+            } else {
+                // Read at most one bounded page of user-scoped conclusions and degrade to empty
+                // if the external backend is offline or rejects credentials, so local Profile
+                // data and `@person` mentions keep working.
+                let read = async {
+                    let provider = self.memory_provider().await?;
+                    let hits = provider
+                        .search(
+                            "",
+                            None,
+                            Some(&crate::store::Scope::User),
+                            100,
+                            false,
+                            today,
+                        )
+                        .await?;
+                    anyhow::Ok(
+                        hits.into_iter()
+                            .map(|h| crate::store::MemoryRow {
+                                id: h.id,
+                                content: h.content,
+                                category: h.category,
+                                source: h.source,
+                                updated_at: h.date,
+                                valid: h.valid,
+                                origin: None,
+                                core: false,
+                                scope: h.scope,
+                                at: chrono::Utc::now(),
+                                kind: h.kind,
+                                merged_into: None,
+                                refs: h.refs,
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                }
+                .await;
+                match read {
+                    Ok(rows) => Ok(rows),
+                    Err(error) => {
+                        log::warn!(
+                            "external memory backend unavailable while building user profile; returning local profile; user={} error={error:#}",
+                            self.id
+                        );
+                        Ok(Vec::new())
+                    }
+                }
+            }
+        };
+
+        let (saved_tz, location, places, stored_entries, stored_people, memories, audit, curation) =
+            tokio::try_join!(
+                self.saved_timezone(),
+                self.get_location(),
+                self.list_places(),
+                self.list_profile_entries(),
+                self.list_person_profiles(),
+                memories_fut,
+                audit_fut,
+                self.profile_curation_state(),
+            )?;
 
         let live = curator::live_activity(self.id());
         let (curating, activity, last_summary) = match live {
@@ -156,11 +216,32 @@ impl User {
         detail: Option<&str>,
     ) -> Result<ProfileEntry> {
         let category = view::section_memory_category(section);
+        let caps = self.memory_capabilities().await?;
 
         // Editing an uncurated live memory row promotes it into a user-owned profile entry and
-        // updates the underlying memory in place.
+        // updates (or replaces on immutable backends) the underlying memory.
         if let Some(mem_id) = id.and_then(|raw| raw.strip_prefix(view::MEMORY_PREFIX)) {
-            let _ = self.edit_memory(mem_id, text).await?;
+            let (backing_id, old_to_forget) = if caps.in_place_update {
+                let _ = self.edit_memory(mem_id, text).await?;
+                (mem_id.to_owned(), None)
+            } else {
+                let new_id = self
+                    .remember(Fact {
+                        content: text,
+                        category: Some(category),
+                        source: MemorySource::User {},
+                        valid: None,
+                        origin: None,
+                        scope: Some(Scope::User),
+                        at: None,
+                        kind: None,
+                        refs: Vec::new(),
+                    })
+                    .await?
+                    .id;
+                let forget_id = (new_id != mem_id).then(|| mem_id.to_owned());
+                (new_id, forget_id)
+            };
             let saved = self
                 .upsert_profile_entry(NewProfileEntry {
                     id: None,
@@ -168,9 +249,12 @@ impl User {
                     text,
                     detail,
                     source: ProfileSource::User,
-                    memory_ids: &[mem_id.to_owned()],
+                    memory_ids: &[backing_id],
                 })
                 .await?;
+            if let Some(old_id) = old_to_forget {
+                let _ = self.forget(&old_id).await;
+            }
             return Ok(view::entry_view(saved));
         }
 
@@ -183,6 +267,7 @@ impl User {
         let kept = existing
             .as_ref()
             .map_or(&[][..], |prev| prev.memory_ids.as_slice());
+        let mut old_to_forget: Option<String> = None;
         let memory_ids = match kept {
             [] => {
                 let remembered = self
@@ -201,8 +286,28 @@ impl User {
                 vec![remembered.id]
             }
             [only] => {
-                let _ = self.edit_memory(only, text).await?;
-                kept.to_vec()
+                if caps.in_place_update {
+                    let _ = self.edit_memory(only, text).await?;
+                    kept.to_vec()
+                } else {
+                    let remembered = self
+                        .remember(Fact {
+                            content: text,
+                            category: Some(category),
+                            source: MemorySource::User {},
+                            valid: None,
+                            origin: None,
+                            scope: Some(Scope::User),
+                            at: None,
+                            kind: None,
+                            refs: Vec::new(),
+                        })
+                        .await?;
+                    if remembered.id != *only {
+                        old_to_forget = Some(only.clone());
+                    }
+                    vec![remembered.id]
+                }
             }
             _ => kept.to_vec(),
         };
@@ -217,6 +322,9 @@ impl User {
                 memory_ids: &memory_ids,
             })
             .await?;
+        if let Some(old_id) = old_to_forget {
+            let _ = self.forget(&old_id).await;
+        }
         Ok(view::entry_view(saved))
     }
 

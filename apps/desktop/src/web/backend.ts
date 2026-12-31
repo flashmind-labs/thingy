@@ -17,6 +17,7 @@ import { THINKING_LEVELS, type ThinkingLevel } from "../chat/thinking-state.ts";
 import type { BrowserAct, BrowserView } from "../chat/browser-state.ts";
 import { parseMapCard, parseTripCard } from "../chat/shown-state.ts";
 import type { WebhookCall } from "../settings/webhooks-state.ts";
+import { exportFilename, memoryExportSchema, serializeMemoryExport } from "../lists/memory-backend-state.ts";
 
 export class WebChannel<T = unknown> {
   private static nextId = 1;
@@ -1469,6 +1470,51 @@ export async function webInvoke<T = unknown>(
       })) as T;
     case "clear_memories":
       return (await client.call("ClearMemories", {})) as T;
+    case "get_memory_backend":
+      return (await client.call("GetMemoryBackend", {})) as T;
+    case "set_memory_backend":
+      return (await client.call("SetMemoryBackend", {
+        backend: strArg(args, "backend"),
+        honcho_base_url: typeof args.honcho_base_url === "string" ? args.honcho_base_url : null,
+        honcho_workspace_prefix: typeof args.honcho_workspace_prefix === "string" ? args.honcho_workspace_prefix : null,
+        honcho_save_messages: typeof args.honcho_save_messages === "boolean" ? args.honcho_save_messages : null,
+        honcho_timeout_ms: typeof args.honcho_timeout_ms === "number" ? args.honcho_timeout_ms : null,
+        honcho_max_cosine_distance: typeof args.honcho_max_cosine_distance === "number" ? args.honcho_max_cosine_distance : null,
+        api_key: typeof args.api_key === "string" ? args.api_key : null,
+        clear_api_key: boolArg(args, "clear_api_key"),
+      })) as T;
+    case "export_memories":
+      return (await client.call("ExportMemories", {})) as T;
+    case "save_memory_export": {
+      const today = optStrArg(args, "today") ?? new Date().toISOString().slice(0, 10);
+      const bundle = memoryExportSchema.parse(await client.call("ExportMemories", {}));
+      const filename = exportFilename(today, bundle.backend);
+      const contents = serializeMemoryExport(bundle);
+      if (typeof document !== "undefined") {
+        const blob = new Blob([contents], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = filename;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      return {
+        path: filename,
+        backend: bundle.backend,
+        count: bundle.memories.length,
+      } as T;
+    }
+    case "import_memories":
+      return (await client.call("ImportMemories", {
+        memories: Array.isArray(args.memories) ? args.memories : [],
+      })) as T;
+    case "copy_memories_from_backend":
+      return (await client.call("CopyMemoriesFromBackend", {
+        source: strArg(args, "source"),
+      })) as T;
 
     case "get_user_profile":
       return (await client.call("GetUserProfile", {})) as T;

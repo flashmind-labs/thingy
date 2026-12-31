@@ -120,15 +120,18 @@ pub(crate) fn profile_facts(rows: &[MemoryRow], today: NaiveDate) -> Vec<String>
         .collect()
 }
 
+/// Whether `content` names spoken languages (`"speaks ..."`).
+pub(crate) fn speaks_language(content: &str) -> bool {
+    let content = content.to_lowercase();
+    content.starts_with("speaks ") || content.contains(" speaks ")
+}
+
 /// The newest memory saying which languages the user speaks.
 pub(crate) fn languages(rows: &[MemoryRow], today: NaiveDate) -> Option<&str> {
     rows.iter()
         .filter(|row| row.scope == Scope::User && !row.valid.ended(today))
         .map(|row| row.content.as_str())
-        .find(|content| {
-            let content = content.to_lowercase();
-            content.starts_with("speaks ") || content.contains(" speaks ")
-        })
+        .find(|content| speaks_language(content))
 }
 
 /// `profile_facts` cut to `MAX_PROFILE_CHARS`, or `None` when empty.

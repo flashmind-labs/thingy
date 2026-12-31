@@ -1,8 +1,11 @@
 use crate::{
     account::user::User,
-    memory::memories::{
-        Hit, hit,
-        keeper::{keeper_kinds, parse_at},
+    memory::{
+        memories::{
+            Hit, hit,
+            keeper::{keeper_kinds, parse_at},
+        },
+        provider::{MemoryBackendError, MemoryCapabilities, UnsupportedMemoryOperation},
     },
     protocol::MemorySource,
     store::{
@@ -60,14 +63,20 @@ pub(crate) enum Action {
 }
 
 impl Action {
-    const READS: &[Action] = &[Action::Recall, Action::History];
-    const ALL: &[Action] = &[
-        Action::Recall,
-        Action::Store,
-        Action::Update,
-        Action::Forget,
-        Action::History,
-    ];
+    fn allowed(has_writer: bool, caps: MemoryCapabilities) -> Vec<Action> {
+        let mut actions = vec![Action::Recall];
+        if has_writer {
+            actions.push(Action::Store);
+            if caps.in_place_update {
+                actions.push(Action::Update);
+            }
+            actions.push(Action::Forget);
+        }
+        if caps.version_history {
+            actions.push(Action::History);
+        }
+        actions
+    }
 }
 
 type RecalledHit = (String, [u8; 32]);
@@ -136,13 +145,6 @@ pub(crate) fn recall_tool(user: &Arc<User>) -> Arc<dyn Tool> {
 }
 
 impl MemoryTool {
-    fn actions(&self) -> &'static [Action] {
-        match self.writer {
-            Some(_) => Action::ALL,
-            None => Action::READS,
-        }
-    }
-
     /// The writer for an action that changes memories, refused without one.
     fn writer(&self, action: Action) -> Result<&MemoryWriter> {
         self.writer
@@ -288,16 +290,48 @@ fn fact(args: &Value, origin: Origin, zone: Tz) -> Result<Fact<'_>> {
     })
 }
 
-/// The arguments of `store` and `update` that say what to keep.
-fn fact_properties() -> Value {
-    json!({
-        "content":{"type":"string","description":"One short self-contained sentence expressing one independently useful fact."},
-        "kind":{"type":"string","enum":keeper_kinds(),"description":"store and update: event for something that happened in the user's life, action for something Thingy did, plan for something ahead or with days, fact by default."},
-        "at":{"type":"string","description":"store and update: when it happened, in the user's local time, YYYY-MM-DD or YYYY-MM-DD HH. Always give it for an event; leave it out for now."},
-        "valid_from":{"type":"string","description":"YYYY-MM-DD the fact starts holding, for temporary facts like a trip."},
-        "valid_until":{"type":"string","description":"YYYY-MM-DD of the last day the fact holds. Leave out for lasting facts."},
-        "refs": MemoryRef::schema()
-    })
+/// The arguments of `store` and `update` that say what to keep, filtered by backend capabilities.
+fn fact_properties(caps: MemoryCapabilities) -> Value {
+    let mut props = json!({
+        "content":{"type":"string","description":"One short self-contained sentence expressing one independently useful fact."}
+    });
+    if let Some(map) = props.as_object_mut() {
+        if caps.temporal_validity {
+            map.insert(
+                "kind".to_owned(),
+                json!({"type":"string","enum":keeper_kinds(),"description":"store and update: event for something that happened in the user's life, action for something Thingy did, plan for something ahead or with days, fact by default."}),
+            );
+            map.insert(
+                "at".to_owned(),
+                json!({"type":"string","description":"store and update: when it happened, in the user's local time, YYYY-MM-DD or YYYY-MM-DD HH. Always give it for an event; leave it out for now."}),
+            );
+            map.insert(
+                "valid_from".to_owned(),
+                json!({"type":"string","description":"YYYY-MM-DD the fact starts holding, for temporary facts like a trip."}),
+            );
+            map.insert(
+                "valid_until".to_owned(),
+                json!({"type":"string","description":"YYYY-MM-DD of the last day the fact holds. Leave out for lasting facts."}),
+            );
+        }
+        if caps.structured_refs {
+            map.insert("refs".to_owned(), MemoryRef::schema());
+        }
+    }
+    props
+}
+
+fn tool_outcome(ctx: &ToolContext<'_>, result: Result<ToolResult>) -> Result<ToolResult> {
+    match result {
+        Ok(res) => Ok(res),
+        Err(error)
+            if error.downcast_ref::<UnsupportedMemoryOperation>().is_some()
+                || error.downcast_ref::<MemoryBackendError>().is_some() =>
+        {
+            Ok(ToolResult::failure(ctx.tool_call_id, error.to_string()))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub(super) fn reply(ctx: &ToolContext<'_>, output: impl Into<String>) -> Result<ToolResult> {
@@ -310,8 +344,12 @@ impl Tool for MemoryTool {
         NAME
     }
     fn description(&self) -> &str {
-        match self.writer {
-            Some(_) => {
+        let caps = self.user.cached_memory_capabilities();
+        match (
+            self.writer.is_some(),
+            caps.in_place_update && caps.version_history,
+        ) {
+            (true, true) => {
                 "The user's memories, including what Thingy did for them and when. `recall` searches them by \
                  meaning, best first; an empty query lists the most recent. With from and/or to it keeps \
                  only what happened or was planned for then, in the user's local time, so \"what did I do Tuesday at 3pm\" is \
@@ -327,32 +365,60 @@ impl Tool for MemoryTool {
                  sentence (days, kind, time and scope stay unless given) and keeps the earlier version, `forget` deletes one by id, and `history` \
                  lists its earlier versions, newest first, for when something changed."
             }
-            None => {
+            (true, false) => {
+                "The user's memories stored in Honcho. `recall` searches conclusions by meaning, best first; \
+                 an empty query lists the most recent, optionally restricted by `scope` (`user`, `machine:<name>`, \
+                 `project:<name>`, `account:<app>`). `store` saves one short self-contained sentence as a new \
+                 conclusion in that scope (never store secrets), and `forget` deletes one by id. In-place `update`, \
+                 version `history`, category filters, temporal date ranges, and structured `refs` are not supported \
+                 on this backend: to replace a fact, `forget` the old id and `store` the new sentence."
+            }
+            (false, true) => {
                 "The user's memories, read only. `recall` searches them by meaning, best first; an empty \
                  query lists the most recent; from and/or to (local YYYY-MM-DD or YYYY-MM-DD HH) keep only \
                  what happened or was planned for then. Each result has an id, its kind, at (local date and hour), a source, its last change date, days \
                  for temporary facts and plans (`over` once they have passed), the chat or email id it came from when known, related refs (chats, emails with provider, MCP server records, apps, files, URLs), and a scope when it is about a machine, project or account. \
                  `history` lists a memory's earlier versions by id, newest first."
             }
+            (false, false) => {
+                "The user's memories stored in Honcho, read only. `recall` searches conclusions by meaning, \
+                 best first; an empty query lists the most recent, optionally restricted by `scope`."
+            }
         }
     }
     fn parameters(&self) -> Value {
-        let actions: Vec<&str> = self.actions().iter().map(|a| a.as_ref()).collect();
+        let caps = self.user.cached_memory_capabilities();
+        let allowed = Action::allowed(self.writer.is_some(), caps);
+        let actions: Vec<&str> = allowed.iter().map(|a| a.as_ref()).collect();
         let mut properties = json!({
             "action": {"type": "string", "enum": actions},
             "query": {"type": "string", "description": "recall: what to look for."},
-            "category": {"type": "string", "enum": MEMORY_CATEGORIES, "description": "recall: puts this category first."},
-            "from": {"type": "string", "description": "recall: only memories from this local date or date and hour on, YYYY-MM-DD or YYYY-MM-DD HH."},
-            "to": {"type": "string", "description": "recall: only memories up to and including this local date or date and hour."},
             "id": {"type": "string", "description": "The id recall gave."},
             "scope": {"type": "string", "description": format!("{SCOPE_HELP} For recall, only memories in that scope; leave out to search them all.")}
         });
 
-        if self.writer.is_some()
-            && let (Some(properties), Some(fact)) =
-                (properties.as_object_mut(), fact_properties().as_object())
-        {
-            properties.extend(fact.clone());
+        if let Some(map) = properties.as_object_mut() {
+            if caps.categories {
+                map.insert(
+                    "category".to_owned(),
+                    json!({"type": "string", "enum": MEMORY_CATEGORIES, "description": "recall: puts this category first."}),
+                );
+            }
+            if caps.temporal_validity {
+                map.insert(
+                    "from".to_owned(),
+                    json!({"type": "string", "description": "recall: only memories from this local date or date and hour on, YYYY-MM-DD or YYYY-MM-DD HH."}),
+                );
+                map.insert(
+                    "to".to_owned(),
+                    json!({"type": "string", "description": "recall: only memories up to and including this local date or date and hour."}),
+                );
+            }
+            if self.writer.is_some()
+                && let Some(fact) = fact_properties(caps).as_object()
+            {
+                map.extend(fact.clone());
+            }
         }
 
         json!({"type": "object", "properties": properties, "required": ["action"], "additionalProperties": false})
@@ -369,20 +435,37 @@ impl Tool for MemoryTool {
         .to_owned()
     }
     async fn execute(&self, ctx: ToolContext<'_>) -> Result<ToolResult> {
+        let caps = match self.user.memory_capabilities().await {
+            Ok(caps) => caps,
+            Err(error) => return Ok(ToolResult::failure(ctx.tool_call_id, error.to_string())),
+        };
+        let allowed = Action::allowed(self.writer.is_some(), caps);
         let action = match action(&ctx.args) {
-            Ok(action) if self.actions().contains(&action) => action,
-            Ok(action) => {
+            Ok(action) if allowed.contains(&action) => action,
+            Ok(action)
+                if self.writer.is_none()
+                    && matches!(action, Action::Store | Action::Update | Action::Forget) =>
+            {
                 return Ok(ToolResult::failure(
                     ctx.tool_call_id,
                     format!("memory {} is not available here.", action.as_ref()),
                 ));
             }
+            Ok(action) => {
+                return Ok(ToolResult::failure(
+                    ctx.tool_call_id,
+                    format!(
+                        "memory {} is not supported by the active memory backend.",
+                        action.as_ref()
+                    ),
+                ));
+            }
             Err(error) => return Ok(ToolResult::failure(ctx.tool_call_id, error.to_string())),
         };
 
-        match action {
-            Action::Recall => self.recall(&ctx).await,
-            Action::Store => self.store(&ctx, self.writer(action)?).await,
+        let result = match action {
+            Action::Recall => self.recall(&ctx, caps).await,
+            Action::Store => self.store(&ctx, self.writer(action)?, caps).await,
             Action::Update => self.update(&ctx, self.writer(action)?).await,
             Action::Forget => {
                 self.writer(action)?;
@@ -396,7 +479,8 @@ impl Tool for MemoryTool {
                 reply(&ctx, text)
             }
             Action::History => self.history(&ctx).await,
-        }
+        };
+        tool_outcome(&ctx, result)
     }
 }
 
@@ -442,7 +526,29 @@ fn action(args: &Value) -> Result<Action> {
 }
 
 impl MemoryTool {
-    async fn store(&self, ctx: &ToolContext<'_>, writer: &MemoryWriter) -> Result<ToolResult> {
+    async fn store(
+        &self,
+        ctx: &ToolContext<'_>,
+        writer: &MemoryWriter,
+        caps: MemoryCapabilities,
+    ) -> Result<ToolResult> {
+        if !caps.temporal_validity
+            && (opt_arg(&ctx.args, "valid_from").is_some_and(|v| !v.trim().is_empty())
+                || opt_arg(&ctx.args, "valid_until").is_some_and(|v| !v.trim().is_empty()))
+        {
+            return Ok(ToolResult::failure(
+                ctx.tool_call_id,
+                "valid_from and valid_until are not supported by the active memory backend.",
+            ));
+        }
+
+        if !caps.structured_refs && ctx.args.get("refs").is_some_and(|v| !v.is_null()) {
+            return Ok(ToolResult::failure(
+                ctx.tool_call_id,
+                "refs are not supported by the active memory backend.",
+            ));
+        }
+
         let names = ScopeNames::load(&self.user).await?;
         let zone = self.user.zone().await;
         let mut fact = match fact(&ctx.args, writer.origin(), zone) {
@@ -464,19 +570,36 @@ impl MemoryTool {
         reply(ctx, format!("{verb} memory {}: {content}", remembered.id))
     }
 
-    async fn recall(&self, ctx: &ToolContext<'_>) -> Result<ToolResult> {
+    async fn recall(&self, ctx: &ToolContext<'_>, caps: MemoryCapabilities) -> Result<ToolResult> {
         let query = opt_arg(&ctx.args, "query").unwrap_or_default();
         // An empty query is a request to see what Thingy knows.
         let limit = if query.trim().is_empty() { 100 } else { 30 };
-        let category = opt_arg(&ctx.args, "category");
+        let category = opt_arg(&ctx.args, "category").filter(|c| !c.trim().is_empty());
+        if !caps.categories && category.is_some() {
+            return Ok(ToolResult::failure(
+                ctx.tool_call_id,
+                "category filtering is not supported by the active memory backend.",
+            ));
+        }
+
         let names = ScopeNames::load(&self.user).await?;
-        let scope = names.arg(&ctx.args)?;
+        let scope = match names.arg(&ctx.args) {
+            Ok(scope) => scope,
+            Err(error) => return Ok(ToolResult::failure(ctx.tool_call_id, error.to_string())),
+        };
         let scope = scope.as_ref();
         let zone = self.user.zone().await;
         let from = bound(&ctx.args, "from", zone, false)?;
         let to = bound(&ctx.args, "to", zone, true)?;
 
         if from.is_some() || to.is_some() {
+            if !caps.temporal_validity {
+                return Ok(ToolResult::failure(
+                    ctx.tool_call_id,
+                    "temporal range recall (from/to) is not supported by the active memory backend.",
+                ));
+            }
+
             let mut hits = self.recall_between(query, scope, from, to).await?;
             hits.retain(|h| kept_before(h.changed, self.before));
             return self.recalled_hits(ctx, &hits, &names, zone);

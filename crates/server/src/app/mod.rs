@@ -58,7 +58,7 @@ use crate::{
     agent::models::ModelChoices,
     agent::titles,
     agent::tool_attachments::RecentAttachments,
-    config::RoleModel,
+    config::{MemoryDefaultsConfig, RoleModel},
     memory::starters::Generator,
     protocol::{DeviceKind, SharedUse},
     store::{Account, Seat, SessionRef, Store},
@@ -188,6 +188,9 @@ pub struct App {
     pictures: Pictures,
     /// Compacts a chat once at a time.
     compactions: PerChat,
+    /// Removed member ids whose external memory wipe failed transiently once, allowing a second
+    /// explicit `DeleteMemberData` request to proceed locally if the remote endpoint stays dead.
+    pub(super) failed_member_wipes: Mutex<HashMap<String, std::time::Instant>>,
 }
 
 /// The lock `locks` keeps for `chat`; locks nobody holds are dropped.
@@ -369,12 +372,14 @@ impl App {
 
         let credential_key = Arc::new(credential_key.unwrap_or_else(CredentialKey::random));
         let vault = Arc::<VaultProxy>::default();
+        let memory_defaults = Arc::<RwLock<MemoryDefaultsConfig>>::default();
         let shared = Shared {
             store: store.clone(),
             notifications: notifications.clone(),
             composio_callback_url,
             credential_key: credential_key.clone(),
             decision: decision.clone(),
+            memory_defaults,
             desktops: Arc::default(),
             rayfish: crate::apps::rayfish::Install::find(),
             tailscale: crate::apps::tailscale::Install::find(),
@@ -467,6 +472,7 @@ impl App {
             compactions: PerChat::default(),
             pictures: Pictures::default(),
             resuming: Default::default(),
+            failed_member_wipes: Mutex::default(),
         })
     }
 
@@ -783,6 +789,11 @@ impl App {
         compaction::usage(&self.store, self.summarizer(), &session)
             .await
             .map(Some)
+    }
+
+    /// Sets server-wide `[memory]` defaults for accounts that have not saved runtime settings yet.
+    pub fn set_memory_defaults(&self, defaults: MemoryDefaultsConfig) {
+        *crate::write(&self.shared.memory_defaults) = defaults;
     }
 
     /// [`App::compact_if_over`] in the background, after a turn. `keeps_memory` is false

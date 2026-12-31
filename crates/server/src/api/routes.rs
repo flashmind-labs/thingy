@@ -15,11 +15,12 @@ use super::{
         update_place,
     },
     memories::{
-        build_memory_relations, clear_memories, delete_memory, delete_skill,
-        get_embedding_settings, list_memories, list_memory_audit, list_memory_graph,
-        list_memory_history, list_memory_improvements, list_memory_reads, list_memory_scopes,
-        list_skills, merge_memory_entities, pause_memory_improvement, preview_memories,
-        retry_embedding_move, review_memory, set_embedding_model, start_memory_improvement,
+        build_memory_relations, clear_memories, copy_memories_from_backend, delete_memory,
+        delete_skill, export_memories, get_embedding_settings, get_memory_backend, import_memories,
+        list_memories, list_memory_audit, list_memory_graph, list_memory_history,
+        list_memory_improvements, list_memory_reads, list_memory_scopes, list_skills,
+        merge_memory_entities, pause_memory_improvement, preview_memories, retry_embedding_move,
+        review_memory, set_embedding_model, set_memory_backend, start_memory_improvement,
         undo_memory_improvement, undo_skill, update_memory, update_memory_relation, update_skill,
     },
     secrets,
@@ -200,6 +201,8 @@ pub fn router() -> Router {
         .call(get_embedding_settings)
         .call(set_embedding_model)
         .call(retry_embedding_move)
+        .call(get_memory_backend)
+        .call(set_memory_backend)
         .call(existing_sessions)
         .call(delete_turn)
         .call(delete_turns_from)
@@ -344,4 +347,7 @@ pub fn router() -> Router {
         .call(shares::open_share)
         .call(shares::list_incoming_shares)
         .call(shares::answer_incoming_share)
+        .call(export_memories)
+        .call(import_memories)
+        .call(copy_memories_from_backend)
 }

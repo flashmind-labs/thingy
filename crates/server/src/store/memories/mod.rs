@@ -550,10 +550,12 @@ impl Store {
         Ok(deleted as u64)
     }
 
-    /// Every memory for the Memories screen, most recently changed first.
-    /// A memory learned in a chat names it while the user still has it.
-    pub(crate) async fn list_memories(&self, user: &UserKey) -> Result<Vec<Memory>> {
-        let rows = self.memory_rows(user, Pick::All).await?;
+    /// Formats `MemoryRow` items as wire `Memory` records, resolving whether origin chats still exist.
+    pub(crate) async fn memories_from_rows(
+        &self,
+        user: &UserKey,
+        rows: Vec<MemoryRow>,
+    ) -> Result<Vec<Memory>> {
         let chat_of = |row: &MemoryRow| {
             row.origin
                 .as_ref()

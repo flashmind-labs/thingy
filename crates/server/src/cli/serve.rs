@@ -281,6 +281,7 @@ pub async fn run(config_path: &Path) -> Result<()> {
         },
         models,
     );
+    app.set_memory_defaults(config.memory.clone());
     // Turns the last server left running are saved, as cut off, before
     // anything starts a run.
     app.recover().await?;

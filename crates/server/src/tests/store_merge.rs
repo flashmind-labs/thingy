@@ -430,3 +430,94 @@ async fn a_merge_and_an_add_at_once_wait_for_each_other() {
     merge.commit().await.unwrap();
     assert!(adding.await.unwrap().unwrap().is_ok());
 }
+
+#[tokio::test]
+async fn merge_refuses_external_memory_backend_or_saved_honcho_key_on_source() {
+    let db = TestDb::new().await.expect("test database");
+    let store = db.store().await.expect("test store");
+    let credential_key = CredentialKey::random();
+    let (mac, phone) = (key(51), key(52));
+    let target = account(&store, &mac).await;
+    let source = account(&store, &phone).await;
+    let (target_key, source_key) = (UserKey::for_test(&target), UserKey::for_test(&source));
+
+    let invite = store
+        .create_invite(&target_key, &mac, "MacBook", Duration::from_secs(600))
+        .await
+        .unwrap();
+
+    // 1. Target on Honcho blocks account merge without consuming the invite code.
+    sqlx::query("INSERT INTO user_memory_backends (user_id, backend) VALUES ($1, 'honcho')")
+        .bind(&target)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .merge_into(
+                &source_key,
+                MergeInto {
+                    code: &invite.code,
+                    target: &target,
+                    adopt_external_id: false,
+                    credential_key: &credential_key,
+                },
+            )
+            .await
+            .unwrap(),
+        Merge::ExternalMemory
+    );
+
+    // 2. Both on Native, but source still holding a saved Honcho API key, also blocks merge.
+    sqlx::query("UPDATE user_memory_backends SET backend = 'native' WHERE user_id = $1")
+        .bind(&target)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    store
+        .save_integration(
+            &source_key,
+            &credential_key,
+            "honcho",
+            &SecretString::from("honcho-key-1234"),
+            "1234",
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .merge_into(
+                &source_key,
+                MergeInto {
+                    code: &invite.code,
+                    target: &target,
+                    adopt_external_id: false,
+                    credential_key: &credential_key,
+                },
+            )
+            .await
+            .unwrap(),
+        Merge::ExternalMemory
+    );
+
+    // 3. Clearing the saved Honcho key on source lets the merge succeed with the same unused code.
+    store
+        .delete_integration(&source_key, "honcho")
+        .await
+        .unwrap();
+    assert!(matches!(
+        store
+            .merge_into(
+                &source_key,
+                MergeInto {
+                    code: &invite.code,
+                    target: &target,
+                    adopt_external_id: false,
+                    credential_key: &credential_key,
+                },
+            )
+            .await
+            .unwrap(),
+        Merge::Merged { .. }
+    ));
+}

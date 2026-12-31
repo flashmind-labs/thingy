@@ -1317,4 +1317,113 @@ wire_structs! {
         pub code: String,
         pub expires_at: SystemTime,
     }
+
+    /// The caller's runtime memory backend and Honcho connection settings.
+    /// Never carries the API key itself.
+    pub struct MemoryBackendSettings {
+        pub backend: MemoryBackendKind,
+        /// Honcho API origin, such as `https://api.honcho.dev`.
+        pub honcho_base_url: String,
+        /// Prefix for the caller's Honcho workspace id (`<prefix>-<account-hash>`).
+        pub honcho_workspace_prefix: String,
+        /// Whether completed chat turns upload redacted messages to Honcho sessions.
+        pub honcho_save_messages: bool,
+        /// Per-request HTTP timeout for Honcho calls, in milliseconds.
+        pub honcho_timeout_ms: u32,
+        /// Maximum cosine distance (`0.0..=1.0`) for Honcho conclusion search.
+        pub honcho_max_cosine_distance: f64,
+        /// Whether the caller has a saved Honcho API key.
+        pub honcho_has_key: bool,
+        /// Last four characters of the caller's saved Honcho API key, when set.
+        #[serde(default)]
+        pub honcho_key_last4: Option<String>,
+    }
+
+    /// One portable memory record for JSON export, import and backend migration.
+    pub struct ExportedMemory {
+        pub content: String,
+        #[serde(default)]
+        pub scope: PortableMemoryScope,
+        #[serde(default)]
+        pub category: String,
+        #[serde(default)]
+        pub source: String,
+        #[serde(default)]
+        pub valid_from: Option<String>,
+        #[serde(default)]
+        pub valid_until: Option<String>,
+        #[serde(default)]
+        pub quote: Option<String>,
+        #[serde(default)]
+        pub at: Option<String>,
+        #[serde(default)]
+        pub kind: Option<String>,
+    }
+
+    /// Portable bundle of active memories exported from the caller's memory backend.
+    pub struct MemoryExport {
+        pub version: u32,
+        pub backend: MemoryBackendKind,
+        pub exported_at: String,
+        pub memories: Vec<ExportedMemory>,
+    }
+
+    /// Summary returned after importing or copying memories into the caller's active memory backend.
+    pub struct MemoryImportReport {
+        pub imported: u32,
+        pub skipped_duplicates: u32,
+        /// Memories whose native-only metadata (category, validity dates, quote, kind) is not
+        /// stored by the target backend (such as Honcho conclusions).
+        #[serde(default)]
+        pub omitted_metadata: u32,
+    }
+}
+
+/// Subject of a portable exported memory.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PortableMemoryScope {
+    #[default]
+    User,
+    Machine {
+        id: String,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    Project {
+        name: String,
+    },
+    Account {
+        app: String,
+    },
+}
+
+/// Which memory backend stores and recalls a user's memories.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::Display,
+    strum::EnumString,
+    strum::AsRefStr,
+    strum::IntoStaticStr,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum MemoryBackendKind {
+    /// Thingy's built-in Postgres memory store with history, graph and audit.
+    #[default]
+    Native,
+    /// Honcho v3 workspace, peer and conclusion API.
+    Honcho,
+    /// A backend this app does not know.
+    #[serde(other)]
+    #[strum(disabled)]
+    Unknown,
 }

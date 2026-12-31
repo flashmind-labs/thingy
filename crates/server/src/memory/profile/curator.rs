@@ -127,6 +127,10 @@ impl Drop for CurateClaim {
 /// Starts full memory-relation indexing and profile curation in the background if not already
 /// running; returns whether it started.
 pub fn spawn_curate(app: &Arc<App>, user: &Arc<User>) -> bool {
+    if !user.cached_memory_capabilities().native_background_sweeps {
+        return false;
+    }
+
     let Some(claim) = CurateClaim::take(user.id()) else {
         return false;
     };
@@ -143,7 +147,7 @@ pub fn spawn_curate(app: &Arc<App>, user: &Arc<User>) -> bool {
 
 /// Indexes pending memory relations and runs profile curation after a source read learned new facts.
 pub(super) fn spawn_after_read(app: &Arc<App>, user: &Arc<User>) {
-    if background_paused() {
+    if background_paused() || !user.cached_memory_capabilities().native_background_sweeps {
         return;
     }
 
@@ -163,7 +167,12 @@ pub(super) fn spawn_after_read(app: &Arc<App>, user: &Arc<User>) {
 
 /// Runs profile curation during the background sweep when the user's memories or graph changed.
 pub async fn curate_if_needed(app: &Arc<App>, user: &Arc<User>) {
-    if background_paused() {
+    if background_paused()
+        || !user
+            .memory_capabilities()
+            .await
+            .is_ok_and(|cap| cap.native_background_sweeps)
+    {
         return;
     }
 
@@ -243,6 +252,14 @@ fn due(
 }
 
 async fn index_pending_relations(app: &Arc<App>, user: &Arc<User>, max_batches: usize) -> usize {
+    if !user
+        .memory_capabilities()
+        .await
+        .is_ok_and(|cap| cap.native_background_sweeps)
+    {
+        return 0;
+    }
+
     let mut indexed = 0usize;
 
     for _ in 0..max_batches {
@@ -266,6 +283,14 @@ async fn index_pending_relations(app: &Arc<App>, user: &Arc<User>, max_batches: 
 }
 
 async fn run_curator(app: &Arc<App>, user: &Arc<User>, mode: CurateMode) -> Result<()> {
+    if !user
+        .memory_capabilities()
+        .await
+        .is_ok_and(|cap| cap.native_background_sweeps)
+    {
+        return Ok(());
+    }
+
     let started = Instant::now();
     record_event(
         user.id(),

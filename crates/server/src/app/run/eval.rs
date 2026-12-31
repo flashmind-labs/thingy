@@ -661,6 +661,7 @@ impl App {
                 transitous: self.tools.transitous.clone(),
             },
         );
+        let _ = user.memory_provider().await;
         tools::memory::register(&mut registry, user, &run.session_id, seen.before, None);
         registry.register(Arc::new(chat::ChatSearchTool {
             user: user.clone(),

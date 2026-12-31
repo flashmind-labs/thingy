@@ -284,6 +284,55 @@ impl App {
             });
         }
 
+        let member_user = User::new(&Account::new(id), &self.shared);
+        match member_user.wipe_external_memories().await {
+            Ok(()) => {
+                crate::lock(&self.failed_member_wipes).remove(id);
+            }
+            Err(error) => {
+                let permanent = error
+                    .downcast_ref::<crate::memory::provider::MemoryBackendError>()
+                    .is_some_and(
+                        crate::memory::provider::MemoryBackendError::is_permanent_for_wipe,
+                    );
+                if permanent {
+                    crate::lock(&self.failed_member_wipes).remove(id);
+                    log::warn!(
+                        "external memory target permanently unusable during member deletion; deleting local rows; user={id} error={error:#}"
+                    );
+                } else {
+                    let repeated = {
+                        let now = std::time::Instant::now();
+                        let window = std::time::Duration::from_secs(600);
+                        let mut guard = crate::lock(&self.failed_member_wipes);
+                        guard.retain(|_, at| now.duration_since(*at) < window);
+                        if guard.remove(id).is_some() {
+                            true
+                        } else {
+                            if guard.len() >= 256 {
+                                guard.clear();
+                            }
+                            guard.insert(id.to_owned(), now);
+                            false
+                        }
+                    };
+
+                    if repeated {
+                        log::warn!(
+                            "proceeding with local member deletion after repeated external memory wipe failure; user={id} error={error:#}"
+                        );
+                    } else {
+                        log::warn!(
+                            "external memory wipe failed before member deletion; user={id} error={error:#}"
+                        );
+                        return Err(ApiError::bad_request(format!(
+                            "unable to wipe external memory workspace before deleting member data ({error}); repeat delete to remove local data anyway"
+                        )));
+                    }
+                }
+            }
+        }
+
         self.store.delete_member(id).await?;
         crate::write(&self.picked).remove(&Seat::Member(id.to_owned()));
         log::info!("a removed person's data was deleted; user={id}");

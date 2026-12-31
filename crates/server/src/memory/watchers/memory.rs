@@ -53,6 +53,14 @@ impl Watcher for MemoryWatcher {
         }
 
         let user = review.user;
+        if !user
+            .memory_capabilities()
+            .await
+            .is_ok_and(|cap| cap.native_background_sweeps)
+        {
+            return Ok(());
+        }
+
         let machines = user.nodes().await?;
         let known = known(review).await?;
         let mut system = format!("{INTRO}\n{LEARN_RULES}\n{SCOPES}");

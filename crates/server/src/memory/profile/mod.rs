@@ -90,6 +90,10 @@ fn running() -> MutexGuard<'static, HashSet<(String, Target)>> {
 
 /// Reads, in the background, each unread source or service behind the connected `slugs`.
 pub fn spawn(app: &Arc<App>, user: &Arc<User>, slugs: &[String]) {
+    if !user.cached_memory_capabilities().native_background_sweeps {
+        return;
+    }
+
     for target in targets(slugs) {
         let Some(claim) = Claim::take(user, target.clone()) else {
             continue;
@@ -102,6 +106,14 @@ pub fn spawn(app: &Arc<App>, user: &Arc<User>, slugs: &[String]) {
 /// Rereads each source or service behind `slugs` from the start, dropping its notes; returns the
 /// targets started.
 pub async fn reread(app: &Arc<App>, user: &Arc<User>, slugs: &[String]) -> Result<Vec<Target>> {
+    if !user
+        .memory_capabilities()
+        .await
+        .is_ok_and(|cap| cap.native_background_sweeps)
+    {
+        return Ok(Vec::new());
+    }
+
     let mut started = Vec::new();
 
     for target in targets(slugs) {
@@ -118,6 +130,14 @@ pub async fn reread(app: &Arc<App>, user: &Arc<User>, slugs: &[String]) -> Resul
 }
 
 async fn read_target(app: Arc<App>, user: Arc<User>, target: Target, claim: Claim) {
+    if !user
+        .memory_capabilities()
+        .await
+        .is_ok_and(|cap| cap.native_background_sweeps)
+    {
+        return;
+    }
+
     match target {
         Target::Dedicated(source) => read_dedicated(app, user, source, claim).await,
         Target::Service(service) => read_service(app, user, service, claim).await,

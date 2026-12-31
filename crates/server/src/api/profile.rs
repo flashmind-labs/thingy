@@ -1,6 +1,6 @@
 //! User profile and people profiles.
 
-use super::{Reply, found};
+use super::{Reply, found, memories::memory_err};
 use crate::{api::router::Cx, memory::profile::curator, protocol::*};
 
 const MAX_TEXT: usize = 400;
@@ -13,7 +13,7 @@ const MAX_FACTS: usize = 30;
 const MAX_RELATIONS: usize = 30;
 
 pub(super) async fn get_user_profile(cx: Cx, _: GetUserProfile) -> Reply<UserProfile> {
-    Ok(cx.user.user_profile().await?)
+    cx.user.user_profile().await.map_err(memory_err)
 }
 
 pub(super) async fn upsert_profile_entry(cx: Cx, req: UpsertProfileEntry) -> Reply<ProfileEntry> {
@@ -41,17 +41,22 @@ pub(super) async fn upsert_profile_entry(cx: Cx, req: UpsertProfileEntry) -> Rep
         )));
     }
 
-    Ok(cx
-        .user
+    cx.user
         .save_user_profile_entry(req.id.as_deref(), req.section, text, detail)
-        .await?)
+        .await
+        .map_err(memory_err)
 }
 
 pub(super) async fn delete_profile_entry(
     cx: Cx,
     DeleteProfileEntry { id }: DeleteProfileEntry,
 ) -> Reply<()> {
-    found(cx.user.remove_user_profile_entry(&id).await?)
+    found(
+        cx.user
+            .remove_user_profile_entry(&id)
+            .await
+            .map_err(memory_err)?,
+    )
 }
 
 pub(super) async fn upsert_person_profile(
@@ -143,8 +148,7 @@ pub(super) async fn upsert_person_profile(
         });
     }
 
-    Ok(cx
-        .user
+    cx.user
         .save_user_person_profile(
             req.id.as_deref(),
             req.entity_id,
@@ -155,17 +159,30 @@ pub(super) async fn upsert_person_profile(
             &facts,
             &relations,
         )
-        .await?)
+        .await
+        .map_err(memory_err)
 }
 
 pub(super) async fn delete_person_profile(
     cx: Cx,
     DeletePersonProfile { id }: DeletePersonProfile,
 ) -> Reply<()> {
-    found(cx.user.remove_user_person_profile(&id).await?)
+    found(
+        cx.user
+            .remove_user_person_profile(&id)
+            .await
+            .map_err(memory_err)?,
+    )
 }
 
 pub(super) async fn curate_user_profile(cx: Cx, _: CurateUserProfile) -> Reply<UserProfile> {
+    let caps = cx.user.memory_capabilities().await.map_err(memory_err)?;
+    if !caps.native_background_sweeps {
+        return Err(ApiError::bad_request(
+            "profile curation requires the native memory backend",
+        ));
+    }
+
     curator::spawn_curate(&cx.app, &cx.user);
-    Ok(cx.user.user_profile().await?)
+    cx.user.user_profile().await.map_err(memory_err)
 }

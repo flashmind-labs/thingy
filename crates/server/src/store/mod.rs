@@ -62,6 +62,7 @@ mod listeners;
 mod location;
 mod members;
 mod memories;
+mod memory_backends;
 mod merge;
 mod messages;
 mod nodes;
@@ -117,6 +118,14 @@ pub(crate) use memories::{
     Candidates, Improvement, Moved, ObservationWrite, Pick, UndoOutcome, time_text,
 };
 pub use memories::{Fact, Scope, Scored, Superseded, WORDS, WORDS_32, WordEmbedder};
+pub(crate) use memory_backends::HONCHO_INTEGRATION_PROVIDER;
+pub use memory_backends::{
+    DEFAULT_HONCHO_BASE_URL, DEFAULT_HONCHO_MAX_COSINE_DISTANCE, DEFAULT_HONCHO_SAVE_MESSAGES,
+    DEFAULT_HONCHO_TIMEOUT_MS, DEFAULT_HONCHO_WORKSPACE_PREFIX, HonchoTarget,
+    MAX_HONCHO_TIMEOUT_MS, MIN_HONCHO_TIMEOUT_MS, MemoryBackendRow, honcho_key_fingerprint,
+    same_honcho_origin, validate_honcho_base_url, validate_honcho_max_cosine_distance,
+    validate_honcho_timeout_ms, validate_honcho_workspace_prefix,
+};
 pub use merge::{Invite, Inviter, Merge, MergeInto};
 pub use messages::{Role, Step, StepBody, StepThought, StoredBody, StoredMessage, TurnRecord};
 pub use nodes::{NewNode, NodeRow};

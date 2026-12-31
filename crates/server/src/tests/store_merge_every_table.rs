@@ -177,6 +177,7 @@ const BOTH: &[&str] = &[
     "INSERT INTO model_calls (user_id, chat_id, run_id, model, provider) VALUES ($1, '{chat}', 'run', 'm', 'P')",
     "INSERT INTO agent_log (user_id, agent, action) VALUES ($1, 'other', 'chat_titled')",
     "INSERT INTO model_privacy (user_id, zdr, deny_data_collection) VALUES ($1, true, true)",
+    "INSERT INTO user_memory_backends (user_id, backend) VALUES ($1, 'native')",
     "INSERT INTO server_members (user_id, name) VALUES ($1, '{t}')",
     "INSERT INTO member_settings (user_id, key, value) VALUES ($1, 'chat_model', '\"{t}\"')",
     "INSERT INTO provider_routing (user_id, model, routing) VALUES ($1, 'vendor/model', '{}')",
@@ -278,6 +279,7 @@ const DROPPED: &[(&str, i64)] = &[
     ("profile_curation", 1),
     ("provider_routing", 1),
     ("model_privacy", 1),
+    ("user_memory_backends", 1),
     // Only a person who joins no other account has these.
     ("server_members", 1),
     ("member_settings", 1),

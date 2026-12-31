@@ -16,6 +16,7 @@ mod machines;
 mod mcp;
 mod mcp_config;
 mod memories;
+mod memory_backend;
 mod onepassword;
 mod places;
 mod profile;
@@ -41,8 +42,12 @@ use crate::{
         tailscale::{Install as TailscaleInstall, Tailscale},
     },
     cached::Cached,
-    memory::memories::{COMPACT_SWEEP, PROFILE_SWEEP},
-    memory::starters::Cached as CachedStarters,
+    config::MemoryDefaultsConfig,
+    memory::{
+        memories::{COMPACT_SWEEP, PROFILE_SWEEP},
+        provider::MemoryProvider,
+        starters::Cached as CachedStarters,
+    },
     protocol::SharedUse,
     store::{Account, Feed, Store},
     tools::{search::SearchTool, server_shell},
@@ -99,6 +104,12 @@ pub struct User {
     user_composio: Cached<Option<Arc<Composio>>>,
     /// The same for search on their own Firecrawl key.
     user_firecrawl: Cached<Option<Arc<SearchTool>>>,
+    /// Active per-user memory provider (`Native` default or `Honcho`).
+    user_memory_provider: Cached<Arc<dyn MemoryProvider>>,
+    /// Serializes backend and Honcho credential updates without holding a lock across `.await`.
+    pub(super) memory_backend_owner: thingy_proto::owner::Owner<()>,
+    /// Server-wide `[memory]` defaults for unconfigured accounts.
+    memory_defaults: Arc<RwLock<MemoryDefaultsConfig>>,
     /// What the user's 1Password Service Account token lists.
     user_onepassword: Cached<Arc<onepassword::Listing>>,
     /// Files memories under a category; without it they stay unfiled.
@@ -141,6 +152,7 @@ pub(crate) struct Shared {
     pub composio_callback_url: Option<String>,
     pub credential_key: Arc<crate::account::credentials::CredentialKey>,
     pub decision: Arc<RwLock<Option<Arc<DecisionTool>>>>,
+    pub memory_defaults: Arc<RwLock<MemoryDefaultsConfig>>,
     pub desktops: Arc<crate::app::desktop::Desktops>,
     /// Where Rayfish is on this server, when it has it.
     pub rayfish: Option<RayfishInstall>,
@@ -167,6 +179,9 @@ impl User {
             credential_key: shared.credential_key.clone(),
             user_composio: Cached::default(),
             user_firecrawl: Cached::default(),
+            user_memory_provider: Cached::default(),
+            memory_backend_owner: thingy_proto::owner::Owner::new(),
+            memory_defaults: shared.memory_defaults.clone(),
             user_onepassword: Cached::default(),
             decision: shared.decision.clone(),
             mcp: Arc::default(),
@@ -220,6 +235,7 @@ impl User {
                 composio_callback_url: None,
                 credential_key: Arc::new(crate::account::credentials::CredentialKey::random()),
                 decision: Arc::new(RwLock::new(None)),
+                memory_defaults: Arc::default(),
                 desktops: Arc::default(),
                 rayfish: None,
                 tailscale,
@@ -246,6 +262,7 @@ impl User {
                 composio_callback_url: None,
                 credential_key: Arc::new(crate::account::credentials::CredentialKey::random()),
                 decision: Arc::new(RwLock::new(None)),
+                memory_defaults: Arc::default(),
                 desktops: Arc::default(),
                 rayfish: None,
                 tailscale: None,
@@ -372,7 +389,13 @@ impl User {
                         .filter(|server| server.connected)
                         .map(|server| server.id)
                         .collect();
-                    crate::memory::profile::spawn(&tools_app, &user, &connected);
+                    if user
+                        .memory_capabilities()
+                        .await
+                        .is_ok_and(|cap| cap.native_background_sweeps)
+                    {
+                        crate::memory::profile::spawn(&tools_app, &user, &connected);
+                    }
                 }
             }
         });
@@ -381,7 +404,12 @@ impl User {
         tokio::spawn(async move {
             loop {
                 let queued = user.take_profile_queue();
-                if !queued.is_empty() {
+                if !queued.is_empty()
+                    && user
+                        .memory_capabilities()
+                        .await
+                        .is_ok_and(|cap| cap.native_background_sweeps)
+                {
                     crate::memory::profile::spawn(&scan_app, &user, &queued);
                 }
 
@@ -432,6 +460,13 @@ impl User {
             ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
             while user.tick(&mut ticks).await {
+                if !user
+                    .memory_capabilities()
+                    .await
+                    .is_ok_and(|cap| cap.native_background_sweeps)
+                {
+                    continue;
+                }
                 crate::memory::profile::curator::curate_if_needed(&app, &user).await;
             }
         });

@@ -48,6 +48,14 @@ impl User {
         idle: Duration,
         within: Option<Duration>,
     ) -> Result<Merged> {
+        if !self
+            .memory_capabilities()
+            .await
+            .is_ok_and(|cap| cap.native_background_sweeps)
+        {
+            return Ok(Merged::default());
+        }
+
         let zone = self.zone().await;
         let now = Utc::now();
         let quiet_since = now - idle;

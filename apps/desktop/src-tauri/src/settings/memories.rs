@@ -12,13 +12,18 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tauri::State;
-use thingy_desktop_core::error::{known, worded};
+use tauri::{AppHandle, Manager, State};
+use thingy_desktop_core::{
+    chat::files,
+    error::{known, worded},
+};
 use thingy_proto::{
-    ClearMemories, DeleteMemory, GetRecallSensitivity, ListMemoryAudit, ListMemoryGraph,
-    ListMemoryHistory, ListMemoryImprovements, ListMemoryReads, MemoryAudit, MemoryImprovement,
-    MemoryLink, MemoryRead, MemoryVersion, MergeMemoryEntities, PauseMemoryImprovement,
-    PreviewMemories, RecallSensitivity, SetRecallSensitivity, StartMemoryImprovement,
+    ClearMemories, CopyMemoriesFromBackend, DeleteMemory, ExportMemories, ExportedMemory,
+    GetMemoryBackend, GetRecallSensitivity, ImportMemories, ListMemoryAudit, ListMemoryGraph,
+    ListMemoryHistory, ListMemoryImprovements, ListMemoryReads, MemoryAudit, MemoryBackendKind,
+    MemoryBackendSettings, MemoryExport, MemoryImportReport, MemoryImprovement, MemoryLink,
+    MemoryRead, MemoryVersion, MergeMemoryEntities, PauseMemoryImprovement, PreviewMemories,
+    RecallSensitivity, SecretText, SetMemoryBackend, SetRecallSensitivity, StartMemoryImprovement,
     UndoMemoryImprovement, UpdateMemory, UpdateMemoryRelation,
 };
 use uuid::Uuid;
@@ -259,4 +264,108 @@ pub async fn set_recall_sensitivity(
     sensitivity: RecallSensitivity,
 ) -> Result<RecallSensitivity> {
     worded(thingy.call(SetRecallSensitivity { sensitivity }).await)
+}
+
+#[derive(Serialize)]
+pub struct SavedMemoryExport {
+    pub path: String,
+    pub backend: MemoryBackendKind,
+    pub count: usize,
+}
+
+#[tauri::command]
+pub async fn get_memory_backend(thingy: Service<'_>) -> Result<MemoryBackendSettings> {
+    thingy.call(GetMemoryBackend {}).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+#[allow(clippy::too_many_arguments)]
+pub async fn set_memory_backend(
+    thingy: Service<'_>,
+    backend: MemoryBackendKind,
+    honcho_base_url: Option<String>,
+    honcho_workspace_prefix: Option<String>,
+    honcho_save_messages: Option<bool>,
+    honcho_timeout_ms: Option<u32>,
+    honcho_max_cosine_distance: Option<f64>,
+    api_key: Option<String>,
+    clear_api_key: Option<bool>,
+) -> Result<MemoryBackendSettings> {
+    thingy
+        .call(SetMemoryBackend {
+            backend,
+            honcho_base_url,
+            honcho_workspace_prefix,
+            honcho_save_messages,
+            honcho_timeout_ms,
+            honcho_max_cosine_distance,
+            api_key: api_key.map(SecretText::new),
+            clear_api_key: clear_api_key.unwrap_or(false),
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn export_memories(thingy: Service<'_>) -> Result<MemoryExport> {
+    thingy.call(ExportMemories {}).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_memory_export(
+    app: AppHandle,
+    thingy: Service<'_>,
+    today: String,
+) -> Result<SavedMemoryExport> {
+    let bundle = thingy.call(ExportMemories {}).await?;
+    let count = bundle.memories.len();
+    let backend = bundle.backend;
+    let backend_tag = match backend {
+        MemoryBackendKind::Honcho => "honcho",
+        MemoryBackendKind::Native | MemoryBackendKind::Unknown => "native",
+    };
+    let day: String = today
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(16)
+        .collect();
+    let filename = if day.is_empty() {
+        format!("thingy-memories-{backend_tag}.json")
+    } else {
+        format!("thingy-memories-{backend_tag}-{day}.json")
+    };
+    let mut bytes = serde_json::to_vec_pretty(&bundle).map_err(anyhow::Error::from)?;
+    bytes.push(b'\n');
+    let downloads = app.path().download_dir().map_err(anyhow::Error::from)?;
+    let target_name = filename.clone();
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        files::save_download(&downloads, &target_name, Some("application/json"), &bytes)
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
+    let display_path = saved
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|name| format!("Downloads/{name}"))
+        .unwrap_or(filename);
+    Ok(SavedMemoryExport {
+        path: display_path,
+        backend,
+        count,
+    })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn import_memories(
+    thingy: Service<'_>,
+    memories: Vec<ExportedMemory>,
+) -> Result<MemoryImportReport> {
+    thingy.call(ImportMemories { memories }).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn copy_memories_from_backend(
+    thingy: Service<'_>,
+    source: MemoryBackendKind,
+) -> Result<MemoryImportReport> {
+    thingy.call(CopyMemoriesFromBackend { source }).await
 }

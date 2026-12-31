@@ -356,6 +356,14 @@ async fn reembed_memories(app: &Arc<App>, only: Option<&str>) -> Result<Vec<Stri
     let mut lines = Vec::new();
 
     for user in &users {
+        if !user
+            .memory_capabilities()
+            .await
+            .is_ok_and(|cap| cap.embedding_models)
+        {
+            lines.push(format!("{}: skipped (external memory backend)", user.id()));
+            continue;
+        }
         user.reembed_memories().await?;
         let settings = user.embedding_settings().await?;
         let line = match settings.moving {

@@ -593,6 +593,7 @@ async fn tools(user: &Arc<User>, rows: &[EventRow]) -> Vec<Arc<dyn Tool>> {
                 .is_some_and(|app| apps.contains(&app))
         })
         .collect();
+    let _ = user.memory_provider().await;
     let mut tools = markdown::wrap(reads);
     tools.push(recall_tool(user));
     tools

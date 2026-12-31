@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openDesktop } from "./harness.ts";
+import { openDesktop, openSettings } from "./harness.ts";
 
 test("memories search, navigation and edits preserve the active draft", async ({ page }) => {
   const memories = Array.from({ length: 100 }, (_, i) => ({ id: `memory-${i}`, content: `Memory ${i}`, category: "General", source: "user", updated: "2026-01-01", valid_from: null, valid_until: null, quote: null }));
@@ -144,4 +144,202 @@ test("memories groups scopes and imports into compact dropdowns and keeps the gr
   await expect(showFacts).not.toBeChecked();
   await showFacts.check();
   await expect(page.getByText("3 nodes · 2 links")).toBeVisible();
+});
+
+test("settings memory backend exports, imports, migrates safely with key removal and keeps Memories resilient under Honcho", async ({ page }) => {
+  const nativeMemories = [
+    { id: "m1", content: "Works on Thingy", category: "Work", source: "learned", updated: "2026-01-04", valid_from: null, valid_until: null, quote: null },
+    { id: "m2", content: "Prefers oat milk", category: "Preferences", source: "user", updated: "2026-01-02", valid_from: null, valid_until: "2030-12-31", quote: null },
+  ];
+  const nativeBackend = {
+    backend: "native",
+    honcho_base_url: "https://api.honcho.dev",
+    honcho_workspace_prefix: "thingy",
+    honcho_save_messages: true,
+    honcho_timeout_ms: 5000,
+    honcho_max_cosine_distance: 0.65,
+    honcho_has_key: false,
+    honcho_key_last4: null,
+  };
+  const honchoBackend = {
+    ...nativeBackend,
+    backend: "honcho",
+    honcho_base_url: "https://honcho.example.test",
+    honcho_workspace_prefix: "team_mem",
+    honcho_save_messages: false,
+    honcho_has_key: true,
+    honcho_key_last4: "4321",
+  };
+  const nativeWithKey = {
+    ...honchoBackend,
+    backend: "native",
+  };
+  const nativeCleared = {
+    ...nativeWithKey,
+    honcho_has_key: false,
+    honcho_key_last4: null,
+  };
+
+  await openDesktop(page, {
+    settings: {
+      name: "build-box",
+      version: "0.1",
+      autostart: false,
+      notice_voice: "off",
+      send_on_pause: false,
+      mac: false,
+      mac_access: { commands: false, screen: false },
+      show_avatar: true,
+    },
+    list_devices: { devices: [], server: "answered" },
+    status: { link: "linked", signed_out: false, server: true, live: false, session: null },
+    list_memories: nativeMemories,
+    list_memory_scopes: [{ id: "m1", scope: { kind: "project", name: "thingy" } }],
+    list_memory_reads: [],
+    list_memory_history: [],
+    get_memory_backend: nativeBackend,
+    save_memory_export: { path: "Downloads/thingy-memories-native-2026-01-04.json", backend: "native", count: 2 },
+    set_memory_backend: honchoBackend,
+    copy_memories_from_backend: { imported: 2, skipped_duplicates: 0, omitted_metadata: 2 },
+    import_memories: { imported: 1, skipped_duplicates: 1, omitted_metadata: 0 },
+  });
+
+  // Memories view shows List, Graph and Improve on Built-in, with no noisy Storage tab.
+  await page.evaluate(() => window.__navigation.open("memories"));
+  await expect(page.getByRole("button", { name: "Graph", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Improve", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Storage", exact: true })).toHaveCount(0);
+  await expect(page.getByText("Prefers oat milk")).toBeVisible();
+
+  // A transient reload failure on the SAME backend shows the error banner without wiping already-loaded items.
+  await page.evaluate(() => window.__navigation.rejectWith("list_memories", "Temporary database timeout"));
+  await page.evaluate(() => window.__navigation.open("memories"));
+  await expect(page.getByText(/Temporary database timeout/)).toBeVisible();
+  await expect(page.getByText("Prefers oat milk")).toBeVisible();
+  await page.evaluate(() => window.__navigation.acceptAgain("list_memories"));
+
+  // Open Settings > General > Memories.
+  const sheet = await openSettings(page);
+  const memGroup = sheet.getByRole("group", { name: "Memories" });
+  await expect(memGroup.getByText("Memory backend", { exact: true })).toBeVisible();
+
+  // Export JSON invokes save_memory_export (bypassing blob: navigation guard on desktop).
+  await memGroup.getByRole("button", { name: "Export JSON", exact: true }).click();
+  await expect(memGroup.getByText(/Exported 2 memories from Built-in to Downloads\/thingy-memories-native-2026-01-04\.json\./)).toBeVisible();
+  expect(await page.evaluate(() => window.__navigation.calls().filter(c => c.command === "save_memory_export").length)).toBe(1);
+
+  // Switch Built-in -> Honcho with "Copy memories from Built-in into Honcho after switching" checked,
+  // while list_memories rejects on Honcho: Built-in memories MUST clear on backend switch (`Forget all…` hidden).
+  await page.evaluate(() => window.__navigation.rejectWith("list_memories", "Honcho rejected the API key"));
+  await memGroup.getByRole("radio", { name: "Honcho", exact: true }).click();
+  await memGroup.getByLabel("Honcho API key").fill("mock-key-4321");
+  await memGroup.getByLabel("Honcho base URL").fill("https://honcho.example.test");
+  await memGroup.getByLabel("Workspace prefix").fill("team_mem");
+  await memGroup.getByRole("checkbox", { name: /Sync redacted chat turns/ }).uncheck();
+  const copyToHoncho = memGroup.getByRole("checkbox", { name: /Copy memories from Built-in into Honcho after switching/ });
+  await copyToHoncho.check();
+
+  await page.evaluate(next => window.__navigation.respond("get_memory_backend", next), honchoBackend);
+  await memGroup.getByRole("button", { name: "Switch to Honcho", exact: true }).click();
+  await expect(memGroup.getByText(/Switched to Honcho\. Copied from Built-in: 2 memories/)).toBeVisible();
+  expect(await page.evaluate(() => window.__navigation.calls().find(c => c.command === "set_memory_backend")?.args)).toEqual({
+    backend: "honcho",
+    honcho_base_url: "https://honcho.example.test",
+    honcho_workspace_prefix: "team_mem",
+    honcho_save_messages: false,
+    honcho_timeout_ms: null,
+    honcho_max_cosine_distance: null,
+    api_key: "mock-key-4321",
+    clear_api_key: false,
+  });
+  expect(await page.evaluate(() => window.__navigation.calls().find(c => c.command === "copy_memories_from_backend")?.args)).toEqual({
+    source: "native",
+  });
+
+  // Import JSON parses a portable export file and uploads >500 entries oldest-chunk-first
+  // so Honcho's insertion timestamps preserve multi-chunk chronological recency.
+  const fileInput = memGroup.getByLabel("Import memories JSON file");
+  const largeExportMemories = Array.from({ length: 620 }, (_, i) => ({
+    content: `Imported note #${i}`,
+    scope: i === 0 ? { kind: "project", name: "thingy" } : { kind: "user" },
+    at: i < 500 ? "2026-06-01T10:00:00Z" : "2024-01-01T10:00:00Z",
+  }));
+  await fileInput.setInputFiles({
+    name: "backup.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({
+      version: 1,
+      backend: "native",
+      exported_at: "2026-01-05T10:00:00Z",
+      memories: largeExportMemories,
+    })),
+  });
+  await expect(memGroup.getByText(/Imported into Honcho: 2 memories \(2 duplicates skipped\)\./)).toBeVisible();
+  const importBatches = await page.evaluate(() =>
+    window.__navigation
+      .calls()
+      .filter(c => c.command === "import_memories")
+      .map(c => {
+        const list = (c.args as { memories: Array<{ content: string }> }).memories;
+        return { len: list.length, first: list[0]?.content, last: list[list.length - 1]?.content };
+      }),
+  );
+  expect(importBatches).toEqual([
+    { len: 120, first: "Imported note #500", last: "Imported note #619" },
+    { len: 500, first: "Imported note #0", last: "Imported note #499" },
+  ]);
+
+  // Close Settings and check Memories under Honcho while list_memories rejects:
+  // Built-in memories were cleared on switch, and Graph, Improve and inline Edit stay hidden.
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => window.__navigation.open("memories"));
+  await expect(page.getByText(/Honcho rejected the API key/)).toBeVisible();
+  await expect(page.getByText("Prefers oat milk")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Graph", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Improve", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Forget all…" })).toHaveCount(0);
+  await page.evaluate(() => window.__navigation.acceptAgain("list_memories"));
+
+  // Reopen Settings and switch Honcho -> Built-in with BOTH "Remove saved Honcho API key" and
+  // "Copy memories from Honcho into Built-in after switching" checked: verifies key is cleared AFTER copy!
+  const sheetAgain = await openSettings(page);
+  const memGroupAgain = sheetAgain.getByRole("group", { name: "Memories" });
+  await memGroupAgain.getByRole("radio", { name: "Built-in", exact: true }).click();
+  await memGroupAgain.getByRole("checkbox", { name: /Remove saved Honcho API key/ }).check();
+  await memGroupAgain.getByRole("checkbox", { name: /Copy memories from Honcho into Built-in after switching/ }).check();
+
+  await page.evaluate(
+    ([keepKey, cleared]) => {
+      const baseInvoke = window.__TAURI__.core.invoke;
+      window.__TAURI__.core.invoke = async <T>(called: string, args?: Record<string, unknown>) => {
+        if (called === "set_memory_backend" && args?.backend === "native") {
+          window.__navigation.respond("set_memory_backend", args.clear_api_key === true ? cleared : keepKey);
+        }
+        return baseInvoke<T>(called, args);
+      };
+    },
+    [nativeWithKey, nativeCleared],
+  );
+  await memGroupAgain.getByRole("button", { name: "Switch to Built-in", exact: true }).click();
+  await expect(memGroupAgain.getByText(/Switched to Built-in\. Copied from Honcho: 2 memories/)).toBeVisible();
+
+  const sequence = await page.evaluate(() =>
+    window.__navigation
+      .calls()
+      .filter(c => c.command === "set_memory_backend" || c.command === "copy_memories_from_backend")
+      .slice(-3)
+      .map(c => ({ command: c.command, args: c.args })),
+  );
+  expect(sequence[0]).toMatchObject({
+    command: "set_memory_backend",
+    args: { backend: "native", clear_api_key: false },
+  });
+  expect(sequence[1]).toEqual({
+    command: "copy_memories_from_backend",
+    args: { source: "honcho" },
+  });
+  expect(sequence[2]).toMatchObject({
+    command: "set_memory_backend",
+    args: { backend: "native", clear_api_key: true },
+  });
 });

@@ -4,7 +4,12 @@ use super::{ApiError, Reply, found};
 use crate::{
     account::user::Recall,
     api::router::Cx,
-    memory::{memories::mentioned_span, profile, skills},
+    memory::{
+        memories::mentioned_span,
+        profile,
+        provider::{MemoryBackendError, UnsupportedMemoryOperation},
+        skills,
+    },
     protocol::*,
     store::{Scope, SkillPatch, SkillRow},
 };
@@ -12,8 +17,52 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use std::collections::HashMap;
 use uuid::Uuid;
 
+pub(super) fn memory_err(error: anyhow::Error) -> ApiError {
+    if let Some(unsupported) = error.downcast_ref::<UnsupportedMemoryOperation>() {
+        return ApiError::bad_request(unsupported.to_string());
+    }
+
+    if let Some(backend) = error.downcast_ref::<MemoryBackendError>() {
+        return ApiError::bad_request(backend.to_string());
+    }
+
+    ApiError::from(error)
+}
+
+pub(super) async fn get_memory_backend(
+    cx: Cx,
+    _: GetMemoryBackend,
+) -> Reply<MemoryBackendSettings> {
+    cx.user.memory_backend_settings().await
+}
+
+pub(super) async fn set_memory_backend(
+    cx: Cx,
+    req: SetMemoryBackend,
+) -> Reply<MemoryBackendSettings> {
+    cx.user.set_memory_backend(req).await
+}
+
+pub(super) async fn export_memories(cx: Cx, _: ExportMemories) -> Reply<MemoryExport> {
+    cx.user.export_memories().await
+}
+
+pub(super) async fn import_memories(
+    cx: Cx,
+    ImportMemories { memories }: ImportMemories,
+) -> Reply<MemoryImportReport> {
+    cx.user.import_memories(memories).await
+}
+
+pub(super) async fn copy_memories_from_backend(
+    cx: Cx,
+    CopyMemoriesFromBackend { source }: CopyMemoriesFromBackend,
+) -> Reply<MemoryImportReport> {
+    cx.user.copy_memories_from_backend(source).await
+}
+
 pub(super) async fn list_memories(cx: Cx, _: ListMemories) -> Reply<Vec<Memory>> {
-    Ok(cx.user.list_memories().await?)
+    cx.user.list_memories().await.map_err(memory_err)
 }
 
 pub(super) async fn preview_memories(
@@ -26,8 +75,9 @@ pub(super) async fn preview_memories(
         span: mentioned_span(&draft, Utc::now(), cx.user.zone().await),
         chat: None,
         compacted: None,
+        has_prior_turns: false,
     };
-    let matches = cx.user.prompt_memories(&recall).await?;
+    let matches = cx.user.prompt_memories(&recall).await.map_err(memory_err)?;
 
     Ok(matches
         .into_iter()
@@ -37,13 +87,24 @@ pub(super) async fn preview_memories(
 }
 
 pub(super) async fn list_memory_reads(cx: Cx, _: ListMemoryReads) -> Reply<Vec<MemoryRead>> {
-    let (rows, servers) = tokio::try_join!(cx.user.memory_rows(), cx.user.mcp_servers())?;
+    if !cx
+        .user
+        .memory_capabilities()
+        .await
+        .map_err(memory_err)?
+        .native_background_sweeps
+    {
+        return Ok(Vec::new());
+    }
+
+    let (rows, servers) =
+        tokio::try_join!(cx.user.memory_rows(), cx.user.mcp_servers()).map_err(memory_err)?;
     Ok(profile::memory_reads(&rows, &servers))
 }
 
 /// A memory about a machine whose node row is gone has no name.
 pub(super) async fn list_memory_scopes(cx: Cx, _: ListMemoryScopes) -> Reply<Vec<ScopedMemory>> {
-    let rows = cx.user.memory_rows().await?;
+    let rows = cx.user.memory_rows().await.map_err(memory_err)?;
     let machines = rows
         .iter()
         .any(|row| matches!(row.scope, Scope::Machine(_)));
@@ -81,14 +142,15 @@ pub(super) async fn list_memory_history(cx: Cx, _: ListMemoryHistory) -> Reply<V
     Ok(cx
         .user
         .all_memory_history()
-        .await?
+        .await
+        .map_err(memory_err)?
         .into_iter()
         .map(MemoryVersion::from)
         .collect())
 }
 
 pub(super) async fn delete_memory(cx: Cx, DeleteMemory { id }: DeleteMemory) -> Reply<()> {
-    found(cx.user.forget(&id).await?)
+    found(cx.user.forget(&id).await.map_err(memory_err)?)
 }
 
 /// The new text is embedded on the next lookup.
@@ -99,11 +161,16 @@ pub(super) async fn update_memory(cx: Cx, UpdateMemory { id, content }: UpdateMe
         return Err(ApiError::bad_request("memory text must be 1 to 4000 bytes"));
     }
 
-    found(cx.user.edit_memory(&id, content).await?)
+    found(
+        cx.user
+            .edit_memory(&id, content)
+            .await
+            .map_err(memory_err)?,
+    )
 }
 
 pub(super) async fn clear_memories(cx: Cx, _: ClearMemories) -> Reply<u64> {
-    Ok(cx.user.forget_all().await?)
+    cx.user.forget_all().await.map_err(memory_err)
 }
 
 fn skill_view(row: SkillRow) -> Skill {
@@ -224,7 +291,7 @@ pub(super) async fn get_embedding_settings(
     cx: Cx,
     _: GetEmbeddingSettings,
 ) -> Reply<EmbeddingSettings> {
-    Ok(cx.user.embedding_settings().await?)
+    cx.user.embedding_settings().await.map_err(memory_err)
 }
 
 /// Picks the caller's embedding model and starts moving their memories to it.
@@ -232,7 +299,7 @@ pub(super) async fn set_embedding_model(
     cx: Cx,
     SetEmbeddingModel { model }: SetEmbeddingModel,
 ) -> Reply<EmbeddingSettings> {
-    let settings = cx.user.embedding_settings().await?;
+    let settings = cx.user.embedding_settings().await.map_err(memory_err)?;
 
     if let Some(model) = &model
         && !settings.models.iter().any(|choice| choice.id == *model)
@@ -252,8 +319,11 @@ pub(super) async fn set_embedding_model(
         ));
     }
 
-    cx.user.set_embedding_model(model.as_deref()).await?;
-    Ok(cx.user.embedding_settings().await?)
+    cx.user
+        .set_embedding_model(model.as_deref())
+        .await
+        .map_err(memory_err)?;
+    cx.user.embedding_settings().await.map_err(memory_err)
 }
 
 /// Starts the caller's failed move again.
@@ -261,12 +331,12 @@ pub(super) async fn retry_embedding_move(
     cx: Cx,
     _: RetryEmbeddingMove,
 ) -> Reply<EmbeddingSettings> {
-    cx.user.retry_embedding_move().await?;
-    Ok(cx.user.embedding_settings().await?)
+    cx.user.retry_embedding_move().await.map_err(memory_err)?;
+    cx.user.embedding_settings().await.map_err(memory_err)
 }
 
 pub(super) async fn list_memory_graph(cx: Cx, _: ListMemoryGraph) -> Reply<Vec<MemoryLink>> {
-    Ok(cx.user.memory_graph().await?)
+    cx.user.memory_graph().await.map_err(memory_err)
 }
 
 pub(super) async fn update_memory_relation(cx: Cx, req: UpdateMemoryRelation) -> Reply<()> {
@@ -284,7 +354,8 @@ pub(super) async fn update_memory_relation(cx: Cx, req: UpdateMemoryRelation) ->
     if !cx
         .user
         .relabel_memory(&req.id, &req.previous, label)
-        .await?
+        .await
+        .map_err(memory_err)?
     {
         return Err(ApiError::Conflict {
             message: "This memory changed. Refresh the graph and try again.".into(),
@@ -295,7 +366,12 @@ pub(super) async fn update_memory_relation(cx: Cx, req: UpdateMemoryRelation) ->
 }
 
 pub(super) async fn merge_memory_entities(cx: Cx, req: MergeMemoryEntities) -> Reply<()> {
-    if !cx.user.merge_entities(req.source, req.target).await? {
+    if !cx
+        .user
+        .merge_entities(req.source, req.target)
+        .await
+        .map_err(memory_err)?
+    {
         return Err(ApiError::Conflict{message:"These entities cannot be merged. Refresh and choose two separate entries of the same type and scope.".into()});
     }
 
@@ -303,7 +379,7 @@ pub(super) async fn merge_memory_entities(cx: Cx, req: MergeMemoryEntities) -> R
 }
 
 pub(super) async fn list_memory_audit(cx: Cx, _: ListMemoryAudit) -> Reply<MemoryAudit> {
-    Ok(cx.user.memory_audit().await?)
+    cx.user.memory_audit().await.map_err(memory_err)
 }
 
 pub(super) async fn review_memory(cx: Cx, req: ReviewMemory) -> Reply<Option<MemoryLink>> {
@@ -317,14 +393,17 @@ pub(super) async fn build_memory_relations(
     if !(1..=16).contains(&req.ids.len()) {
         return Err(ApiError::bad_request("Choose 1 to 16 memories per batch."));
     }
-    Ok(cx.user.build_relations(&cx.app, &req.ids).await?)
+    cx.user
+        .build_relations(&cx.app, &req.ids)
+        .await
+        .map_err(memory_err)
 }
 
 pub(super) async fn list_memory_improvements(
     cx: Cx,
     _: ListMemoryImprovements,
 ) -> Reply<Vec<MemoryImprovement>> {
-    Ok(cx.user.memory_improvements().await?)
+    cx.user.memory_improvements().await.map_err(memory_err)
 }
 
 pub(super) async fn start_memory_improvement(

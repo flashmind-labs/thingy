@@ -3,9 +3,7 @@
 use super::{User, UserKey};
 use crate::{
     agent::metering::CallUsage,
-    memory::memories::{
-        Change, FILE_QUESTION, FILING, Learned, file_question_for, languages, profile,
-    },
+    memory::memories::{Change, FILE_QUESTION, FILING, Learned, file_question_for},
     protocol::{
         AgentAction, AgentName, CompactionSettings, LanguageChoice, Memory, ModelUse,
         SpeakingLanguages,
@@ -80,12 +78,20 @@ impl User {
 
     /// Stores a new memory, filed by Jev unless it has a category, and returns its id.
     pub async fn add_memory(&self, fact: Fact<'_>) -> Result<String> {
+        let provider = self.memory_provider().await?;
+        let caps = provider.capabilities();
         let fact = Fact {
-            category: self.category_of(&fact).await,
+            category: if caps.categories {
+                self.category_of(&fact).await
+            } else {
+                fact.category
+            },
             ..fact
         };
-        let id = self.store.add_memory(&self.key, fact).await?;
-        self.queue_indexing(&id);
+        let id = provider.store_fact(fact).await?;
+        if caps.entity_graph {
+            self.queue_indexing(&id);
+        }
         Ok(id)
     }
 
@@ -96,17 +102,23 @@ impl User {
         kind: MemoryKind,
         at: DateTime<Utc>,
     ) -> Result<bool> {
+        self.require_entity_graph("memory kind updates").await?;
         self.store.set_kind(&self.key, id, kind, at).await
     }
 
     /// Replaces a memory's text from the Memories screen; it then counts as stated by the user.
     pub async fn edit_memory(&self, id: &str, content: &str) -> Result<bool> {
-        let category = self.file(content).await;
-        let edited = self
-            .store
-            .edit_memory(&self.key, id, content, category)
-            .await?;
-        self.queue_indexing(id);
+        let provider = self.memory_provider().await?;
+        let caps = provider.capabilities();
+        let category = if caps.categories {
+            self.file(content).await
+        } else {
+            None
+        };
+        let edited = provider.edit_fact(id, content, category).await?;
+        if edited && caps.entity_graph {
+            self.queue_indexing(id);
+        }
         Ok(edited)
     }
 
@@ -173,7 +185,7 @@ impl User {
 
     /// Every memory of the user, most recently changed first.
     pub async fn memory_rows(&self) -> Result<Vec<MemoryRow>> {
-        self.picked_memories(Pick::All).await
+        self.memory_provider().await?.list_rows().await
     }
 
     /// The memories of the user in `pick`, most recently changed first.
@@ -188,48 +200,26 @@ impl User {
 
     /// The `limit` most recently changed memories that are not over.
     pub(crate) async fn newest_memories(&self, limit: usize) -> Result<Vec<MemoryRow>> {
-        let today = self.today().await;
-        self.store
-            .newest_memories(&self.key, today, None, None, limit)
-            .await
+        let provider = self.memory_provider().await?;
+        if provider.capabilities().native_background_sweeps {
+            let today = self.today().await;
+            return self
+                .store
+                .newest_memories(&self.key, today, None, None, limit)
+                .await;
+        }
+
+        let mut rows = provider.list_rows().await?;
+        rows.truncate(limit);
+        Ok(rows)
     }
 
     /// The memory profile for a chat's context, `None` when it is empty.
     pub async fn memory_profile(&self) -> Result<Option<String>> {
-        let mut base = profile(
-            &self.store.profile_rows(&self.key).await?,
-            self.today().await,
-        );
-
-        let people = self.store.list_person_profiles(&self.key).await?;
-        let people_lines: Vec<String> = people
-            .into_iter()
-            .filter(|p| !p.relation.trim().is_empty() || !p.summary.trim().is_empty())
-            .take(8)
-            .map(|p| {
-                let rel = if p.relation.trim().is_empty() {
-                    String::new()
-                } else {
-                    format!(" ({})", p.relation.trim())
-                };
-                let summary = if p.summary.trim().is_empty() {
-                    String::new()
-                } else {
-                    format!(": {}", p.summary.trim())
-                };
-                format!("- {}{rel}{summary}", p.name)
-            })
-            .collect();
-
-        if !people_lines.is_empty() {
-            let block = format!("Key people:\n{}", people_lines.join("\n"));
-            base = Some(match base {
-                Some(existing) => format!("{existing}\n\n{block}"),
-                None => block,
-            });
-        }
-
-        Ok(base)
+        self.memory_provider()
+            .await?
+            .memory_profile(self.today().await)
+            .await
     }
 
     /// What to tell the model about the languages the user speaks: the ones
@@ -246,9 +236,11 @@ impl User {
 
     /// The memory saying which languages the user speaks, if there is one.
     pub async fn remembered_languages(&self) -> Result<Option<String>> {
-        // Only memories that say "speaks" can name them.
-        let rows = self.store.memories_containing(&self.key, "speaks").await?;
-        Ok(languages(&rows, self.today().await).map(str::to_owned))
+        let today = self.today().await;
+        self.memory_provider()
+            .await?
+            .remembered_languages(today)
+            .await
     }
 
     /// The languages transcription listens for: the ones the user picked,
@@ -260,7 +252,13 @@ impl User {
             return Ok(picked);
         }
 
-        let remembered = self.remembered_languages().await?;
+        let remembered = match self.remembered_languages().await {
+            Ok(remembered) => remembered,
+            Err(error) => {
+                log::warn!("unable to read remembered languages: {error:#}; user={self}");
+                None
+            }
+        };
         Ok(remembered
             .as_deref()
             .map(Languages::named_in)
@@ -292,7 +290,13 @@ impl User {
                 .collect()
         };
         let picked = self.picked_languages().await?;
-        let remembered = self.remembered_languages().await?;
+        let remembered = match self.remembered_languages().await {
+            Ok(remembered) => remembered,
+            Err(error) => {
+                log::warn!("unable to read remembered languages: {error:#}; user={self}");
+                None
+            }
+        };
         let automatic = remembered
             .as_deref()
             .map(Languages::named_in)
@@ -365,12 +369,12 @@ impl User {
 
     /// Deletes a memory; `false` when the user has no memory with `id`.
     pub async fn forget(&self, id: &str) -> Result<bool> {
-        self.store.forget(&self.key, id).await
+        self.memory_provider().await?.forget(id).await
     }
 
     /// Deletes every memory of a user and returns how many there were.
     pub async fn forget_all(&self) -> Result<u64> {
-        self.store.forget_all(&self.key).await
+        self.memory_provider().await?.forget_all().await
     }
 
     /// The user's own skills, as Thingy reads and learns them.
@@ -405,7 +409,8 @@ impl User {
 
     /// Every memory for the Memories screen, most recently changed first.
     pub async fn list_memories(&self) -> Result<Vec<Memory>> {
-        self.store.list_memories(&self.key).await
+        let rows = self.memory_provider().await?.list_rows().await?;
+        self.store.memories_from_rows(&self.key, rows).await
     }
 }
 

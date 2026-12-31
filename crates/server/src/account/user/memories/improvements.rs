@@ -72,6 +72,7 @@ impl User {
     }
 
     pub(crate) async fn memory_improvements(&self) -> Result<Vec<MemoryImprovement>> {
+        self.require_entity_graph("memory improvement runs").await?;
         let mut reports: Vec<_> = self
             .store
             .improvements(&self.key)
@@ -99,6 +100,9 @@ impl User {
         ids: &[String],
         sources: bool,
     ) -> Result<MemoryImprovement, ApiError> {
+        self.require_entity_graph("memory improvement runs")
+            .await
+            .map_err(|error| ApiError::bad_request(error.to_string()))?;
         if ids.is_empty() || ids.len() > MAX_MEMORY_ROWS || ids.iter().any(|id| id.len() > 100) {
             return Err(ApiError::bad_request("Choose a valid set of memories."));
         }
@@ -130,6 +134,9 @@ impl User {
         id: Uuid,
         paused: bool,
     ) -> Result<MemoryImprovement, ApiError> {
+        self.require_entity_graph("memory improvement runs")
+            .await
+            .map_err(|error| ApiError::bad_request(error.to_string()))?;
         let report = self
             .store
             .pause_improvement(&self.key, id, paused)
@@ -140,6 +147,9 @@ impl User {
     }
 
     pub(crate) async fn undo_improvement(&self, id: Uuid) -> Result<MemoryImprovement, ApiError> {
+        self.require_entity_graph("memory improvement runs")
+            .await
+            .map_err(|error| ApiError::bad_request(error.to_string()))?;
         match self.store.undo_improvement(&self.key, id).await? {
             UndoOutcome::Undone(report) => {
                 let _ = self.store.stale_profile_curation(&self.key).await;
@@ -155,7 +165,12 @@ impl User {
     /// Queues periodic background compaction for unfiled rows, idle action logs, ended items,
     /// and crowded scopes when no job is running.
     pub(crate) async fn sweep_compactions(&self) -> Result<()> {
-        if background_paused() {
+        if background_paused()
+            || !self
+                .memory_capabilities()
+                .await
+                .is_ok_and(|cap| cap.entity_graph)
+        {
             return Ok(());
         }
         if self
@@ -192,6 +207,14 @@ impl User {
 
     /// Does one cluster step of the active job, or else compacts newly written memories.
     pub(crate) async fn improve_next(&self, app: &App) -> Result<()> {
+        if !self
+            .memory_capabilities()
+            .await
+            .is_ok_and(|cap| cap.entity_graph)
+        {
+            return Ok(());
+        }
+
         let _permit = self.improve_step.acquire().await?;
         self.improve_next_locked(app).await
     }

@@ -24,7 +24,7 @@ export interface SettingEntry extends SettingsPlace {
   /// Other words it is found by.
   words: readonly string[];
   /// What a row needs beyond its page.
-  needs: "live" | "computer" | null;
+  needs: "live" | "computer" | "linked" | null;
 }
 
 /// A row of `page`. `rows` are the labels it is found by on the page, best
@@ -44,6 +44,8 @@ export const SETTINGS: readonly SettingEntry[] = [
   row("general", "Launch at login", ["autostart", "start at login", "open at startup"], undefined, "computer"),
   row("general", "Preview memories", ["recall", "draft"], undefined, "computer"),
   row("general", "Recall sensitivity", ["memories", "threshold", "rag", "suggestions"]),
+  row("general", "Memory backend", ["honcho", "memory storage", "memory provider", "memories"], undefined, "linked"),
+  row("general", "Import and export memories", ["export memories", "import memories", "migrate memories", "backup memories"], undefined, "linked"),
   row("general", "Show the assistant on screen", ["avatar", "robot", "mascot"], undefined, "computer"),
 
   page("computer", ["this mac", "mac access", "permissions"]),
@@ -128,7 +130,8 @@ function hasPage(id: SettingsPage, has: SettingsHas): boolean {
 export function settingsFound(has: SettingsHas): SettingEntry[] {
   return SETTINGS.filter(entry => hasPage(entry.path.page, has)
     && (entry.needs !== "live" || has.live)
-    && (entry.needs !== "computer" || !has.mobile));
+    && (entry.needs !== "computer" || !has.mobile)
+    && (entry.needs !== "linked" || has.linked));
 }
 
 /// A named row of `path`, such as one secret.

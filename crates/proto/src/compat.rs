@@ -155,6 +155,13 @@ sample_values! {
     VoiceModelBlock => [VoiceModelBlock::Privacy, VoiceModelBlock::Key, VoiceModelBlock::Unknown]
     ServerKeySource => [ServerKeySource::None, ServerKeySource::Saved, ServerKeySource::Config, ServerKeySource::Unknown]
     MediaPriceUnit => [MediaPriceUnit::Image, MediaPriceUnit::Megapixel, MediaPriceUnit::Second, MediaPriceUnit::Unknown]
+    MemoryBackendKind => [MemoryBackendKind::Native, MemoryBackendKind::Honcho, MemoryBackendKind::Unknown]
+    PortableMemoryScope => [
+        PortableMemoryScope::User,
+        PortableMemoryScope::Machine { id: "machine-id".to_owned(), name: Some("build-box".to_owned()) },
+        PortableMemoryScope::Project { name: "project".to_owned() },
+        PortableMemoryScope::Account { app: "github".to_owned() },
+    ]
     ImprovementStatus => [ImprovementStatus::Queued, ImprovementStatus::Running, ImprovementStatus::Pausing,
         ImprovementStatus::Paused, ImprovementStatus::Completed, ImprovementStatus::Failed, ImprovementStatus::Unknown]
     ProfileSection => [

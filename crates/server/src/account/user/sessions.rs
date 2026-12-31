@@ -101,6 +101,9 @@ impl User {
     /// Deletes a session with its runs; `false` when the user has no such session.
     pub async fn delete_session(&self, session_id: Uuid) -> Result<bool> {
         let deleted = self.store.delete_session(&self.key, session_id).await?;
+        if deleted {
+            self.forget_external_chat_sessions(&[session_id]).await;
+        }
         self.changed("");
         Ok(deleted)
     }
@@ -108,6 +111,9 @@ impl User {
     /// Deletes sessions with their runs and returns how many existed.
     pub async fn delete_sessions(&self, ids: &[Uuid]) -> Result<u64> {
         let deleted = self.store.delete_sessions(&self.key, ids).await?;
+        if deleted > 0 {
+            self.forget_external_chat_sessions(ids).await;
+        }
         self.changed("");
         Ok(deleted)
     }

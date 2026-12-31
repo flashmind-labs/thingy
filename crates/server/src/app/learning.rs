@@ -11,7 +11,10 @@ use crate::{
     agent::shared_chat::{learning_note, user_wrote},
     agent::subagents::{Ended, Pool, Spec, Watch},
     config::RoleModel,
-    memory::memories::{self, Exchange, Hit, Turn, graph, keeper},
+    memory::{
+        memories::{self, Exchange, Hit, Turn, graph, keeper},
+        provider::{MemoryProvider, TurnSync, TurnSyncMessage, TurnSyncRole},
+    },
     protocol::RunEvent,
     store::SessionRef,
     tools,
@@ -298,16 +301,43 @@ impl App {
         };
 
         match read.await {
-            Ok((Some(context), Some(watermark))) => {
+            Ok((Some(context), watermark)) => {
+                let last_entry = context.conversation.entries().last().map(|e| e.timestamp);
+                let started = watermark
+                    .or_else(|| context.conversation.entries().first().map(|e| e.timestamp))
+                    .unwrap_or_else(Utc::now);
                 let capture = Capture {
                     chat: session.id,
                     conversation: context.conversation,
-                    started: watermark,
+                    started,
                     descriptions: HashMap::new(),
                     live: Vec::new(),
                     repeats_shared: self.newest_repeats_shared(user, session.id).await,
                 };
                 self.keep(user, capture).await;
+
+                if let Some(last) = last_entry
+                    && user
+                        .memory_backend_kind()
+                        .await
+                        .is_ok_and(|kind| kind != crate::protocol::MemoryBackendKind::Native)
+                    && crate::app::compaction::waits_for_keeper(&self.store, session)
+                        .await
+                        .unwrap_or(false)
+                {
+                    log::warn!(
+                        "advancing memory watermark after external backend failure so compaction can proceed; session={} user={user}",
+                        session.id
+                    );
+                    let store = self.store.clone();
+                    let target = session.clone();
+                    let mark = keeper::mark_after(last);
+                    let moving =
+                        async move { store.advance_memory_watermark(&target, mark).await }.boxed();
+                    if let Err(error) = self.captures.run(session.id, moving).await {
+                        log::warn!("unable to advance memory watermark for compaction: {error:#}");
+                    }
+                }
             }
             Ok(_) => {}
             Err(error) => log::warn!("unable to read for the memory keeper: {error:#}"),
@@ -340,6 +370,26 @@ impl App {
                 log::warn!("unable to check memory ownership: {error:#}");
                 return;
             }
+        }
+
+        let provider = match user.memory_provider().await {
+            Ok(provider) => provider,
+            Err(error) => {
+                log::warn!(
+                    "memory provider unavailable for post-turn capture: {error:#}; user={user}"
+                );
+                return;
+            }
+        };
+
+        if !provider.capabilities().native_background_sweeps {
+            if let Err(error) = self
+                .sync_turn_external(user, provider.as_ref(), capture)
+                .await
+            {
+                log::warn!("external memory turn sync failed: {error:#}; user={user}");
+            }
+            return;
         }
 
         // The keeper annotates what it stores; what it left is indexed once it is done.
@@ -486,6 +536,108 @@ impl App {
             tally.prompt,
             tally.completion,
         );
+        Ok(())
+    }
+
+    /// Synchronizes new user and assistant messages of `capture` to an external `MemoryProvider`
+    /// and advances `memory_watermark` once done. Skips untrusted shared-chat turns without uploading.
+    async fn sync_turn_external(
+        &self,
+        user: &User,
+        provider: &dyn MemoryProvider,
+        capture: Capture,
+    ) -> anyhow::Result<()> {
+        let session = SessionRef {
+            user: user.id().to_owned(),
+            id: capture.chat,
+        };
+        let since = self
+            .store
+            .memory_watermark(&session)
+            .await?
+            .unwrap_or(capture.started);
+        let shared_from = user.shared_from(capture.chat).await?;
+
+        let mut last_seen: Option<DateTime<Utc>> = None;
+        let mut messages = Vec::new();
+
+        for entry in capture.conversation.entries() {
+            if entry.timestamp < since {
+                continue;
+            }
+            last_seen = Some(match last_seen {
+                Some(prev) => prev.max(entry.timestamp),
+                None => entry.timestamp,
+            });
+            if user_wrote(entry) {
+                let text = entry.content().trim();
+                if !text.is_empty() {
+                    messages.push(TurnSyncMessage {
+                        role: TurnSyncRole::User,
+                        content: text.to_owned(),
+                        created_at: entry.timestamp,
+                    });
+                }
+            } else if entry.is_assistant() {
+                let text = entry.content().trim();
+                if !text.is_empty() {
+                    messages.push(TurnSyncMessage {
+                        role: TurnSyncRole::Assistant,
+                        content: text.to_owned(),
+                        created_at: entry.timestamp,
+                    });
+                }
+            }
+        }
+
+        for line in &capture.live {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            last_seen = Some(match last_seen {
+                Some(prev) => prev.max(capture.started),
+                None => capture.started,
+            });
+            let (role, content) = if let Some(rest) = trimmed.strip_prefix("User:") {
+                (TurnSyncRole::User, rest.trim())
+            } else if let Some(rest) = trimmed.strip_prefix("Thingy:") {
+                (TurnSyncRole::Assistant, rest.trim())
+            } else {
+                (TurnSyncRole::User, trimmed)
+            };
+            if !content.is_empty() {
+                messages.push(TurnSyncMessage {
+                    role,
+                    content: content.to_owned(),
+                    created_at: capture.started,
+                });
+            }
+        }
+
+        let tainted_by_share = shared_from.is_some() || capture.repeats_shared;
+        if !tainted_by_share && provider.capabilities().turn_sync && !messages.is_empty() {
+            if self.store.session_context(&session).await?.is_none() {
+                return Ok(());
+            }
+            provider
+                .sync_turn(&TurnSync {
+                    chat: capture.chat,
+                    messages,
+                })
+                .await?;
+            if self.store.session_context(&session).await?.is_none() {
+                let _ = provider.forget_chat_sessions(&[capture.chat]).await;
+                return Ok(());
+            }
+        }
+
+        if let Some(last) = last_seen {
+            self.store
+                .advance_memory_watermark(&session, keeper::mark_after(last))
+                .await?;
+        }
+
         Ok(())
     }
 }

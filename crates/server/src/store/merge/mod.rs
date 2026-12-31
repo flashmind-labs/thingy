@@ -38,6 +38,8 @@ pub enum Merge {
     SameAccount,
     /// One of the joining account's chats has a run.
     Busy,
+    /// Either account uses an external memory backend, or the joining account has a saved Honcho key.
+    ExternalMemory,
 }
 
 /// What moves an account into another.
@@ -164,6 +166,7 @@ const OWN: &[&str] = &[
     "memory_spaces",
     "profile_curation",
     "model_privacy",
+    "user_memory_backends",
     // Neither the admin nor a member joins another account.
     "server_members",
     "member_settings",
@@ -294,6 +297,25 @@ impl Store {
         if busy {
             tx.rollback().await?;
             return Ok(Merge::Busy);
+        }
+
+        let external_memory: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+                 SELECT 1 FROM user_memory_backends
+                 WHERE user_id = ANY($1) AND backend <> 'native'
+             ) OR EXISTS(
+                 SELECT 1 FROM user_integrations
+                 WHERE user_id = $2 AND provider = 'honcho'
+             )",
+        )
+        .bind(vec![source, target.as_str()])
+        .bind(source)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        if external_memory {
+            tx.rollback().await?;
+            return Ok(Merge::ExternalMemory);
         }
 
         sqlx::query("DELETE FROM account_invites WHERE code=$1")
@@ -511,7 +533,12 @@ async fn move_settings(tx: &mut PgConnection, source: &str, target: &str) -> Res
     .await?;
     move_rows(tx, "locations", &[], source, target).await?;
     // One row of each per user: the target's stays when both have one.
-    for table in ["flsh_settings", "profile_curation", "model_privacy"] {
+    for table in [
+        "flsh_settings",
+        "profile_curation",
+        "model_privacy",
+        "user_memory_backends",
+    ] {
         sqlx::query(&format!(
             "DELETE FROM {table} WHERE user_id=$1
              AND EXISTS (SELECT 1 FROM {table} WHERE user_id=$2)"

@@ -17,6 +17,7 @@ impl User {
     }
 
     pub(crate) async fn memory_audit(&self) -> Result<MemoryAudit> {
+        self.require_entity_graph("memory graph and audit").await?;
         self.store.memory_audit(&self.key).await
     }
 
@@ -24,6 +25,9 @@ impl User {
         &self,
         request: &ReviewMemory,
     ) -> Result<Option<MemoryLink>, ApiError> {
+        self.require_entity_graph("memory audit review")
+            .await
+            .map_err(|error| ApiError::bad_request(error.to_string()))?;
         let conflict = || ApiError::Conflict {
             message: "This memory or one of its connections changed. Refresh and try again.".into(),
         };
@@ -67,6 +71,7 @@ impl User {
         previous: &str,
         predicate: &str,
     ) -> Result<bool> {
+        self.require_entity_graph("memory relation editing").await?;
         let relabeled = self
             .store
             .relabel_memory(&self.key, id, previous, predicate)
@@ -80,6 +85,7 @@ impl User {
     }
 
     pub(crate) async fn merge_entities(&self, source: Uuid, target: Uuid) -> Result<bool> {
+        self.require_entity_graph("memory entity merging").await?;
         let merged = self.store.merge_entities(&self.key, source, target).await?;
 
         if merged {
@@ -105,6 +111,8 @@ impl User {
     }
 
     pub(crate) async fn build_relations(&self, app: &App, ids: &[String]) -> Result<Vec<String>> {
+        self.require_entity_graph("memory relation indexing")
+            .await?;
         ensure!((1..=16).contains(&ids.len()), "invalid batch size");
         let rows = self.memories_by_ids(ids).await?;
         let Some(first) = rows.first() else {
