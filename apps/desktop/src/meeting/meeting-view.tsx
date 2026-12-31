@@ -1,6 +1,6 @@
 // What the meeting window shows, from the first word to the notes. Rust records and asks the
 // server; this draws the view it sends and passes on what the user presses.
-import { type FormEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MIC, MIC_OFF } from "../ui/mic-icons.tsx";
 import { invoke } from "../ui/tauri.ts";
 
@@ -21,6 +21,28 @@ type Phase =
 export type MeetingView = Phase & { lines: Spoken[]; partial: [string, string]; notes: string; hears: boolean; problem: string | null };
 
 const act = (command: string, args: Record<string, unknown> = {}) => { void invoke(command, args).catch(e => console.warn(command, e)); };
+const INTERACTIVE = "button, input, textarea, select, a, label, summary, [role='button'], [contenteditable='true']";
+
+/// Any part of the card that is not a control or a vertical scrollbar drags the window.
+function canDrag(target: EventTarget | null, clientX: number): boolean {
+  if (!(target instanceof Element) || target.closest(INTERACTIVE)) return false;
+
+  for (let el: Element | null = target; el instanceof HTMLElement; el = el.parentElement) {
+    if (el.scrollHeight > el.clientHeight && el.clientWidth > 0) {
+      const overflow = getComputedStyle(el).overflowY;
+      if ((overflow === "auto" || overflow === "scroll") && clientX >= el.getBoundingClientRect().right - 16) return false;
+    }
+  }
+
+  return true;
+}
+
+function startDrag(event: ReactMouseEvent<HTMLElement>) {
+  if (event.button !== 0 || !canDrag(event.target, event.clientX)) return;
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  event.preventDefault();
+  act("meeting_drag");
+}
 
 export function MeetingPanel() {
   const [view, setView] = useState<MeetingView | null>(null);
@@ -54,7 +76,7 @@ export function MeetingPanel() {
   }, [view === null]);
 
   if (!view || view.phase === "idle") return null;
-  return <main className="mpanel" ref={panel}><Shown view={view} /></main>;
+  return <main className="mpanel" ref={panel} onMouseDown={startDrag}><Shown view={view} /></main>;
 }
 
 function Shown({ view }: { view: MeetingView }) {
@@ -81,7 +103,7 @@ function Shown({ view }: { view: MeetingView }) {
 }
 
 function Head({ state, children }: { state: ReactNode; children?: ReactNode }) {
-  return <header className="mhead" data-tauri-drag-region=""><h1 data-tauri-drag-region="">Meeting</h1><span className="mstate" role="status" data-tauri-drag-region="">{state}</span>{children}</header>;
+  return <header className="mhead"><h1>Meeting</h1><span className="mstate" role="status">{state}</span>{children}</header>;
 }
 
 /// `ms` as 12:41, or 1:02:41.

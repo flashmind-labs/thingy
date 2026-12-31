@@ -209,6 +209,7 @@ pub fn run_with(context: tauri::Context) {
             bar::live::set_show_avatar,
             bar::live::toggle_live,
             meeting::meeting_discard,
+            meeting::meeting_drag,
             meeting::meeting_fit,
             meeting::meeting_later,
             meeting::meeting_mic,
@@ -715,6 +716,7 @@ fn setup(app: &mut App) -> anyhow::Result<()> {
     app.manage(desk.clone());
     #[cfg(target_os = "macos")]
     {
+        app.manage(Arc::new(meeting::MeetingDrag::default()));
         desktop::make_windows(app)?;
         voice::avatar::watch_screens(app.handle());
     }

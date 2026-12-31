@@ -43,12 +43,28 @@ test("a call shows who says what, the notes so far and how long it records", asy
   // The window grows with what it shows.
   await expect.poll(async () => (await called(page, "meeting_fit")).at(-1)!.height as number).toBeGreaterThan(short + 100);
 
+  // Dragging from the header or the card body moves the window; buttons and speaker fields do not.
+  await page.getByRole("heading", { name: "Meeting" }).click();
+  expect(await called(page, "meeting_drag")).toHaveLength(1);
+  await page.locator(".mfoot").click();
+  expect(await called(page, "meeting_drag")).toHaveLength(2);
+
   await page.getByRole("button", { name: "Turn your microphone off" }).click();
   await expect.poll(() => called(page, "meeting_mic")).toEqual([{ on: false }]);
+  expect(await called(page, "meeting_drag")).toHaveLength(2);
   await page.getByRole("button", { name: "Stop" }).click();
   expect(await called(page, "meeting_stop")).toHaveLength(1);
+  expect(await called(page, "meeting_drag")).toHaveLength(2);
   await show(page, { phase: "listening" });
   await expect(page.getByRole("status")).toContainText("Working out who said what");
+
+  await show(page, { phase: "naming", speakers: [{ speaker: 1, sample: "The venue needs an answer.", name: "Alex" }] });
+  const field = page.getByRole("textbox", { name: "Name of speaker 1" });
+  await field.click();
+  await field.fill("Jordan");
+  expect(await called(page, "meeting_drag")).toHaveLength(2);
+  await page.getByRole("heading", { name: /Who spoke\?/ }).click();
+  expect(await called(page, "meeting_drag")).toHaveLength(3);
   expect(errors).toEqual([]);
 });
 
