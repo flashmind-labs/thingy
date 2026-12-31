@@ -97,6 +97,8 @@ impl User {
     }
 
     pub(crate) async fn index_observations(&self, app: &App) -> Result<usize> {
+        self.require_entity_graph("memory relation indexing")
+            .await?;
         let (refreshed, rows) = self.store.observation_batch(&self.key).await?;
 
         if rows.is_empty() {

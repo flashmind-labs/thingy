@@ -44,8 +44,9 @@ use thingy_server::{
         ListMemoryScopes, ListRoutedModels, MemoryBackendKind, MemoryScope, MergeMemoryEntities,
         PauseMemoryImprovement, PortableMemoryScope, PreviewMemories, ProfileSection, RemoveMember,
         RetryEmbeddingMove, ReviewMemory, RunEvent, SecretText, SetCompactionSettings,
-        SetEmbeddingModel, SetMemoryBackend, StartMemoryImprovement, UpdateMemory,
-        UpdateMemoryRelation, UpsertPersonProfile, UpsertProfileEntry, client::Client,
+        SetEmbeddingModel, SetMemoryBackend, StartMemoryImprovement, UndoMemoryImprovement,
+        UpdateMemory, UpdateMemoryRelation, UpsertPersonProfile, UpsertProfileEntry,
+        client::Client,
     },
     push::Pulse,
     store::{SessionRef, TestDb},
@@ -1015,7 +1016,10 @@ impl LlmProvider for MemoryTestModel {
             });
         }
 
-        if system.contains("Index the supplied facts") {
+        if system.contains("Index the supplied facts")
+            || system.starts_with("You consolidate and clean the memories of Thingy")
+            || system.starts_with("You merge the log")
+        {
             return Box::pin(async_stream::stream! {
                 yield Ok(StreamEvent::ContentDelta("Done.".into()));
                 yield Ok(StreamEvent::Finished(FinishReason::Stop));
@@ -2455,6 +2459,7 @@ async fn unsupported_features_and_device_linking_under_honcho() {
         id: Uuid::new_v4(),
         paused: true,
     });
+    assert_unsupported!(UndoMemoryImprovement { id: Uuid::new_v4() });
     assert_unsupported!(GetEmbeddingSettings {});
     assert_unsupported!(SetEmbeddingModel { model: None });
     assert_unsupported!(RetryEmbeddingMove {});

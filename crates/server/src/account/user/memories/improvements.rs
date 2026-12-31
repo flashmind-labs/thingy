@@ -447,6 +447,7 @@ impl User {
     /// and their closest vector neighbors, up to `MAX_CURATED`), recording an undoable
     /// `Improvement` run and returning how many memories changed.
     pub async fn compact_scope(&self, app: &App, scope: &Scope) -> Result<usize> {
+        self.require_entity_graph("memory improvement runs").await?;
         let scope_rows: Vec<MemoryRow> = self
             .memory_rows()
             .await?
@@ -483,6 +484,7 @@ impl User {
     /// Consolidates all eligible memories across every scope of this user in one reversible
     /// `Improvement` run, waiting until completion and returning its report.
     pub async fn compact_all_memories(&self, app: &App) -> Result<MemoryImprovement> {
+        self.require_entity_graph("memory improvement runs").await?;
         let all_ids: Vec<String> = self
             .memory_rows()
             .await?
