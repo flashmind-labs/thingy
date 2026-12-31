@@ -39,8 +39,8 @@ use thingy_server::{
         InviteDevice, InviteMember, JoinAccount, ListOwnerModelChoices, ListSessions, McpAuth,
         McpPlace, McpTransport, MeetingHeard, ModelProviderAuth, ModelUse, OpenRouterAuthSource,
         PeekInvite, RemoveMember, RunEvent, Say, SecretText, ServerPeople, ServerServiceKey,
-        SetChatDraft, SetChatPick, SetCompactionSettings, SetOwnerModel, SetPublicUrl,
-        SetServerKey, SetSharedUse, SharedUse, StartProviderAuth, TranscribeMeeting,
+        SetChatDraft, SetChatPick, SetCompactionSettings, SetDirectChat, SetOwnerModel,
+        SetPublicUrl, SetServerKey, SetSharedUse, SharedUse, StartProviderAuth, TranscribeMeeting,
         client::Client,
     },
     push::Pulse,
@@ -552,6 +552,30 @@ async fn direct_services_chat_on_their_keys_and_are_shared_with_chat_models() {
     let failed = failed.expect("the turn is refused");
     assert!(failed.contains("private"), "{failed}");
     assert!(server.services.asked.lock().unwrap().is_empty());
+
+    // A service switched off keeps its key and takes no chats.
+    let venice = |allowed| SetDirectChat {
+        service: ServerServiceKey::Venice,
+        allowed,
+    };
+    assert!(sam.client.call(&venice(false)).await.is_err());
+    server
+        .admin
+        .call(&pick("venice:quiet-model"))
+        .await
+        .unwrap();
+    let auth = server.admin.call(&venice(false)).await.unwrap();
+    assert_eq!(auth.direct_chat_off, Some(vec![ServerServiceKey::Venice]));
+    let others = ["mistral:windy-model", "zai:glm-9"];
+    assert_eq!(direct_choices(&server.admin).await, others);
+    let typed = ChatPick {
+        model: Some("venice:quiet-model".into()),
+        thinking: None,
+    };
+    say_with(&server.admin, Uuid::new_v4(), "hello", typed).await;
+    assert!(server.services.asked.lock().unwrap().is_empty());
+    server.admin.call(&venice(true)).await.unwrap();
+    assert_eq!(direct_choices(&server.admin).await, all);
 
     assert!(direct_choices(&sam.client).await.is_empty());
     server.share(SharedUse::ChatModels, true).await;

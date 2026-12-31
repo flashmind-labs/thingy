@@ -183,6 +183,9 @@ pub async fn run(config_path: &Path) -> Result<()> {
         chatgpt_tokens,
     ));
     multi.set_openrouter_chat(store.openrouter_chat().await?);
+    for service in DirectService::ALL {
+        multi.set_direct_chat(service, store.direct_chat(service).await?);
+    }
     let provider_auth = ProviderAuthRuntime::with_openrouter_state(
         multi.clone(),
         openrouter_config_present,

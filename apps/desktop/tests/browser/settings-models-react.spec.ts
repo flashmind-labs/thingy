@@ -69,6 +69,7 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
     embeddings_enabled: true,
     openrouter_chat: true,
     direct_chat: [],
+    direct_chat_off: [],
   };
   const disconnectedAuth = { ...providerAuth, needs_setup: true, openrouter_connected: false, openrouter_source: "none", embeddings_enabled: false };
   const serverKeys = {
@@ -107,6 +108,7 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
     owner_model_choices: choices,
     provider_auth: providerAuth,
     disconnect_provider_auth: disconnectedAuth,
+    set_direct_chat: { ...providerAuth, direct_chat_off: ["venice"] },
     server_keys: serverKeys,
     firecrawl_integration: { user_key: true, server_key: true, last4: "test" },
     set_server_key: { ...serverKeys, keys: serverKeys.keys.map(key => key.service === "venice" ? { ...key, configured: true, source: "saved" } : key) },
@@ -124,6 +126,10 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
   // OpenRouter from config.toml now shows a Disconnect button.
   const orRow = sheet.locator(".dprovider", { hasText: "OpenRouter" });
   await expect(orRow).toContainText("Connected via server config");
+  // Without ChatGPT nothing else could answer, so OpenRouter cannot be switched off.
+  const openRouterSwitch = orRow.getByRole("switch", { name: "Allow OpenRouter for chat" });
+  await expect(openRouterSwitch).toBeChecked();
+  await expect(openRouterSwitch).toBeDisabled();
   await orRow.getByRole("button", { name: "Disconnect" }).click();
   await expect.poll(() => page.evaluate(() =>
     window.__navigation.calls().filter(c => c.command === "disconnect_provider_auth").map(c => c.args),
@@ -140,6 +146,13 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
     window.__navigation.calls().filter(c => c.command === "set_server_key").map(c => c.args),
   )).toEqual([{ service: "venice", apiKey: "venice-secret-test" }]);
   await expect(venice).toContainText("Saved on server");
+  const veniceSwitch = venice.getByRole("switch", { name: "Allow Venice for chat" });
+  await expect(veniceSwitch).toBeChecked();
+  await veniceSwitch.click();
+  await expect.poll(() => page.evaluate(() =>
+    window.__navigation.calls().filter(c => c.command === "set_direct_chat").map(c => c.args),
+  )).toEqual([{ service: "venice", allowed: false }]);
+  await expect(veniceSwitch).not.toBeChecked();
   await page.evaluate(keys => window.__navigation.respond("set_server_key", keys), savedKeys);
 
   await expect(sheet).toContainText("Your key ••••test");
@@ -180,7 +193,8 @@ test.describe("mobile", () => {
       openrouter_source: "config",
       embeddings_enabled: true,
       openrouter_chat: false,
-      direct_chat: ["mistral", "venice"],
+      direct_chat: ["mistral"],
+      direct_chat_off: ["venice"],
     };
     const serverKeys = {
       can_change: true,
@@ -191,7 +205,7 @@ test.describe("mobile", () => {
         { service: "open_ai", configured: false, source: "none" },
         { service: "google", configured: true, source: "saved", last4: "3333" },
         { service: "fal", configured: false, source: "none" },
-        { service: "venice", configured: false, source: "none" },
+        { service: "venice", configured: true, source: "saved", last4: "4444" },
         { service: "kling", configured: false, source: "none" },
         { service: "zai", configured: false, source: "none" },
       ],
@@ -207,7 +221,9 @@ test.describe("mobile", () => {
     await page.locator(".cc-menu-btn").click();
     const sheet = await openSettings(page);
     await sheet.getByRole("button", { name: /^Models/ }).click();
-    await expect(sheet).toContainText("Off: chat runs only on ChatGPT, Mistral, and Venice");
+    await expect(sheet.getByRole("switch", { name: "Allow OpenRouter for chat" })).not.toBeChecked();
+    await expect(sheet.getByRole("switch", { name: "Allow Venice for chat" })).not.toBeChecked();
+    await expect(sheet.getByRole("switch", { name: "Allow Mistral for chat" })).toHaveCount(0);
     await sheet.getByRole("button", { name: "Back to Settings" }).click();
     await sheet.locator('[data-goto="devices"]').click();
     const firecrawlHead = sheet.getByRole("group", { name: "Firecrawl" }).locator(".dprovider-mhead");
@@ -222,7 +238,7 @@ test.describe("mobile", () => {
     await sheet.locator('.dset-mrow[data-goto="models"]').click();
 
     const chatgptHead = sheet.getByRole("group", { name: "ChatGPT plan" }).locator(".dprovider-mhead");
-    const toggle = sheet.locator(".dproviders > .dtoggle");
+    const toggle = sheet.locator(".dprovider-m > .dtoggle").first();
     await expect(chatgptHead).toBeVisible();
     await expect(toggle).toBeVisible();
 
@@ -230,7 +246,7 @@ test.describe("mobile", () => {
       const head = document.querySelector(".dprovider-mhead")!;
       const logo = head.querySelector(".dvendor")!;
       const name = head.querySelector(".dprovider-mname")!;
-      const toggleText = document.querySelector(".dproviders > .dtoggle > span")!;
+      const toggleText = document.querySelector(".dprovider-m > .dtoggle > span")!;
       const headBox = head.getBoundingClientRect();
       const logoBox = logo.getBoundingClientRect();
       const nameBox = name.getBoundingClientRect();

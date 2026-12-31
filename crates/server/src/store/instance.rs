@@ -6,6 +6,7 @@ use super::{
     members::OWNER,
     user_keys::{insert_account, new_account},
 };
+use crate::agent::direct::DirectService;
 use crate::{app::TurnKind, protocol::ReasoningLevel, store::SignIn, voice::SpeechPick};
 use anyhow::{Context, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -38,6 +39,11 @@ const OPENROUTER_CONFIG_DISABLED: &str = "openrouter_config_disabled";
 const OPENROUTER_CHAT_OFF: &str = "openrouter_chat_off";
 /// The `server_settings` key set while the assistant's browser runs over CDP on Kitesurf.
 const KITESURF_BROWSER: &str = "kitesurf_browser";
+
+/// The `server_settings` key set while the owner keeps chats off `service`.
+fn direct_chat_off(service: DirectService) -> String {
+    format!("{}_chat_off", Into::<&str>::into(service))
+}
 
 fn service_key_name(service: crate::protocol::ServerServiceKey) -> Option<&'static str> {
     match service {
@@ -374,6 +380,23 @@ impl Store {
     /// Lets chat models run on OpenRouter or not, by account `by`.
     pub async fn set_openrouter_chat(&self, allowed: bool, by: &str) -> Result<()> {
         self.set_owner_setting(OPENROUTER_CHAT_OFF, (!allowed).then_some("1"), by)
+            .await
+    }
+
+    /// Whether the owner lets chats run on `service`; they may until told otherwise.
+    pub async fn direct_chat(&self, service: DirectService) -> Result<bool> {
+        let off = self.owner_setting(&direct_chat_off(service)).await?;
+        Ok(off.as_deref() != Some("1"))
+    }
+
+    /// Lets chats run on `service` or not, by account `by`.
+    pub async fn set_direct_chat(
+        &self,
+        service: DirectService,
+        allowed: bool,
+        by: &str,
+    ) -> Result<()> {
+        self.set_owner_setting(&direct_chat_off(service), (!allowed).then_some("1"), by)
             .await
     }
 

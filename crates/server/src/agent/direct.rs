@@ -74,6 +74,14 @@ impl DirectService {
         }
     }
 
+    pub(crate) fn turned_off(self) -> &'static str {
+        match self {
+            Self::Mistral => "Mistral is turned off for chat. Allow it in Settings > Models.",
+            Self::Venice => "Venice is turned off for chat. Allow it in Settings > Models.",
+            Self::Zai => "Z.ai is turned off for chat. Allow it in Settings > Models.",
+        }
+    }
+
     /// The service's own API address.
     pub(crate) fn default_url(self) -> &'static str {
         match self {

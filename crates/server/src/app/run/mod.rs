@@ -192,11 +192,13 @@ fn provider_off(error: &str) -> Option<&'static str> {
         venice::NOT_PRIVATE,
     ]
     .into_iter()
-    .chain(
-        DirectService::ALL
-            .into_iter()
-            .flat_map(|service| [service.not_connected(), service.not_shared()]),
-    )
+    .chain(DirectService::ALL.into_iter().flat_map(|service| {
+        [
+            service.not_connected(),
+            service.not_shared(),
+            service.turned_off(),
+        ]
+    }))
     .find(|refusal| error.contains(refusal))
 }
 

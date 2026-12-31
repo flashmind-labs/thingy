@@ -12,7 +12,7 @@ import { parseRecallSensitivity, RECALL_SENSITIVITY_EVENT, type RecallSensitivit
 import { AppearanceView } from "./local-view.tsx";
 import { ModelsView, ServiceKeys, type ModelNote, type ModelTesting } from "./models-view.tsx";
 import type { DirectKey } from "./provider-accounts.tsx";
-import { DIRECT_CHAT_SERVICES, directChats, settingOf, type FirecrawlIntegration, type JobThinking, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModelChoices, type OwnerModels, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
+import { DIRECT_CHAT_SERVICES, directChats, settingOf, type DirectChatService, type FirecrawlIntegration, type JobThinking, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModelChoices, type OwnerModels, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
 import type { LanguageCode, SpeakingLanguages } from "./speaking-state.ts";
 import { downloadsLater, type PhoneDictation, type PhoneDictationSaving, type SpeechLanguage } from "./phone-dictation-state.ts";
 import type { CompactionSettings } from "./compaction-state.ts";
@@ -796,6 +796,7 @@ function localView(kind: LocalView): ReactNode {
       connectProvider: (provider: ModelProviderAuth) => void runProviderAuth("connect_provider_auth", provider),
       disconnectProvider: (provider: ModelProviderAuth) => void runProviderAuth("disconnect_provider_auth", provider),
       allowOpenRouterChat: (allowed: boolean) => void changeProviders("open_router", "set_openrouter_chat", { allowed }),
+      allowDirectChat: (service: DirectChatService, allowed: boolean) => void changeProviders(service, "set_direct_chat", { service, allowed }),
       directKeys: directKeys(),
       firecrawl: SET.firecrawl, firecrawlBusy, firecrawlError, setFirecrawl: saveFirecrawl,
     }) : null;
@@ -1116,13 +1117,13 @@ async function pickVoiceModel(job: VoiceJob, model: string | null, voice: string
   redrawSettings();
 }
 
-let providerAuthBusy: ModelProviderAuth | null = null, providerAuthError: string | null = null;
+let providerAuthBusy: ModelProviderAuth | DirectChatService | null = null, providerAuthError: string | null = null;
 async function runProviderAuth(command: "connect_provider_auth" | "disconnect_provider_auth", provider: ModelProviderAuth) {
   await changeProviders(provider, command, { provider });
 }
 
 /// Runs `command`, which changes what `provider` serves and answers with the new status.
-async function changeProviders(provider: ModelProviderAuth, command: "connect_provider_auth" | "disconnect_provider_auth" | "set_openrouter_chat", args: Record<string, unknown>) {
+async function changeProviders(provider: ModelProviderAuth | DirectChatService, command: "connect_provider_auth" | "disconnect_provider_auth" | "set_openrouter_chat" | "set_direct_chat", args: Record<string, unknown>) {
   if (providerAuthBusy !== null) return;
   providerAuthBusy = provider;
   providerAuthError = null;

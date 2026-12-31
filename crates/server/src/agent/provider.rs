@@ -15,7 +15,7 @@ use flashmind::types::{
     Provider, ReasoningLevel, SttRequest, TtsRequest, Voice,
 };
 use futures::{future::join_all, stream};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{
     Arc, RwLock,
     atomic::{AtomicBool, Ordering},
@@ -62,6 +62,8 @@ pub struct MultiProvider {
     openrouter_chat: AtomicBool,
     /// The services chat runs on with the server's own key for each.
     direct: RwLock<HashMap<DirectService, Arc<dyn LlmProvider>>>,
+    /// The services the owner keeps chats off.
+    direct_off: RwLock<HashSet<DirectService>>,
     /// Each person's ChatGPT sign-in; nobody's calls run on another's.
     chatgpt: RwLock<HashMap<Seat, ChatGptSlot>>,
 }
@@ -95,6 +97,7 @@ impl MultiProvider {
             openrouter: RwLock::new(openrouter),
             openrouter_chat: AtomicBool::new(true),
             direct: RwLock::default(),
+            direct_off: RwLock::default(),
             chatgpt: RwLock::new(chatgpt),
         }
     }
@@ -121,8 +124,23 @@ impl MultiProvider {
         };
     }
 
-    /// Whether completions for `seat` can run on `service`: it has a key, and is shared
-    /// when the seat is a member's.
+    /// Lets completions run on `service`, or keeps them off it.
+    pub fn set_direct_chat(&self, service: DirectService, allowed: bool) {
+        let mut off = crate::write(&self.direct_off);
+
+        match allowed {
+            true => off.remove(&service),
+            false => off.insert(service),
+        };
+    }
+
+    /// Whether the owner lets completions run on `service`, connected or not.
+    pub fn direct_chat_allowed(&self, service: DirectService) -> bool {
+        !crate::read(&self.direct_off).contains(&service)
+    }
+
+    /// Whether completions for `seat` can run on `service`: it has a key, is allowed, and
+    /// is shared when the seat is a member's.
     pub fn chats_on_direct(&self, service: DirectService, seat: &Seat) -> bool {
         self.direct_for_chat(service, seat).is_some()
     }
@@ -170,7 +188,8 @@ impl MultiProvider {
     }
 
     fn direct_for_chat(&self, service: DirectService, seat: &Seat) -> Option<Arc<dyn LlmProvider>> {
-        self.direct(service).filter(|_| self.shares_chat_with(seat))
+        self.direct(service)
+            .filter(|_| self.direct_chat_allowed(service) && self.shares_chat_with(seat))
     }
 
     /// Whether the server's chat providers are `seat`'s to use.
@@ -220,9 +239,12 @@ impl MultiProvider {
             return provider.complete(request);
         }
 
-        let why = match self.direct(service).is_some() {
-            true => service.not_shared(),
-            false => service.not_connected(),
+        let why = if self.direct(service).is_none() {
+            service.not_connected()
+        } else if !self.direct_chat_allowed(service) {
+            service.turned_off()
+        } else {
+            service.not_shared()
         };
         Box::pin(stream::once(async move { Err(anyhow!(why)) }))
     }

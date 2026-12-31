@@ -8,7 +8,7 @@ import { invoke } from "../ui/tauri.ts";
 import { Badge } from "./model-badge.tsx";
 import { CAP_CHOICES, capLabel, compactionNote, parseCap, parsePercent, PERCENT_CHOICES, type CompactionSettings, type Parsed } from "./compaction-state.ts";
 import { embeddingProvider, litModel, modelDimensions, modelLabel, modelPrice, moveView, pickerLocked, pickFor, searchModels, type EmbeddingModelChoice, type EmbeddingSettings } from "./embedding-state.ts";
-import { MEDIA_KEY_META, currentModel, defaultLabel, picksThinking, providerLabel, type JobThinking, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, testLine, SERVER_KEY_META, serverKeyLine, firecrawlLine, type FirecrawlIntegration, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
+import { MEDIA_KEY_META, currentModel, defaultLabel, picksThinking, providerLabel, type JobThinking, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, testLine, SERVER_KEY_META, serverKeyLine, firecrawlLine, type DirectChatService, type FirecrawlIntegration, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
 
 /// A job's thinking menu, loaded on its own, as react-aria needs a DOM.
 const Explained = lazy(() => import("./explained.tsx"));
@@ -64,7 +64,7 @@ interface ModelsViewProps {
   /// Connected status of ChatGPT plan usage and OpenRouter; null from an older server.
   providerAuth: ProviderAuthStatus | null;
   /// Which provider OAuth action is currently in flight, if any.
-  providerAuthBusy: ModelProviderAuth | null;
+  providerAuthBusy: ModelProviderAuth | DirectChatService | null;
   /// Last OAuth connect/disconnect error, if any.
   providerAuthError: string | null;
   /// Runs the browser OAuth flow to connect ChatGPT or OpenRouter.
@@ -73,6 +73,8 @@ interface ModelsViewProps {
   disconnectProvider(provider: ModelProviderAuth): void;
   /// Lets chat models run on OpenRouter, or keeps them off it.
   allowOpenRouterChat(allowed: boolean): void;
+  /// The same for a direct service.
+  allowDirectChat(service: DirectChatService, allowed: boolean): void;
   /// Whose Firecrawl key the user's chats use; null from an older server.
   firecrawl: FirecrawlIntegration | null;
   firecrawlBusy: boolean;
@@ -89,7 +91,7 @@ export function ModelsView(p: ModelsViewProps) {
   return <>
     <div className="dmuted dmodels-intro">Connect model providers, choose which model does each job, and control routing.</div>
     {!p.models.can_change && <div className="dmuted">Only the assistant's owner can change its models or providers.</div>}
-    {p.providerAuth && <ProviderAccounts openUsage={url => void invoke("open_url", { url })} status={p.providerAuth} busy={p.providerAuthBusy} error={p.providerAuthError} connect={p.connectProvider} disconnect={p.disconnectProvider} allowChat={p.allowOpenRouterChat} direct={p.directKeys} />}
+    {p.providerAuth && <ProviderAccounts openUsage={url => void invoke("open_url", { url })} status={p.providerAuth} busy={p.providerAuthBusy} error={p.providerAuthError} connect={p.connectProvider} disconnect={p.disconnectProvider} allowChat={p.allowOpenRouterChat} allowDirectChat={p.allowDirectChat} direct={p.directKeys} />}
     {p.firecrawl && <OwnFirecrawlKey info={p.firecrawl} busy={p.firecrawlBusy} error={p.firecrawlError} save={p.setFirecrawl} />}
     <h3 className="dsec-title">What each job uses</h3>
     <div className="djobs-box"><div className="djobs">
@@ -146,7 +148,7 @@ export function ServiceKeys(p: {
         return <KeyRow key={meta.service} id={`key-${meta.service}`} name={meta.name} logo={meta.logo} label={`${meta.name} API key`} about={meta.about}
           line={meta.service === "firecrawl" && p.personalFirecrawl ? `${line} · Your chats use your personal key in Models` : line}
           placeholder={meta.placeholder} guide={meta.guide} configured={configured} canChange={p.status.can_change}
-          busy={p.busy === meta.service} locked={p.busy !== null} save={apiKey => p.save(meta.service, apiKey)} />;
+          busy={p.busy === meta.service} locked={p.busy !== null} save={apiKey => p.save(meta.service, apiKey)} footer={null} />;
       })}
       {p.error && <div className="derr djob-note" role="alert">{p.error}</div>}
     </div>
@@ -159,7 +161,7 @@ function OwnFirecrawlKey(p: { info: FirecrawlIntegration; busy: boolean; error: 
     <h3 className="dsec-title">Your own keys</h3>
     <div className="dproviders">
       <KeyRow id="own-firecrawl" name="Firecrawl" logo="firecrawl" label="Your Firecrawl API key" about="Web search and page reading in your chats, on your own Firecrawl account" line={firecrawlLine(p.info)}
-        placeholder="fc-…" guide={null} configured={p.info.user_key} canChange busy={p.busy} locked={p.busy} save={p.save} />
+        placeholder="fc-…" guide={null} configured={p.info.user_key} canChange busy={p.busy} locked={p.busy} save={p.save} footer={null} />
       {p.error && <div className="derr djob-note" role="alert">{p.error}</div>}
     </div>
   </>;

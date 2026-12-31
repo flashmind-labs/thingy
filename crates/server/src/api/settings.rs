@@ -259,6 +259,14 @@ pub(super) async fn disconnect_provider_auth(
     cx.app.disconnect_provider_auth(&cx.user, provider).await
 }
 
+/// The owner lets chats run on a direct service, or keeps them off it.
+pub(super) async fn set_direct_chat(
+    cx: Cx,
+    SetDirectChat { service, allowed }: SetDirectChat,
+) -> Reply<ProviderAuthStatus> {
+    cx.app.set_direct_chat(&cx.user, service, allowed).await
+}
+
 /// The owner lets chat models run on OpenRouter, or keeps them off it.
 pub(super) async fn set_openrouter_chat(
     cx: Cx,

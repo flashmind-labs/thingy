@@ -260,6 +260,7 @@ impl App {
                 embeddings_enabled: self.store.embeds_for(user.id()),
                 openrouter_chat: None,
                 direct_chat: None,
+                direct_chat_off: None,
                 can_connect_chatgpt: false,
             });
         };
@@ -295,6 +296,13 @@ impl App {
                 DirectService::ALL
                     .into_iter()
                     .filter(|service| runtime.multi.chats_on_direct(*service, &seat))
+                    .map(DirectService::key)
+                    .collect(),
+            ),
+            direct_chat_off: Some(
+                DirectService::ALL
+                    .into_iter()
+                    .filter(|service| !runtime.multi.direct_chat_allowed(*service))
                     .map(DirectService::key)
                     .collect(),
             ),
@@ -658,6 +666,36 @@ impl App {
         self.catalog.clear();
         self.refresh_chatgpt_default_model(user.id()).await;
         log::info!("owner changed OpenRouter for chat; user={user} allowed={allowed}");
+        Ok(self.provider_auth_status(user).await?)
+    }
+
+    /// The owner lets chats run on a direct service, or keeps them off it. Its key still
+    /// serves its other uses.
+    pub async fn set_direct_chat(
+        &self,
+        user: &User,
+        service: ServerServiceKey,
+        allowed: bool,
+    ) -> Result<ProviderAuthStatus, ApiError> {
+        if !self.is_owner(user).await? {
+            return Err(ApiError::Unauthorized {});
+        }
+
+        let runtime = self.provider_runtime()?;
+        let direct = DirectService::ALL
+            .into_iter()
+            .find(|direct| direct.key() == service)
+            .ok_or_else(|| ApiError::bad_request("that service has no chat models"))?;
+
+        self.store
+            .set_direct_chat(direct, allowed, user.id())
+            .await?;
+        runtime.multi.set_direct_chat(direct, allowed);
+        self.catalog.clear();
+        log::info!(
+            "owner changed a service for chat; user={user} service={} allowed={allowed}",
+            direct.name()
+        );
         Ok(self.provider_auth_status(user).await?)
     }
 

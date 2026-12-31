@@ -652,7 +652,9 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dkey-edit .dinput-sm:focus { border-color: var(--accent) }
 .dkey-steps { display: grid; justify-items: start; gap: 8px; width: 100%; font-size: 12px; line-height: 1.45; color: var(--muted) }
 .dkey-steps ol { display: grid; gap: 4px; margin: 0; padding-left: 18px }
-.dproviders > .dtoggle { padding: 10px 12px; border-top: 1px solid var(--border) }
+/* The chat switch under a provider, in line with its text. */
+.dprovider > .dprovider-chat { flex: 1 0 100%; padding-left: 36px }
+.dprovider-m > .dprovider-chat { padding: 0 12px 10px }
 .dproviders .djob-note { padding: 8px 12px; border-top: 1px solid var(--border) }
 @container (max-width: 640px) { .djobs { grid-template-columns: minmax(0, 1fr) 136px } .djob-text { grid-row: 1 } .djob > .dbtn { grid-column: 2; grid-row: 1; justify-self: end } .djob .dcombo { grid-column: 1; grid-row: 2 } .djob .dthinkpick { grid-column: 2; grid-row: 2 } .djob .dcombo:has(> .dvoice-pick) { grid-column: 2; grid-row: 2 } .djob > .djob-via { grid-column: 1; grid-row: 3 } .djob:has(> .djob-via) > .djob-text { grid-row: 1 } }
 .dhosts { display: grid; gap: 12px }

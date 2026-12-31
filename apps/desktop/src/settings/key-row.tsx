@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { invoke } from "../ui/tauri.ts";
 import { MOBILE } from "../ui/platform.ts";
 import { Logo } from "./model-badge.tsx";
@@ -23,6 +23,8 @@ export function KeyRow(p: {
   /// A key of the same section is, so no other change starts.
   locked: boolean;
   save(apiKey: string | null): Promise<boolean>;
+  /// Under the row, such as a switch; null for none.
+  footer: ReactNode;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -80,6 +82,7 @@ export function KeyRow(p: {
         </div>}
         {edit}
       </div>}
+      {p.footer}
     </div>;
   }
 
@@ -97,6 +100,7 @@ export function KeyRow(p: {
       </> : <button type="button" className="dbtn small" id={`${p.id}-add`} disabled={p.locked} onClick={() => setDraft("")}>Add key</button>}
     </div>}
     {edit}
+    {p.footer}
   </div>;
 }
 

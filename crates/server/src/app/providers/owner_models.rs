@@ -798,9 +798,17 @@ impl App {
                 .as_ref()
                 .is_some_and(|auth| auth.multi.has_openrouter());
             let msg = if let Some(service) = DirectService::of(model) {
-                match user.is_member() {
-                    true => service.not_shared(),
-                    false => service.not_connected(),
+                let off = self
+                    .provider_auth
+                    .as_ref()
+                    .is_some_and(|auth| !auth.multi.direct_chat_allowed(service));
+
+                if off {
+                    service.turned_off()
+                } else if user.is_member() {
+                    service.not_shared()
+                } else {
+                    service.not_connected()
                 }
             } else if model.provider == Provider::OpenAi {
                 "ChatGPT is not connected. Connect ChatGPT in Settings > Models first."

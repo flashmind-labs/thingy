@@ -2222,4 +2222,7 @@ requests! {
     /// `/favicon.ico`: an https URL, or a `data:` copy. `None` when there is none, or the site
     /// is not public. Servers from before it do not answer it.
     700 FindSiteIcon { site: String } => Call<Option<String>>
+    /// The server's owner lets chats run on a direct service, such as Venice, or keeps them
+    /// off it. Servers from before it do not answer it.
+    701 SetDirectChat { service: ServerServiceKey, allowed: bool } => Call<ProviderAuthStatus>
 }

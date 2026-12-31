@@ -12,9 +12,9 @@ use thingy_proto::{
     GetCredits, GetFirecrawlIntegration, GetMakerIcon, GetOwnerModels, GetProviderAuth,
     GetServerKeys, GetUsageDetails, GetVoiceModels, ListOwnerModelChoices, ModelProviderAuth,
     ModelTest, ModelUse, OwnerModelChoices, OwnerModels, ProviderAuthStatus, ReasoningLevel, Say,
-    SecretText, ServerKeysStatus, ServerServiceKey, SetFirecrawlIntegration, SetJobThinking,
-    SetOpenRouterChat, SetOwnerModel, SetServerKey, SetVoiceModel, StartProviderAuth,
-    TestOwnerModel, UsageDetails, VoiceJob, VoiceModels,
+    SecretText, ServerKeysStatus, ServerServiceKey, SetDirectChat, SetFirecrawlIntegration,
+    SetJobThinking, SetOpenRouterChat, SetOwnerModel, SetServerKey, SetVoiceModel,
+    StartProviderAuth, TestOwnerModel, UsageDetails, VoiceJob, VoiceModels,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -203,6 +203,18 @@ impl Thingy {
     pub async fn set_openrouter_chat(&self, allowed: bool) -> Result<ProviderAuthStatus> {
         owners(
             self.call(SetOpenRouterChat { allowed }).await,
+            "change what chat runs on",
+        )
+    }
+
+    /// Lets chats run on a direct service, or keeps them off it.
+    pub async fn set_direct_chat(
+        &self,
+        service: ServerServiceKey,
+        allowed: bool,
+    ) -> Result<ProviderAuthStatus> {
+        owners(
+            self.call(SetDirectChat { service, allowed }).await,
             "change what chat runs on",
         )
     }

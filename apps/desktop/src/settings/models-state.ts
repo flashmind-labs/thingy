@@ -132,6 +132,8 @@ export interface ProviderAuthStatus {
   /// The services whose chat models the user may run on the server's own key; null from
   /// an older server, which has none.
   direct_chat: readonly DirectChatService[] | null;
+  /// The services the owner keeps chats off; null from a server that cannot switch them.
+  direct_chat_off: readonly DirectChatService[] | null;
   /// Whether the user may connect their own ChatGPT; false from an older server, where only
   /// `can_change` says it.
   can_connect_chatgpt: boolean;

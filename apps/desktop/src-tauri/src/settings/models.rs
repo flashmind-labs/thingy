@@ -197,6 +197,16 @@ pub async fn set_openrouter_chat(thingy: Service<'_>, allowed: bool) -> Result<P
     thingy.set_openrouter_chat(allowed).await
 }
 
+/// Lets chats run on a direct service, or keeps them off it.
+#[tauri::command]
+pub async fn set_direct_chat(
+    thingy: Service<'_>,
+    service: ServerServiceKey,
+    allowed: bool,
+) -> Result<ProviderAuthStatus> {
+    thingy.set_direct_chat(service, allowed).await
+}
+
 /// Status of configurable server API keys; `None` from an older server.
 #[tauri::command]
 pub async fn server_keys(thingy: Service<'_>) -> Result<Option<ServerKeysStatus>> {

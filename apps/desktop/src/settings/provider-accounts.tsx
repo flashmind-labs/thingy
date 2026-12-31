@@ -2,7 +2,7 @@ import { Fragment, useState } from "react";
 import { MOBILE } from "../ui/platform.ts";
 import { Logo } from "./model-badge.tsx";
 import { KeyRow } from "./key-row.tsx";
-import { canConnect, DIRECT_CHAT_SERVICES, directChats, serverKeyLine, type DirectChatService, type ModelProviderAuth, type ProviderAuthStatus, type ServerServiceKeyStatus } from "./models-state.ts";
+import { canConnect, DIRECT_CHAT_SERVICES, serverKeyLine, type DirectChatService, type ModelProviderAuth, type ProviderAuthStatus, type ServerServiceKeyStatus } from "./models-state.ts";
 
 /// The server's key for a direct chat service, which its other uses share.
 export interface DirectKey {
@@ -19,12 +19,14 @@ export interface DirectKey {
 export function ProviderAccounts(p: {
   openUsage(url: string): void;
   status: ProviderAuthStatus;
-  busy: ModelProviderAuth | null;
+  busy: ModelProviderAuth | DirectChatService | null;
   error: string | null;
   connect(provider: ModelProviderAuth): void;
   disconnect(provider: ModelProviderAuth): void;
   /// Lets chat models run on OpenRouter, or keeps them off it.
   allowChat(allowed: boolean): void;
+  /// The same for a direct service.
+  allowDirectChat(service: DirectChatService, allowed: boolean): void;
   /// Empty unless the user may change the server's keys.
   direct: readonly DirectKey[];
 }) {
@@ -32,29 +34,29 @@ export function ProviderAccounts(p: {
   const [expanded, setExpanded] = useState<ModelProviderAuth | null>(null);
   const chatgptLabel = [s.chatgpt_email, s.chatgpt_plan ? `${s.chatgpt_plan} plan` : null].filter(Boolean).join(" · ");
 
-  const others = DIRECT_CHAT_SERVICES.filter(({ service }) => directChats(s).includes(service)).map(direct => direct.name);
-  const offLine = others.length
-    ? `Off: chat runs only on ${new Intl.ListFormat("en").format(["ChatGPT", ...others])}`
-    : "Off: chat runs only on your ChatGPT plan";
+  // Without ChatGPT nothing could answer with OpenRouter off.
+  const needsChatGpt = !s.chatgpt_connected && s.openrouter_chat === true;
+  const openRouterSwitch = s.can_change && s.openrouter_connected && s.openrouter_chat !== null
+    ? <ChatSwitch provider="OpenRouter" id="openrouter-chat" allowed={s.openrouter_chat} hint={needsChatGpt ? "Connect ChatGPT to turn this off" : null}
+      disabled={p.busy !== null || needsChatGpt} toggle={() => p.allowChat(!s.openrouter_chat)} />
+    : null;
 
   /// Under the sign-ins, on the desktop and the phone.
   const rest = <>
     {DIRECT_CHAT_SERVICES.map(({ service, name, about }) => {
       const key = p.direct.find(direct => direct.service === service);
-      return key && <Fragment key={service}>
+      if (!key) return null;
+      const allowed = s.direct_chat_off && !s.direct_chat_off.includes(service);
+      return <Fragment key={service}>
         <KeyRow id={`provider-${service}`} name={name} logo={service} label={`${name} API key`} about={about}
           line={serverKeyLine(key.entry)} placeholder={`${name} API key`} guide={null} configured={key.entry.configured} canChange
-          busy={key.busy} locked={key.locked} save={key.save} />
+          busy={key.busy} locked={key.locked} save={key.save}
+          footer={key.entry.configured && allowed !== null
+            ? <ChatSwitch provider={name} id={`${service}-chat`} allowed={allowed} hint={null} disabled={p.busy !== null} toggle={() => p.allowDirectChat(service, !allowed)} />
+            : null} />
         {key.error && <div className="derr djob-note" role="alert">{key.error}</div>}
       </Fragment>;
     })}
-    {s.can_change && s.openrouter_connected && s.openrouter_chat !== null && <div className="dtoggle">
-      <span><b>Use OpenRouter for chat</b><small>{!s.chatgpt_connected && s.openrouter_chat
-        ? "Connect ChatGPT to turn this off"
-        : offLine}</small></span>
-      <button type="button" className="dswitch" role="switch" id="openrouter-chat" aria-label="Use OpenRouter for chat" aria-checked={s.openrouter_chat}
-        disabled={p.busy !== null || (s.openrouter_chat && !s.chatgpt_connected)} onClick={() => p.allowChat(!s.openrouter_chat)} />
-    </div>}
     {!s.embeddings_enabled && (s.chatgpt_connected || s.openrouter_connected) && (
       <div className="dmuted djob-note">Memory search uses keywords and recency until OpenRouter, a Google AI key or an OpenAI key is connected.</div>
     )}
@@ -110,6 +112,7 @@ export function ProviderAccounts(p: {
                 : <button type="button" className="dbtn pri small" id="openrouter-connect" disabled={p.busy !== null} onClick={() => p.connect("open_router")}>{p.busy === "open_router" ? "Waiting for browser…" : "Connect with OpenRouter"}</button>}
             </div>}
           </div>}
+          {openRouterSwitch}
         </div>
 
         {rest}
@@ -154,9 +157,18 @@ export function ProviderAccounts(p: {
             ? <button type="button" className="dbtn quiet small" id="openrouter-disconnect" disabled={p.busy !== null} onClick={() => p.disconnect("open_router")}>{p.busy === "open_router" ? "Disconnecting…" : "Disconnect"}</button>
             : <button type="button" className="dbtn small" id="openrouter-connect" disabled={p.busy !== null} onClick={() => p.connect("open_router")}>{p.busy === "open_router" ? "Waiting for browser…" : "Connect with OpenRouter"}</button>}
         </div>}
+        {openRouterSwitch}
       </div>
 
       {rest}
     </div>
   </>;
+}
+
+/// Under a provider: whether chats may run on it.
+function ChatSwitch(p: { provider: string; id: string; allowed: boolean; hint: string | null; disabled: boolean; toggle(): void }) {
+  return <div className="dtoggle dprovider-chat">
+    <span><b>Allow for chat</b>{p.hint && <small>{p.hint}</small>}</span>
+    <button type="button" className="dswitch" role="switch" id={p.id} aria-label={`Allow ${p.provider} for chat`} aria-checked={p.allowed} disabled={p.disabled} onClick={p.toggle} />
+  </div>;
 }

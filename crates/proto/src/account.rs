@@ -960,6 +960,10 @@ wire_structs! {
         /// without OpenRouter; `None` from a server that has no such services.
         #[serde(default)]
         pub direct_chat: Option<Vec<ServerServiceKey>>,
+        /// The services the owner keeps chats off, whether or not they have a key; `None`
+        /// from a server from before `SetDirectChat`.
+        #[serde(default)]
+        pub direct_chat_off: Option<Vec<ServerServiceKey>>,
         /// Whether the caller may connect ChatGPT for their own chats, as every person may;
         /// `can_change` is about the server's OpenRouter.
         #[serde(default)]
