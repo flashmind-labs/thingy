@@ -47,6 +47,10 @@ import {
   type ResizeDir, type RetryColorBox, type StudioCompanion,
 } from "./image-edits-state.ts";
 import {
+  branchParentBadge, canHideVersion, iterationPrefs, reconstructIterationDraft,
+  unhideGroupVersions, useIterationPrefs, visibleGroupIterations,
+} from "./image-lineage.ts";
+import {
   copyPic, copyUrl, fileKind, fileSize, loadPic, openViewer,
   savePic, saveUrl, type PicFile, type PicRef, type ViewerPic,
 } from "./media.ts";
@@ -369,8 +373,10 @@ export function openPictureWithIterations(
   const hit = findIterationForPic(groups, target);
 
   if (hit && hit.group.iterations.length > 1) {
+    const latestVisible = visibleGroupIterations(hit.group, iterationPrefs.getState().hidden).visible.at(-1)?.index
+      ?? (hit.group.iterations.length - 1);
     const targetIndex = (preferLatest || editing) && hit.index === 0
-      ? hit.group.iterations.length - 1
+      ? latestVisible
       : hit.index;
     const chainPics = hit.group.iterations.map(item => item.viewerPic);
     if (openImageStudio({ pictures: chainPics, at: targetIndex, rootKey: hit.group.rootKey, chatSession: S.session })) {
@@ -1498,6 +1504,13 @@ const SIZE_HELP: Record<"auto" | EditResolution, { title: string; detail: string
   },
 };
 
+export interface ReusedEditDraft {
+  readonly seq: number;
+  readonly wholeNote: string;
+  readonly scope: EditScope;
+  readonly hasMarks: boolean;
+}
+
 export function ImageEditBar({
   attachedAt = null,
   attachedUrl = null,
@@ -1511,6 +1524,7 @@ export function ImageEditBar({
   history,
   setHistory,
   focusedRegionId,
+  reusedDraft = null,
   retryTarget = null,
   retryOpenSeq = 0,
   onClearRetryTarget,
@@ -1530,6 +1544,7 @@ export function ImageEditBar({
   history: HighlightHistory;
   setHistory(next: HighlightHistory | ((prev: HighlightHistory) => HighlightHistory)): void;
   focusedRegionId?: string | null;
+  reusedDraft?: ReusedEditDraft | null;
   retryTarget?: ImageIteration | null;
   retryOpenSeq?: number;
   onClearRetryTarget?: () => void;
@@ -1594,6 +1609,14 @@ export function ImageEditBar({
   const [wholeNote, setWholeNote] = useState<string>(() => attachedAt !== null ? (chatAsk.current?.value ?? "") : "");
   const [error, setError] = useState<string | null>(null);
   const [failure, setFailure] = useState<ImageEditFailureInfo | null>(null);
+  const [appliedDraftSeq, setAppliedDraftSeq] = useState(0);
+  if (reusedDraft && reusedDraft.seq !== appliedDraftSeq) {
+    setAppliedDraftSeq(reusedDraft.seq);
+    setWholeNote(reusedDraft.wholeNote);
+    setUserScope(reusedDraft.hasMarks ? reusedDraft.scope : null);
+    setError(null);
+    setFailure(null);
+  }
   const [applying, setApplying] = useState(false);
   const [flightState, setFlightState] = useState<EditFlightState | null>(null);
   const elapsed = useFlightElapsed(flightState?.startedAt ?? null);
@@ -1614,6 +1637,13 @@ export function ImageEditBar({
   }, []);
   const regionInputs = useRef<Map<string, HTMLInputElement>>(new Map());
   const brushInputs = useRef<Map<string, HTMLInputElement>>(new Map());
+  const wholeInputRef = useRef<HTMLInputElement>(null);
+
+  useLayoutEffect(() => {
+    if (reusedDraft && !reusedDraft.hasMarks && reusedDraft.wholeNote.length > 0) {
+      wholeInputRef.current?.focus();
+    }
+  }, [reusedDraft]);
 
   const hasMarks = hasAnyAnnotations(history);
   const brushColors = useMemo(() => distinctBrushColors(history.marks), [history.marks]);
@@ -2495,6 +2525,7 @@ export function ImageEditBar({
       >{applying ? <span className="cc-iedit-orbit sm" aria-hidden="true" /> : <Icon name="send" size={15} />}</button>
     </div> : <div className="cc-iedit-row">
       <input
+        ref={wholeInputRef}
         type="text"
         className="cc-iedit-input"
         aria-label="Describe image modification"
@@ -2529,6 +2560,7 @@ export function IterationsStrip({
   flight = null,
   onSelect,
   onRequestRetry,
+  onReuseIteration,
 }: {
   group: IterationGroup;
   at: number;
@@ -2538,17 +2570,37 @@ export function IterationsStrip({
   flight?: EditFlightState | null;
   onSelect(index: number): void;
   onRequestRetry?: (item: ImageIteration) => void;
+  onReuseIteration?: (item: ImageIteration) => void;
 }) {
+  const { starred, hidden, toggleStarVersion, hideVersion, unhideGroupVersions: unhideVersions } = useIterationPrefs(group);
+  const { visible, hiddenKeys } = useMemo(() => visibleGroupIterations(group, hidden), [group, hidden]);
   const active = group.iterations[at] ?? group.iterations[0];
+  const activeParentBadge = branchParentBadge(group, at);
+  const activeParent = active.parentKey
+    ? (group.iterations.find(item => item.key === active.parentKey) ?? null)
+    : null;
+  const activeDraft = useMemo(() => reconstructIterationDraft(active), [active]);
   const modelLabel = shortModelLabel(active.model);
   const summary = active.prompt ? summarizeEditPrompt(active.prompt) : "";
   const usage = useMemo(() => formatImageUsage(active, false), [active]);
   const elapsed = useFlightElapsed(flight?.startedAt ?? null);
 
+  const handleHide = (item: ImageIteration, index: number) => {
+    if (!hideVersion(item.key, group)) return;
+    if (index === at) {
+      const remaining = visible.filter(entry => entry.item.key !== item.key);
+      const nextEntry = remaining.find(entry => entry.index > index)
+        ?? [...remaining].reverse().find(entry => entry.index < index)
+        ?? null;
+      if (nextEntry) onSelect(nextEntry.index);
+    }
+  };
+
   return <div className="cc-iters" aria-label="Image iterations">
     <div className="cc-iters-info">
       <span className="cc-iters-prompt" title={summary || active.name}>
         <b>{active.badge}</b>
+        {activeParentBadge && <span className="cc-iter-parent inline">{`from ${activeParentBadge}`}</span>}
         {active.lockedPixels ? " · Locked pixels" : ""}
         {summary ? ` · ${summary}` : ` · ${active.name}`}
       </span>
@@ -2557,6 +2609,16 @@ export function IterationsStrip({
         {usage && <small className="cc-iters-usage" title={usage.title}>
           {[usage.tokensText, usage.costText].filter(Boolean).join(" · ")}
         </small>}
+        {onReuseIteration && activeDraft && <button
+          type="button"
+          className="cc-beside-act cc-iters-reuse"
+          aria-label="Reuse marks and prompt"
+          disabled={flight !== null}
+          title={activeParent
+            ? `Reuse ${active.badge} marks and prompt on ${activeParent.badge}`
+            : `Reuse ${active.badge} marks and prompt`}
+          onClick={() => onReuseIteration(active)}
+        ><ReuseMarksIcon /></button>}
         {compareTarget && <button
           type="button"
           className="cc-beside-act cc-iters-cmp"
@@ -2569,15 +2631,20 @@ export function IterationsStrip({
       </span>
     </div>
     <div className="cc-iters-track" role="tablist" aria-label="Versions">
-      {group.iterations.map((item, index) => <IterationTile
+      {visible.map(({ item, index }) => <IterationTile
         key={item.key}
         group={group}
         item={item}
         index={index}
         active={index === at && flight === null}
+        starred={starred.has(item.key)}
+        canHide={canHideVersion(group, item, hidden)}
         disabled={flight !== null}
         onClick={() => onSelect(index)}
+        onToggleStar={() => { toggleStarVersion(item.key); }}
+        onHide={() => handleHide(item, index)}
         onRequestRetry={onRequestRetry}
+        onReuseIteration={onReuseIteration}
       />)}
       {flight && <div
         className="cc-iter-tile pending"
@@ -2588,6 +2655,14 @@ export function IterationsStrip({
         <span className="cc-iedit-orbit sm" aria-hidden="true" />
         <span className="cc-iter-badge">{`${flight.nextBadge} · ${elapsed}`}</span>
       </div>}
+      {hiddenKeys.length > 0 && <button
+        type="button"
+        className="cc-iter-unhide"
+        disabled={flight !== null}
+        aria-label={`Show ${hiddenKeys.length} hidden ${hiddenKeys.length === 1 ? "version" : "versions"}`}
+        title="Restore hidden versions"
+        onClick={() => unhideVersions(hiddenKeys)}
+      >{`${hiddenKeys.length} hidden · Show`}</button>}
     </div>
   </div>;
 }
@@ -2597,17 +2672,27 @@ function IterationTile({
   item,
   index,
   active,
+  starred = false,
+  canHide = false,
   disabled = false,
   onClick,
+  onToggleStar,
+  onHide,
   onRequestRetry,
+  onReuseIteration,
 }: {
   group: IterationGroup;
   item: ImageIteration;
   index: number;
   active: boolean;
+  starred?: boolean;
+  canHide?: boolean;
   disabled?: boolean;
   onClick(): void;
+  onToggleStar(): void;
+  onHide(): void;
   onRequestRetry?: (item: ImageIteration) => void;
+  onReuseIteration?: (item: ImageIteration) => void;
 }) {
   const file = item.viewerPic.file;
   const [src, setSrc] = useState<string | null>(file ? null : item.viewerPic.url);
@@ -2625,19 +2710,28 @@ function IterationTile({
     return () => { alive = false; };
   }, [file?.id, file?.mime, file ? "" : item.viewerPic.url]);
 
+  const parentBadge = branchParentBadge(group, index);
   const tileSummary = item.prompt ? summarizeEditPrompt(item.prompt) : "";
   const tileUsage = useMemo(() => formatImageUsage(item, true), [item]);
   const badgeExtra = tileUsage?.costText ?? tileUsage?.tokensText ?? null;
+  const headLabel = parentBadge ? `${item.badge} (from ${parentBadge})` : item.badge;
   const titleParts = [
-    tileSummary ? `${item.badge}: ${tileSummary}` : item.badge,
+    tileSummary ? `${headLabel}: ${tileSummary}` : headLabel,
     tileUsage?.title ?? "",
   ].filter(Boolean);
 
+  const reusable = Boolean(onReuseIteration) && !disabled && reconstructIterationDraft(item) !== null;
   const retryable = Boolean(onRequestRetry) && !disabled && canRetryIteration(group, item);
 
   const onTileContextMenu = (event: ReactMouseEvent) => {
     if (MOBILE) return;
     const items: MenuItem[] = [];
+    if (reusable && onReuseIteration) {
+      items.push({
+        label: "Reuse marks and prompt",
+        on: () => onReuseIteration(item),
+      });
+    }
     if (retryable && onRequestRetry) {
       items.push({
         label: "Retry with another model…",
@@ -2645,6 +2739,18 @@ function IterationTile({
           onClick();
           onRequestRetry(item);
         },
+      });
+    }
+    if (!disabled) {
+      items.push({
+        label: starred ? "Unstar version" : "Star version",
+        on: onToggleStar,
+      });
+    }
+    if (canHide && !disabled) {
+      items.push({
+        label: "Hide version",
+        on: onHide,
       });
     }
     items.push({
@@ -2664,19 +2770,49 @@ function IterationTile({
     openMenu(event.nativeEvent, item.badge, items);
   };
 
-  return <button
-    type="button"
-    role="tab"
-    aria-selected={active}
-    disabled={disabled}
-    className={`cc-iter-tile${active ? " active" : ""}`}
-    title={titleParts.join(" — ")}
-    onClick={onClick}
+  return <div
+    className={`cc-iter-tile${active ? " active" : ""}${starred ? " starred" : ""}${disabled ? " disabled" : ""}`}
+    title={titleParts.join(" · ")}
     onContextMenu={onTileContextMenu}
   >
-    {src ? <img src={src} alt={item.badge} /> : <span className="cc-iter-wait" />}
-    <span className="cc-iter-badge">{item.badge}{badgeExtra && ` · ${badgeExtra}`}</span>
-  </button>;
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      disabled={disabled}
+      className="cc-iter-main"
+      onClick={onClick}
+    >
+      {src ? <img src={src} alt={item.badge} /> : <span className="cc-iter-wait" />}
+      <span className="cc-iter-badge">{item.badge}{badgeExtra && ` · ${badgeExtra}`}</span>
+      {parentBadge && <span className="cc-iter-parent">{`from ${parentBadge}`}</span>}
+    </button>
+    <span className="cc-iter-acts">
+      <button
+        type="button"
+        className={`cc-iter-star${starred ? " on" : ""}`}
+        aria-label={starred ? `Unstar ${item.badge}` : `Star ${item.badge}`}
+        aria-pressed={starred}
+        disabled={disabled}
+        title={starred ? "Unstar version" : "Star version"}
+        onClick={event => {
+          event.stopPropagation();
+          onToggleStar();
+        }}
+      >★</button>
+      {canHide && <button
+        type="button"
+        className="cc-iter-hide"
+        aria-label={`Hide ${item.badge}`}
+        disabled={disabled}
+        title="Hide version"
+        onClick={event => {
+          event.stopPropagation();
+          onHide();
+        }}
+      >×</button>}
+    </span>
+  </div>;
 }
 
 // ---------- Main Conversation Image Studio ----------
@@ -2725,6 +2861,7 @@ function ImageStudioView({
   const [secondaryZoomPct, setSecondaryZoomPct] = useState(100);
   const [highlights, setHighlights] = useState<HighlightHistory>(EMPTY_HIGHLIGHTS);
   const [focusedRegionId, setFocusedRegionId] = useState<string | null>(null);
+  const [reusedDraft, setReusedDraft] = useState<ReusedEditDraft | null>(null);
   const [retryTarget, setRetryTarget] = useState<ImageIteration | null>(null);
   const [retryOpenSeq, setRetryOpenSeq] = useState(0);
   const [modelConstraint, setModelConstraint] = useState<ModelCanvasConstraint | null>(null);
@@ -2734,6 +2871,11 @@ function ImageStudioView({
   const primaryPaneRef = useRef<HTMLDivElement>(null);
   const secondaryPaneRef = useRef<HTMLDivElement>(null);
   const pickerInputRef = useRef<HTMLInputElement>(null);
+  const pendingReuseRef = useRef<{
+    targetKey: string;
+    history: HighlightHistory;
+    focusId: string | null;
+  } | null>(null);
   const prevKeyRef = useRef<string | null>(live.activeIteration?.key ?? null);
   const flightRef = useRef<EditFlightState | null>(null);
   flightRef.current = flight;
@@ -2748,6 +2890,14 @@ function ImageStudioView({
 
   useEffect(() => {
     setComparing(false);
+    const pending = pendingReuseRef.current;
+    if (pending && live.activeIteration?.key === pending.targetKey) {
+      pendingReuseRef.current = null;
+      setHighlights(pending.history);
+      setFocusedRegionId(pending.focusId);
+      return;
+    }
+    pendingReuseRef.current = null;
     setHighlights(EMPTY_HIGHLIGHTS);
     setFocusedRegionId(null);
   }, [at, live.activeIteration?.key]);
@@ -2771,6 +2921,23 @@ function ImageStudioView({
         || target instanceof HTMLTextAreaElement
         || (target instanceof HTMLElement && (target.isContentEditable || target.getAttribute("role") === "slider"))
       ) {
+        return;
+      }
+      if (live.group) {
+        const { visible } = visibleGroupIterations(live.group, iterationPrefs.getState().hidden);
+        if (event.key === "ArrowLeft") {
+          const prev = [...visible].reverse().find(entry => entry.index < at);
+          if (prev) {
+            event.preventDefault();
+            live.selectIndex(prev.index);
+          }
+        } else if (event.key === "ArrowRight") {
+          const next = visible.find(entry => entry.index > at);
+          if (next) {
+            event.preventDefault();
+            live.selectIndex(next.index);
+          }
+        }
         return;
       }
       if (event.key === "ArrowLeft" && at > 0) {
@@ -2857,6 +3024,43 @@ function ImageStudioView({
   const upcomingBadge = nextVersionBadge(live.group);
   const elapsed = useFlightElapsed(flight?.startedAt ?? null);
 
+  const reuseIterationMarks = (target: ImageIteration) => {
+    if (flightRef.current !== null) return;
+    const draft = reconstructIterationDraft(target);
+    if (!draft) return;
+
+    const focusId = draft.history.regions[0]?.id ?? null;
+    const parentIndex = target.parentKey !== null && live.group
+      ? live.group.iterations.findIndex(item => item.key === target.parentKey)
+      : -1;
+    const parent = parentIndex >= 0 && live.group ? live.group.iterations[parentIndex] : null;
+
+    setComparing(false);
+    if (parent) {
+      unhideGroupVersions([parent.key]);
+    }
+    if (parent && parentIndex !== at) {
+      pendingReuseRef.current = {
+        targetKey: parent.key,
+        history: draft.history,
+        focusId,
+      };
+      setHighlights(draft.history);
+      setFocusedRegionId(focusId);
+      live.selectIndex(parentIndex);
+    } else {
+      pendingReuseRef.current = null;
+      setHighlights(draft.history);
+      setFocusedRegionId(focusId);
+    }
+    setReusedDraft(prev => ({
+      seq: (prev?.seq ?? 0) + 1,
+      wholeNote: draft.wholeNote,
+      scope: draft.scope,
+      hasMarks: hasAnyAnnotations(draft.history),
+    }));
+  };
+
   const beginRetryFor = (target: ImageIteration) => {
     if (flightRef.current !== null || !canRetryIteration(live.group, target)) return;
     setRetryTarget(target);
@@ -2876,12 +3080,21 @@ function ImageStudioView({
   const openPicContextMenu = (event: ReactMouseEvent, targetPic: ViewerPic, inChain: boolean) => {
     if (MOBILE) return;
     const items: MenuItem[] = [];
-    if (inChain && flight === null && live.activeIteration && canRetryIteration(live.group, live.activeIteration)) {
-      const target = live.activeIteration;
-      items.push({
-        label: "Retry with another model…",
-        on: () => beginRetryFor(target),
-      });
+    if (inChain && flight === null && live.activeIteration) {
+      if (reconstructIterationDraft(live.activeIteration) !== null) {
+        const target = live.activeIteration;
+        items.push({
+          label: "Reuse marks and prompt",
+          on: () => reuseIterationMarks(target),
+        });
+      }
+      if (canRetryIteration(live.group, live.activeIteration)) {
+        const target = live.activeIteration;
+        items.push({
+          label: "Retry with another model…",
+          on: () => beginRetryFor(target),
+        });
+      }
     }
     if (studio.attachedUrl === null || targetPic.file) {
       items.push({
@@ -3319,6 +3532,7 @@ function ImageStudioView({
         history={highlights}
         setHistory={setHighlights}
         focusedRegionId={focusedRegionId}
+        reusedDraft={reusedDraft}
         retryTarget={retryTarget}
         retryOpenSeq={retryOpenSeq}
         onClearRetryTarget={() => setRetryTarget(null)}
@@ -3349,6 +3563,7 @@ function ImageStudioView({
           live.selectIndex(index);
         }}
         onRequestRetry={beginRetryFor}
+        onReuseIteration={reuseIterationMarks}
       />}
     </section>
   </>;
@@ -3458,5 +3673,15 @@ function PinBoxIcon() {
   return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <rect x="3" y="3" width="18" height="18" rx="3" strokeDasharray="4 2" />
     <circle cx="12" cy="12" r="3" />
+  </svg>;
+}
+
+function ReuseMarksIcon() {
+  return <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M4 9V6a2 2 0 0 1 2-2h3" />
+    <path d="M15 4h3a2 2 0 0 1 2 2v3" />
+    <path d="M4 15v3a2 2 0 0 0 2 2h3" />
+    <path d="M14 15l-3 3 3 3" />
+    <path d="M11 18h6a3 3 0 0 0 3-3v-1" />
   </svg>;
 }

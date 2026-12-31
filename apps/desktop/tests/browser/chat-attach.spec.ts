@@ -977,6 +977,8 @@ test("iterative image editing displays every generated picture card with hold-to
                   cost_usd: "0.030",
                   model: String(args?.model ?? ""),
                   locked_pixels: true,
+                  crop_edit: Boolean(args?.cropEdit),
+                  edit_boxes: Array.isArray(args?.editBoxes) ? args?.editBoxes : [],
                   sources: [{ file_id: String(args?.baseFileId ?? "pic-v2") }],
                 },
               }],
@@ -1096,6 +1098,15 @@ test("iterative image editing displays every generated picture card with hold-to
   await expect(studio.locator(".cc-iedit-err")).toHaveCount(0);
   await expect(studio.locator(".cc-iters")).toContainText("v3");
   await expect(studio.getByRole("tab")).toHaveCount(4);
+
+  // Clicking Reuse marks and prompt reloads v3's 2 region boxes, wording, and Crop scope back onto its parent picture (v2).
+  await studio.getByRole("button", { name: "Reuse marks and prompt" }).click();
+  await expect(studio.getByRole("tab", { name: /^v2\b/ })).toHaveAttribute("aria-selected", "true");
+  await expect(studio.locator(".cc-iedit-region")).toHaveCount(2);
+  await expect(studio.locator(".cc-iedit-count")).toHaveText("2/16");
+  await expect(studio.getByLabel("Red box modification")).toHaveValue("Add warm lantern glow");
+  await expect(studio.getByLabel("Blue box modification")).toHaveValue("Add pine tree");
+  await expect(scopeGroup.getByRole("button", { name: "Crop" })).toHaveAttribute("aria-pressed", "true");
 
   // Minimize back to conversation to inspect the updated chat cards and compact user edit bubble.
   await studio.locator('[data-studio="minimize"]').click();
@@ -1882,6 +1893,28 @@ test("inline chat overlay opens on click, Esc closes, right-click opens side pan
   expect(retryEdit.prompt).toContain("Apply the color palette from image 2");
   await expect(studio.getByRole("tab")).toHaveCount(3);
   await expect(studio.getByRole("tab", { name: /^v2\b/ })).toHaveAttribute("aria-selected", "true");
+
+  // Branched v2 (retried from Original instead of v1) shows "from Original" on its tile and in .cc-iters-prompt, while linear v1 has no branch badge.
+  await expect(studio.locator(".cc-iter-tile").nth(1).locator(".cc-iter-parent")).toHaveCount(0);
+  await expect(studio.locator(".cc-iter-tile").nth(2).locator(".cc-iter-parent")).toHaveText("from Original");
+  await expect(studio.locator(".cc-iters-prompt .cc-iter-parent")).toHaveText("from Original");
+
+  // Starring v2 and hiding v1 persist to localStorage, protect Original, and restore via the "1 hidden · Show" pill.
+  await expect(studio.getByRole("button", { name: "Hide Original" })).toHaveCount(0);
+  const starV2 = studio.getByRole("button", { name: "Star v2" });
+  await starV2.click();
+  await expect(studio.getByRole("button", { name: "Unstar v2" })).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => localStorage.getItem("thingy.imageEdits.starred"))).toBe('["file:draft-v2"]');
+
+  await studio.getByRole("tab", { name: /^v1\b/ }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Hide version" }).click();
+  await expect(studio.getByRole("tab")).toHaveCount(2);
+  expect(await page.evaluate(() => localStorage.getItem("thingy.imageEdits.hidden"))).toBe('["file:draft-v1"]');
+  const unhideBtn = studio.locator(".cc-iter-unhide");
+  await expect(unhideBtn).toHaveText("1 hidden · Show");
+  await unhideBtn.click();
+  await expect(studio.getByRole("tab")).toHaveCount(3);
+  await expect(unhideBtn).toHaveCount(0);
 
   // Per-model live input frame, dynamic resolution pills, and Crop box clamping:
   await studio.locator("#imageEditModel").click();

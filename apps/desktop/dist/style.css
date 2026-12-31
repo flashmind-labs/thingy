@@ -2730,3 +2730,29 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 .cc-iedit-qchip:active:not(:disabled) { transform: translateY(.5px) }
 .cc-iedit-qchip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
 .cc-iedit-qchip:disabled { opacity: .42; cursor: default }
+
+/* ---------- Image iteration branch lineage, mark reuse, star & hide ---------- */
+.cc-iters-reuse { width: 28px; height: 28px }
+.cc-iter-tile.disabled { cursor: default; opacity: .75 }
+.cc-iter-main { all: unset; box-sizing: border-box; display: block; width: 100%; height: 100%; cursor: pointer }
+.cc-iter-main:disabled { cursor: default }
+.cc-iter-tile:has(.cc-iter-main:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px }
+.cc-iter-parent { position: absolute; left: 3px; top: 3px; z-index: 1; max-width: calc(100% - 6px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 5px; border-radius: 4px; background: color-mix(in srgb, var(--ink) 80%, var(--surface)); color: var(--muted); font-size: 9.5px; font-weight: 600; line-height: 13px; font-variant-numeric: tabular-nums; pointer-events: none }
+.cc-iter-tile.starred .cc-iter-parent { max-width: calc(100% - 24px) }
+.cc-iter-tile:is(:hover, .active, :focus-within) .cc-iter-parent { max-width: calc(100% - 42px) }
+.cc-iter-parent.inline { position: static; display: inline-block; vertical-align: baseline; max-width: none; margin-left: 5px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border); background: var(--elev); color: var(--muted); font-size: 10.5px; font-weight: 500; line-height: 14px }
+.cc-iter-acts { position: absolute; top: 3px; right: 3px; z-index: 2; display: inline-flex; align-items: center; gap: 2px; pointer-events: none }
+.cc-iter-star, .cc-iter-hide { width: 17px; height: 17px; padding: 0; border: 0; border-radius: 4px; background: color-mix(in srgb, var(--ink) 80%, var(--surface)); color: var(--muted); font: 600 10.5px/1 var(--body); display: grid; place-items: center; cursor: pointer; opacity: 0; pointer-events: none; transition: opacity .12s ease, color .12s ease, background-color .12s ease }
+.cc-iter-hide { font-size: 12px }
+.cc-iter-star.on, .cc-iter-star[aria-pressed="true"] { opacity: 1; pointer-events: auto; color: var(--warn, #fab005) }
+.cc-iter-tile:is(:hover, .active, :focus-within) :is(.cc-iter-star, .cc-iter-hide) { opacity: 1; pointer-events: auto }
+:is(.cc-iter-star, .cc-iter-hide):hover:not(:disabled) { background: var(--surface); color: var(--fg) }
+.cc-iter-star.on:hover:not(:disabled) { color: var(--warn, #fab005) }
+.cc-iter-hide:hover:not(:disabled) { color: var(--err) }
+:is(.cc-iter-star, .cc-iter-hide):focus-visible { outline: 1.5px solid var(--accent); outline-offset: -1px }
+:is(.cc-iter-star, .cc-iter-hide):disabled { opacity: 0; pointer-events: none }
+.cc-iter-star.on:disabled { opacity: .65; pointer-events: none }
+.cc-iter-unhide { flex: none; height: 28px; padding: 0 10px; border-radius: 999px; border: 1px dashed var(--border-hi); background: var(--elev); color: var(--muted); font: 500 11.5px/1 var(--body); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; transition: border-color .12s ease, color .12s ease, background-color .12s ease }
+.cc-iter-unhide:hover:not(:disabled) { border-style: solid; border-color: var(--accent); color: var(--fg); background: var(--hover) }
+.cc-iter-unhide:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.cc-iter-unhide:disabled { opacity: .45; cursor: default }
