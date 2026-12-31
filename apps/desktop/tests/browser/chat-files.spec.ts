@@ -63,6 +63,31 @@ test("a workbook opens as a grid that draws only what is in view", async ({ page
   expect(errors).toEqual([]);
 });
 
+test("the side panel takes the width it is dragged to and keeps it", { tag: "@webkit" }, async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 800 });
+  await openChat(page, [{ name: "notes.txt", mime: "text/plain", data: base64("Notes") }]);
+  await card(page, "notes.txt").click();
+  const grip = panel(page).getByRole("separator", { name: "Resize the side panel" });
+  const width = () => panel(page).evaluate(el => (el as HTMLElement).offsetWidth);
+  await expect.poll(width).toBe(588);
+
+  const box = await grip.boundingBox();
+  if (!box) throw new Error("The grip is not drawn");
+  await page.mouse.move(box.x + 2, box.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(box.x - 98, box.y + 200);
+  await page.mouse.up();
+  await expect.poll(width).toBe(688);
+
+  await panel(page).getByRole("button", { name: "Close" }).click();
+  await expect(panel(page)).toHaveCount(0);
+  await card(page, "notes.txt").click();
+  await expect.poll(width).toBe(688);
+
+  await grip.dblclick();
+  await expect.poll(width).toBe(588);
+});
+
 test("a web page runs only in a frame of its own", { tag: "@webkit" }, async ({ page }) => {
   await openChat(page, [{ name: "report.html", mime: "text/html", data: base64("<h1>Report</h1>") }], { open_file_page: "thingyboard://localhost/key/index.html" });
   await card(page, "report.html").click();

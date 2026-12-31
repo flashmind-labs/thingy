@@ -19,6 +19,20 @@ export type PanelContent =
   /// The server's browser, live.
   | { kind: "browser"; quiet: boolean };
 
+/// The panel's narrowest, and what a picked width leaves the chat.
+export const PANEL_MIN = 380;
+const CHAT_MIN = 360;
+
+/// The widest a picked panel gets in a window `width` wide beside a sidebar `side` wide.
+export const panelMax = (width: number, side: number) => Math.max(PANEL_MIN, width - side - CHAT_MIN);
+
+/// The panel's width, as `--panel-w` in `window.css`. `picked` is what the user
+/// dragged it to, null while it follows the window.
+export function panelWidth(width: number, side: number, picked: number | null): number {
+  const wanted = picked ?? Math.min(680, width * .42), max = picked === null ? 680 : panelMax(width, side);
+  return Math.round(Math.min(max, Math.max(PANEL_MIN, wanted)));
+}
+
 /// A text file above this opens in its own app, which scrolls it better than a page does.
 const MAX_TEXT_BYTES = 2 * 1024 * 1024;
 

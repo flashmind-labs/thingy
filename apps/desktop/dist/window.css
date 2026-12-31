@@ -314,6 +314,11 @@ html, body.cbody { background: var(--ink) }
 
 /* The side panel: a file, pictures or an email beside the chat. Its width grows from nothing, so the chat narrows with it. */
 .cwin { --panel-w: clamp(380px, 42vw, 680px); --panel-ms: 200ms; --panel-ease: cubic-bezier(.2, .8, .2, 1) }
+.cwin[data-panel-sized] { --panel-w: clamp(380px, var(--panel-picked), max(380px, calc(100vw - var(--side-w) - 360px))) }
+.cc-panel-grip { position: absolute; top: 0; bottom: 0; left: 0; width: 6px; z-index: 6; cursor: col-resize; touch-action: none; outline: 0 }
+.cc-panel-grip::after { content: ""; position: absolute; top: 14px; bottom: 14px; left: 0; width: 2px; background: transparent; transition: background .12s }
+.cc-panel-grip:hover::after, .cc-panel-grip:focus-visible::after, .cc-panel-grip.dragging::after { background: var(--accent) }
+@media (max-width: 1040px) { .cc-panel-grip { display: none } }
 .cwin > .cc-main { grid-column: 2; grid-row: 1 }
 .cc-beside-host { display: contents }
 .cc-beside { grid-column: 3; grid-row: 1; position: relative; min-height: 0; width: var(--panel-w); margin: 8px 0; padding-right: 8px; overflow: clip; animation: panel-in var(--panel-ms) var(--panel-ease) }

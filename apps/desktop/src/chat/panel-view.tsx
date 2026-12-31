@@ -8,10 +8,12 @@ import { invoke } from "../ui/tauri.ts";
 import { copyCodeText, copyPic, copyUrl, fileKind, fileSize, GONE, saveCodeText, savePic, saveSentFile, saveUrl, type SentFile, type ViewerPic } from "./media.ts";
 import { codeDownloadName, countCodeLines, languageForExtension, languageLabel } from "./code-state.ts";
 import { CodeStage } from "./code-view.tsx";
-import { CANNOT_SHOW, extensionOf, HELD_FILE, isInteractivePage, pageTitle, swipeCloses, type FilePreview, type PanelContent } from "./panel-state.ts";
+import { CANNOT_SHOW, extensionOf, HELD_FILE, isInteractivePage, pageTitle, PANEL_MIN, panelMax, panelWidth, swipeCloses, type FilePreview, type PanelContent } from "./panel-state.ts";
 import { frameClicked, pageRequest, readPageTheme, type PageAnswer } from "../lists/dashboard-page-state.ts";
 import { heldPage } from "../share/held-page.ts";
 import { drawnHtml, loadHeldPicture } from "../share/other-text.ts";
+import { dragHandle } from "../ui/drag.ts";
+import { pickedWidth, pickWidth, sideColumn } from "./panel-room.ts";
 import { BrowserPage } from "./browser-view.tsx";
 import { EmailPage, useEmail } from "./reader-view.tsx";
 import { offersImages, readerDate, type EmailRef } from "./reader-state.ts";
@@ -20,6 +22,57 @@ import { annotateSourceFor } from "./annotate-state.ts";
 import { AnnotateOverlay } from "./annotate-view.tsx";
 import { EMPTY_HIGHLIGHTS, type HighlightHistory } from "./image-edits-state.ts";
 import { ImageEditBar, ImageHighlightOverlay, IterationsStrip, useLiveIterations } from "./image-edit-view.tsx";
+
+/// How far an arrow key moves the panel's edge.
+const GRIP_STEP = 16;
+
+/// The grip on the panel's left edge: dragged, moved with the arrow keys, reset
+/// by a double-click. It sets `--panel-picked` on the window.
+function PanelGrip({ panel }: { panel: RefObject<HTMLElement | null> }) {
+  const grip = useRef<HTMLDivElement>(null);
+  const [picked, setPicked] = useState(pickedWidth);
+
+  useLayoutEffect(() => {
+    const box = grip.current?.closest<HTMLElement>(".cwin");
+    if (!box) return;
+    box.toggleAttribute("data-panel-sized", picked !== null);
+    if (picked !== null) box.style.setProperty("--panel-picked", `${picked}px`);
+  }, [picked]);
+
+  const side = () => {
+    const box = grip.current?.closest<HTMLElement>(".cwin");
+    return box ? sideColumn(box) : 0;
+  };
+  /// `width` within what the window has room for.
+  const fitted = (width: number) => panelWidth(innerWidth, side(), width);
+  const set = (width: number | null) => { setPicked(width); pickWidth(width); };
+
+  useEffect(() => {
+    const el = grip.current;
+    if (!el) return;
+    dragHandle(el, event => {
+      const from = event.clientX, start = panel.current?.offsetWidth ?? PANEL_MIN;
+      // Kept here: the last move and the release come before React renders.
+      let width: number | null = null;
+      el.classList.add("dragging");
+      return {
+        move: moved => { width = fitted(start + from - moved.clientX); setPicked(width); },
+        end: () => { el.classList.remove("dragging"); if (width !== null) pickWidth(width); },
+      };
+    });
+  }, []);
+
+  return <div ref={grip} className="cc-panel-grip" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" tabIndex={0}
+    aria-valuenow={panelWidth(innerWidth, side(), picked)} aria-valuemin={PANEL_MIN} aria-valuemax={panelMax(innerWidth, side())}
+    onDoubleClick={() => set(null)}
+    onKeyDown={event => {
+      const step = event.key === "ArrowLeft" ? GRIP_STEP : event.key === "ArrowRight" ? -GRIP_STEP : 0;
+      if (!step) return;
+      event.preventDefault();
+      event.stopPropagation();
+      set(fitted((panel.current?.offsetWidth ?? PANEL_MIN) + step));
+    }} />;
+}
 
 const PdfPages = lazy(() => import("./pdf-view.tsx"));
 const SheetPages = lazy(() => import("./sheet-view.tsx"));
@@ -49,6 +102,7 @@ export function SidePanel({ content, identity, leaving, show, close }: Props) {
   const onKeyDown = (event: KeyboardEvent) => { if (!event.metaKey && !event.ctrlKey && !event.altKey) event.stopPropagation(); };
 
   return <aside ref={panel} id="side-panel" className={`cc-beside${full ? " full" : ""}${moved ? " moved" : ""}`} data-lights={!WINDOWS && !MOBILE ? "" : undefined} aria-label="Side panel" data-leaving={leaving ? "" : undefined} inert={leaving} onKeyDown={onKeyDown}>
+    {!MOBILE && !full && <PanelGrip panel={panel} />}
     <FullScreen value={{ full, toggle }}><div className="cc-beside-page" key={identity}><Page content={content} show={show} close={close} /></div></FullScreen>
   </aside>;
 }

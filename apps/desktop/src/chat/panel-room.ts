@@ -3,6 +3,7 @@
 // meanwhile, as `data-room` in `window.css` holds the columns still.
 import { MOBILE } from "../ui/platform.ts";
 import { invoke } from "../ui/tauri.ts";
+import { PANEL_MIN, panelWidth } from "./panel-state.ts";
 
 /// The longest the window may take to reach its size before the columns are let go.
 const ARRIVE_MS = 700;
@@ -19,10 +20,28 @@ let held: { chat: number; panel: number } | null = null;
 let latest = 0;
 
 const layout = () => document.querySelector<HTMLElement>(".cwin");
-/// The panel's width in a window `width` wide, as `--panel-w` in `window.css`.
-const panelIn = (width: number) => Math.min(680, Math.max(380, width * .42));
+/// Where the width the user dragged the panel to is kept.
+const PICKED = "thingy.panelWidth";
+
+export function pickedWidth(): number | null {
+  const width = Number(localStorage.getItem(PICKED) ?? NaN);
+  return Number.isFinite(width) && width >= PANEL_MIN ? width : null;
+}
+
+export function pickWidth(width: number | null) {
+  if (width === null) localStorage.removeItem(PICKED);
+  else localStorage.setItem(PICKED, String(width));
+}
+
+/// The sidebar's column.
+export function sideColumn(box: HTMLElement): number {
+  return parseFloat(getComputedStyle(box).gridTemplateColumns) || 0;
+}
+
+/// The panel's width in a window `width` wide.
+const panelIn = (box: HTMLElement, width: number) => panelWidth(width, sideColumn(box), pickedWidth());
 /// The width that adds the panel to a window `width` wide.
-const withPanel = (width: number) => Math.round(width + Math.min(680, Math.max(380, width * .42 / .58)));
+const withPanel = (width: number) => Math.round(width + (pickedWidth() ?? Math.min(680, Math.max(380, width * .42 / .58))));
 const animate = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function hold(box: HTMLElement, chat: number, panel: number) {
@@ -43,7 +62,7 @@ function columns(box: HTMLElement): { chat: number; panel: number } {
   const [, chat, panel = 0] = getComputedStyle(box).gridTemplateColumns.split(" ").map(parseFloat);
   if (panel > 0) return { chat, panel };
   // Full screen, the panel lies over the window and has no column.
-  const full = document.querySelector(".cc-beside.full") ? panelIn(innerWidth) : 0;
+  const full = document.querySelector(".cc-beside.full") ? panelIn(box, innerWidth) : 0;
   return { chat: chat - full, panel: full };
 }
 
@@ -83,7 +102,7 @@ export async function makeRoom() {
   if (to === null || to < BESIDE_MIN) { release(box); return; }
 
   goal = to;
-  const panel = panelIn(to);
+  const panel = panelIn(box, to);
   hold(box, chat + to - from - panel, panel);
   // It is in place already, so letting go must not slide it in.
   box.dataset.uncovered = "";
