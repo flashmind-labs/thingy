@@ -25,21 +25,26 @@ import {
   EDIT_RESOLUTIONS, type EditResolution, EMPTY_HIGHLIGHTS, HIGHLIGHT_SIZES,
   MAX_EDIT_BOXES, REGION_COLORS, RESIZE_DIRS,
   addColorRegion, addHighlightMark, analyzeIterations, availableEditModels,
-  brushOutline, clampUnit, clearHighlights, closeImageStudio, collectEditBoxes,
-  createPointRegion, cycleRegionColor, distinctBrushColors, expandImageStudio,
+  brushOutline, canRetryIteration, clampHistoryToCropLimit, clampMovedUnitPosition,
+  clampNewUnitBox, clampResizedUnitBox, clampUnit, clearHighlights,
+  clearImageStudioPendingRetry, closeImageStudio, collectEditBoxes,
+  computeModelCanvasConstraint, computeModelInputFrame, createClampedPointRegion,
+  cycleRegionColor, distinctBrushColors, expandImageStudio,
   findIterationByKey, findIterationForPic, formatImageUsage, guideAttachmentPlace,
   hasAnyAnnotations, imageContainBox, imageStudio, minimizeImageStudio,
-  nextRegionColor, normalizeUnitBox, openImageStudio, parseGeneratedMeta,
-  prepareDirectImageEdit, promoteImageStudioToFile, rebindImageStudioChatSession,
-  recordHighlightSnapshot, redoHighlight, removeBrushColor, removeColorRegion,
-  replaceImageStudioPictures, resizeUnitBox, setImageStudioCompanion, shortModelLabel,
-  snapshotOf, summarizeEditPrompt, swapImageStudioCompanion, trimMarksWithEraser,
+  nextRegionColor, openImageStudio, parseGeneratedMeta,
+  prepareDirectImageEdit, prepareIterationRetry, promoteImageStudioToFile,
+  rebindImageStudioChatSession, recordHighlightSnapshot, redoHighlight,
+  removeBrushColor, removeColorRegion, replaceImageStudioPictures,
+  resolveEditModelOption, setImageStudioCompanion, shortModelLabel, snapshotOf,
+  summarizeEditPrompt, swapImageStudioCompanion, trimMarksWithEraser,
   undoHighlight, updateBrushNote, updateColorRegion, userPictureKey,
   type ChatPictureEntry, type ColorRegion, type EditImageReplyInfo, type EditMarkTool,
   type EditScope, type HighlightHistory, type HighlightMark, type HighlightPoint,
   type HighlightSnapshot, type ImageEditFailureInfo,
   type ImageIteration, type ImageStudioSession, type IterationAnalysis,
-  type IterationGroup, type RegionColor, type ResizeDir, type StudioCompanion,
+  type IterationGroup, type ModelCanvasConstraint, type RegionColor,
+  type ResizeDir, type RetryColorBox, type StudioCompanion,
 } from "./image-edits-state.ts";
 import {
   copyPic, copyUrl, fileKind, fileSize, loadPic, openViewer,
@@ -140,9 +145,16 @@ export function useImageEditModels() {
     if (!probed && providerAuth === null && serverKeys === null && mediaModels.length === 0) {
       return [];
     }
-    const openrouter = providerAuth ? providerAuth.openrouter_connected : null;
+    const openrouter = providerAuth
+      ? providerAuth.openrouter_connected && providerAuth.openrouter_images !== false
+      : null;
+    const imagesOff = new Set<string>(providerAuth?.images_off ?? []);
     const configured = serverKeys
-      ? new Set<string>(serverKeys.keys.filter(entry => entry.configured).map(entry => entry.service))
+      ? new Set<string>(
+          serverKeys.keys
+            .filter(entry => entry.configured && !imagesOff.has(entry.service))
+            .map(entry => entry.service),
+        )
       : null;
     return availableEditModels(openrouter, configured, mediaModels);
   }, [probed, providerAuth, serverKeys, mediaModels]);
@@ -213,6 +225,9 @@ export function entriesFromTurns(turns: readonly TurnView[]): ChatPictureEntry[]
           totalTokens: meta.totalTokens,
           model: meta.model,
           lockedPixels: meta.lockedPixels,
+          cropEdit: meta.cropEdit,
+          size: meta.size,
+          editBoxes: meta.editBoxes,
           sources: meta.sources,
         });
       }
@@ -281,6 +296,30 @@ export function openChatPicture(fileId: string, editing = false): void {
       }
     }
   }
+}
+
+/// Opens a kept picture from the active chat by `fileId`, loading its iteration history in Image Studio on desktop
+/// and immediately opening the model picker to retry that version with another model.
+export function openChatPictureForRetry(fileId: string): void {
+  const groups = currentIterationGroups();
+  const hit = findIterationByKey(groups, `file:${fileId}`);
+  if (!hit) {
+    openChatPicture(fileId, true);
+    return;
+  }
+  const target = hit.group.iterations[hit.index];
+  const pics = hit.group.iterations.map(item => item.viewerPic);
+  if (openImageStudio({
+    pictures: pics,
+    at: hit.index,
+    rootKey: hit.group.rootKey,
+    chatSession: S.session,
+    pendingRetryKey: target ? target.key : null,
+  })) {
+    if (panelKind.getState().kind === "pictures") closePanel();
+    return;
+  }
+  openViewer(pics, hit.index, { editing: true, rootKey: hit.group.rootKey });
 }
 
 /// Opens a kept picture explicitly in `#side-panel` (for right-click "Open in side panel").
@@ -592,6 +631,38 @@ function renderGuideFromStage(
   }
 }
 
+function loadImageElement(src: string): Promise<HTMLImageElement | null> {
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => resolve(img.naturalWidth > 0 && img.naturalHeight > 0 ? img : null);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+function renderGuideBoxesOnImage(
+  img: HTMLImageElement,
+  boxes: readonly RetryColorBox[],
+): string | null {
+  if (!img.naturalWidth || !img.naturalHeight || boxes.length === 0) return null;
+  const out = fitSize(img.naturalWidth, img.naturalHeight, PIC_SIDE);
+  const canvas = document.createElement("canvas");
+  canvas.width = out.width;
+  canvas.height = out.height;
+  const cx = canvas.getContext("2d");
+  if (!cx) return null;
+  cx.fillStyle = "#fff";
+  cx.fillRect(0, 0, out.width, out.height);
+  try {
+    cx.drawImage(img, 0, 0, out.width, out.height);
+    for (const box of boxes) paintRegionBox(cx, box, out.width, out.height);
+    const guide = canvasJpeg(canvas, 0.9);
+    return guide.length <= MAX_PIC_CHARS ? guide : null;
+  } catch {
+    return null;
+  }
+}
+
 /// Encodes an external stage image within `PIC_SIDE` and `MAX_PIC_CHARS`.
 function renderCleanPictureFromStage(container: HTMLElement | null): string | null {
   const img = stageImageElement(container);
@@ -654,6 +725,7 @@ export function ImageHighlightOverlay({
   history,
   setHistory,
   onFocusRegion,
+  modelConstraint = null,
   flight = null,
   justCompleted = false,
   handleEscape = true,
@@ -663,6 +735,7 @@ export function ImageHighlightOverlay({
   history: HighlightHistory;
   setHistory(next: HighlightHistory | ((prev: HighlightHistory) => HighlightHistory)): void;
   onFocusRegion?: (regionId: string) => void;
+  modelConstraint?: ModelCanvasConstraint | null;
   flight?: EditFlightState | null;
   justCompleted?: boolean;
   handleEscape?: boolean;
@@ -679,6 +752,7 @@ export function ImageHighlightOverlay({
   const [brushColor, setBrushColor] = useState<RegionColor>(REGION_COLORS[3]);
   const [sizeRatio, setSizeRatio] = useState<number>(HIGHLIGHT_SIZES[1].ratio);
   const [imgRect, setImgRect] = useState<Rect | null>(null);
+  const [layerSize, setLayerSize] = useState<{ width: number; height: number } | null>(null);
   const [zoomPct, setZoomPct] = useState(100);
   const [draftMark, setDraftMark] = useState<HighlightMark | null>(null);
   const [draftBox, setDraftBox] = useState<{ color: RegionColor; left: number; top: number; width: number; height: number } | null>(null);
@@ -723,6 +797,11 @@ export function ImageHighlightOverlay({
       const img = stageImageElement(host);
       syncObservedImg(img);
       const layerBox = overlay.getBoundingClientRect();
+      setLayerSize(
+        layerBox.width > 0 && layerBox.height > 0
+          ? { width: layerBox.width, height: layerBox.height }
+          : null,
+      );
       if (!img || !img.complete || !img.naturalWidth || !img.naturalHeight || layerBox.width <= 0 || layerBox.height <= 0) {
         setImgRect(null);
         return;
@@ -858,7 +937,12 @@ export function ImageHighlightOverlay({
     } else if (drag.kind === "new-region") {
       const pt = toUnit(event.clientX, event.clientY, event.pressure);
       if (!pt) return;
-      const box = normalizeUnitBox(drag.start, [pt[0], pt[1]]);
+      const box = clampNewUnitBox(
+        drag.start,
+        [pt[0], pt[1]],
+        modelConstraint?.cropLimit ?? null,
+        history.regions,
+      );
       setDraftBox({ color: drag.color, ...box });
     }
   };
@@ -888,11 +972,14 @@ export function ImageHighlightOverlay({
       }
     } else if (drag.kind === "new-region") {
       const pt = toUnit(event.clientX, event.clientY, event.pressure) ?? [drag.start[0], drag.start[1], 0.5];
-      const box = normalizeUnitBox(drag.start, [pt[0], pt[1]]);
+      const limit = modelConstraint?.cropLimit ?? null;
+      const box = clampNewUnitBox(drag.start, [pt[0], pt[1]], limit, history.regions);
+      const minDragU = limit ? Math.min(MIN_DRAG_UNIT, limit.maxSpanU) : MIN_DRAG_UNIT;
+      const minDragV = limit ? Math.min(MIN_DRAG_UNIT, limit.maxSpanV) : MIN_DRAG_UNIT;
       const id = `r-${nextRegionSeq++}`;
-      const created: ColorRegion = box.width >= MIN_DRAG_UNIT && box.height >= MIN_DRAG_UNIT
+      const created: ColorRegion = box.width >= minDragU && box.height >= minDragV
         ? { id, color: drag.color, ...box, note: "" }
-        : createPointRegion(id, pt[0], pt[1], drag.color);
+        : createClampedPointRegion(id, pt[0], pt[1], drag.color, limit, history.regions);
       setHistory(prev => addColorRegion(prev, created));
       setDraftBox(null);
       onFocusRegion?.(id);
@@ -934,6 +1021,47 @@ export function ImageHighlightOverlay({
     : flight?.scope === "lock"
       ? `Outside pixels locked${flight.lockedBoxes.length > 1 ? ` · ${flight.lockedBoxes.length} areas` : ""}`
       : "Whole image";
+
+  const activeFrame = useMemo(() => {
+    if (!modelConstraint) return null;
+    if (draftBox && draftBox.width > 0 && draftBox.height > 0) {
+      return computeModelInputFrame(
+        modelConstraint.model,
+        modelConstraint.baseWidth,
+        modelConstraint.baseHeight,
+        modelConstraint.scope,
+        history,
+        draftBox,
+      );
+    }
+    return modelConstraint.frame;
+  }, [modelConstraint, draftBox, history]);
+
+  const showModelFrame = Boolean(
+    !inFlight
+      && imgRect
+      && activeFrame
+      && (activeFrame.kind !== "native" || anyMarks || draftBox !== null),
+  );
+  const renderedFrameRect = useMemo(() => {
+    if (!imgRect || !activeFrame) return null;
+    let left = imgRect.left + activeFrame.left * imgRect.width;
+    let top = imgRect.top + activeFrame.top * imgRect.height;
+    let right = left + activeFrame.width * imgRect.width;
+    let bottom = top + activeFrame.height * imgRect.height;
+    if (layerSize && layerSize.width > 8 && layerSize.height > 8) {
+      left = Math.max(2, left);
+      top = Math.max(2, top);
+      right = Math.min(layerSize.width - 2, right);
+      bottom = Math.min(layerSize.height - 2, bottom);
+    }
+    return {
+      left,
+      top,
+      width: Math.max(12, right - left),
+      height: Math.max(12, bottom - top),
+    };
+  }, [imgRect, activeFrame, layerSize]);
 
   return <div
     ref={layer}
@@ -1114,6 +1242,21 @@ export function ImageHighlightOverlay({
       }}
     />}
 
+    {showModelFrame && activeFrame && renderedFrameRect && <div
+      className={`cc-iedit-mframe ${activeFrame.kind}`}
+      data-frame-kind={activeFrame.kind}
+      aria-label="Model input frame"
+      title={activeFrame.detail}
+      style={{
+        left: renderedFrameRect.left,
+        top: renderedFrameRect.top,
+        width: renderedFrameRect.width,
+        height: renderedFrameRect.height,
+      }}
+    >
+      <span className="cc-iedit-mframe-tag">{activeFrame.badge}</span>
+    </div>}
+
     {imgRect && <canvas
       ref={canvasRef}
       className="cc-iedit-canvas"
@@ -1176,14 +1319,30 @@ export function ImageHighlightOverlay({
         if (!pt) return;
 
         if (drag.kind === "move-region") {
-          const nextLeft = clampUnit(Math.min(1 - drag.width, Math.max(0, drag.origLeft + (pt[0] - drag.startU))));
-          const nextTop = clampUnit(Math.min(1 - drag.height, Math.max(0, drag.origTop + (pt[1] - drag.startV))));
-          if (nextLeft !== region.left || nextTop !== region.top) {
+          const otherBoxes = history.regions.filter(item => item.id !== region.id);
+          const moved = clampMovedUnitPosition(
+            drag.origLeft + (pt[0] - drag.startU),
+            drag.origTop + (pt[1] - drag.startV),
+            drag.width,
+            drag.height,
+            modelConstraint?.cropLimit ?? null,
+            otherBoxes,
+          );
+          if (moved.left !== region.left || moved.top !== region.top) {
             drag.moved = true;
-            setHistory(prev => updateColorRegion(prev, region.id, { left: nextLeft, top: nextTop }));
+            setHistory(prev => updateColorRegion(prev, region.id, moved));
           }
         } else if (drag.kind === "resize-region") {
-          const next = resizeUnitBox(drag.orig, drag.dir, pt[0], pt[1], MIN_RESIZE_UNIT);
+          const otherBoxes = history.regions.filter(item => item.id !== region.id);
+          const next = clampResizedUnitBox(
+            drag.orig,
+            drag.dir,
+            pt[0],
+            pt[1],
+            MIN_RESIZE_UNIT,
+            modelConstraint?.cropLimit ?? null,
+            otherBoxes,
+          );
           if (next.left !== region.left || next.top !== region.top || next.width !== region.width || next.height !== region.height) {
             drag.moved = true;
             setHistory(prev => updateColorRegion(prev, region.id, next));
@@ -1314,6 +1473,10 @@ const SIZE_HELP: Record<"auto" | EditResolution, { title: string; detail: string
     title: "Auto resolution",
     detail: "Uses the model's native resolution (and preserves exact base dimensions when unmarked pixels are locked).",
   },
+  "512": {
+    title: "512 (~512 px)",
+    detail: "Compact fast output around 512 px on the longest side.",
+  },
   "1K": {
     title: "1K (~1000 px)",
     detail: "Fastest generation around 1000 px on the longest side.",
@@ -1326,6 +1489,10 @@ const SIZE_HELP: Record<"auto" | EditResolution, { title: string; detail: string
     title: "4K (~4000 px)",
     detail: "High-detail output around 4000 px on the longest side.",
   },
+  "1024x1024": {
+    title: "1024 × 1024 px",
+    detail: "Native 1024 × 1024 px square output.",
+  },
 };
 
 export function ImageEditBar({
@@ -1334,16 +1501,22 @@ export function ImageEditBar({
   companion = null,
   companionContainer,
   container,
+  group = null,
   picture,
   iteration,
   nextBadge = "v1",
   history,
   setHistory,
   focusedRegionId,
+  retryTarget = null,
+  retryOpenSeq = 0,
+  onClearRetryTarget,
+  onModelConstraintChange,
   onFlightChange,
   onSent,
 }: {
   container: RefObject<HTMLDivElement | null>;
+  group?: IterationGroup | null;
   picture: ViewerPic;
   attachedAt?: number | null;
   attachedUrl?: string | null;
@@ -1354,6 +1527,10 @@ export function ImageEditBar({
   history: HighlightHistory;
   setHistory(next: HighlightHistory | ((prev: HighlightHistory) => HighlightHistory)): void;
   focusedRegionId?: string | null;
+  retryTarget?: ImageIteration | null;
+  retryOpenSeq?: number;
+  onClearRetryTarget?: () => void;
+  onModelConstraintChange?: (constraint: ModelCanvasConstraint | null) => void;
   onFlightChange?: (flight: EditFlightState | null) => void;
   onSent(saved: { sessionId: string; file: PicFile }): void;
 }) {
@@ -1367,10 +1544,19 @@ export function ImageEditBar({
   const [resolution, setResolution] = useState<EditResolution | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
 
-  const autoSize = Boolean(resolvedModel?.startsWith("fal:"));
-  const squareSize = Boolean(resolvedModel?.startsWith("openai:"));
-  const sizes = squareSize ? EDIT_RESOLUTIONS.slice(0, 1) : EDIT_RESOLUTIONS;
-  const size = !autoSize && resolution && sizes.includes(resolution) ? resolution : null;
+  const activeModelOption = useMemo(
+    () => resolveEditModelOption(models, resolvedModel),
+    [models, resolvedModel],
+  );
+  const supportedSizes = activeModelOption.resolutions;
+  const autoSize = supportedSizes.length === 0;
+  const squareSize = supportedSizes.length === 1 && supportedSizes[0] === "1024x1024";
+  const sizes: readonly EditResolution[] = squareSize
+    ? ["1024x1024"]
+    : (supportedSizes.includes("512")
+      ? ["512", "1K", "2K", "4K"]
+      : EDIT_RESOLUTIONS);
+  const size = !autoSize && resolution && supportedSizes.includes(resolution) ? resolution : null;
 
   const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
   useLayoutEffect(() => {
@@ -1448,6 +1634,26 @@ export function ImageEditBar({
   }, [hasMarks, history.regions, brushColors, history.brushNotes, wholeNote, setHistory]);
 
   const effectiveScope: EditScope = hasMarks ? (userScope ?? "lock") : "full";
+  const modelConstraint = useMemo(
+    () => computeModelCanvasConstraint(activeModelOption, baseSize, effectiveScope, history),
+    [activeModelOption, baseSize, effectiveScope, history],
+  );
+  const onConstraintRef = useRef(onModelConstraintChange);
+  onConstraintRef.current = onModelConstraintChange;
+  useEffect(() => {
+    onConstraintRef.current?.(modelConstraint);
+  }, [modelConstraint]);
+  useEffect(() => () => { onConstraintRef.current?.(null); }, []);
+
+  const cropLimitKey = modelConstraint?.cropLimit
+    ? `${modelConstraint.cropLimit.maxTilePixelsSide}:${modelConstraint.baseWidth}:${modelConstraint.baseHeight}`
+    : null;
+  useEffect(() => {
+    const limit = modelConstraint?.cropLimit ?? null;
+    if (!limit) return;
+    setHistory(prev => clampHistoryToCropLimit(prev, limit));
+  }, [cropLimitKey, setHistory]);
+
   const editBoxes = useMemo(() => collectEditBoxes(history), [history]);
   const locked = hasMarks && (effectiveScope === "lock" || effectiveScope === "crop") && editBoxes.length > 0;
   const tooManyBoxes = locked && editBoxes.length > MAX_EDIT_BOXES;
@@ -1531,9 +1737,8 @@ export function ImageEditBar({
       ? pickPictureMention(referenceFileId, referencePic.file?.name ?? pictureName(referencePic))
       : null;
     const hasReference = referenceFileId !== null || referenceImage !== null;
-    const chosenSquares = Boolean(chosenModel?.startsWith("openai:"));
-    const chosenSizes = chosenSquares ? EDIT_RESOLUTIONS.slice(0, 1) : EDIT_RESOLUTIONS;
-    const chosenRes = !chosenModel?.startsWith("fal:") && resolution && chosenSizes.includes(resolution)
+    const chosenOption = resolveEditModelOption(models, chosenModel);
+    const chosenRes = resolution && chosenOption.resolutions.includes(resolution)
       ? resolution
       : null;
     const prepared = prepareDirectImageEdit({
@@ -1696,6 +1901,174 @@ export function ImageEditBar({
     }
   };
 
+  const commitVersionRetry = async (target: ImageIteration, chosenModel: string | null) => {
+    if (!group || applying) return;
+    setError(null);
+    setFailure(null);
+
+    const parent = target.parentKey
+      ? group.iterations.find(candidate => candidate.key === target.parentKey) ?? null
+      : null;
+    if (!parent) {
+      setError("Could not find the source picture for this version.");
+      return;
+    }
+
+    const parentFile = parent.viewerPic.file ?? null;
+    const parentFileId = parent.fileId ?? parentFile?.id ?? null;
+    let parentBaseImage: string | null = null;
+    let parentDataUrl: string | null = null;
+
+    if (parentFileId !== null && parentFile !== null) {
+      parentDataUrl = await loadPic(parentFileId, parentFile.mime);
+    } else if (!parent.viewerPic.file) {
+      parentDataUrl = parent.viewerPic.url;
+      if (parentDataUrl.startsWith("data:")) {
+        parentBaseImage = parentDataUrl;
+      } else {
+        const loadedImg = await loadImageElement(parentDataUrl);
+        parentBaseImage = loadedImg
+          ? shrinkSource(loadedImg, loadedImg.naturalWidth, loadedImg.naturalHeight, 0.9)
+          : null;
+      }
+      if (!parentBaseImage) {
+        setError("Could not load the source picture for retry.");
+        return;
+      }
+    }
+
+    const parentName = parentFile?.name ?? parent.name ?? pictureName(parent.viewerPic);
+    const parentMentionTag = parentFileId !== null ? pickPictureMention(parentFileId, parentName) : null;
+    const initialPlan = prepareIterationRetry(group, target, chosenModel, parentMentionTag, false);
+    if (!initialPlan) {
+      setError("This version has no edit instructions to retry.");
+      return;
+    }
+
+    let guideUrl: string | null = null;
+    if (initialPlan.guideBoxes.length > 0 && parentDataUrl) {
+      const loadedImg = await loadImageElement(parentDataUrl);
+      if (loadedImg) {
+        guideUrl = renderGuideBoxesOnImage(loadedImg, initialPlan.guideBoxes);
+      }
+    }
+
+    const prepared = guideUrl
+      ? (prepareIterationRetry(group, target, chosenModel, parentMentionTag, true) ?? initialPlan)
+      : initialPlan;
+    const mentions = mentionsIn(prepared.userMessage);
+    const wasNewChat = S.session === null;
+    const targetSession = S.session ?? crypto.randomUUID();
+    const token = { aborted: false };
+    flightTokenRef.current = token;
+
+    const modelOption = models.find(item => item.id === chosenModel);
+    const modelLabel = modelOption?.label ?? shortModelLabel(chosenModel) ?? "Auto model";
+    const lockedBoxes = prepared.editBoxes.map(box => ({
+      left: clampUnit(box.xmin / 1000),
+      top: clampUnit(box.ymin / 1000),
+      width: clampUnit((box.xmax - box.xmin) / 1000),
+      height: clampUnit((box.ymax - box.ymin) / 1000),
+    }));
+
+    const cancelFlight = () => {
+      if (token.aborted) return;
+      token.aborted = true;
+      if (mountedRef.current) {
+        setApplying(false);
+        updateFlight(null);
+      }
+      void (async () => {
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const run = await invoke<{ id: string } | null>("active_run", { session: targetSession }).catch(() => null);
+          if (run?.id) {
+            await invoke("cancel_run", { runId: run.id }).catch(() => {});
+            return;
+          }
+          await new Promise(resolve => setTimeout(resolve, 80));
+        }
+      })();
+    };
+
+    setApplying(true);
+    updateFlight({
+      startedAt: Date.now(),
+      targetSession,
+      modelLabel,
+      scope: prepared.scope,
+      lockedBoxes,
+      chips: prepared.chips,
+      nextBadge,
+      cancel: cancelFlight,
+    });
+
+    try {
+      const reply = await invoke<EditImageReplyInfo | null>("edit_image", {
+        session: targetSession,
+        baseFileId: parentFileId,
+        baseImage: parentFileId === null ? parentBaseImage : null,
+        guideImage: guideUrl,
+        referenceFileId: null,
+        referenceImage: null,
+        userMessage: prepared.userMessage,
+        prompt: prepared.modelPrompt,
+        model: prepared.model,
+        size: prepared.size,
+        editBoxes: prepared.editBoxes,
+        cropEdit: prepared.cropEdit,
+        name: null,
+        mentions,
+        botId: S.botId ?? null,
+      });
+
+      if (token.aborted) return;
+
+      if (!reply) {
+        if (mountedRef.current) setError("The server did not return an edit response.");
+        return;
+      }
+
+      if (reply.failure || !reply.file) {
+        if (mountedRef.current) {
+          if (reply.failure) setFailure(reply.failure);
+          else setError("The image model returned no edited picture.");
+        }
+        return;
+      }
+
+      rememberModel(chosenModel);
+      const sessionId = reply.session_id;
+      const savedFile = reply.file;
+
+      rebindImageStudioChatSession(sessionId);
+      onSent({ sessionId, file: savedFile });
+
+      if (mountedRef.current) {
+        updateFlight(null);
+      }
+
+      if (wasNewChat || S.session !== sessionId) {
+        S.session = sessionId;
+        touch(sessionId, prepared.userMessage || "Image edit");
+        await openSession(sessionId);
+      } else {
+        touch(sessionId);
+        await refreshSession(sessionId);
+      }
+    } catch (err) {
+      if (token.aborted) return;
+      if (mountedRef.current) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!/cancel/i.test(msg)) setError(msg);
+      }
+    } finally {
+      if (!token.aborted && mountedRef.current) {
+        setApplying(false);
+        updateFlight(null);
+      }
+    }
+  };
+
   const onEnterSubmit = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
@@ -1711,8 +2084,18 @@ export function ImageEditBar({
         pillId="imageEditModel"
         images={models}
         mediaPrices={mediaPrices}
-        modelOverride={resolvedModel}
+        modelOverride={retryTarget ? retryTarget.model : resolvedModel}
         setModelPick={next => setSelectedModel(next)}
+        openRequest={retryOpenSeq}
+        dialogLabel={retryTarget ? `Retry ${retryTarget.badge} with model` : undefined}
+        searchPlaceholder={retryTarget ? `Retry ${retryTarget.badge} with model…` : undefined}
+        onPickForRetry={retryTarget ? (picked => {
+          const target = retryTarget;
+          onClearRetryTarget?.();
+          setSelectedModel(picked);
+          void commitVersionRetry(target, picked);
+        }) : undefined}
+        onCancelRetry={retryTarget ? onClearRetryTarget : undefined}
       />
 
       <div className="cc-iedit-seg" role="group" aria-label="Edit area">
@@ -1751,23 +2134,39 @@ export function ImageEditBar({
           </span>
         </span>
         {sizes.map(item => {
-          const label = squareSize ? "1024" : item;
+          const label = item === "1024x1024" ? "1024" : item;
           const help = SIZE_HELP[item];
+          const tierSupported = supportedSizes.includes(item);
           return <span key={item} className="cc-iedit-seg-wrap">
             <button
               type="button"
               className="cc-iedit-seg-btn"
               aria-pressed={size === item}
-              disabled={autoSize}
+              disabled={!tierSupported}
               onClick={() => setResolution(item)}
             >{label}</button>
             <span className="cc-iedit-tip" role="tooltip">
-              <strong>{squareSize ? "1024 × 1024 px" : help.title}</strong>
-              <span>{autoSize ? "This model chooses its output resolution automatically." : help.detail}</span>
+              <strong>{help.title}</strong>
+              <span>{autoSize
+                ? "This model chooses its output resolution automatically."
+                : (!tierSupported
+                  ? `${activeModelOption.label} supports ${supportedSizes.join(", ")}.`
+                  : help.detail)}</span>
             </span>
           </span>;
         })}
       </div>
+
+      {modelConstraint && <span className="cc-iedit-seg-wrap cc-iedit-mspec-wrap">
+        <span className={`cc-iedit-mspec ${modelConstraint.frame.kind}`} data-model-spec={modelConstraint.frame.kind}>
+          {modelConstraint.frame.badge}
+        </span>
+        <span className="cc-iedit-tip" role="tooltip">
+          <strong>{`${activeModelOption.label} input format`}</strong>
+          <span>{modelConstraint.frame.detail}</span>
+          <em>{`Crop tiles: ${activeModelOption.cropTiers.join(" / ")} px · up to ${activeModelOption.maxImages} ref${activeModelOption.maxImages === 1 ? "" : "s"}.`}</em>
+        </span>
+      </span>}
 
       {hasMarks && <span className="cc-iedit-count" title={dimensions ? `Base ${dimensions}` : undefined}>
         {`${editBoxes.length}/${MAX_EDIT_BOXES}`}
@@ -1929,6 +2328,7 @@ export function IterationsStrip({
   compareTarget,
   flight = null,
   onSelect,
+  onRequestRetry,
 }: {
   group: IterationGroup;
   at: number;
@@ -1937,6 +2337,7 @@ export function IterationsStrip({
   compareTarget: ImageIteration | null;
   flight?: EditFlightState | null;
   onSelect(index: number): void;
+  onRequestRetry?: (item: ImageIteration) => void;
 }) {
   const active = group.iterations[at] ?? group.iterations[0];
   const modelLabel = shortModelLabel(active.model);
@@ -1970,10 +2371,13 @@ export function IterationsStrip({
     <div className="cc-iters-track" role="tablist" aria-label="Versions">
       {group.iterations.map((item, index) => <IterationTile
         key={item.key}
+        group={group}
         item={item}
+        index={index}
         active={index === at && flight === null}
         disabled={flight !== null}
         onClick={() => onSelect(index)}
+        onRequestRetry={onRequestRetry}
       />)}
       {flight && <div
         className="cc-iter-tile pending"
@@ -1989,15 +2393,21 @@ export function IterationsStrip({
 }
 
 function IterationTile({
+  group,
   item,
+  index,
   active,
   disabled = false,
   onClick,
+  onRequestRetry,
 }: {
+  group: IterationGroup;
   item: ImageIteration;
+  index: number;
   active: boolean;
   disabled?: boolean;
   onClick(): void;
+  onRequestRetry?: (item: ImageIteration) => void;
 }) {
   const file = item.viewerPic.file;
   const [src, setSrc] = useState<string | null>(file ? null : item.viewerPic.url);
@@ -2023,6 +2433,37 @@ function IterationTile({
     tileUsage?.title ?? "",
   ].filter(Boolean);
 
+  const retryable = Boolean(onRequestRetry) && !disabled && canRetryIteration(group, item);
+
+  const onTileContextMenu = (event: ReactMouseEvent) => {
+    if (MOBILE) return;
+    const items: MenuItem[] = [];
+    if (retryable && onRequestRetry) {
+      items.push({
+        label: "Retry with another model…",
+        on: () => {
+          onClick();
+          onRequestRetry(item);
+        },
+      });
+    }
+    items.push({
+      label: "Open in side panel",
+      on: () => openPictureInSidePanel(group.iterations.map(it => it.viewerPic), index, false),
+    });
+    if (item.viewerPic.file || item.viewerPic.saves) {
+      items.push({
+        label: "Copy picture",
+        on: () => { if (item.viewerPic.file) void copyPic(item.viewerPic.file); else void copyUrl(item.viewerPic.url); },
+      });
+      items.push({
+        label: "Save to Downloads",
+        on: () => { if (item.viewerPic.file) void savePic(item.viewerPic.file); else void saveUrl(item.viewerPic.url, item.viewerPic.name || "image"); },
+      });
+    }
+    openMenu(event.nativeEvent, item.badge, items);
+  };
+
   return <button
     type="button"
     role="tab"
@@ -2031,6 +2472,7 @@ function IterationTile({
     className={`cc-iter-tile${active ? " active" : ""}`}
     title={titleParts.join(" — ")}
     onClick={onClick}
+    onContextMenu={onTileContextMenu}
   >
     {src ? <img src={src} alt={item.badge} /> : <span className="cc-iter-wait" />}
     <span className="cc-iter-badge">{item.badge}{badgeExtra && ` · ${badgeExtra}`}</span>
@@ -2083,6 +2525,9 @@ function ImageStudioView({
   const [secondaryZoomPct, setSecondaryZoomPct] = useState(100);
   const [highlights, setHighlights] = useState<HighlightHistory>(EMPTY_HIGHLIGHTS);
   const [focusedRegionId, setFocusedRegionId] = useState<string | null>(null);
+  const [retryTarget, setRetryTarget] = useState<ImageIteration | null>(null);
+  const [retryOpenSeq, setRetryOpenSeq] = useState(0);
+  const [modelConstraint, setModelConstraint] = useState<ModelCanvasConstraint | null>(null);
   const [flight, setFlight] = useState<EditFlightState | null>(null);
   const [justCompleted, setJustCompleted] = useState(false);
   const [paneView, setPaneView] = useState<View>(() => current().view);
@@ -2205,9 +2650,32 @@ function ImageStudioView({
   const upcomingBadge = nextVersionBadge(live.group);
   const elapsed = useFlightElapsed(flight?.startedAt ?? null);
 
+  const beginRetryFor = (target: ImageIteration) => {
+    if (flightRef.current !== null || !canRetryIteration(live.group, target)) return;
+    setRetryTarget(target);
+    setRetryOpenSeq(seq => seq + 1);
+  };
+
+  useEffect(() => {
+    if (!studio.pendingRetryKey || !live.group) return;
+    const match = live.group.iterations.find(item => item.key === studio.pendingRetryKey) ?? null;
+    clearImageStudioPendingRetry();
+    if (match && canRetryIteration(live.group, match)) {
+      setRetryTarget(match);
+      setRetryOpenSeq(seq => seq + 1);
+    }
+  }, [studio.pendingRetryKey, live.group]);
+
   const openPicContextMenu = (event: ReactMouseEvent, targetPic: ViewerPic, inChain: boolean) => {
     if (MOBILE) return;
     const items: MenuItem[] = [];
+    if (inChain && flight === null && live.activeIteration && canRetryIteration(live.group, live.activeIteration)) {
+      const target = live.activeIteration;
+      items.push({
+        label: "Retry with another model…",
+        on: () => beginRetryFor(target),
+      });
+    }
     if (studio.attachedUrl === null || targetPic.file) {
       items.push({
         label: "Open in side panel",
@@ -2327,6 +2795,9 @@ function ImageStudioView({
       totalTokens: null,
       model: null,
       lockedPixels: false,
+      cropEdit: false,
+      size: null,
+      editBoxes: [],
       parentKey: null,
       fileId: picture.file?.id ?? null,
       viewerPic: picture,
@@ -2483,6 +2954,7 @@ function ImageStudioView({
             history={highlights}
             setHistory={setHighlights}
             onFocusRegion={setFocusedRegionId}
+            modelConstraint={modelConstraint}
             flight={flight}
             justCompleted={justCompleted}
             handleEscape={false}
@@ -2604,12 +3076,17 @@ function ImageStudioView({
         companion={studio.companion}
         companionContainer={secondaryPaneRef}
         container={primaryPaneRef}
+        group={live.group}
         picture={picture}
         iteration={live.activeIteration}
         nextBadge={upcomingBadge}
         history={highlights}
         setHistory={setHighlights}
         focusedRegionId={focusedRegionId}
+        retryTarget={retryTarget}
+        retryOpenSeq={retryOpenSeq}
+        onClearRetryTarget={() => setRetryTarget(null)}
+        onModelConstraintChange={setModelConstraint}
         onFlightChange={setFlight}
         onSent={({ sessionId, file }) => {
           setComparing(false);
@@ -2632,6 +3109,7 @@ function ImageStudioView({
           setComparing(false);
           live.selectIndex(index);
         }}
+        onRequestRetry={beginRetryFor}
       />}
     </section>
   </>;

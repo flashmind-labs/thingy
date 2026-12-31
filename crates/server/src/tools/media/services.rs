@@ -1,6 +1,9 @@
 //! The services that make media, and the models each uses when a call names none.
 
-use super::providers::{GoogleMediaProvider, OpenAiMediaProvider, normalize_usd};
+use super::{
+    crop::ModelInputSpec,
+    providers::{GoogleMediaProvider, OpenAiMediaProvider, VeniceMediaProvider, normalize_usd},
+};
 use crate::{
     protocol::{
         ListedMediaModel, MediaModelKind, MediaModelPrice, MediaPriceUnit, ServerServiceKey,
@@ -64,6 +67,17 @@ pub(crate) enum Making {
     Speech,
 }
 
+impl Making {
+    fn media_kind(self) -> Option<MediaModelKind> {
+        match self {
+            Self::Picture | Self::Edit => Some(MediaModelKind::Image),
+            Self::Video | Self::VideoFromPicture | Self::VideoFromPictures => {
+                Some(MediaModelKind::Video)
+            }
+            Self::Speech => None,
+        }
+    }
+}
 /// Which voices OpenRouter's speech models have, which its API lists apart from flashmind.
 #[async_trait]
 pub(crate) trait VoiceList: Send + Sync {
@@ -104,8 +118,24 @@ impl Service {
         })
     }
 
+    pub(crate) fn from_key(key: ServerServiceKey) -> Option<Self> {
+        match key {
+            ServerServiceKey::OpenAi => Some(Self::OpenAi),
+            ServerServiceKey::Google => Some(Self::Google),
+            ServerServiceKey::Fal => Some(Self::Fal),
+            ServerServiceKey::Venice => Some(Self::Venice),
+            ServerServiceKey::Kling => Some(Self::Kling),
+            ServerServiceKey::Zai => Some(Self::Zai),
+            ServerServiceKey::ElevenLabs => Some(Self::ElevenLabs),
+            ServerServiceKey::Mistral => Some(Self::Mistral),
+            ServerServiceKey::Firecrawl | ServerServiceKey::Meshy | ServerServiceKey::Unknown => {
+                None
+            }
+        }
+    }
+
     /// What the user knows it as.
-    pub(super) fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::OpenRouter => "OpenRouter",
             Self::OpenAi => "OpenAI",
@@ -116,6 +146,14 @@ impl Service {
             Self::Zai => "Z.ai",
             Self::ElevenLabs => "ElevenLabs",
             Self::Mistral => "Mistral",
+        }
+    }
+
+    pub(crate) fn supports_media_kind(self, kind: MediaModelKind) -> bool {
+        match kind {
+            MediaModelKind::Image => self.makes(Making::Picture) || self.makes(Making::Edit),
+            MediaModelKind::Video => self.makes(Making::Video),
+            MediaModelKind::Unknown => false,
         }
     }
 
@@ -240,7 +278,20 @@ impl Service {
                 None,
                 Default::default(),
             )?)),
-            Self::Venice => compatible(OpenAiCompatProfile::Venice),
+            Self::Venice => {
+                let profile = OpenAiCompatProfile::Venice;
+                let url = profile.default_url().context("no address for it")?;
+                let inner = OpenAiProvider::builder(url)
+                    .profile(profile)
+                    .provider(Provider::Custom(self.as_ref().to_owned()))
+                    .api_key(key)
+                    .build()?;
+                Ok(Arc::new(VeniceMediaProvider::new(
+                    inner,
+                    url,
+                    key.to_owned(),
+                )?))
+            }
             Self::Zai => compatible(OpenAiCompatProfile::Zai),
             Self::ElevenLabs => Ok(Arc::new(ElevenLabsProvider::new(key.to_owned())?)),
             Self::Mistral => Ok(Arc::new(MistralProvider::new(key.to_owned()))),
@@ -258,6 +309,7 @@ pub(crate) struct Services {
     clients: Vec<(Service, Arc<dyn LlmProvider>)>,
     /// Native catalog for image parameters and video prices.
     catalog: Option<Arc<OpenRouterProvider>>,
+    disabled: HashSet<(Service, MediaModelKind)>,
 }
 
 /// A model of a service with a key.
@@ -282,7 +334,13 @@ impl Services {
         Self {
             clients: clients.collect(),
             catalog: key(Service::OpenRouter).map(|key| Arc::new(openrouter(key.expose_secret()))),
+            disabled: HashSet::new(),
         }
+    }
+
+    pub(crate) fn with_disabled(mut self, disabled: HashSet<(Service, MediaModelKind)>) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     #[cfg(test)]
@@ -293,51 +351,86 @@ impl Services {
         Self {
             clients,
             catalog: Some(catalog),
+            disabled: HashSet::new(),
         }
     }
 
+    fn kind_allowed(&self, service: Service, kind: MediaModelKind) -> bool {
+        service.supports_media_kind(kind) && !self.disabled.contains(&(service, kind))
+    }
+
+    fn allows(&self, service: Service, making: Making) -> bool {
+        service.makes(making)
+            && making
+                .media_kind()
+                .is_none_or(|kind| !self.disabled.contains(&(service, kind)))
+    }
+
     /// Only these catalogs expose image parameters. A slow catalog must not block an edit.
-    pub(super) async fn image_parameters(
+    pub(super) async fn image_parameters_and_spec(
         &self,
         picked: &Picked,
-    ) -> Option<BTreeMap<String, Value>> {
+    ) -> (Option<BTreeMap<String, Value>>, ModelInputSpec) {
         let lookup = async {
             match picked.service {
-                Service::OpenRouter => self
-                    .catalog
-                    .as_ref()?
-                    .list_image_models()
-                    .await
-                    .ok()?
-                    .into_iter()
-                    .find(|entry| entry.id == picked.model)
-                    .map(|entry| entry.supported_parameters),
-                Service::Venice => picked
-                    .client
-                    .list_models()
-                    .await?
-                    .into_iter()
-                    .find(|entry| entry.id == picked.model)
-                    .map(|entry| entry.image.parameters),
+                Service::OpenRouter => {
+                    let entry = self
+                        .catalog
+                        .as_ref()?
+                        .list_image_models()
+                        .await
+                        .ok()?
+                        .into_iter()
+                        .find(|entry| entry.id == picked.model)?;
+                    let max_images = entry
+                        .supported_parameters
+                        .get("input_references")
+                        .and_then(|v| v.get("max"))
+                        .and_then(Value::as_u64)
+                        .and_then(|v| u32::try_from(v).ok());
+                    Some((entry.supported_parameters, max_images))
+                }
+                Service::Venice => {
+                    let entry = picked
+                        .client
+                        .list_models()
+                        .await?
+                        .into_iter()
+                        .find(|entry| entry.id == picked.model)?;
+                    Some((entry.image.parameters, entry.image.max_edit_images))
+                }
                 _ => None,
             }
         };
-        tokio::time::timeout(Duration::from_secs(2), lookup)
+        let fetched = tokio::time::timeout(Duration::from_secs(2), lookup)
             .await
             .ok()
-            .flatten()
+            .flatten();
+        let (params, max_images) = match fetched {
+            Some((params, max_images)) => (Some(params), max_images),
+            None => (None, None),
+        };
+        let provider = picked.client.provider();
+        let spec =
+            ModelInputSpec::from_model(&provider, &picked.model, max_images, params.as_ref());
+        (params, spec)
     }
 
     /// Live models (newest release first) and per-unit prices for connected media services.
     /// Returns `None` when media services are configured and every upstream fetch failed.
     pub(crate) async fn media_catalog(&self) -> Option<MediaCatalog> {
-        let openrouter = self.catalog.clone();
+        let or_images = self.kind_allowed(Service::OpenRouter, MediaModelKind::Image);
+        let or_video = self.kind_allowed(Service::OpenRouter, MediaModelKind::Video);
+        let openrouter = (or_images || or_video)
+            .then(|| self.catalog.clone())
+            .flatten();
         let catalog_clients: Vec<(Service, Arc<dyn LlmProvider>)> = self
             .clients
             .iter()
             .filter(|(service, _)| {
                 !matches!(service, Service::OpenRouter)
-                    && (service.makes(Making::Picture) || service.makes(Making::Video))
+                    && (self.kind_allowed(*service, MediaModelKind::Image)
+                        || self.kind_allowed(*service, MediaModelKind::Video))
             })
             .map(|(service, client)| (*service, client.clone()))
             .collect();
@@ -350,15 +443,26 @@ impl Services {
             let Some(provider) = openrouter else {
                 return (false, Vec::new(), Vec::new());
             };
-            let video_future = timeout(MEDIA_PRICE_TIMEOUT, provider.list_video_models());
-            let image_list_future = timeout(MEDIA_PRICE_TIMEOUT, provider.list_image_models());
+            let video_future = async {
+                if !or_video {
+                    return None;
+                }
+                Some(timeout(MEDIA_PRICE_TIMEOUT, provider.list_video_models()).await)
+            };
+            let image_list_future = async {
+                if !or_images {
+                    return None;
+                }
+                Some(timeout(MEDIA_PRICE_TIMEOUT, provider.list_image_models()).await)
+            };
             let (videos, image_list) = tokio::join!(video_future, image_list_future);
             let mut succeeded = false;
             let mut models_out = Vec::new();
             let mut prices_out = Vec::new();
 
             match videos {
-                Ok(Ok(models)) => {
+                None => {}
+                Some(Ok(Ok(models))) => {
                     succeeded = true;
                     for model in models {
                         let rate =
@@ -404,20 +508,27 @@ impl Services {
                             from_image_id: uses_first_frame.then_some(full_id),
                             max_images: if uses_first_frame { 4 } else { 0 },
                             uses_first_frame,
+                            max_input_pixels: None,
+                            min_input_edge: None,
+                            input_divisor: None,
+                            resolutions: Vec::new(),
+                            aspect_ratios: Vec::new(),
+                            crop_tiers: Vec::new(),
                         });
                     }
                 }
-                Ok(Err(error)) => {
+                Some(Ok(Err(error))) => {
                     log::warn!("media: unable to read OpenRouter video models: {error:#}");
                 }
-                Err(_) => {
+                Some(Err(_)) => {
                     log::warn!("media: timed out reading OpenRouter video models");
                 }
             }
 
             let mut image_slugs = Vec::new();
             match image_list {
-                Ok(Ok(models)) => {
+                None => {}
+                Some(Ok(Ok(models))) => {
                     succeeded = true;
                     image_slugs.reserve(models.len());
                     for model in models {
@@ -432,6 +543,14 @@ impl Services {
                             .and_then(|value| u32::try_from(value).ok())
                             .unwrap_or(0);
                         let full_id = format!("openrouter:{}", model.id);
+                        let spec = (max_refs > 0).then(|| {
+                            ModelInputSpec::from_model(
+                                &Provider::OpenRouter,
+                                &model.id,
+                                Some(max_refs),
+                                Some(&model.supported_parameters),
+                            )
+                        });
                         image_slugs.push(model.id.clone());
                         models_out.push(ListedMediaModel {
                             label: short_catalog_label(model.name.as_deref(), &model.id),
@@ -443,13 +562,28 @@ impl Services {
                             from_image_id: (max_refs > 0).then_some(full_id),
                             max_images: max_refs,
                             uses_first_frame: false,
+                            max_input_pixels: spec.as_ref().and_then(|s| s.max_input_pixels),
+                            min_input_edge: spec.as_ref().and_then(|s| s.min_input_edge),
+                            input_divisor: spec.as_ref().and_then(|s| s.input_divisor),
+                            resolutions: spec
+                                .as_ref()
+                                .map(|s| s.resolutions.clone())
+                                .unwrap_or_default(),
+                            aspect_ratios: spec
+                                .as_ref()
+                                .map(|s| s.aspect_ratios.clone())
+                                .unwrap_or_default(),
+                            crop_tiers: spec
+                                .as_ref()
+                                .map(|s| s.crop_tiers.clone())
+                                .unwrap_or_default(),
                         });
                     }
                 }
-                Ok(Err(error)) => {
+                Some(Ok(Err(error))) => {
                     log::warn!("media: unable to read OpenRouter image models: {error:#}");
                 }
-                Err(_) => {
+                Some(Err(_)) => {
                     log::warn!("media: timed out reading OpenRouter image models");
                 }
             }
@@ -494,22 +628,33 @@ impl Services {
             (succeeded, models_out, prices_out)
         };
 
-        let client_futures = catalog_clients
-            .into_iter()
-            .map(|(service, client)| async move {
+        let client_futures = catalog_clients.into_iter().map(|(service, client)| {
+            let allow_images = self.kind_allowed(service, MediaModelKind::Image);
+            let allow_video = self.kind_allowed(service, MediaModelKind::Video);
+            async move {
                 match timeout(MEDIA_PRICE_TIMEOUT, client.list_models()).await {
                     Ok(Some(models)) => {
                         let prefix = service.as_ref();
-                        let listed = provider_media_models(service, &models);
+                        let listed: Vec<ListedMediaModel> = provider_media_models(service, &models)
+                            .into_iter()
+                            .filter(|entry| match entry.kind {
+                                MediaModelKind::Image => allow_images,
+                                MediaModelKind::Video => allow_video,
+                                MediaModelKind::Unknown => false,
+                            })
+                            .collect();
                         let mut prices_out = Vec::new();
                         for info in models {
-                            if let Some(usd) = decimal_usd(info.pricing.video_second) {
+                            if allow_video && let Some(usd) = decimal_usd(info.pricing.video_second)
+                            {
                                 prices_out.push(MediaModelPrice {
                                     id: format!("{prefix}:{}", info.id),
                                     usd,
                                     unit: MediaPriceUnit::Second,
                                 });
-                            } else if let Some(usd) = decimal_usd(info.pricing.image) {
+                            } else if allow_images
+                                && let Some(usd) = decimal_usd(info.pricing.image)
+                            {
                                 prices_out.push(MediaModelPrice {
                                     id: format!("{prefix}:{}", info.id),
                                     usd,
@@ -525,7 +670,8 @@ impl Services {
                         (false, Vec::new(), Vec::new())
                     }
                 }
-            });
+            }
+        });
 
         let ((or_ok, mut models, mut prices), client_lists) =
             tokio::join!(openrouter_future, join_all(client_futures));
@@ -632,7 +778,7 @@ impl Services {
     pub(super) fn can(&self, making: Making) -> bool {
         self.clients
             .iter()
-            .any(|(service, _)| service.makes(making))
+            .any(|(service, _)| self.allows(*service, making))
     }
 
     pub(super) fn slugs(&self) -> String {
@@ -650,6 +796,7 @@ impl Services {
             return self
                 .clients
                 .iter()
+                .filter(|(service, _)| self.allows(*service, making))
                 .find_map(|(service, client)| {
                     Some(Picked {
                         service: *service,
@@ -679,6 +826,18 @@ impl Services {
             "{} does not make that here.",
             service.name()
         );
+        if let Some(kind) = making.media_kind() {
+            let label = match kind {
+                MediaModelKind::Image => "images",
+                MediaModelKind::Video => "video",
+                MediaModelKind::Unknown => "media",
+            };
+            ensure!(
+                !self.disabled.contains(&(*service, kind)),
+                "{} is turned off for {label} in Settings > Models.",
+                service.name()
+            );
+        }
         ensure!(
             name.len() <= 200,
             "That model name is too long to be a real one."
@@ -696,16 +855,8 @@ impl Services {
         let clients: HashMap<Provider, Arc<dyn LlmProvider>> = self
             .clients
             .iter()
-            .filter(|(service, _)| service.makes(making))
-            .map(|(service, client)| {
-                let provider = match service {
-                    Service::OpenRouter => Provider::OpenRouter,
-                    Service::OpenAi => Provider::OpenAi,
-                    Service::Mistral => Provider::Mistral,
-                    other => Provider::Custom(other.as_ref().to_owned()),
-                };
-                (provider, client.clone())
-            })
+            .filter(|(service, _)| self.allows(*service, making))
+            .map(|(service, client)| (provider_for_service(*service), client.clone()))
             .collect();
         Arc::new(clients)
     }
@@ -726,10 +877,21 @@ fn short_catalog_label(name: Option<&str>, id: &str) -> String {
     tail.to_owned()
 }
 
+fn provider_for_service(service: Service) -> Provider {
+    match service {
+        Service::OpenRouter => Provider::OpenRouter,
+        Service::OpenAi => Provider::OpenAi,
+        Service::Mistral => Provider::Mistral,
+        other => Provider::Custom(other.as_ref().to_owned()),
+    }
+}
+
 fn provider_media_models(service: Service, infos: &[ModelInfo]) -> Vec<ListedMediaModel> {
     let prefix = service.as_ref();
     let service_name = service.name();
-    let id_set: HashSet<&str> = infos.iter().map(|info| info.id.as_str()).collect();
+    let provider = provider_for_service(service);
+    let info_by_id: HashMap<&str, &ModelInfo> =
+        infos.iter().map(|info| (info.id.as_str(), info)).collect();
     let mut out = Vec::new();
 
     for info in infos {
@@ -747,23 +909,39 @@ fn provider_media_models(service: Service, infos: &[ModelInfo]) -> Vec<ListedMed
 
         let is_img_gen = ModelCategory::ImageGeneration.matches(info) || openai_image || zai_image;
         let is_img_edit = (ModelCategory::ImageEditing.matches(info)
-            || (service == Service::OpenAi && lower.starts_with("gpt-image-")))
+            || (service == Service::OpenAi
+                && (lower.starts_with("gpt-image-") || lower.starts_with("dall-e-2"))))
             && service.makes(Making::Edit);
 
         if is_img_gen || is_img_edit {
             let edit_slash = format!("{}/edit", info.id);
             let edit_dash = format!("{}-edit", info.id);
-            let from_image_id = if is_img_edit {
-                Some(full_id.clone())
-            } else if id_set.contains(edit_slash.as_str()) {
-                Some(format!("{prefix}:{edit_slash}"))
-            } else if id_set.contains(edit_dash.as_str()) {
-                Some(format!("{prefix}:{edit_dash}"))
+            let edit_slug = if is_img_edit {
+                Some(info.id.as_str())
+            } else if info_by_id.contains_key(edit_slash.as_str()) {
+                Some(edit_slash.as_str())
+            } else if info_by_id.contains_key(edit_dash.as_str()) {
+                Some(edit_dash.as_str())
             } else {
                 None
             };
-            let max_images = if from_image_id.is_some() {
-                info.image.max_edit_images.unwrap_or(4).max(1)
+            let from_image_id = edit_slug.map(|slug| format!("{prefix}:{slug}"));
+            let edit_info = edit_slug
+                .and_then(|slug| info_by_id.get(slug).copied())
+                .unwrap_or(info);
+            let spec = edit_slug.map(|slug| {
+                ModelInputSpec::from_model(
+                    &provider,
+                    slug,
+                    edit_info.image.max_edit_images,
+                    (!edit_info.image.parameters.is_empty()).then_some(&edit_info.image.parameters),
+                )
+            });
+            let max_images = if let Some(ref spec) = spec {
+                spec.max_images
+                    .or(edit_info.image.max_edit_images)
+                    .unwrap_or(4)
+                    .max(1)
             } else {
                 0
             };
@@ -777,6 +955,21 @@ fn provider_media_models(service: Service, infos: &[ModelInfo]) -> Vec<ListedMed
                 from_image_id,
                 max_images,
                 uses_first_frame: false,
+                max_input_pixels: spec.as_ref().and_then(|s| s.max_input_pixels),
+                min_input_edge: spec.as_ref().and_then(|s| s.min_input_edge),
+                input_divisor: spec.as_ref().and_then(|s| s.input_divisor),
+                resolutions: spec
+                    .as_ref()
+                    .map(|s| s.resolutions.clone())
+                    .unwrap_or_default(),
+                aspect_ratios: spec
+                    .as_ref()
+                    .map(|s| s.aspect_ratios.clone())
+                    .unwrap_or_default(),
+                crop_tiers: spec
+                    .as_ref()
+                    .map(|s| s.crop_tiers.clone())
+                    .unwrap_or_default(),
             });
         }
 
@@ -785,19 +978,22 @@ fn provider_media_models(service: Service, infos: &[ModelInfo]) -> Vec<ListedMed
         let is_i2v =
             ModelCategory::ImageToVideo.matches(info) && service.makes(Making::VideoFromPicture);
         if is_vid_gen || is_i2v {
-            let i2v_only = lower.ends_with("/image-to-video") || lower.ends_with("-image-to-video");
-            let t2v_sibling = info
-                .id
-                .strip_suffix("-text-to-video")
-                .map(|stem| format!("{stem}-image-to-video"));
+            let i2v_only = lower.ends_with("/image-to-video") || lower.contains("-image-to-video");
+            let non_text_variant = i2v_only
+                || lower.contains("-reference-to-video")
+                || lower.contains("-video-to-video")
+                || lower.contains("-edit-video");
+            let t2v_sibling = lower
+                .contains("-text-to-video")
+                .then(|| info.id.replace("-text-to-video", "-image-to-video"));
             let slash_sibling = format!("{}/image-to-video", info.id);
             let from_image_id = if is_i2v || i2v_only {
                 Some(full_id.clone())
             } else if let Some(ref sibling) = t2v_sibling
-                && id_set.contains(sibling.as_str())
+                && info_by_id.contains_key(sibling.as_str())
             {
                 Some(format!("{prefix}:{sibling}"))
-            } else if id_set.contains(slash_sibling.as_str()) {
+            } else if info_by_id.contains_key(slash_sibling.as_str()) {
                 Some(format!("{prefix}:{slash_sibling}"))
             } else {
                 None
@@ -815,10 +1011,16 @@ fn provider_media_models(service: Service, infos: &[ModelInfo]) -> Vec<ListedMed
                 service: service_name.to_owned(),
                 kind: MediaModelKind::Video,
                 created,
-                from_text: is_vid_gen && !i2v_only,
+                from_text: is_vid_gen && !non_text_variant,
                 from_image_id,
                 max_images,
                 uses_first_frame,
+                max_input_pixels: None,
+                min_input_edge: None,
+                input_divisor: None,
+                resolutions: Vec::new(),
+                aspect_ratios: Vec::new(),
+                crop_tiers: Vec::new(),
             });
         }
     }

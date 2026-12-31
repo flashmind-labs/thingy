@@ -258,7 +258,7 @@ function scan() {
   for (const [format, blocks] of BLOCK_COLLECTIONS) {
     for (const code of blocks) {
       const pre = code.parentElement;
-      if (code.localName !== "code" || !(pre instanceof HTMLElement) || pre.localName !== "pre" || pre.dataset.diagram) continue;
+      if (code.localName !== "code" || !(pre instanceof HTMLElement) || pre.localName !== "pre" || pre.dataset.diagram || pre.closest(".dcode-host, .oui-host")) continue;
       pre.dataset.diagram = "true";
       const source = code.textContent ?? "";
 

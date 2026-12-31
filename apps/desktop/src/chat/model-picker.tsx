@@ -101,10 +101,16 @@ interface ConversationPicker extends PickerSelection {
 interface ImagePicker extends PickerSelection {
   images: readonly ImageEditModelOption[];
   mediaPrices?: readonly MediaModelPrice[];
+  dialogLabel?: string;
+  searchPlaceholder?: string;
+  openRequest?: number;
+  onPickForRetry?: (model: string | null) => void;
+  onCancelRetry?: () => void;
 }
 
 export function ModelPicker(props: ConversationPicker | ImagePicker) {
   const { images, modelOverride, setModelPick, pillId = "modelAsk" } = props;
+  const imageProps = props.images ? props : null;
   const mediaPrices = props.mediaPrices ?? [];
   const chat = props.images ? null : props;
   const all = chat?.all ?? [];
@@ -214,11 +220,12 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
     );
   };
 
-  const close = (refocus: "pill" | "ask" | "none") => {
+  const close = (refocus: "pill" | "ask" | "none", picked = false) => {
     setOpen(false);
     setQuery("");
     setLit(null);
     setPlace(null);
+    if (!picked) imageProps?.onCancelRetry?.();
     if (refocus === "pill" || (images && refocus === "ask")) button.current?.focus();
     else if (refocus === "ask" && !MOBILE) {
       const ask = document.getElementById("ask");
@@ -236,6 +243,15 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
     setPlace(initialPlace(Boolean(images) || nextProvider === "images" || nextProvider === "video"));
     setOpen(true);
   };
+
+  const lastOpenReq = useRef(0);
+  useEffect(() => {
+    const req = imageProps?.openRequest ?? 0;
+    if (req > 0 && req !== lastOpenReq.current) {
+      lastOpenReq.current = req;
+      openWith("");
+    }
+  }, [imageProps?.openRequest]);
 
   const toggleShortcut = useRef<() => void>(() => {});
   toggleShortcut.current = () => {
@@ -332,24 +348,30 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
     if (row.kind === "image") {
       const label = row.label.startsWith("Use ") ? row.id : row.label;
       chat?.setMediaPick?.({ kind: "image", id: row.id, label });
-      close("ask");
+      close("ask", true);
       return;
     }
     if (row.kind === "video") {
       const label = row.label.startsWith("Use ") ? row.id : row.label;
       chat?.setMediaPick?.({ kind: "video", id: row.id, label });
-      close("ask");
+      close("ask", true);
       return;
     }
     if (row.kind === "normal_chat") {
       chat?.setMediaPick?.(null);
-      close("ask");
+      close("ask", true);
+      return;
+    }
+    const chosen = chatModelRowValue(row);
+    if (imageProps?.onPickForRetry) {
+      imageProps.onPickForRetry(chosen);
+      close("ask", true);
       return;
     }
     chat?.setMediaPick?.(null);
-    setModelPick(chatModelRowValue(row));
+    setModelPick(chosen);
     if (row.thinking !== null) chat?.setPick(row.thinking);
-    close("ask");
+    close("ask", true);
   };
 
   const pickThinkingLevel = (level: ThinkingLevel | null) => {
@@ -480,7 +502,7 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
       ref={dialog}
       className="dmodel-pick"
       role="dialog"
-      aria-label={images ? "Image editing model" : "Provider, model and thinking"}
+      aria-label={imageProps?.dialogLabel ?? (images ? "Image editing model" : "Provider, model and thinking")}
       style={twoColumn ? { ...dialogStyle, gridTemplateColumns: "132px minmax(0, 1fr)" } : dialogStyle}
       data-keeps-escape=""
       onKeyDown={onDialogKeyDown}
@@ -520,7 +542,7 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
             aria-controls={listId}
             aria-autocomplete="list"
             aria-activedescendant={highlight >= 0 ? `${listId}-${highlight}` : undefined}
-            placeholder={`Search ${activeProviderLabel} models…`}
+            placeholder={imageProps?.searchPlaceholder ?? `Search ${activeProviderLabel} models…`}
             autoComplete="off"
             spellCheck={false}
             value={query}

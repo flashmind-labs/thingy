@@ -2,11 +2,22 @@ import { Fragment, useState } from "react";
 import { MOBILE } from "../ui/platform.ts";
 import { Logo } from "./model-badge.tsx";
 import { KeyRow } from "./key-row.tsx";
-import { canConnect, DIRECT_CHAT_SERVICES, serverKeyLine, type DirectChatService, type ModelProviderAuth, type ProviderAuthStatus, type ServerServiceKeyStatus } from "./models-state.ts";
+import {
+  canConnect,
+  isDirectChatService,
+  MODEL_PROVIDER_SERVICES,
+  serverKeyLine,
+  type DirectChatService,
+  type ModelProviderAuth,
+  type ModelProviderServiceMeta,
+  type ProviderAuthStatus,
+  type ServerServiceKey,
+  type ServerServiceKeyStatus,
+} from "./models-state.ts";
 
-/// The server's key for a direct chat service, which its other uses share.
+/// The server's key for a direct chat or media service, which its other uses share.
 export interface DirectKey {
-  service: DirectChatService;
+  service: ServerServiceKey;
   entry: ServerServiceKeyStatus;
   /// It is being saved or removed.
   busy: boolean;
@@ -19,7 +30,7 @@ export interface DirectKey {
 export function ProviderAccounts(p: {
   openUsage(url: string): void;
   status: ProviderAuthStatus;
-  busy: ModelProviderAuth | DirectChatService | null;
+  busy: ModelProviderAuth | ServerServiceKey | null;
   error: string | null;
   connect(provider: ModelProviderAuth): void;
   disconnect(provider: ModelProviderAuth): void;
@@ -27,6 +38,8 @@ export function ProviderAccounts(p: {
   allowChat(allowed: boolean): void;
   /// The same for a direct service.
   allowDirectChat(service: DirectChatService, allowed: boolean): void;
+  /// Lets image or video generation run on OpenRouter (`service` is null) or a service key.
+  allowMedia(service: ServerServiceKey | null, kind: "image" | "video", allowed: boolean): void;
   /// Empty unless the user may change the server's keys.
   direct: readonly DirectKey[];
 }) {
@@ -36,23 +49,34 @@ export function ProviderAccounts(p: {
 
   // Without ChatGPT nothing could answer with OpenRouter off.
   const needsChatGpt = !s.chatgpt_connected && s.openrouter_chat === true;
-  const openRouterSwitch = s.can_change && s.openrouter_connected && s.openrouter_chat !== null
-    ? <ChatSwitch provider="OpenRouter" id="openrouter-chat" allowed={s.openrouter_chat} hint={needsChatGpt ? "Connect ChatGPT to turn this off" : null}
-      disabled={p.busy !== null || needsChatGpt} toggle={() => p.allowChat(!s.openrouter_chat)} />
-    : null;
+  const openRouterSwitches = s.can_change && s.openrouter_connected ? <>
+    {s.openrouter_chat !== null && (
+      <ModalitySwitch provider="OpenRouter" modality="chat" label="Allow for chat" id="openrouter-chat" allowed={s.openrouter_chat}
+        hint={needsChatGpt ? "Connect ChatGPT to turn this off" : null}
+        disabled={p.busy !== null || needsChatGpt} toggle={() => p.allowChat(!s.openrouter_chat)} />
+    )}
+    {typeof s.openrouter_images === "boolean" && (
+      <ModalitySwitch provider="OpenRouter" modality="images" label="Allow for images" id="openrouter-images" allowed={s.openrouter_images}
+        hint={null} disabled={p.busy !== null} toggle={() => p.allowMedia(null, "image", !s.openrouter_images)} />
+    )}
+    {typeof s.openrouter_video === "boolean" && (
+      <ModalitySwitch provider="OpenRouter" modality="video" label="Allow for video" id="openrouter-video" allowed={s.openrouter_video}
+        hint={null} disabled={p.busy !== null} toggle={() => p.allowMedia(null, "video", !s.openrouter_video)} />
+    )}
+  </> : null;
 
   /// Under the sign-ins, on the desktop and the phone.
   const rest = <>
-    {DIRECT_CHAT_SERVICES.map(({ service, name, about }) => {
-      const key = p.direct.find(direct => direct.service === service);
+    {MODEL_PROVIDER_SERVICES.map(meta => {
+      const key = p.direct.find(direct => direct.service === meta.service);
       if (!key) return null;
-      const allowed = s.direct_chat_off && !s.direct_chat_off.includes(service);
-      return <Fragment key={service}>
-        <KeyRow id={`provider-${service}`} name={name} logo={service} label={`${name} API key`} about={about}
-          line={serverKeyLine(key.entry)} placeholder={`${name} API key`} guide={null} configured={key.entry.configured} canChange
+      return <Fragment key={meta.service}>
+        <KeyRow id={`provider-${meta.service}`} name={meta.name} logo={meta.logo} label={`${meta.name} API key`} about={meta.about}
+          line={serverKeyLine(key.entry)} placeholder={meta.placeholder} guide={meta.guide} configured={key.entry.configured} canChange
           busy={key.busy} locked={key.locked} save={key.save}
-          footer={key.entry.configured && allowed !== null
-            ? <ChatSwitch provider={name} id={`${service}-chat`} allowed={allowed} hint={null} disabled={p.busy !== null} toggle={() => p.allowDirectChat(service, !allowed)} />
+          footer={key.entry.configured
+            ? <ServiceModalitySwitches meta={meta} status={s} idPrefix="" disabled={p.busy !== null}
+                allowDirectChat={p.allowDirectChat} allowMedia={p.allowMedia} />
             : null} />
         {key.error && <div className="derr djob-note" role="alert">{key.error}</div>}
       </Fragment>;
@@ -112,7 +136,7 @@ export function ProviderAccounts(p: {
                 : <button type="button" className="dbtn pri small" id="openrouter-connect" disabled={p.busy !== null} onClick={() => p.connect("open_router")}>{p.busy === "open_router" ? "Waiting for browser…" : "Connect with OpenRouter"}</button>}
             </div>}
           </div>}
-          {openRouterSwitch}
+          {openRouterSwitches}
         </div>
 
         {rest}
@@ -157,7 +181,7 @@ export function ProviderAccounts(p: {
             ? <button type="button" className="dbtn quiet small" id="openrouter-disconnect" disabled={p.busy !== null} onClick={() => p.disconnect("open_router")}>{p.busy === "open_router" ? "Disconnecting…" : "Disconnect"}</button>
             : <button type="button" className="dbtn small" id="openrouter-connect" disabled={p.busy !== null} onClick={() => p.connect("open_router")}>{p.busy === "open_router" ? "Waiting for browser…" : "Connect with OpenRouter"}</button>}
         </div>}
-        {openRouterSwitch}
+        {openRouterSwitches}
       </div>
 
       {rest}
@@ -165,10 +189,57 @@ export function ProviderAccounts(p: {
   </>;
 }
 
-/// Under a provider: whether chats may run on it.
-function ChatSwitch(p: { provider: string; id: string; allowed: boolean; hint: string | null; disabled: boolean; toggle(): void }) {
+export function ServiceModalitySwitches(p: {
+  meta: ModelProviderServiceMeta;
+  status: ProviderAuthStatus;
+  idPrefix: string;
+  disabled: boolean;
+  allowDirectChat(service: DirectChatService, allowed: boolean): void;
+  allowMedia(service: ServerServiceKey | null, kind: "image" | "video", allowed: boolean): void;
+}) {
+  const { meta, status } = p;
+  const direct = isDirectChatService(meta.service) ? meta.service : null;
+  const chatAllowed = meta.chat && direct !== null && Array.isArray(status.direct_chat_off)
+    ? !status.direct_chat_off.includes(direct)
+    : null;
+  const imagesAllowed = meta.images && Array.isArray(status.images_off)
+    ? !status.images_off.includes(meta.service)
+    : null;
+  const videoAllowed = meta.video && Array.isArray(status.video_off)
+    ? !status.video_off.includes(meta.service)
+    : null;
+
+  if (chatAllowed === null && imagesAllowed === null && videoAllowed === null) return null;
+
+  return <>
+    {chatAllowed !== null && direct !== null && (
+      <ModalitySwitch provider={meta.name} modality="chat" label="Allow for chat" id={`${p.idPrefix}${meta.service}-chat`}
+        allowed={chatAllowed} hint={null} disabled={p.disabled} toggle={() => p.allowDirectChat(direct, !chatAllowed)} />
+    )}
+    {imagesAllowed !== null && (
+      <ModalitySwitch provider={meta.name} modality="images" label="Allow for images" id={`${p.idPrefix}${meta.service}-images`}
+        allowed={imagesAllowed} hint={null} disabled={p.disabled} toggle={() => p.allowMedia(meta.service, "image", !imagesAllowed)} />
+    )}
+    {videoAllowed !== null && (
+      <ModalitySwitch provider={meta.name} modality="video" label="Allow for video" id={`${p.idPrefix}${meta.service}-video`}
+        allowed={videoAllowed} hint={null} disabled={p.disabled} toggle={() => p.allowMedia(meta.service, "video", !videoAllowed)} />
+    )}
+  </>;
+}
+
+/// Under a provider: whether chat, images or video may run on it.
+function ModalitySwitch(p: {
+  provider: string;
+  modality: "chat" | "images" | "video";
+  label: string;
+  id: string;
+  allowed: boolean;
+  hint: string | null;
+  disabled: boolean;
+  toggle(): void;
+}) {
   return <div className="dtoggle dprovider-chat">
-    <span><b>Allow for chat</b>{p.hint && <small>{p.hint}</small>}</span>
-    <button type="button" className="dswitch" role="switch" id={p.id} aria-label={`Allow ${p.provider} for chat`} aria-checked={p.allowed} disabled={p.disabled} onClick={p.toggle} />
+    <span><b>{p.label}</b>{p.hint && <small>{p.hint}</small>}</span>
+    <button type="button" className="dswitch" role="switch" id={p.id} aria-label={`Allow ${p.provider} for ${p.modality}`} aria-checked={p.allowed} disabled={p.disabled} onClick={p.toggle} />
   </div>;
 }

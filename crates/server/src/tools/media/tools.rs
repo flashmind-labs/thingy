@@ -483,6 +483,9 @@ impl Tool for ImageTool {
             (overlay, None)
         };
         let locked_pixels = !args.edit_boxes.is_empty();
+        let saved_crop = args.crop_edit;
+        let saved_boxes = args.edit_boxes.clone();
+        let saved_size = args.size.clone();
         let requested_format = args.output_format;
         let sources: Vec<Picture> = loaded.iter().map(|pic| pic.source.clone()).collect();
         let images: Vec<String> = loaded.into_iter().map(|pic| pic.url).collect();
@@ -490,41 +493,96 @@ impl Tool for ImageTool {
             .first()
             .map(|url| crop::BaseEncoding::from_data_url(url))
             .unwrap_or_default();
+        let saved_prompt = args.prompt.clone();
+        let requires_png = picked.service == super::services::Service::OpenAi
+            && picked.model.to_ascii_lowercase().contains("dall-e-2");
+        let (params, spec) = if images.is_empty() {
+            (
+                None,
+                crop::ModelInputSpec::from_model(
+                    &picked.client.provider(),
+                    &picked.model,
+                    None,
+                    None,
+                ),
+            )
+        } else {
+            self.media.services.image_parameters_and_spec(&picked).await
+        };
         // Server owns both crop compositing and feathered pixel-lock compositing so original
         // JPEG compression, subsampling, metadata and untouched native YCbCr pixels are kept.
-        let (images, post) = if args.crop_edit {
+        let (images, effective_prompt, adapted_aspect, post) = if args.crop_edit {
+            let single_only = spec.max_images == Some(1) && images.len() > 1;
             let model = crop::TileModel {
                 provider: picked.client.provider(),
                 model: picked.model.clone(),
-                parameters: self.media.services.image_parameters(&picked).await,
+                max_images: spec.max_images,
+                parameters: params,
+            };
+            let req_prompt = if single_only {
+                crop::adapt_prompt_for_single_image(&args.prompt)
+            } else {
+                args.prompt
             };
             match tokio::task::spawn_blocking(move || {
                 Crop::prepare(images, args.edit_boxes, &model)
             })
             .await?
             {
-                Ok((images, crop)) => (images, PostComposite::Crop(crop)),
+                Ok((images, crop)) => (images, req_prompt, None, PostComposite::Crop(crop)),
                 Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
             }
         } else if !args.edit_boxes.is_empty() {
             let base_url = images.first().cloned().unwrap_or_default();
             let boxes = args.edit_boxes;
-            match tokio::task::spawn_blocking(move || LockedBoxes::prepare(&base_url, boxes))
-                .await?
+            let prompt_in = args.prompt;
+            let spec_cl = spec.clone();
+            match tokio::task::spawn_blocking(move || {
+                let locked = LockedBoxes::prepare(&base_url, boxes)?;
+                let adapted =
+                    crop::adapt_input_references(images, &prompt_in, &spec_cl, requires_png)?;
+                anyhow::Ok((adapted, locked))
+            })
+            .await?
             {
-                Ok(locked) => (images, PostComposite::Locked(locked)),
+                Ok((adapted, locked)) => (
+                    adapted.images,
+                    adapted.prompt,
+                    adapted.aspect_ratio,
+                    PostComposite::Locked(locked, adapted.pad),
+                ),
+                Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
+            }
+        } else if !images.is_empty() {
+            let prompt_in = args.prompt;
+            let spec_cl = spec.clone();
+            match tokio::task::spawn_blocking(move || {
+                crop::adapt_input_references(images, &prompt_in, &spec_cl, requires_png)
+            })
+            .await?
+            {
+                Ok(adapted) => (
+                    adapted.images,
+                    adapted.prompt,
+                    adapted.aspect_ratio,
+                    PostComposite::Normalize(base_encoding, adapted.pad),
+                ),
                 Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
             }
         } else {
-            (images, PostComposite::Normalize(base_encoding))
+            (
+                images,
+                args.prompt,
+                None,
+                PostComposite::Normalize(base_encoding, None),
+            )
         };
 
-        let prompt = args.prompt;
-        let name = file_name(args.name.as_deref(), &prompt);
+        let name = file_name(args.name.as_deref(), &saved_prompt);
         let stream = if images.is_empty() {
             picked.client.generate_image(ImageGenRequest {
                 model: picked.model.clone(),
-                prompt: prompt.clone(),
+                prompt: effective_prompt,
                 size: args.size,
                 aspect_ratio: args.aspect_ratio,
                 quality: args.quality,
@@ -534,13 +592,19 @@ impl Tool for ImageTool {
                 output_format: requested_format,
             })
         } else {
+            let effective_resolution =
+                spec.adapt_resolution(args.size.as_deref(), profile.supports_resolution);
+            let effective_aspect = args
+                .aspect_ratio
+                .or(adapted_aspect)
+                .filter(|_| profile.supports_aspect_ratio);
             picked.client.edit_image_with_options(
                 ImageEditRequest {
                     model: picked.model.clone(),
-                    prompt: prompt.clone(),
+                    prompt: effective_prompt,
                     images,
-                    resolution: args.size.filter(|_| profile.supports_resolution),
-                    aspect_ratio: args.aspect_ratio.filter(|_| profile.supports_aspect_ratio),
+                    resolution: effective_resolution,
+                    aspect_ratio: effective_aspect,
                     quality: args.quality.filter(|_| profile.supports_quality),
                     mask,
                     output_format: requested_format.filter(|_| profile.supports_output_format),
@@ -562,7 +626,7 @@ impl Tool for ImageTool {
             let made =
                 tokio::task::spawn_blocking(move || post.apply(made, requested_format)).await??;
             let mut output = self.media.keep(made, &name, &picked).await?;
-            output["prompt"] = json!(prompt);
+            output["prompt"] = json!(saved_prompt);
 
             if !sources.is_empty() {
                 output["sources"] = json!(sources);
@@ -570,6 +634,15 @@ impl Tool for ImageTool {
 
             if locked_pixels {
                 output["locked_pixels"] = json!(true);
+                output["edit_boxes"] = json!(saved_boxes);
+            }
+
+            if saved_crop {
+                output["crop_edit"] = json!(true);
+            }
+
+            if let Some(size) = saved_size {
+                output["size"] = json!(size);
             }
 
             anyhow::Ok(output)
@@ -583,16 +656,28 @@ impl Tool for ImageTool {
 
 enum PostComposite {
     Crop(Crop),
-    Locked(LockedBoxes),
-    Normalize(crop::BaseEncoding),
+    Locked(LockedBoxes, Option<crop::AdaptedPad>),
+    Normalize(crop::BaseEncoding, Option<crop::AdaptedPad>),
 }
 
 impl PostComposite {
     fn apply(self, made: Made, requested: Option<ImageOutputFormat>) -> Result<Made> {
         match self {
             Self::Crop(crop) => crop.composite(made, requested),
-            Self::Locked(locked) => locked.composite(made, requested),
-            Self::Normalize(base) => crop::normalize_output(made, base, requested),
+            Self::Locked(locked, pad) => {
+                let made = match pad {
+                    Some(pad) => pad.unpad(made)?,
+                    None => made,
+                };
+                locked.composite(made, requested)
+            }
+            Self::Normalize(base, pad) => {
+                let made = match pad {
+                    Some(pad) => pad.unpad(made)?,
+                    None => made,
+                };
+                crop::normalize_output(made, base, requested)
+            }
         }
     }
 }
@@ -699,6 +784,9 @@ pub(crate) async fn run_direct_edit(
         None => None,
     };
     let locked_pixels = !req.edit_boxes.is_empty();
+    let saved_crop = req.crop_edit;
+    let saved_boxes = req.edit_boxes.clone();
+    let saved_size = req.size.clone();
     let images: Vec<String> = loaded.into_iter().map(|pic| pic.url).collect();
     let base_encoding = images
         .first()
@@ -724,46 +812,100 @@ pub(crate) async fn run_direct_edit(
         tool_arguments["edit_boxes"] = json!(req.edit_boxes);
     }
 
-    let (mut images, post) = if req.crop_edit {
+    let requires_png = picked.service == super::services::Service::OpenAi
+        && picked.model.to_ascii_lowercase().contains("dall-e-2");
+    let (params, spec) = media.services.image_parameters_and_spec(&picked).await;
+    let (images, effective_prompt, adapted_aspect, post) = if req.crop_edit {
+        let single_only =
+            spec.max_images == Some(1) && (images.len() + usize::from(reference_url.is_some())) > 1;
         let model = crop::TileModel {
             provider: picked.client.provider(),
             model: picked.model.clone(),
-            parameters: media.services.image_parameters(&picked).await,
+            max_images: spec.max_images,
+            parameters: params,
+        };
+        let max_imgs = spec.max_images;
+        let req_prompt = if single_only {
+            crop::adapt_prompt_for_single_image(&prompt)
+        } else {
+            prompt.clone()
         };
         let boxes = req.edit_boxes;
-        match tokio::task::spawn_blocking(move || Crop::prepare(images, boxes, &model))
-            .await
-            .map_err(|error| format!("crop preparation failed: {error}"))?
+        match tokio::task::spawn_blocking(move || {
+            let (mut crops, crop) = Crop::prepare(images, boxes, &model)?;
+            if let Some(url) = reference_url {
+                let can_add = max_imgs.is_none_or(|limit| crops.len() < limit as usize);
+                if can_add {
+                    crops.extend(crop::fit_input_references(vec![url])?);
+                }
+            }
+            anyhow::Ok((crops, crop))
+        })
+        .await
+        .map_err(|error| format!("crop preparation failed: {error}"))?
         {
-            Ok((images, crop)) => (images, PostComposite::Crop(crop)),
+            Ok((images, crop)) => (images, req_prompt, None, PostComposite::Crop(crop)),
             Err(error) => return Err(format!("{error:#}")),
         }
     } else if !req.edit_boxes.is_empty() {
         let base_url = images.first().cloned().unwrap_or_default();
         let boxes = req.edit_boxes;
-        match tokio::task::spawn_blocking(move || LockedBoxes::prepare(&base_url, boxes))
-            .await
-            .map_err(|error| format!("pixel lock preparation failed: {error}"))?
+        let prompt_in = prompt.clone();
+        let spec_cl = spec.clone();
+        match tokio::task::spawn_blocking(move || {
+            let locked = LockedBoxes::prepare(&base_url, boxes)?;
+            let mut refs = images;
+            if let Some(url) = reference_url {
+                refs.push(url);
+            }
+            let adapted = crop::adapt_input_references(refs, &prompt_in, &spec_cl, requires_png)?;
+            anyhow::Ok((adapted, locked))
+        })
+        .await
+        .map_err(|error| format!("pixel lock preparation failed: {error}"))?
         {
-            Ok(locked) => (images, PostComposite::Locked(locked)),
+            Ok((adapted, locked)) => (
+                adapted.images,
+                adapted.prompt,
+                adapted.aspect_ratio,
+                PostComposite::Locked(locked, adapted.pad),
+            ),
             Err(error) => return Err(format!("{error:#}")),
         }
     } else {
-        (images, PostComposite::Normalize(base_encoding))
+        let prompt_in = prompt.clone();
+        let spec_cl = spec.clone();
+        match tokio::task::spawn_blocking(move || {
+            let mut refs = images;
+            if let Some(url) = reference_url {
+                refs.push(url);
+            }
+            crop::adapt_input_references(refs, &prompt_in, &spec_cl, requires_png)
+        })
+        .await
+        .map_err(|error| format!("reference preparation failed: {error}"))?
+        {
+            Ok(adapted) => (
+                adapted.images,
+                adapted.prompt,
+                adapted.aspect_ratio,
+                PostComposite::Normalize(base_encoding, adapted.pad),
+            ),
+            Err(error) => return Err(format!("{error:#}")),
+        }
     };
 
-    if let Some(url) = reference_url {
-        images.push(url);
-    }
-
     let name = file_name(req.name.as_deref(), &prompt);
+    let effective_resolution =
+        spec.adapt_resolution(req.size.as_deref(), profile.supports_resolution);
+    let effective_aspect = adapted_aspect.filter(|_| profile.supports_aspect_ratio);
     let stream = picked.client.edit_image_with_options(
         ImageEditRequest {
             model: picked.model.clone(),
-            prompt: prompt.clone(),
+            prompt: effective_prompt,
             images,
-            resolution: req.size.filter(|_| profile.supports_resolution),
-            aspect_ratio: None,
+            resolution: effective_resolution,
+            aspect_ratio: effective_aspect,
             quality: None,
             mask: None,
             output_format: None,
@@ -788,6 +930,13 @@ pub(crate) async fn run_direct_edit(
         output["sources"] = json!([lineage_source]);
         if locked_pixels {
             output["locked_pixels"] = json!(true);
+            output["edit_boxes"] = json!(saved_boxes);
+        }
+        if saved_crop {
+            output["crop_edit"] = json!(true);
+        }
+        if let Some(size) = saved_size {
+            output["size"] = json!(size);
         }
         anyhow::Ok((
             file,

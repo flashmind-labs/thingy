@@ -1765,6 +1765,12 @@ export async function webInvoke<T = unknown>(
       return (await client.call("SetOpenRouterChat", { allowed: boolArg(args, "allowed") })) as T;
     case "set_direct_chat":
       return (await client.call("SetDirectChat", { service: strArg(args, "service"), allowed: boolArg(args, "allowed") })) as T;
+    case "set_provider_media":
+      return (await client.call("SetProviderMedia", {
+        service: optStrArg(args, "service"),
+        kind: strArg(args, "kind"),
+        allowed: boolArg(args, "allowed"),
+      })) as T;
     case "owner_models":
       return (await client.call("GetOwnerModels", {})) as T;
     case "owner_model_choices":

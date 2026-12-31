@@ -6,8 +6,8 @@ use crate::app::App;
 use crate::{
     account::{credentials::ServerAuthOwner, user::User},
     protocol::{
-        ApiError, ServerKeySource, ServerKeysStatus, ServerServiceKey, ServerServiceKeyStatus,
-        SharedUse,
+        ApiError, MediaModelKind, ServerKeySource, ServerKeysStatus, ServerServiceKey,
+        ServerServiceKeyStatus, SharedUse,
     },
     store::Store,
     tools::{
@@ -29,7 +29,7 @@ use flashmind::{
 };
 use secrecy::{ExposeSecret, SecretString};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, PoisonError, RwLock},
 };
 use thingy_projects::credentials::last4;
@@ -88,6 +88,7 @@ struct ActiveKey {
 /// Resolved startup keys and live runtime state for server service keys.
 pub struct ServerKeysRuntime {
     entries: RwLock<HashMap<ServerServiceKey, ActiveKey>>,
+    disabled_media: RwLock<HashSet<(Service, MediaModelKind)>>,
 }
 
 impl Default for ServerKeysRuntime {
@@ -121,6 +122,7 @@ impl ServerKeysRuntime {
 
         Self {
             entries: RwLock::new(map),
+            disabled_media: RwLock::new(HashSet::new()),
         }
     }
 
@@ -168,9 +170,74 @@ impl ServerKeysRuntime {
             );
         }
 
+        let mut disabled_media = HashSet::new();
+        for kind in [MediaModelKind::Image, MediaModelKind::Video] {
+            if !store
+                .provider_media_allowed(None, kind)
+                .await
+                .unwrap_or(true)
+            {
+                disabled_media.insert((Service::OpenRouter, kind));
+            }
+
+            for service in ALL_SERVER_KEYS {
+                if let Some(media_service) = Service::from_key(service)
+                    && media_service.supports_media_kind(kind)
+                    && !store
+                        .provider_media_allowed(Some(service), kind)
+                        .await
+                        .unwrap_or(true)
+                {
+                    disabled_media.insert((media_service, kind));
+                }
+            }
+        }
+
         Self {
             entries: RwLock::new(map),
+            disabled_media: RwLock::new(disabled_media),
         }
+    }
+
+    pub(crate) fn media_allowed(&self, service: Service, kind: MediaModelKind) -> bool {
+        !self
+            .disabled_media
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&(service, kind))
+    }
+
+    pub(crate) fn set_media_allowed(&self, service: Service, kind: MediaModelKind, allowed: bool) {
+        let mut guard = self
+            .disabled_media
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if allowed {
+            guard.remove(&(service, kind));
+        } else {
+            guard.insert((service, kind));
+        }
+    }
+
+    pub(crate) fn disabled_services(&self, kind: MediaModelKind) -> Vec<ServerServiceKey> {
+        let guard = self
+            .disabled_media
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        ALL_SERVER_KEYS
+            .into_iter()
+            .filter(|service| {
+                Service::from_key(*service)
+                    .is_some_and(|media_service| guard.contains(&(media_service, kind)))
+            })
+            .collect()
+    }
+
+    pub(crate) fn disabled_media(&self) -> HashSet<(Service, MediaModelKind)> {
+        self.disabled_media
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub fn key(&self, service: ServerServiceKey) -> Option<SecretString> {
@@ -349,6 +416,7 @@ impl App {
             Some(key) => self.server_keys.key(key),
             None => self.provider_auth.as_ref()?.openrouter_key(),
         })
+        .with_disabled(self.server_keys.disabled_media())
     }
 
     /// Meshy with the key the server has now, for the 3D model tools.

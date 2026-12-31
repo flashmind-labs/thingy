@@ -493,6 +493,7 @@ pub fn run_with(context: tauri::Context) {
             settings::models::disconnect_provider_auth,
             settings::models::set_openrouter_chat,
             settings::models::set_direct_chat,
+            settings::models::set_provider_media,
             settings::models::server_keys,
             settings::models::set_server_key,
             settings::models::firecrawl_integration,

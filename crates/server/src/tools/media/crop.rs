@@ -18,7 +18,7 @@ use jpeg_encoder::{
     ChromaSubsamplingMethod, ColorType as JpegInputColor, Encoder as CustomJpegEncoder,
     PixelDensity, PixelDensityUnit, QuantizationTableType, SamplingFactor, rgb_to_ycbcr,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use zune_jpeg::{
     JpegDecoder,
     zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions},
@@ -29,7 +29,7 @@ use crate::tools::files::MAX_FILE;
 
 const MAX_SIDE: u32 = 8192;
 const MAX_TILE_PIXELS: u32 = 4096 * 4096;
-const MAX_SOURCE_PIXELS: u32 = 32 * 1024 * 1024;
+const MAX_SOURCE_PIXELS: u32 = 64 * 1024 * 1024;
 const JPEG_QUALITY: u8 = 92;
 
 /// ITU-T T.81 Figure A.6 zig-zag sequence mapping JPEG DQT stream index -> row-major 8x8 index.
@@ -135,6 +135,672 @@ impl BaseEncoding {
     }
 }
 
+/// Per-model input constraints and supported output/crop tiers derived from live provider catalogs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ModelInputSpec {
+    pub max_images: Option<u32>,
+    pub max_input_pixels: Option<u64>,
+    pub min_input_edge: Option<u32>,
+    pub input_divisor: Option<u32>,
+    pub resolutions: Vec<String>,
+    pub aspect_ratios: Vec<String>,
+    pub crop_tiers: Vec<u32>,
+}
+
+/// Normalized sub-rectangle inside a padded model input image, used to crop letterbox padding
+/// back out before pixel-lock compositing or base format normalization.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct AdaptedPad {
+    pub u0: f64,
+    pub v0: f64,
+    pub uw: f64,
+    pub vh: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct AdaptedGeometry {
+    pub content_width: u32,
+    pub content_height: u32,
+    pub canvas_width: u32,
+    pub canvas_height: u32,
+    pub pad_x: u32,
+    pub pad_y: u32,
+    pub matched_aspect: Option<String>,
+}
+
+pub(super) struct AdaptedReferences {
+    pub images: Vec<String>,
+    pub prompt: String,
+    pub aspect_ratio: Option<String>,
+    pub pad: Option<AdaptedPad>,
+}
+
+fn param_u64(value: &Value) -> Option<u64> {
+    value.as_u64().or_else(|| {
+        value
+            .as_str()
+            .and_then(|raw| raw.trim().parse::<u64>().ok())
+    })
+}
+
+fn param_u32(value: &Value) -> Option<u32> {
+    param_u64(value).and_then(|v| u32::try_from(v).ok())
+}
+
+fn string_list(value: &Value) -> Vec<String> {
+    let arr = value
+        .as_array()
+        .or_else(|| value.get("values").and_then(Value::as_array));
+    arr.into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
+fn canonical_resolution_tier(raw: &str) -> Option<&'static str> {
+    match raw.trim() {
+        "512" | "0.5K" | "0.5k" | "512px" => Some("512"),
+        "1K" | "1k" => Some("1K"),
+        "2K" | "2k" => Some("2K"),
+        "4K" | "4k" => Some("4K"),
+        _ => None,
+    }
+}
+
+/// Normalizes provider parameter maps so `ImageEditProfile::context_tile_side` also sees
+/// Venice's plural `resolutions` array and explicit `max_pixels` / `min_edge` overrides.
+pub(super) fn normalize_model_parameters(
+    raw: Option<&BTreeMap<String, Value>>,
+    is_dalle2: bool,
+) -> Option<BTreeMap<String, Value>> {
+    let mut map = raw.cloned().unwrap_or_default();
+    if !map.contains_key("resolution")
+        && let Some(venice_res) = map.get("resolutions").cloned()
+        && venice_res.is_array()
+    {
+        map.insert("resolution".to_owned(), json!({ "values": venice_res }));
+    }
+    if is_dalle2 {
+        map.entry("max_pixels".to_owned())
+            .or_insert_with(|| json!(1_048_576_u64));
+        map.entry("size".to_owned())
+            .or_insert_with(|| json!({ "values": ["256x256", "512x512", "1024x1024"] }));
+    }
+    (!map.is_empty()).then_some(map)
+}
+
+fn is_openai_provider(provider: &Provider) -> bool {
+    matches!(provider, Provider::OpenAi)
+        || matches!(provider, Provider::Custom(slug) if slug == "openai")
+}
+
+impl ModelInputSpec {
+    pub(crate) fn from_model(
+        provider: &Provider,
+        model: &str,
+        max_images_hint: Option<u32>,
+        raw_params: Option<&BTreeMap<String, Value>>,
+    ) -> Self {
+        let lower = model.trim().to_ascii_lowercase();
+        let is_dalle2 = is_openai_provider(provider) && lower.contains("dall-e-2");
+        let norm_params = normalize_model_parameters(raw_params, is_dalle2);
+        let profile = ImageEditProfile::for_model(provider, model);
+
+        let refs_param = raw_params.and_then(|p| p.get("input_references"));
+        let max_images = refs_param
+            .and_then(|v| v.get("max"))
+            .and_then(param_u32)
+            .or_else(|| {
+                raw_params.and_then(|p| {
+                    p.get("maxInputImages")
+                        .or_else(|| p.get("max_input_images"))
+                        .and_then(param_u32)
+                })
+            })
+            .filter(|&n| n > 0)
+            .or_else(|| max_images_hint.filter(|&n| n > 0))
+            .or(if is_dalle2 { Some(1) } else { None });
+
+        let reported_max_px = refs_param
+            .and_then(|v| v.get("max_pixels"))
+            .or_else(|| raw_params.and_then(|p| p.get("max_pixels").or_else(|| p.get("maxPixels"))))
+            .and_then(param_u64)
+            .filter(|&px| px > 0)
+            .or(if is_dalle2 { Some(1_048_576) } else { None });
+        let server_cap = u64::from(MAX_TILE_PIXELS);
+        let max_input_pixels = Some(reported_max_px.map_or(server_cap, |px| px.min(server_cap)));
+
+        let min_input_edge = refs_param
+            .and_then(|v| v.get("min_edge"))
+            .or_else(|| raw_params.and_then(|p| p.get("min_edge").or_else(|| p.get("minEdge"))))
+            .and_then(param_u32)
+            .filter(|&edge| (2..=2048).contains(&edge));
+
+        let input_divisor = raw_params
+            .and_then(|p| {
+                p.get("widthHeightDivisor")
+                    .or_else(|| p.get("width_height_divisor"))
+            })
+            .and_then(param_u32)
+            .filter(|&div| (2..=128).contains(&div));
+
+        let resolutions = if !profile.supports_resolution {
+            Vec::new()
+        } else if is_openai_provider(provider) {
+            vec!["1024x1024".to_owned()]
+        } else if let Some(params) = raw_params
+            && !params.is_empty()
+        {
+            let raw_res = params
+                .get("resolution")
+                .or_else(|| params.get("resolutions"))
+                .map(string_list)
+                .unwrap_or_default();
+            let mut canonical = Vec::new();
+            for tier in ["512", "1K", "2K", "4K"] {
+                if raw_res
+                    .iter()
+                    .any(|item| canonical_resolution_tier(item) == Some(tier))
+                {
+                    canonical.push(tier.to_owned());
+                }
+            }
+            canonical
+        } else if lower.contains("gemini-3.1-flash-lite") || lower.contains("gemini-2.5-flash") {
+            vec!["1K".to_owned()]
+        } else if lower.contains("gemini-3.1-flash-image") {
+            vec![
+                "512".to_owned(),
+                "1K".to_owned(),
+                "2K".to_owned(),
+                "4K".to_owned(),
+            ]
+        } else if lower.contains("qwen-image")
+            || lower.contains("flux-2")
+            || lower.contains("flux.2")
+            || lower.contains("grok-imagine")
+        {
+            vec!["1K".to_owned(), "2K".to_owned()]
+        } else {
+            vec!["1K".to_owned(), "2K".to_owned(), "4K".to_owned()]
+        };
+
+        let aspect_ratios = if is_dalle2 {
+            vec!["1:1".to_owned()]
+        } else if let Some(params) = raw_params {
+            params
+                .get("aspect_ratio")
+                .or_else(|| params.get("aspectRatios"))
+                .or_else(|| params.get("aspect_ratios"))
+                .map(string_list)
+                .unwrap_or_default()
+        } else if is_openai_provider(provider) {
+            vec![
+                "auto".to_owned(),
+                "1:1".to_owned(),
+                "3:2".to_owned(),
+                "2:3".to_owned(),
+            ]
+        } else {
+            Vec::new()
+        };
+
+        let max_crop = max_input_pixels
+            .and_then(|px| u32::try_from(px.isqrt()).ok())
+            .unwrap_or(4096)
+            .min(MAX_TILE_PIXELS.isqrt());
+        let mut crop_tiers = Vec::new();
+        let mut probe = 1u32;
+        while probe <= max_crop {
+            let Some(side) = ImageEditProfile::context_tile_side(
+                provider,
+                model,
+                norm_params.as_ref(),
+                probe,
+                max_crop,
+            ) else {
+                break;
+            };
+            if side == probe && !crop_tiers.is_empty() {
+                break;
+            }
+            if crop_tiers.last().copied() != Some(side) {
+                crop_tiers.push(side);
+            }
+            if side >= max_crop {
+                break;
+            }
+            probe = side.saturating_add(1);
+        }
+        if crop_tiers.is_empty() && max_crop > 0 {
+            crop_tiers.push(max_crop.min(1024));
+        }
+
+        Self {
+            max_images,
+            max_input_pixels,
+            min_input_edge,
+            input_divisor,
+            resolutions,
+            aspect_ratios,
+            crop_tiers,
+        }
+    }
+
+    /// Maps or clamps a requested `size` tier to the closest resolution tier `self` accepts,
+    /// returning `None` when the model chooses its output resolution automatically.
+    pub(crate) fn adapt_resolution(
+        &self,
+        requested: Option<&str>,
+        supports_resolution: bool,
+    ) -> Option<String> {
+        if !supports_resolution {
+            return None;
+        }
+        let raw = requested?.trim();
+        if raw.is_empty() || self.resolutions.is_empty() {
+            return None;
+        }
+        if self.resolutions.iter().any(|item| item == "1024x1024") {
+            return Some("1024x1024".to_owned());
+        }
+        if let Some(exact) = self
+            .resolutions
+            .iter()
+            .find(|item| item.eq_ignore_ascii_case(raw))
+        {
+            return Some(exact.clone());
+        }
+        let Some(canon) = canonical_resolution_tier(raw) else {
+            return Some(raw.to_owned());
+        };
+        if let Some(exact) = self.resolutions.iter().find(|item| item.as_str() == canon) {
+            return Some(exact.clone());
+        }
+        let rank = |tier: &str| -> i32 {
+            match tier {
+                "512" => 512,
+                "1K" | "1024x1024" => 1024,
+                "2K" => 2048,
+                "4K" => 4096,
+                _ => 1024,
+            }
+        };
+        let target = rank(canon);
+        // Prefer the highest tier `<= target`, else the smallest supported tier above `target`.
+        self.resolutions
+            .iter()
+            .filter(|tier| rank(tier) <= target)
+            .max_by_key(|tier| rank(tier))
+            .or_else(|| self.resolutions.iter().min_by_key(|tier| rank(tier)))
+            .cloned()
+    }
+}
+
+fn parse_aspect_pair(raw: &str) -> Option<(u32, u32)> {
+    let (w, h) = raw.trim().split_once(':')?;
+    let rw = w.trim().parse::<u32>().ok()?;
+    let rh = h.trim().parse::<u32>().ok()?;
+    (rw > 0 && rh > 0 && rw <= 100 && rh <= 100).then_some((rw, rh))
+}
+
+/// Computes how an input image of `(width, height)` is scaled, divisor-aligned, or aspect-padded
+/// to satisfy `spec` while preserving native aspect ratio inside `(content_width, content_height)`.
+pub(crate) fn compute_adapted_geometry(
+    width: u32,
+    height: u32,
+    spec: &ModelInputSpec,
+) -> AdaptedGeometry {
+    let width = width.max(1);
+    let height = height.max(1);
+    let max_px = spec
+        .max_input_pixels
+        .unwrap_or(u64::from(MAX_TILE_PIXELS))
+        .min(u64::from(MAX_TILE_PIXELS))
+        .max(1);
+
+    let mut scale = 1.0_f64;
+    if let Some(min_edge) = spec.min_input_edge {
+        let min_dim = width.min(height);
+        if min_dim < min_edge {
+            scale = f64::from(min_edge) / f64::from(min_dim);
+        }
+    }
+    let scaled_area = (f64::from(width) * scale) * (f64::from(height) * scale);
+    if scaled_area > max_px as f64 {
+        scale *= (max_px as f64 / scaled_area).sqrt();
+    }
+    let scaled_side = f64::from(width.max(height)) * scale;
+    if scaled_side > f64::from(MAX_SIDE) {
+        scale *= f64::from(MAX_SIDE) / scaled_side;
+    }
+
+    let mut content_w = ((f64::from(width) * scale).round() as u32).clamp(1, MAX_SIDE);
+    let mut content_h = ((f64::from(height) * scale).round() as u32).clamp(1, MAX_SIDE);
+    while u64::from(content_w) * u64::from(content_h) > max_px {
+        if content_w >= content_h && content_w > 1 {
+            content_w -= 1;
+        } else if content_h > 1 {
+            content_h -= 1;
+        } else {
+            break;
+        }
+    }
+
+    let allows_auto = spec.aspect_ratios.is_empty()
+        || spec
+            .aspect_ratios
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case("auto"));
+    let parsed_ratios: Vec<(&str, u32, u32)> = if allows_auto {
+        Vec::new()
+    } else {
+        spec.aspect_ratios
+            .iter()
+            .filter_map(|raw| parse_aspect_pair(raw).map(|(rw, rh)| (raw.as_str(), rw, rh)))
+            .collect()
+    };
+
+    let mut canvas_w = content_w;
+    let mut canvas_h = content_h;
+    let mut matched_aspect = None;
+
+    if !parsed_ratios.is_empty() {
+        let cur = f64::from(content_w) / f64::from(content_h);
+        let near = parsed_ratios
+            .iter()
+            .filter_map(|&(label, rw, rh)| {
+                let target = f64::from(rw) / f64::from(rh);
+                let rel = ((cur - target) / target).abs();
+                (rel <= 0.02).then_some((label, rel))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+
+        if let Some((label, _)) = near {
+            matched_aspect = Some(label.to_owned());
+        } else if let Some((label, mut best_w, mut best_h)) = parsed_ratios
+            .iter()
+            .map(|&(label, rw, rh)| {
+                let target = f64::from(rw) / f64::from(rh);
+                let (cw, ch) = if cur >= target {
+                    let ch = ((f64::from(content_w) / target).round() as u32).max(content_h);
+                    (content_w, ch)
+                } else {
+                    let cw = ((f64::from(content_h) * target).round() as u32).max(content_w);
+                    (cw, content_h)
+                };
+                (label, cw, ch)
+            })
+            .min_by_key(|&(_, cw, ch)| u64::from(cw) * u64::from(ch))
+        {
+            let padded_area = u64::from(best_w) * u64::from(best_h);
+            let max_dim = best_w.max(best_h);
+            if padded_area > max_px || max_dim > MAX_SIDE {
+                let area_shrink = (max_px as f64 / padded_area as f64).sqrt();
+                let side_shrink = f64::from(MAX_SIDE) / f64::from(max_dim);
+                let shrink = area_shrink.min(side_shrink).min(1.0);
+                content_w = ((f64::from(content_w) * shrink).floor() as u32).max(1);
+                content_h = ((f64::from(content_h) * shrink).floor() as u32).max(1);
+                best_w = ((f64::from(best_w) * shrink).floor() as u32).max(content_w);
+                best_h = ((f64::from(best_h) * shrink).floor() as u32).max(content_h);
+                while u64::from(best_w) * u64::from(best_h) > max_px {
+                    if best_w >= best_h && best_w > 1 {
+                        best_w -= 1;
+                        content_w = content_w.min(best_w);
+                    } else if best_h > 1 {
+                        best_h -= 1;
+                        content_h = content_h.min(best_h);
+                    } else {
+                        break;
+                    }
+                }
+            }
+            canvas_w = best_w;
+            canvas_h = best_h;
+            matched_aspect = Some(label.to_owned());
+        }
+    }
+
+    if let Some(div) = spec.input_divisor.filter(|&d| d > 1) {
+        let align = |v: u32| -> u32 { if v < div { div } else { (v / div) * div } };
+        if canvas_w == content_w && canvas_h == content_h {
+            let mut aw = align(content_w);
+            let mut ah = align(content_h);
+            if let Some(min_edge) = spec.min_input_edge {
+                while aw.min(ah) < min_edge && u64::from(aw + div) * u64::from(ah + div) <= max_px {
+                    if aw < min_edge {
+                        aw += div;
+                    }
+                    if ah < min_edge {
+                        ah += div;
+                    }
+                }
+            }
+            content_w = aw;
+            content_h = ah;
+            canvas_w = aw;
+            canvas_h = ah;
+        } else {
+            canvas_w = align(canvas_w).max(div);
+            canvas_h = align(canvas_h).max(div);
+            content_w = content_w.min(canvas_w);
+            content_h = content_h.min(canvas_h);
+        }
+    }
+
+    let pad_x = (canvas_w - content_w) / 2;
+    let pad_y = (canvas_h - content_h) / 2;
+    AdaptedGeometry {
+        content_width: content_w,
+        content_height: content_h,
+        canvas_width: canvas_w,
+        canvas_height: canvas_h,
+        pad_x,
+        pad_y,
+        matched_aspect,
+    }
+}
+
+/// Rewrites a dual-image Set-of-Mark prompt (`image 1` clean base + `image 2` colored guide)
+/// into a single-image prompt referencing `image 1` when the chosen model accepts at most 1 image.
+pub(super) fn adapt_prompt_for_single_image(prompt: &str) -> String {
+    let mut lines_out = Vec::new();
+    for line in prompt.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("use image 1 as the clean base image")
+            && lower.contains("image 2 only as a visual location guide")
+        {
+            lines_out.push("Edit image 1 in the specified normalized [ymin, xmin, ymax, xmax] regions (0..1000 scale):".to_owned());
+            continue;
+        }
+        let rewritten = line
+            .replace(" box in image 2", " region in image 1")
+            .replace(" highlight in image 2", " region in image 1")
+            .replace(" in image 2", " in image 1");
+        lines_out.push(rewritten);
+    }
+    lines_out.join("\n")
+}
+
+/// Adapts reference `data:image/...` inputs and prompt to `spec` (capping reference count,
+/// enforcing `min_input_edge` / `max_input_pixels` / `input_divisor`, and symmetrically
+/// padding fixed-aspect models while returning `AdaptedPad` to unpad the edited output).
+pub(super) fn adapt_input_references(
+    mut images: Vec<String>,
+    prompt: &str,
+    spec: &ModelInputSpec,
+    requires_png: bool,
+) -> Result<AdaptedReferences> {
+    let mut adapted_prompt = prompt.to_owned();
+    if let Some(max_imgs) = spec.max_images.filter(|&n| n > 0)
+        && images.len() > max_imgs as usize
+    {
+        images.truncate(max_imgs as usize);
+        if max_imgs == 1 {
+            adapted_prompt = adapt_prompt_for_single_image(prompt);
+        }
+    }
+
+    let mut primary_pad = None;
+    let mut primary_aspect = None;
+    let mut adapted_urls = Vec::with_capacity(images.len());
+
+    for (idx, url) in images.into_iter().enumerate() {
+        let (fitted, geom) = adapt_single_reference(url, spec, requires_png)?;
+        if idx == 0
+            && let Some(geom) = geom
+        {
+            primary_aspect = geom.matched_aspect;
+            if geom.pad_x > 0 || geom.pad_y > 0 {
+                primary_pad = Some(AdaptedPad {
+                    u0: f64::from(geom.pad_x) / f64::from(geom.canvas_width),
+                    v0: f64::from(geom.pad_y) / f64::from(geom.canvas_height),
+                    uw: f64::from(geom.content_width) / f64::from(geom.canvas_width),
+                    vh: f64::from(geom.content_height) / f64::from(geom.canvas_height),
+                });
+            }
+        }
+        adapted_urls.push(fitted);
+    }
+
+    Ok(AdaptedReferences {
+        images: adapted_urls,
+        prompt: adapted_prompt,
+        aspect_ratio: primary_aspect,
+        pad: primary_pad,
+    })
+}
+
+fn adapt_single_reference(
+    url: String,
+    spec: &ModelInputSpec,
+    requires_png: bool,
+) -> Result<(String, Option<AdaptedGeometry>)> {
+    let Some((mime, encoded)) = url
+        .strip_prefix("data:")
+        .and_then(|rest| rest.split_once(";base64,"))
+    else {
+        return Ok((url, None));
+    };
+    if !mime.trim().to_ascii_lowercase().starts_with("image/") {
+        return Ok((url, None));
+    }
+    ensure!(
+        encoded.len() as u64 <= MAX_FILE.saturating_mul(4).div_ceil(3) + 4,
+        "Image file is too large"
+    );
+    let bytes = STANDARD.decode(encoded.trim())?;
+    let is_png = mime.trim().eq_ignore_ascii_case("image/png");
+
+    if let Some((width, height)) = dimensions(&bytes)
+        && safe_dimensions(width, height, MAX_SOURCE_PIXELS)
+    {
+        let geom = compute_adapted_geometry(width, height, spec);
+        if geom.content_width == width
+            && geom.content_height == height
+            && geom.canvas_width == width
+            && geom.canvas_height == height
+            && (!requires_png || is_png)
+        {
+            return Ok((url, Some(geom)));
+        }
+    }
+
+    let rgba = decode(&bytes, MAX_SOURCE_PIXELS).context("input reference image")?;
+    let (width, height) = rgba.dimensions();
+    let geom = compute_adapted_geometry(width, height, spec);
+    if geom.content_width == width
+        && geom.content_height == height
+        && geom.canvas_width == width
+        && geom.canvas_height == height
+        && (!requires_png || is_png)
+    {
+        return Ok((url, Some(geom)));
+    }
+
+    let resized = if (geom.content_width, geom.content_height) == (width, height) {
+        rgba
+    } else {
+        resize(
+            &rgba,
+            geom.content_width,
+            geom.content_height,
+            FilterType::Triangle,
+        )
+    };
+
+    let canvas =
+        if geom.canvas_width == geom.content_width && geom.canvas_height == geom.content_height {
+            resized
+        } else {
+            RgbaImage::from_fn(geom.canvas_width, geom.canvas_height, |x, y| {
+                let sx = x.saturating_sub(geom.pad_x).min(geom.content_width - 1);
+                let sy = y.saturating_sub(geom.pad_y).min(geom.content_height - 1);
+                *resized.get_pixel(sx, sy)
+            })
+        };
+
+    if requires_png || has_transparency(&canvas) {
+        return Ok((tile_url(&canvas)?, Some(geom)));
+    }
+
+    let rgb = DynamicImage::ImageRgba8(canvas).into_rgb8();
+    let jpeg = encode_jpeg_buffer(
+        rgb.as_raw(),
+        geom.canvas_width,
+        geom.canvas_height,
+        JpegInputColor::Rgb,
+        None,
+    )?;
+    Ok((
+        format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg)),
+        Some(geom),
+    ))
+}
+
+impl AdaptedPad {
+    pub(super) fn unpad(self, mut made: Made) -> Result<Made> {
+        let Ok(decoded) = decode(&made.data, MAX_SOURCE_PIXELS) else {
+            return Ok(made);
+        };
+        let (out_w, out_h) = decoded.dimensions();
+        if out_w == 0 || out_h == 0 {
+            return Ok(made);
+        }
+        let x = ((self.u0 * f64::from(out_w)).round() as u32).min(out_w - 1);
+        let y = ((self.v0 * f64::from(out_h)).round() as u32).min(out_h - 1);
+        let w = ((self.uw * f64::from(out_w)).round() as u32).clamp(1, out_w - x);
+        let h = ((self.vh * f64::from(out_h)).round() as u32).clamp(1, out_h - y);
+        if x == 0 && y == 0 && w == out_w && h == out_h {
+            return Ok(made);
+        }
+        let cropped = decoded.view(x, y, w, h).to_image();
+        made.data = png(&cropped)?;
+        made.media_type = "image/png".into();
+        Ok(made)
+    }
+}
+
+/// Scales any `data:image/...;base64,...` reference exceeding `MAX_TILE_PIXELS` (`16,777,216` px)
+/// or `MAX_SIDE` (`8192` px) proportionally into bounds so upstream providers never reject
+/// high-resolution camera photos, while untouched `<= 16 MP` inputs skip pixel decoding.
+pub(super) fn fit_input_references(images: Vec<String>) -> Result<Vec<String>> {
+    let default_spec = ModelInputSpec {
+        max_images: None,
+        max_input_pixels: Some(u64::from(MAX_TILE_PIXELS)),
+        min_input_edge: None,
+        input_divisor: None,
+        resolutions: Vec::new(),
+        aspect_ratios: Vec::new(),
+        crop_tiers: Vec::new(),
+    };
+    Ok(adapt_input_references(images, "", &default_spec, false)?.images)
+}
+
 /// Fast header-only dimension probe for megapixel pricing without decoding pixels.
 pub(super) fn dimensions(data: &[u8]) -> Option<(u32, u32)> {
     let size = imagesize::blob_size(data).ok()?;
@@ -147,6 +813,7 @@ pub(super) fn dimensions(data: &[u8]) -> Option<(u32, u32)> {
 pub(super) struct TileModel {
     pub provider: Provider,
     pub model: String,
+    pub max_images: Option<u32>,
     pub parameters: Option<BTreeMap<String, Value>>,
 }
 
@@ -196,7 +863,9 @@ impl Crop {
         let mut crops = vec![tile_url(&tile)?];
         drop(tile);
 
-        if let Some(url) = guide_url {
+        if let Some(url) = guide_url
+            && model.max_images != Some(1)
+        {
             let guide = picture(&url, MAX_TILE_PIXELS).context("image 2")?;
             let (w, h) = guide.dimensions();
             // Both pictures may be rounded independently to whole pixels when scaled down.
@@ -324,7 +993,25 @@ impl LockedBoxes {
     ) -> Result<Made> {
         let (width, height) = self.base.dimensions();
         let edited_raw = decode(&made.data, MAX_SOURCE_PIXELS).context("Invalid edited image")?;
-        let edited = fit_full(edited_raw, width, height)?;
+        ensure!(
+            edited_raw.width() > 0 && edited_raw.height() > 0,
+            "Invalid edited image dimensions"
+        );
+        let same_dims = edited_raw.dimensions() == (width, height);
+        let edited_pixel = |x: u32, y: u32| -> image::Rgba<u8> {
+            if same_dims {
+                return *edited_raw.get_pixel(x, y);
+            }
+            let u = (x as f32 + 0.5) / width as f32;
+            let v = (y as f32 + 0.5) / height as f32;
+            sample_bilinear(&edited_raw, u, v).unwrap_or_else(|| {
+                let sx = ((u64::from(x) * u64::from(edited_raw.width())) / u64::from(width))
+                    .min(u64::from(edited_raw.width() - 1)) as u32;
+                let sy = ((u64::from(y) * u64::from(edited_raw.height())) / u64::from(height))
+                    .min(u64::from(edited_raw.height() - 1)) as u32;
+                *edited_raw.get_pixel(sx, sy)
+            })
+        };
 
         let max_dim = width.max(height) as f32;
         let pad = (max_dim * 0.025).max(8.0);
@@ -395,7 +1082,7 @@ impl LockedBoxes {
                     if alpha <= 0.0 {
                         continue;
                     }
-                    let ed = edited.get_pixel(x, y);
+                    let ed = edited_pixel(x, y);
                     let (ey, ecb, ecr) = rgb_to_ycbcr(ed.0[0], ed.0[1], ed.0[2]);
                     let idx = row_start + x as usize * 3;
                     if alpha >= 1.0 {
@@ -425,7 +1112,7 @@ impl LockedBoxes {
                 if alpha <= 0.0 {
                     continue;
                 }
-                let ed = *edited.get_pixel(x, y);
+                let ed = edited_pixel(x, y);
                 let base_px = self.base.get_pixel_mut(x, y);
                 if alpha >= 1.0 {
                     *base_px = ed;
@@ -832,7 +1519,7 @@ fn png_rgb(image: &RgbImage) -> Result<Vec<u8>> {
 }
 
 pub(super) fn valid_size(size: &str) -> bool {
-    if matches!(size, "0.5K" | "1K" | "2K" | "4K" | "512px") {
+    if matches!(size, "512" | "0.5K" | "1K" | "2K" | "4K" | "512px") {
         return true;
     }
 
@@ -870,7 +1557,7 @@ fn decode(data: &[u8], max_pixels: u32) -> Result<RgbaImage> {
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_SIDE);
     limits.max_image_height = Some(MAX_SIDE);
-    limits.max_alloc = Some(128 * 1024 * 1024);
+    limits.max_alloc = Some(256 * 1024 * 1024);
     reader.limits(limits);
     let mut decoder = reader.into_decoder()?;
     let (width, height) = decoder.dimensions();
@@ -899,19 +1586,6 @@ fn fit(image: RgbaImage, width: u32, height: u32) -> Result<RgbaImage> {
         safe_dimensions(width, height, MAX_TILE_PIXELS)
             && u64::from(image.width()) * u64::from(height) <= u64::from(MAX_TILE_PIXELS) * 2,
         "Image is too large to resize"
-    );
-    Ok(resize(&image, width, height, FilterType::Lanczos3))
-}
-
-fn fit_full(image: RgbaImage, width: u32, height: u32) -> Result<RgbaImage> {
-    if image.dimensions() == (width, height) {
-        return Ok(image);
-    }
-
-    ensure!(
-        safe_dimensions(width, height, MAX_SOURCE_PIXELS)
-            && u64::from(image.width()) * u64::from(height) <= u64::from(MAX_SOURCE_PIXELS) * 2,
-        "Edited image is too large to resize onto base picture"
     );
     Ok(resize(&image, width, height, FilterType::Lanczos3))
 }
@@ -963,11 +1637,14 @@ fn frame(regions: &[Rect], width: u32, height: u32, model: &TileModel) -> Result
     let span = bounds.width.max(bounds.height);
     let padded = span + 2 * span.div_ceil(4);
     let available = width.min(height).min(MAX_TILE_PIXELS.isqrt());
+    let is_dalle2 = is_openai_provider(&model.provider)
+        && model.model.to_ascii_lowercase().contains("dall-e-2");
+    let norm_params = normalize_model_parameters(model.parameters.as_ref(), is_dalle2);
     let choose = |minimum| {
         ImageEditProfile::context_tile_side(
             &model.provider,
             &model.model,
-            model.parameters.as_ref(),
+            norm_params.as_ref(),
             minimum,
             available,
         )

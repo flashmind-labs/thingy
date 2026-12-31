@@ -10,7 +10,7 @@ use flashmind::{
 };
 use futures::StreamExt;
 use secrecy::{ExposeSecret, SecretString};
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 /// Why a completion on a model Venice does not mark private is refused.
 pub(crate) const NOT_PRIVATE: &str =
@@ -18,19 +18,64 @@ pub(crate) const NOT_PRIVATE: &str =
 
 /// How long the private models read last are trusted before a completion reads them again.
 const PRIVATE_FOR: Duration = Duration::from_secs(60 * 60);
-const LIST_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const VENICE_LIST_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Human-readable display name and availability flags from Venice `model_spec`.
+#[derive(Clone, Debug)]
+pub(crate) struct VeniceModelSpec {
+    pub(crate) name: Option<String>,
+    pub(crate) is_private: bool,
+    pub(crate) offline: bool,
+}
+
+/// Reads `model_spec` metadata (`name`, `privacy`, `offline`) from Venice `/models?type={kind}`.
+pub(crate) async fn read_venice_specs(
+    http: &reqwest::Client,
+    url: &str,
+    key: &SecretString,
+    kind: &str,
+) -> Result<HashMap<String, VeniceModelSpec>> {
+    let listing: Listing = http
+        .get(format!("{}/models?type={kind}", url.trim_end_matches('/')))
+        .bearer_auth(key.expose_secret())
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+
+    Ok(listing
+        .data
+        .into_iter()
+        .map(|model| {
+            let name = model
+                .model_spec
+                .name
+                .map(|raw| raw.trim().to_owned())
+                .filter(|raw| !raw.is_empty());
+            (
+                model.id,
+                VeniceModelSpec {
+                    name,
+                    is_private: model.model_spec.privacy == Privacy::Private,
+                    offline: model.model_spec.offline,
+                },
+            )
+        })
+        .collect())
+}
 
 pub(crate) struct VeniceChat {
     inner: Arc<dyn LlmProvider>,
     private: Arc<PrivateModels>,
 }
 
-/// The models Venice marks private, as it last listed them.
+/// The models Venice marks private, with their human-readable `model_spec.name`.
 struct PrivateModels {
     url: String,
     key: SecretString,
     http: reqwest::Client,
-    kept: Cached<Arc<HashSet<String>>>,
+    kept: Cached<Arc<HashMap<String, Option<String>>>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -48,7 +93,11 @@ struct Listed {
 #[derive(Default, serde::Deserialize)]
 struct Spec {
     #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
     privacy: Privacy,
+    #[serde(default)]
+    offline: bool,
 }
 
 #[derive(Default, PartialEq, Eq, serde::Deserialize)]
@@ -61,8 +110,8 @@ enum Privacy {
 }
 
 impl PrivateModels {
-    /// The set, read again when older than `lasts`; `None` when it was never read.
-    async fn get(&self, lasts: Duration) -> Option<Arc<HashSet<String>>> {
+    /// The map of private model ids to display names, refreshed when older than `lasts`.
+    async fn get(&self, lasts: Duration) -> Option<Arc<HashMap<String, Option<String>>>> {
         let read = async {
             match self.read().await {
                 Ok(private) => Some(Arc::new(private)),
@@ -76,22 +125,13 @@ impl PrivateModels {
         self.kept.get(lasts, read).await
     }
 
-    async fn read(&self) -> Result<HashSet<String>> {
-        let listing: Listing = self
-            .http
-            .get(format!("{}/models?type=text", self.url))
-            .bearer_auth(self.key.expose_secret())
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-        let private = listing
-            .data
+    async fn read(&self) -> Result<HashMap<String, Option<String>>> {
+        let specs = read_venice_specs(&self.http, &self.url, &self.key, "text").await?;
+        Ok(specs
             .into_iter()
-            .filter(|model| model.model_spec.privacy == Privacy::Private);
-
-        Ok(private.map(|model| model.id).collect())
+            .filter(|(_, spec)| spec.is_private && !spec.offline)
+            .map(|(id, spec)| (id, spec.name))
+            .collect())
     }
 }
 
@@ -113,7 +153,7 @@ impl VeniceChat {
             })
             .build()?;
         let http = thingy_proto::https::client()
-            .timeout(LIST_TIMEOUT)
+            .timeout(VENICE_LIST_TIMEOUT)
             .build()
             .context("building the Venice client")?;
 
@@ -134,7 +174,15 @@ forward_llm!(VeniceChat {
         let (listed, private) =
             tokio::join!(self.inner.list_models(), self.private.get(Duration::ZERO));
         let (mut listed, private) = (listed?, private?);
-        listed.retain(|info| private.contains(&info.id));
+        listed.retain_mut(|info| {
+            let Some(spec_name) = private.get(&info.id) else {
+                return false;
+            };
+            if info.name.is_none() {
+                info.name = spec_name.clone();
+            }
+            true
+        });
 
         Some(listed)
     }
@@ -147,7 +195,7 @@ forward_llm!(VeniceChat {
             let name = request.model.name();
             let listed = private.get(PRIVATE_FOR).await;
 
-            if !listed.is_some_and(|private| private.contains(name)) {
+            if !listed.is_some_and(|private| private.contains_key(name)) {
                 yield Err(anyhow!(NOT_PRIVATE));
                 return;
             }

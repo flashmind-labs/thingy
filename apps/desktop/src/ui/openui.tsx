@@ -45,7 +45,9 @@ const OPENUI_BLOCKS = "pre > code.language-openui, pre > code.language-openui-st
 /// not reset a form the reader is filling in. With `held`, all that a card does
 /// waits for a press.
 export function drawOpenUi(reply: HTMLElement, onAction: OpenUiActionHandler, held: boolean) {
-  const codes = reply.querySelectorAll<HTMLElement>(OPENUI_BLOCKS);
+  const codes = [...reply.querySelectorAll<HTMLElement>(OPENUI_BLOCKS)].filter(
+    code => !code.closest(".oui-host, .dcode-host"),
+  );
   let state = drawn.get(reply) ?? null;
   if (!codes.length && !state) return;
 
@@ -65,7 +67,7 @@ export function drawOpenUi(reply: HTMLElement, onAction: OpenUiActionHandler, he
     // The source stays in the page, out of sight, under what it draws.
     pre.hidden = true;
     // One in its place stays there: a move would take the focus from a field in it.
-    if (host.nextSibling !== pre) pre.before(host);
+    if (host.nextSibling !== pre && !host.contains(pre)) pre.before(host);
     const streaming = code.classList.contains("language-openui-streaming");
     pending.push({ slot: `${id}:${index}`, host, content: <OpenUiBlock source={code.textContent ?? ""} streaming={streaming} held={held} kept={null} onAction={onAction} /> });
   });

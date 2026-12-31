@@ -161,7 +161,7 @@ function rawFenceWord(className: string): string {
 export function drawCodeBlocks(reply: HTMLElement, options: { streaming: boolean; held: boolean }) {
   const candidates = [...reply.querySelectorAll<HTMLElement>("pre > code")].filter(code => {
     const pre = code.parentElement;
-    if (!pre || pre.dataset.diagram) return false;
+    if (!pre || pre.dataset.diagram || pre.closest(".dcode-host, .oui-host")) return false;
     return !isSpecialFence(rawFenceWord(code.className));
   });
 
@@ -183,7 +183,7 @@ export function drawCodeBlocks(reply: HTMLElement, options: { streaming: boolean
     host.className = "dcode-host";
     // Keep the underlying `<pre><code>` hidden in place so copying the message as Markdown preserves it.
     pre.hidden = true;
-    if (host.nextSibling !== pre) pre.before(host);
+    if (host.nextSibling !== pre && !host.contains(pre)) pre.before(host);
 
     const language = codeLanguageFromClass(code.className);
     const rawSource = code.textContent ?? "";

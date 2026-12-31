@@ -68,8 +68,12 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
     openrouter_source: "config",
     embeddings_enabled: true,
     openrouter_chat: true,
+    openrouter_images: true,
+    openrouter_video: true,
     direct_chat: [],
     direct_chat_off: [],
+    images_off: [],
+    video_off: [],
   };
   const disconnectedAuth = { ...providerAuth, needs_setup: true, openrouter_connected: false, openrouter_source: "none", embeddings_enabled: false };
   const serverKeys = {
@@ -109,6 +113,7 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
     provider_auth: providerAuth,
     disconnect_provider_auth: disconnectedAuth,
     set_direct_chat: { ...providerAuth, direct_chat_off: ["venice"] },
+    set_provider_media: { ...providerAuth, direct_chat_off: ["venice"], images_off: ["venice"] },
     server_keys: serverKeys,
     firecrawl_integration: { user_key: true, server_key: true, last4: "test" },
     set_server_key: { ...serverKeys, keys: serverKeys.keys.map(key => key.service === "venice" ? { ...key, configured: true, source: "saved" } : key) },
@@ -130,6 +135,8 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
   const openRouterSwitch = orRow.getByRole("switch", { name: "Allow OpenRouter for chat" });
   await expect(openRouterSwitch).toBeChecked();
   await expect(openRouterSwitch).toBeDisabled();
+  await expect(orRow.getByRole("switch", { name: "Allow OpenRouter for images" })).toBeChecked();
+  await expect(orRow.getByRole("switch", { name: "Allow OpenRouter for video" })).toBeChecked();
   await orRow.getByRole("button", { name: "Disconnect" }).click();
   await expect.poll(() => page.evaluate(() =>
     window.__navigation.calls().filter(c => c.command === "disconnect_provider_auth").map(c => c.args),
@@ -153,6 +160,15 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
     window.__navigation.calls().filter(c => c.command === "set_direct_chat").map(c => c.args),
   )).toEqual([{ service: "venice", allowed: false }]);
   await expect(veniceSwitch).not.toBeChecked();
+  const veniceImagesSwitch = venice.getByRole("switch", { name: "Allow Venice for images" });
+  const veniceVideoSwitch = venice.getByRole("switch", { name: "Allow Venice for video" });
+  await expect(veniceImagesSwitch).toBeChecked();
+  await expect(veniceVideoSwitch).toBeChecked();
+  await veniceImagesSwitch.click();
+  await expect.poll(() => page.evaluate(() =>
+    window.__navigation.calls().filter(c => c.command === "set_provider_media").map(c => c.args),
+  )).toEqual([{ service: "venice", kind: "image", allowed: false }]);
+  await expect(veniceImagesSwitch).not.toBeChecked();
   await page.evaluate(keys => window.__navigation.respond("set_server_key", keys), savedKeys);
 
   await expect(sheet).toContainText("Your key ••••test");

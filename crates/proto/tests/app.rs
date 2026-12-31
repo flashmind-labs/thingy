@@ -305,6 +305,12 @@ mod model_choices {
                 from_image_id: Some("openrouter:google/gemini-nano-banana-3".to_owned()),
                 max_images: 14,
                 uses_first_frame: false,
+                max_input_pixels: Some(16_777_216),
+                min_input_edge: None,
+                input_divisor: None,
+                resolutions: vec!["1K".to_owned(), "2K".to_owned(), "4K".to_owned()],
+                aspect_ratios: vec!["auto".to_owned(), "1:1".to_owned()],
+                crop_tiers: vec![1024, 2048, 4096],
             }],
         };
         let released: ReleasedChoices = decode(&encode(&current).unwrap()).unwrap();

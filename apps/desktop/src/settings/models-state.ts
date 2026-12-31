@@ -134,6 +134,14 @@ export interface ProviderAuthStatus {
   direct_chat: readonly DirectChatService[] | null;
   /// The services the owner keeps chats off; null from a server that cannot switch them.
   direct_chat_off: readonly DirectChatService[] | null;
+  /// Whether image generation and editing may run on OpenRouter; null from an older server.
+  openrouter_images?: boolean | null;
+  /// Whether video generation may run on OpenRouter; null from an older server.
+  openrouter_video?: boolean | null;
+  /// The services the owner keeps image generation and editing off; null from an older server.
+  images_off?: readonly ServerServiceKey[] | null;
+  /// The services the owner keeps video generation off; null from an older server.
+  video_off?: readonly ServerServiceKey[] | null;
   /// Whether the user may connect their own ChatGPT; false from an older server, where only
   /// `can_change` says it.
   can_connect_chatgpt: boolean;
@@ -249,6 +257,47 @@ export const MEDIA_KEY_META: readonly ServerKeyMeta[] = [
   { service: "meshy", name: "Meshy", logo: "meshy", about: "3D models", placeholder: "Meshy API key", guide: null },
 ];
 
+/// Every service key shown under Settings > Models > Model providers, with the
+/// modalities (`chat`, `images`, `video`) it supports.
+export interface ModelProviderServiceMeta {
+  readonly service: ServerServiceKey;
+  readonly name: string;
+  readonly logo: MakerLogo;
+  readonly about: string;
+  readonly placeholder: string;
+  readonly guide: KeyGuide | null;
+  readonly chat: boolean;
+  readonly images: boolean;
+  readonly video: boolean;
+}
+
+export const MODEL_PROVIDER_SERVICES: readonly ModelProviderServiceMeta[] = [
+  { service: "mistral", name: "Mistral", logo: "mistral", about: "Chat models, voice note transcription and fallback live dictation", placeholder: "Mistral API key", guide: null, chat: true, images: false, video: false },
+  { service: "venice", name: "Venice", logo: "venice", about: "Private chat models, and pictures and videos", placeholder: "Venice API key", guide: null, chat: true, images: true, video: true },
+  { service: "zai", name: "Z.ai", logo: "zai", about: "Chat models and pictures", placeholder: "Z.ai API key", guide: null, chat: true, images: true, video: false },
+  { service: "open_ai", name: "OpenAI", logo: "openai", about: "Memory search with OpenAI models, and pictures", placeholder: "sk-…", guide: null, chat: false, images: true, video: false },
+  { service: "google", name: "Google AI", logo: "gemini", about: "Decisions, memory search, pictures and videos", placeholder: "Gemini API key", guide: GOOGLE_KEY_GUIDE, chat: false, images: true, video: true },
+  { service: "fal", name: "fal", logo: "fal", about: "Pictures and videos", placeholder: "fal API key", guide: null, chat: false, images: true, video: true },
+  { service: "kling", name: "Kling", logo: "kling", about: "Pictures and videos", placeholder: "Kling bearer token", guide: null, chat: false, images: true, video: true },
+];
+
+export function isDirectChatService(service: ServerServiceKey): service is DirectChatService {
+  return service === "mistral" || service === "venice" || service === "zai";
+}
+
+export function providerMediaAllowed(
+  status: ProviderAuthStatus | null,
+  service: ServerServiceKey | "openrouter",
+  kind: "image" | "video",
+): boolean {
+  if (!status) return true;
+  if (service === "openrouter") {
+    return kind === "image" ? status.openrouter_images !== false : status.openrouter_video !== false;
+  }
+  const off = kind === "image" ? status.images_off : status.video_off;
+  return !off || !off.includes(service);
+}
+
 /// Whether `id` is a ChatGPT plan model (`openai:<slug>`).
 export function isChatGptModel(id: string): boolean {
   return id.startsWith("openai:");
@@ -331,6 +380,12 @@ export interface ListedMediaModel {
   readonly from_image_id?: string | null;
   readonly max_images?: number;
   readonly uses_first_frame?: boolean;
+  readonly max_input_pixels?: number | null;
+  readonly min_input_edge?: number | null;
+  readonly input_divisor?: number | null;
+  readonly resolutions?: readonly string[];
+  readonly aspect_ratios?: readonly string[];
+  readonly crop_tiers?: readonly number[];
 }
 
 /// What ListOwnerModelChoices answers (OwnerModelChoices).

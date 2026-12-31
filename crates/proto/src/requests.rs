@@ -2258,4 +2258,13 @@ requests! {
     713 ImportMemories { memories: Vec<ExportedMemory> } => Call<MemoryImportReport>
     /// Copies active memories from `source` into the caller's current memory backend, skipping duplicates.
     714 CopyMemoriesFromBackend { source: MemoryBackendKind } => Call<MemoryImportReport>
+    /// The server's owner lets picture or video generation run on OpenRouter (`service` is
+    /// `None`) or a service key (`service` is `Some`), or keeps it off that provider.
+    /// Servers from before it do not answer it.
+    715 SetProviderMedia {
+        #[serde(default)]
+        service: Option<ServerServiceKey>,
+        kind: MediaModelKind,
+        allowed: bool,
+    } => Call<ProviderAuthStatus>
 }

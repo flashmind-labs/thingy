@@ -37,11 +37,11 @@ use thingy_server::{
         DeleteMemberData, DeleteSession, GetChatDraft, GetChatPick, GetCredits,
         GetFirecrawlIntegration, GetOwnerModels, GetProviderAuth, GetServerKeys, GetServerPeople,
         InviteDevice, InviteMember, JoinAccount, ListOwnerModelChoices, ListSessions, McpAuth,
-        McpPlace, McpTransport, MeetingHeard, ModelProviderAuth, ModelUse, OpenRouterAuthSource,
-        PeekInvite, RemoveMember, RunEvent, Say, SecretText, ServerPeople, ServerServiceKey,
-        SetChatDraft, SetChatPick, SetCompactionSettings, SetDirectChat, SetOwnerModel,
-        SetPublicUrl, SetServerKey, SetSharedUse, SharedUse, StartProviderAuth, TranscribeMeeting,
-        client::Client,
+        McpPlace, McpTransport, MediaModelKind, MeetingHeard, ModelProviderAuth, ModelUse,
+        OpenRouterAuthSource, PeekInvite, RemoveMember, RunEvent, Say, SecretText, ServerPeople,
+        ServerServiceKey, SetChatDraft, SetChatPick, SetCompactionSettings, SetDirectChat,
+        SetOwnerModel, SetProviderMedia, SetPublicUrl, SetServerKey, SetSharedUse, SharedUse,
+        StartProviderAuth, TranscribeMeeting, client::Client,
     },
     push::Pulse,
     store::{NewKey, Seat, TestDb},
@@ -1235,4 +1235,101 @@ async fn cache_sessions_stick_per_chat_and_isolate_subagents_upkeep_and_users() 
         .and_then(|call| call.session_id.clone())
         .expect("member chat call");
     assert_ne!(member_chat, chat_a_session);
+}
+
+#[tokio::test]
+async fn owner_toggles_provider_image_and_video_access_while_members_cannot() {
+    let server = Server::new().await;
+    let sam = server.join("Sam").await;
+
+    let initial = server.admin.call(&GetProviderAuth {}).await.unwrap();
+    assert_eq!(initial.openrouter_images, Some(true));
+    assert_eq!(initial.openrouter_video, Some(true));
+    assert_eq!(initial.images_off, Some(Vec::new()));
+    assert_eq!(initial.video_off, Some(Vec::new()));
+
+    // Non-owner cannot change provider media settings.
+    let refused = sam
+        .client
+        .call(&SetProviderMedia {
+            service: None,
+            kind: MediaModelKind::Image,
+            allowed: false,
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(api_error(refused), ApiError::Unauthorized {}));
+
+    // Services without video support reject video toggles cleanly.
+    let bad = server
+        .admin
+        .call(&SetProviderMedia {
+            service: Some(ServerServiceKey::Zai),
+            kind: MediaModelKind::Video,
+            allowed: false,
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(api_error(bad), ApiError::BadRequest { .. }));
+
+    // Owner disables OpenRouter images and Venice video, then re-enables OpenRouter images.
+    let status = server
+        .admin
+        .call(&SetProviderMedia {
+            service: None,
+            kind: MediaModelKind::Image,
+            allowed: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(status.openrouter_images, Some(false));
+    assert_eq!(status.openrouter_video, Some(true));
+
+    let status = server
+        .admin
+        .call(&SetProviderMedia {
+            service: Some(ServerServiceKey::Venice),
+            kind: MediaModelKind::Video,
+            allowed: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(status.video_off, Some(vec![ServerServiceKey::Venice]));
+    assert_eq!(status.images_off, Some(Vec::new()));
+
+    // Persisted in store across reload.
+    let reloaded = ServerKeysRuntime::load(
+        &server.app.store,
+        &CredentialKey::random(),
+        &ConfigServiceKeys::default(),
+    )
+    .await;
+    assert!(
+        !server
+            .app
+            .store
+            .provider_media_allowed(None, MediaModelKind::Image)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !server
+            .app
+            .store
+            .provider_media_allowed(Some(ServerServiceKey::Venice), MediaModelKind::Video)
+            .await
+            .unwrap()
+    );
+    drop(reloaded);
+
+    let status = server
+        .admin
+        .call(&SetProviderMedia {
+            service: None,
+            kind: MediaModelKind::Image,
+            allowed: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(status.openrouter_images, Some(true));
 }

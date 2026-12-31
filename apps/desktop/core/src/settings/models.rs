@@ -10,11 +10,12 @@ use std::time::Duration;
 use thingy_proto::{
     ApiError, Credits, DisconnectProviderAuth, FinishProviderAuth, FirecrawlIntegration,
     GetCredits, GetFirecrawlIntegration, GetMakerIcon, GetOwnerModels, GetProviderAuth,
-    GetServerKeys, GetUsageDetails, GetVoiceModels, ListOwnerModelChoices, ModelProviderAuth,
-    ModelTest, ModelUse, OwnerModelChoices, OwnerModels, ProviderAuthStatus, ReasoningLevel, Say,
-    SecretText, ServerKeysStatus, ServerServiceKey, SetDirectChat, SetFirecrawlIntegration,
-    SetJobThinking, SetOpenRouterChat, SetOwnerModel, SetServerKey, SetVoiceModel,
-    StartProviderAuth, TestOwnerModel, UsageDetails, VoiceJob, VoiceModels,
+    GetServerKeys, GetUsageDetails, GetVoiceModels, ListOwnerModelChoices, MediaModelKind,
+    ModelProviderAuth, ModelTest, ModelUse, OwnerModelChoices, OwnerModels, ProviderAuthStatus,
+    ReasoningLevel, Say, SecretText, ServerKeysStatus, ServerServiceKey, SetDirectChat,
+    SetFirecrawlIntegration, SetJobThinking, SetOpenRouterChat, SetOwnerModel, SetProviderMedia,
+    SetServerKey, SetVoiceModel, StartProviderAuth, TestOwnerModel, UsageDetails, VoiceJob,
+    VoiceModels,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -216,6 +217,25 @@ impl Thingy {
         owners(
             self.call(SetDirectChat { service, allowed }).await,
             "change what chat runs on",
+        )
+    }
+
+    /// Lets image or video generation run on OpenRouter (`service` is `None`) or a service key,
+    /// or turns it off.
+    pub async fn set_provider_media(
+        &self,
+        service: Option<ServerServiceKey>,
+        kind: MediaModelKind,
+        allowed: bool,
+    ) -> Result<ProviderAuthStatus> {
+        owners(
+            self.call(SetProviderMedia {
+                service,
+                kind,
+                allowed,
+            })
+            .await,
+            "change what media runs on",
         )
     }
 

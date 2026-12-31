@@ -8,11 +8,11 @@ use crate::{
 use thingy_proto::{
     CompactionSettings, Credits, EmbeddingSettings, FirecrawlIntegration, GetCompactionSettings,
     GetEmbeddingSettings, GetModelPrivacy, GetProviderRouting, ListModelEndpoints,
-    ListRoutedModels, ModelEndpoint, ModelPrivacy, ModelProviderAuth, ModelTest, ModelUse,
-    OwnerModelChoices, OwnerModels, ProviderAuthStatus, ProviderRouting, ProviderRoutingSettings,
-    ReasoningLevel, RetryEmbeddingMove, RoutedModels, ServerKeysStatus, ServerServiceKey,
-    SetCompactionSettings, SetEmbeddingModel, SetModelPrivacy, SetProviderRouting, UsageDetails,
-    VoiceJob, VoiceModels,
+    ListRoutedModels, MediaModelKind, ModelEndpoint, ModelPrivacy, ModelProviderAuth, ModelTest,
+    ModelUse, OwnerModelChoices, OwnerModels, ProviderAuthStatus, ProviderRouting,
+    ProviderRoutingSettings, ReasoningLevel, RetryEmbeddingMove, RoutedModels, ServerKeysStatus,
+    ServerServiceKey, SetCompactionSettings, SetEmbeddingModel, SetModelPrivacy,
+    SetProviderRouting, UsageDetails, VoiceJob, VoiceModels,
 };
 use uuid::Uuid;
 
@@ -205,6 +205,18 @@ pub async fn set_direct_chat(
     allowed: bool,
 ) -> Result<ProviderAuthStatus> {
     thingy.set_direct_chat(service, allowed).await
+}
+
+/// Lets image or video generation run on OpenRouter (`service` is `None`) or a service key,
+/// or turns it off.
+#[tauri::command]
+pub async fn set_provider_media(
+    thingy: Service<'_>,
+    service: Option<ServerServiceKey>,
+    kind: MediaModelKind,
+    allowed: bool,
+) -> Result<ProviderAuthStatus> {
+    thingy.set_provider_media(service, kind, allowed).await
 }
 
 /// Status of configurable server API keys; `None` from an older server.

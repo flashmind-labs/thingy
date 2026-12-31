@@ -1390,6 +1390,24 @@ test("inline chat overlay opens on click, Esc closes, right-click opens side pan
           from_image_id: "openrouter:sourceful/riverflow-v2.7-pro",
           max_images: 10,
           uses_first_frame: false,
+          resolutions: ["1K", "2K", "4K"],
+          crop_tiers: [1024, 2048, 4096],
+        },
+        {
+          id: "openrouter:recraft/square-compact",
+          label: "Square Compact",
+          service: "OpenRouter",
+          kind: "image",
+          created: 1_794_000_000,
+          from_text: false,
+          from_image_id: "openrouter:recraft/square-compact",
+          max_images: 1,
+          uses_first_frame: false,
+          max_input_pixels: 65_536,
+          min_input_edge: 128,
+          resolutions: ["1K", "2K"],
+          aspect_ratios: ["1:1"],
+          crop_tiers: [100],
         },
       ],
     },
@@ -1450,58 +1468,107 @@ test("inline chat overlay opens on click, Esc closes, right-click opens side pan
       if (called === "edit_image") {
         await baseInvoke(called, args);
         const sessionId = String(args?.session ?? "chat-draft");
-        draftTurns = [
-          {
-            role: "user",
-            text: String(args?.userMessage ?? ""),
-            at: 10,
-            images: [
-              ...(args?.baseImage ? [{ id: "draft-orig", mime: "image/png", width: 800, height: 600 }] : []),
-              ...(args?.referenceImage ? [{ id: "draft-ref", mime: "image/png", width: 600, height: 800 }] : []),
-            ],
-            model: "",
-            thinking: "",
-          },
-          {
-            role: "assistant",
-            at: 11,
-            steps: [{
-              kind: "tool",
-              name: "image_gen",
-              label: "Made an image",
-              success: true,
-              route: null,
-              shown: null,
-              file: null,
-              images: [{
-                file: { id: "draft-v1", name: "merged-sbs.png", mime: "image/png", size: 5100 },
-                caption: "",
-                generated: {
-                  prompt: String(args?.prompt ?? ""),
-                  model: "google:gemini-nano-banana-3",
-                  locked_pixels: false,
-                  cost_usd: "0.041",
-                  total_tokens: 2150,
-                  sources: [{ file_id: args?.baseFileId ?? "draft-orig" }],
-                },
+        const isRetry = args?.baseFileId === "draft-orig";
+        const newId = isRetry ? "draft-v2" : "draft-v1";
+        const chosenModel = String(args?.model ?? "google:gemini-nano-banana-3");
+        if (isRetry && draftTurns) {
+          draftTurns = [
+            ...draftTurns,
+            {
+              role: "user",
+              text: String(args?.userMessage ?? ""),
+              at: 12,
+              images: [],
+              model: "",
+              thinking: "",
+            },
+            {
+              role: "assistant",
+              at: 13,
+              steps: [{
+                kind: "tool",
+                name: "image_gen",
+                label: "Made an image",
+                success: true,
+                route: null,
+                shown: null,
+                file: null,
+                images: [{
+                  file: { id: "draft-v2", name: "merged-retry.png", mime: "image/png", size: 5200 },
+                  caption: "",
+                  generated: {
+                    prompt: String(args?.prompt ?? ""),
+                    model: chosenModel,
+                    locked_pixels: false,
+                    cost_usd: "0.13",
+                    sources: [{ file_id: "draft-orig" }],
+                  },
+                }],
+                products: null,
+                cards: null,
+                chart: null,
+                agent: null,
+                output: "",
+                arguments: null,
               }],
-              products: null,
-              cards: null,
-              chart: null,
-              agent: null,
-              output: "",
-              arguments: null,
-            }],
-            replies: [],
-            model: "google:gemini-nano-banana-3",
-          },
-        ];
+              replies: [],
+              model: chosenModel,
+            },
+          ];
+        } else {
+          draftTurns = [
+            {
+              role: "user",
+              text: String(args?.userMessage ?? ""),
+              at: 10,
+              images: [
+                ...(args?.baseImage ? [{ id: "draft-orig", mime: "image/png", width: 800, height: 600 }] : []),
+                ...(args?.referenceImage ? [{ id: "draft-ref", mime: "image/png", width: 600, height: 800 }] : []),
+              ],
+              model: "",
+              thinking: "",
+            },
+            {
+              role: "assistant",
+              at: 11,
+              steps: [{
+                kind: "tool",
+                name: "image_gen",
+                label: "Made an image",
+                success: true,
+                route: null,
+                shown: null,
+                file: null,
+                images: [{
+                  file: { id: "draft-v1", name: "merged-sbs.png", mime: "image/png", size: 5100 },
+                  caption: "",
+                  generated: {
+                    prompt: String(args?.prompt ?? ""),
+                    model: chosenModel,
+                    locked_pixels: false,
+                    cost_usd: "0.041",
+                    total_tokens: 2150,
+                    sources: [{ file_id: args?.baseFileId ?? "draft-orig" }],
+                  },
+                }],
+                products: null,
+                cards: null,
+                chart: null,
+                agent: null,
+                output: "",
+                arguments: null,
+              }],
+              replies: [],
+              model: chosenModel,
+            },
+          ];
+        }
         return {
           session_id: sessionId,
-          file: { id: "draft-v1", name: "merged-sbs.png", mime: "image/png", size: 5100 },
-          model: "google:gemini-nano-banana-3",
-          cost_usd: "0.041",
-          total_tokens: 2150,
+          file: { id: newId, name: isRetry ? "merged-retry.png" : "merged-sbs.png", mime: "image/png", size: 5100 },
+          model: chosenModel,
+          cost_usd: isRetry ? "0.13" : "0.041",
+          total_tokens: isRetry ? null : 2150,
           failure: null,
         } as T;
       }
@@ -1645,5 +1712,57 @@ test("inline chat overlay opens on click, Esc closes, right-click opens side pan
   await expect(studio.locator(".cc-studio-stage.sbs")).toBeVisible();
   await expect(studio.getByRole("tab")).toHaveCount(2);
   await expect(studio.getByRole("tab", { name: /^v1\b/ })).toHaveAttribute("aria-selected", "true");
+
+  // Right-clicking v1 offers "Retry with another model…", opens the searchable model picker, and retries v1 against Original!
+  await studio.getByRole("tab", { name: /^v1\b/ }).click({ button: "right" });
+  const retryMenuItem = page.getByRole("menuitem", { name: "Retry with another model…" });
+  await expect(retryMenuItem).toBeVisible();
+  await retryMenuItem.click();
+  const retryDialog = page.getByRole("dialog", { name: "Retry v1 with model" });
+  await expect(retryDialog).toBeVisible();
+  await retryDialog.getByRole("option", { name: /Riverflow V2\.7 Pro/ }).click();
+
+  await expect.poll(async () => (await edits(page)).length).toBe(2);
+  const retryEdit = (await edits(page))[1] as {
+    baseFileId: string | null;
+    model: string | null;
+    prompt: string;
+  };
+  expect(retryEdit.baseFileId).toBe("draft-orig");
+  expect(retryEdit.model).toBe("openrouter:sourceful/riverflow-v2.7-pro");
+  expect(retryEdit.prompt).toContain("Apply the color palette from image 2");
+  await expect(studio.getByRole("tab")).toHaveCount(3);
+  await expect(studio.getByRole("tab", { name: /^v2\b/ })).toHaveAttribute("aria-selected", "true");
+
+  // Per-model live input frame, dynamic resolution pills, and Crop box clamping:
+  await studio.locator("#imageEditModel").click();
+  await page.getByRole("dialog", { name: "Image editing model" }).getByRole("option", { name: /Square Compact/ }).click();
+  const sbsSizeGroup = studio.getByRole("group", { name: "Output resolution" });
+  await expect(sbsSizeGroup.getByRole("button", { name: "1K" })).toBeEnabled();
+  await expect(sbsSizeGroup.getByRole("button", { name: "2K" })).toBeEnabled();
+  await expect(sbsSizeGroup.getByRole("button", { name: "4K" })).toBeDisabled();
+
+  const modelFrame = studio.locator(".cc-iedit-mframe");
+  await expect(modelFrame).toBeVisible();
+  await expect(modelFrame).toHaveAttribute("data-frame-kind", "padded");
+  await expect(modelFrame).toContainText("256 × 256 input · 1:1 · 1 ref");
+
+  // Dragging a large 75% x 75% box in Lock rest and switching to Crop clamps the box to Square Compact's 100 px crop limit!
+  const editCanvas = studio.getByLabel("Highlight canvas");
+  const editBox = await editCanvas.boundingBox();
+  if (!editBox) throw new Error("Missing highlight canvas for crop limit test");
+  await page.mouse.move(editBox.x + editBox.width * 0.1, editBox.y + editBox.height * 0.1);
+  await page.mouse.down();
+  await page.mouse.move(editBox.x + editBox.width * 0.85, editBox.y + editBox.height * 0.85, { steps: 4 });
+  await page.mouse.up();
+  const regionLoc = studio.locator(".cc-iedit-region").first();
+  await expect(regionLoc).toBeVisible();
+  const beforeClamp = await regionLoc.boundingBox();
+  await studio.getByRole("group", { name: "Edit area" }).getByRole("button", { name: "Crop" }).click();
+  await expect(modelFrame).toHaveAttribute("data-frame-kind", "crop");
+  await expect(modelFrame).toContainText("100 × 100 crop · max 100");
+  const afterClamp = await regionLoc.boundingBox();
+  expect(beforeClamp !== null && afterClamp !== null && afterClamp.width < beforeClamp.width * 0.6).toBe(true);
+
   expect(errors).toEqual([]);
 });

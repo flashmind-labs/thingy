@@ -6,8 +6,8 @@ import { createStore } from "zustand";
 import { changeListeners, PANE, S, type LinkState } from "../bar/core.ts";
 import { onShownChange } from "../ui/active.ts";
 import { invoke, listen } from "../ui/tauri.ts";
-import type { ListedMediaModel, ListedModel, MediaModelPrice, ModelProviderAuth, OwnerModelChoices, OwnerModels, ProviderAuthStatus, ServerKeysStatus } from "../settings/models-state.ts";
-import { klingAvailable, type MediaPromptPick } from "./model-state.ts";
+import { providerMediaAllowed, type ListedMediaModel, type ListedModel, type MediaModelPrice, type ModelProviderAuth, type OwnerModelChoices, type OwnerModels, type ProviderAuthStatus, type ServerKeysStatus } from "../settings/models-state.ts";
+import { klingAvailable, mediaServiceKeyForId, type MediaPromptPick } from "./model-state.ts";
 import { adopt, choose, normalizeThinking, overrideOf, picksOf, savePicks, storedPicks, type Picks, type ThinkingLevel } from "./thinking-state.ts";
 
 const STORE_KEY = "chat.model";
@@ -101,17 +101,16 @@ function stillAllowed(
   serverKeys: ServerKeysStatus | null,
 ): MediaPromptPick | null {
   if (!pick) return null;
-  const colon = pick.id.indexOf(":");
-  const prefix = colon > 0 ? pick.id.slice(0, colon).toLowerCase() : "";
-  if (prefix === "kling") return serverKeys !== null && !klingAvailable(serverKeys) ? null : pick;
+  const serviceKey = mediaServiceKeyForId(pick.id);
+  if (serviceKey && !providerMediaAllowed(providerAuth, serviceKey, pick.kind)) return null;
+  if (serviceKey === "kling") return serverKeys !== null && !klingAvailable(serverKeys) ? null : pick;
   const isMember = providerAuth?.can_change === false || serverKeys?.can_change === false;
   if (isMember) return null;
-  if (prefix === "openrouter") {
+  if (serviceKey === "openrouter") {
     return providerAuth !== null && !providerAuth.openrouter_connected ? null : pick;
   }
-  if (!prefix || serverKeys === null) return pick;
-  const keyName = prefix === "openai" ? "open_ai" : prefix;
-  return serverKeys.keys.some(entry => entry.service === keyName && entry.configured) ? pick : null;
+  if (!serviceKey || serverKeys === null) return pick;
+  return serverKeys.keys.some(entry => entry.service === serviceKey && entry.configured) ? pick : null;
 }
 
 /// Keeps provider auth state in sync between Settings > Models and the welcome screen.

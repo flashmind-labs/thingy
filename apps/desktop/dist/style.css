@@ -883,6 +883,15 @@ button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .cc-iedit-zoom { position: absolute; right: 12px; bottom: 10px; z-index: 9; height: 26px; padding: 0 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; gap: 5px; box-shadow: var(--shadow-card); cursor: pointer; pointer-events: auto }
 .cc-iedit-zoom:hover { border-color: var(--accent); color: var(--accent) }
 .cc-iedit-canvas { position: absolute; z-index: 7; cursor: crosshair; touch-action: none; pointer-events: auto }
+.cc-iedit-mframe { position: absolute; z-index: 6; box-sizing: border-box; border-radius: 7px; pointer-events: none; transition: left .14s ease, top .14s ease, width .14s ease, height .14s ease }
+.cc-iedit-mframe.crop { border: 1.5px dashed var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); box-shadow: 0 0 0 9999px rgba(8, 9, 13, .28) }
+.cc-iedit-mframe.padded { border: 1.5px dashed var(--accent); background: repeating-linear-gradient(-45deg, rgba(255, 255, 255, .045) 0 6px, rgba(0, 0, 0, .14) 6px 12px) }
+.cc-iedit-mframe.scaled { border: 1.5px dashed color-mix(in srgb, var(--accent) 65%, var(--border-hi)) }
+.cc-iedit-mframe.native { border: 0 }
+.cc-iedit-mframe-tag { position: absolute; left: 7px; bottom: 7px; padding: 2px 7px; border-radius: 5px; background: color-mix(in srgb, var(--surface) 92%, transparent); border: 1px solid var(--border-hi); color: var(--fg); font-size: 10.5px; font-weight: 600; line-height: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; box-shadow: var(--shadow-sm, 0 2px 8px rgba(0, 0, 0, .26)) }
+.cc-iedit-mframe.crop .cc-iedit-mframe-tag, .cc-iedit-mframe.padded .cc-iedit-mframe-tag { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-hi)); color: var(--accent) }
+.cc-iedit-mspec { height: 24px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--ink); color: var(--muted); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; white-space: nowrap; cursor: default }
+.cc-iedit-mspec.crop, .cc-iedit-mspec.padded, .cc-iedit-mspec.scaled { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); color: var(--fg) }
 .cc-iedit-region { position: absolute; z-index: 8; border: 2px solid; border-radius: 6px; box-sizing: border-box; cursor: move; pointer-events: auto; touch-action: none }
 .cc-iedit-region-tag { position: absolute; top: 4px; left: 4px; z-index: 2; display: inline-flex; align-items: center; gap: 2px; padding: 1px 5px 1px 6px; border-radius: 4px; color: #fff; font-size: 10.5px; font-weight: 700; line-height: 15px; text-shadow: 0 1px 2px rgba(0, 0, 0, .35) }
 .cc-iedit-region-tag button { border: 0; padding: 0 2px; background: transparent; color: inherit; font: inherit; cursor: pointer; opacity: .92 }

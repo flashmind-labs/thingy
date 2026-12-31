@@ -51,9 +51,9 @@ use super::{
         set_auto_model, set_compaction_settings, set_composio_integration, set_custom_instructions,
         set_direct_chat, set_firecrawl_integration, set_job_thinking, set_kitesurf, set_mcp_auth,
         set_mcp_computer, set_mcp_proxy, set_mcp_tool, set_model, set_model_privacy,
-        set_onepassword, set_openrouter_chat, set_owner_model, set_provider_routing,
-        set_recall_sensitivity, set_server_key, set_speaking_languages, set_thinking,
-        set_voice_model, sign_in_tailscale, sign_out_tailscale, start_app_auth,
+        set_onepassword, set_openrouter_chat, set_owner_model, set_provider_media,
+        set_provider_routing, set_recall_sensitivity, set_server_key, set_speaking_languages,
+        set_thinking, set_voice_model, sign_in_tailscale, sign_out_tailscale, start_app_auth,
         start_provider_auth, start_telegram_auth, submit_telegram_code, submit_telegram_password,
         test_owner_model, use_rayfish_for_mcp, use_tailscale_for_mcp,
     },
@@ -172,6 +172,7 @@ pub fn router() -> Router {
         .call(disconnect_provider_auth)
         .call(set_openrouter_chat)
         .call(set_direct_chat)
+        .call(set_provider_media)
         .call(get_server_keys)
         .call(set_server_key)
         .call(get_voice_models)

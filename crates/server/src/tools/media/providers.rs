@@ -890,3 +890,105 @@ async fn load_picture_bytes(client: &Client, url: &str) -> Result<(String, Vec<u
     }
     Ok((mime, data))
 }
+
+/// Venice media provider wrapper that populates `ModelInfo.name` from Venice's
+/// `model_spec.name` and hides models marked `offline: true`.
+pub(super) struct VeniceMediaProvider {
+    inner: OpenAiProvider,
+    http: Client,
+    url: String,
+    key: SecretString,
+}
+
+impl VeniceMediaProvider {
+    pub(super) fn new(
+        inner: OpenAiProvider,
+        url: &str,
+        key: impl Into<SecretString>,
+    ) -> Result<Self> {
+        let http = thingy_proto::https::client()
+            .timeout(crate::agent::venice::VENICE_LIST_TIMEOUT)
+            .build()
+            .context("building Venice media catalog client")?;
+        Ok(Self {
+            inner,
+            http,
+            url: url.trim_end_matches('/').to_owned(),
+            key: key.into(),
+        })
+    }
+}
+
+#[async_trait]
+impl LlmProvider for VeniceMediaProvider {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+
+    fn provider(&self) -> Provider {
+        self.inner.provider()
+    }
+
+    async fn context_window(&self, model: &Model) -> Option<u32> {
+        self.inner.context_window(model).await
+    }
+
+    async fn capabilities(&self, model: &Model) -> ModelCapabilities {
+        self.inner.capabilities(model).await
+    }
+
+    async fn list_models(&self) -> Option<Vec<ModelInfo>> {
+        let (listed, specs) = tokio::join!(
+            self.inner.list_models(),
+            crate::agent::venice::read_venice_specs(&self.http, &self.url, &self.key, "all"),
+        );
+        let mut listed = listed?;
+        match specs {
+            Ok(specs) => {
+                listed.retain_mut(|info| {
+                    if let Some(spec) = specs.get(&info.id) {
+                        if spec.offline {
+                            return false;
+                        }
+                        if info.name.is_none() {
+                            info.name = spec.name.clone();
+                        }
+                    }
+                    true
+                });
+            }
+            Err(error) => {
+                log::warn!("media: unable to read Venice model_spec names: {error:#}");
+            }
+        }
+        Some(listed)
+    }
+
+    fn complete(&self, request: CompletionRequest) -> CompletionStream {
+        self.inner.complete(request)
+    }
+
+    fn text_to_speech(&self, request: TtsRequest) -> CompletionStream {
+        self.inner.text_to_speech(request)
+    }
+
+    fn transcribe(&self, request: SttRequest) -> CompletionStream {
+        self.inner.transcribe(request)
+    }
+
+    async fn list_voices(&self, model: &str) -> Option<Vec<Voice>> {
+        self.inner.list_voices(model).await
+    }
+
+    fn generate_image(&self, request: ImageGenRequest) -> CompletionStream {
+        self.inner.generate_image(request)
+    }
+
+    fn edit_image(&self, request: ImageEditRequest) -> CompletionStream {
+        self.inner.edit_image(request)
+    }
+
+    fn generate_video(&self, request: VideoGenRequest) -> CompletionStream {
+        self.inner.generate_video(request)
+    }
+}

@@ -37,12 +37,38 @@ const CLOUDFLARE_ASSISTANT: &str = "cloudflare_assistant";
 const OPENROUTER_CONFIG_DISABLED: &str = "openrouter_config_disabled";
 /// The `server_settings` key set while the owner keeps chat models off OpenRouter.
 const OPENROUTER_CHAT_OFF: &str = "openrouter_chat_off";
+/// The `server_settings` keys set while the owner keeps image or video generation off OpenRouter.
+const OPENROUTER_IMAGES_OFF: &str = "openrouter_images_off";
+const OPENROUTER_VIDEO_OFF: &str = "openrouter_video_off";
 /// The `server_settings` key set while the assistant's browser runs over CDP on Kitesurf.
 const KITESURF_BROWSER: &str = "kitesurf_browser";
 
 /// The `server_settings` key set while the owner keeps chats off `service`.
 fn direct_chat_off(service: DirectService) -> String {
     format!("{}_chat_off", Into::<&str>::into(service))
+}
+
+fn provider_media_off_key(
+    service: Option<crate::protocol::ServerServiceKey>,
+    kind: crate::protocol::MediaModelKind,
+) -> Option<&'static str> {
+    use crate::protocol::{MediaModelKind, ServerServiceKey};
+
+    match (service, kind) {
+        (None, MediaModelKind::Image) => Some(OPENROUTER_IMAGES_OFF),
+        (None, MediaModelKind::Video) => Some(OPENROUTER_VIDEO_OFF),
+        (Some(ServerServiceKey::OpenAi), MediaModelKind::Image) => Some("openai_images_off"),
+        (Some(ServerServiceKey::Google), MediaModelKind::Image) => Some("google_images_off"),
+        (Some(ServerServiceKey::Google), MediaModelKind::Video) => Some("google_video_off"),
+        (Some(ServerServiceKey::Fal), MediaModelKind::Image) => Some("fal_images_off"),
+        (Some(ServerServiceKey::Fal), MediaModelKind::Video) => Some("fal_video_off"),
+        (Some(ServerServiceKey::Venice), MediaModelKind::Image) => Some("venice_images_off"),
+        (Some(ServerServiceKey::Venice), MediaModelKind::Video) => Some("venice_video_off"),
+        (Some(ServerServiceKey::Kling), MediaModelKind::Image) => Some("kling_images_off"),
+        (Some(ServerServiceKey::Kling), MediaModelKind::Video) => Some("kling_video_off"),
+        (Some(ServerServiceKey::Zai), MediaModelKind::Image) => Some("zai_images_off"),
+        _ => None,
+    }
 }
 
 fn service_key_name(service: crate::protocol::ServerServiceKey) -> Option<&'static str> {
@@ -397,6 +423,33 @@ impl Store {
         by: &str,
     ) -> Result<()> {
         self.set_owner_setting(&direct_chat_off(service), (!allowed).then_some("1"), by)
+            .await
+    }
+
+    /// Whether the owner lets `kind` media generation run on `service` (`None` for OpenRouter).
+    pub async fn provider_media_allowed(
+        &self,
+        service: Option<crate::protocol::ServerServiceKey>,
+        kind: crate::protocol::MediaModelKind,
+    ) -> Result<bool> {
+        let Some(key) = provider_media_off_key(service, kind) else {
+            return Ok(true);
+        };
+        Ok(self.owner_setting(key).await?.as_deref() != Some("1"))
+    }
+
+    /// Lets `kind` media generation run on `service` (`None` for OpenRouter) or not, by account `by`.
+    pub async fn set_provider_media_allowed(
+        &self,
+        service: Option<crate::protocol::ServerServiceKey>,
+        kind: crate::protocol::MediaModelKind,
+        allowed: bool,
+        by: &str,
+    ) -> Result<()> {
+        let Some(key) = provider_media_off_key(service, kind) else {
+            return Ok(());
+        };
+        self.set_owner_setting(key, (!allowed).then_some("1"), by)
             .await
     }
 

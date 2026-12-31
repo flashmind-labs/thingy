@@ -22,6 +22,7 @@ import { annotateSourceFor } from "./annotate-state.ts";
 import { AnnotateOverlay } from "./annotate-view.tsx";
 import { S } from "../bar/core.ts";
 import { EMPTY_HIGHLIGHTS, openImageStudio, type HighlightHistory } from "./image-edits-state.ts";
+import type { ModelCanvasConstraint } from "./image-edits-state.ts";
 import { ImageEditBar, ImageHighlightOverlay, IterationsStrip, nextVersionBadge, useLiveIterations, type EditFlightState } from "./image-edit-view.tsx";
 
 /// How far an arrow key moves the panel's edge.
@@ -361,6 +362,7 @@ function PicturesPage({
   const [comparing, setComparing] = useState(false);
   const [highlights, setHighlights] = useState<HighlightHistory>(EMPTY_HIGHLIGHTS);
   const [focusedRegionId, setFocusedRegionId] = useState<string | null>(null);
+  const [modelConstraint, setModelConstraint] = useState<ModelCanvasConstraint | null>(null);
   const [flight, setFlight] = useState<EditFlightState | null>(null);
   const body = useRef<HTMLDivElement>(null);
 
@@ -417,7 +419,7 @@ function PicturesPage({
         <ViewerImage key={comparing && live.compareIteration ? `cmp:${live.compareIteration.key}` : `${at}:${live.activeIteration?.key ?? ""}`} picture={shownPic} />
         {comparing && live.compareIteration && <span className="cc-cmp-pill" role="status">{`Comparing: ${live.compareIteration.badge}`}</span>}
       </div>
-      {editing && <ImageHighlightOverlay container={body} history={highlights} setHistory={setHighlights} onFocusRegion={setFocusedRegionId} flight={flight} onClose={attachedAt !== null ? close : () => setEditing(false)} />}
+      {editing && <ImageHighlightOverlay container={body} history={highlights} setHistory={setHighlights} onFocusRegion={setFocusedRegionId} modelConstraint={modelConstraint} flight={flight} onClose={attachedAt !== null ? close : () => setEditing(false)} />}
       {annotating && <AnnotateOverlay container={body} source={{ kind: "picture", name: pictureName(picture) }} onClose={() => setAnnotating(false)} />}
     </div>
     {editing && <ImageEditBar
@@ -429,6 +431,7 @@ function PicturesPage({
       history={highlights}
       setHistory={setHighlights}
       focusedRegionId={focusedRegionId}
+      onModelConstraintChange={setModelConstraint}
       onFlightChange={setFlight}
       onSent={attachedAt !== null ? close : () => { if (MOBILE) close(); else live.markWaitingForNext(); }}
     />}

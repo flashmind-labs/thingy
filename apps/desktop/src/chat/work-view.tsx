@@ -32,9 +32,9 @@ import { AudioPlayer, VideoPlayer } from "./player.tsx";
 import { panelKind, openPanel } from "./panel.ts";
 import { isInteractivePage, pageTitle, playableAs } from "./panel-state.ts";
 import { copyPic, copyUrl, fileKind, fileSize, GONE, GONE_PIC, loadPic, openFile, openViewer, picMime, pictures, savePic, saveSentFile, saveUrl, type PicRef, type ProductCard, type SentFile, type SentImage, type ViewerPic } from "./media.ts";
-import { findIterationByKey, formatImageUsage, parseDisplayedImageEdit, parseGeneratedMeta, userPictureKey, type DisplayedEditItem } from "./image-edits-state.ts";
+import { canRetryIteration, findIterationByKey, formatImageUsage, parseDisplayedImageEdit, parseGeneratedMeta, userPictureKey, type DisplayedEditItem } from "./image-edits-state.ts";
 import { cleanMediaDirectiveHtml } from "./model-state.ts";
-import { CompareSplitIcon, isTransientGuidePicture, openChatPicture, openChatPictureInSidePanel, openPictureInSidePanel, openPictureWithIterations, useIterationAnalysis, useIterationGroups } from "./image-edit-view.tsx";
+import { CompareSplitIcon, isTransientGuidePicture, openChatPicture, openChatPictureForRetry, openChatPictureInSidePanel, openPictureInSidePanel, openPictureWithIterations, useIterationAnalysis, useIterationGroups } from "./image-edit-view.tsx";
 import { turnState } from "./turn-state.ts";
 import { VOICE_ICON } from "../bar/live.ts";
 import { windowHooks } from "../bar/core.ts";
@@ -746,9 +746,13 @@ function ReplyPicture({ image, images, index }: { image: SentImage; images: read
     className={`drpic${waiting ? " wait" : ""}`}
     onContextMenu={event => {
       if (MOBILE || held) return;
+      const canRetry = Boolean(file && hit && canRetryIteration(hit.group, activeIteration));
       openMenu(event.nativeEvent, name || image.caption || "Picture", [
         { label: "Open", on: open },
         { label: "Open in side panel", on: openSide },
+        ...(canRetry && file ? [
+          { label: "Retry with another model…", on: () => openChatPictureForRetry(file.id) },
+        ] : []),
         ...(file ? [
           { label: "Copy picture", on: () => void copyPic(file) },
           { label: "Save to Downloads", on: () => void savePic(file) },

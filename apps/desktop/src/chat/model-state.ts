@@ -1,7 +1,7 @@
 // Per-chat model overrides and pure view-model helpers for the Beep-style
 // combined model and thinking picker in the composer.
 
-import { formatContext, formatInputCost, formatMediaPrice, DIRECT_CHAT_SERVICES, directChats, directServiceOf, isChatGptModel, pricePair, seconds, SHOWN, takesThinking, typedModel, vendorOf, type DirectChatService, type ListedMediaModel, type ListedModel, type MediaModelPrice, type ProviderAuthStatus, type ServerKeysStatus } from "../settings/models-state.ts";
+import { formatContext, formatInputCost, formatMediaPrice, DIRECT_CHAT_SERVICES, directChats, directServiceOf, isChatGptModel, pricePair, providerMediaAllowed, seconds, SHOWN, takesThinking, typedModel, vendorOf, type DirectChatService, type ListedMediaModel, type ListedModel, type MediaModelPrice, type ProviderAuthStatus, type ServerKeysStatus } from "../settings/models-state.ts";
 import { pickLabel, THINKING_PICKS, type ThinkingLevel } from "./thinking-state.ts";
 
 export const MAX_KLING_REFERENCES = 10;
@@ -117,9 +117,11 @@ export function mediaServiceKeyForId(id: string): MediaServiceKey | null {
 
 function serviceConnected(
   serviceKey: MediaServiceKey,
+  kind: "image" | "video",
   providerAuth: ProviderAuthStatus | null,
   serverKeys: ServerKeysStatus | null,
 ): boolean {
+  if (!providerMediaAllowed(providerAuth, serviceKey, kind)) return false;
   if (serviceKey === "kling") return klingAvailable(serverKeys);
   const isMember = providerAuth?.can_change === false || serverKeys?.can_change === false;
   if (isMember) return false;
@@ -142,7 +144,7 @@ export function availableImageModels(
     const serviceKey = mediaServiceKeyForId(entry.id);
     if (!serviceKey) continue;
     liveServices.add(serviceKey);
-    if (entry.from_text === false || !serviceConnected(serviceKey, providerAuth, serverKeys)) continue;
+    if (entry.from_text === false || !serviceConnected(serviceKey, "image", providerAuth, serverKeys)) continue;
     live.push({
       created: entry.created ?? 0,
       item: {
@@ -157,7 +159,7 @@ export function availableImageModels(
   live.sort((a, b) => b.created - a.created);
 
   const fallbacks = CURATED_IMAGE_MODELS
-    .filter(item => !liveServices.has(item.serviceKey) && serviceConnected(item.serviceKey, providerAuth, serverKeys))
+    .filter(item => !liveServices.has(item.serviceKey) && serviceConnected(item.serviceKey, "image", providerAuth, serverKeys))
     .map(({ id, editId, label, service }) => ({ id, editId, label, service }));
 
   return [...live.map(entry => entry.item), ...fallbacks];
@@ -177,7 +179,7 @@ export function availableVideoModels(
     const serviceKey = mediaServiceKeyForId(entry.id);
     if (!serviceKey) continue;
     liveServices.add(serviceKey);
-    if (entry.from_text === false || !serviceConnected(serviceKey, providerAuth, serverKeys)) continue;
+    if (entry.from_text === false || !serviceConnected(serviceKey, "video", providerAuth, serverKeys)) continue;
     live.push({
       created: entry.created ?? 0,
       item: {
@@ -194,7 +196,7 @@ export function availableVideoModels(
   live.sort((a, b) => b.created - a.created);
 
   const fallbacks = CURATED_VIDEO_MODELS
-    .filter(item => !liveServices.has(item.serviceKey) && serviceConnected(item.serviceKey, providerAuth, serverKeys))
+    .filter(item => !liveServices.has(item.serviceKey) && serviceConnected(item.serviceKey, "video", providerAuth, serverKeys))
     .map(({ id, fromImageId, maxImages, usesFirstFrame, label, service }) => ({
       id,
       fromImageId,

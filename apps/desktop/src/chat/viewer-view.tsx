@@ -9,6 +9,7 @@ import { COPY_ICON, ICON, Icon } from "../ui/icons.tsx";
 import { closeViewer, drawViewer, fileKind, fileSize, GONE_PIC, loadPic, V, viewerAct, viewerKeys, type ViewerPic } from "./media.ts";
 import { useDialogRef } from "../ui/parts.ts";
 import { EMPTY_HIGHLIGHTS, type HighlightHistory } from "./image-edits-state.ts";
+import type { ModelCanvasConstraint } from "./image-edits-state.ts";
 import { ImageEditBar, ImageHighlightOverlay, IterationsStrip, nextVersionBadge, useLiveIterations, type EditFlightState } from "./image-edit-view.tsx";
 
 export function ViewerImage({ picture }: { picture: ViewerPic }) {
@@ -47,6 +48,7 @@ export function Viewer({
   const [comparing, setComparing] = useState(false);
   const [highlights, setHighlights] = useState<HighlightHistory>(EMPTY_HIGHLIGHTS);
   const [focusedRegionId, setFocusedRegionId] = useState<string | null>(null);
+  const [modelConstraint, setModelConstraint] = useState<ModelCanvasConstraint | null>(null);
   const [flight, setFlight] = useState<EditFlightState | null>(null);
   const close = useRef<HTMLButtonElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -95,7 +97,7 @@ export function Viewer({
       <ViewerImage key={comparing && live.compareIteration ? `cmp:${live.compareIteration.key}` : `${at}:${live.activeIteration?.key ?? ""}`} picture={shownPic} />
       {comparing && live.compareIteration && <span className="cc-cmp-pill" role="status">{`Comparing: ${live.compareIteration.badge}`}</span>}
       {many && !editing && <button className="nav" data-v="next" aria-label="Next" disabled={at === pictures.length - 1} onClick={() => live.selectIndex(at + 1)} dangerouslySetInnerHTML={{ __html: ICON.chev }} />}
-      {editing && <ImageHighlightOverlay container={stage} history={highlights} setHistory={setHighlights} onFocusRegion={setFocusedRegionId} flight={flight} onClose={() => setEditing(false)} />}
+      {editing && <ImageHighlightOverlay container={stage} history={highlights} setHistory={setHighlights} onFocusRegion={setFocusedRegionId} modelConstraint={modelConstraint} flight={flight} onClose={() => setEditing(false)} />}
     </div>
     {editing && <ImageEditBar
       container={stage}
@@ -105,6 +107,7 @@ export function Viewer({
       history={highlights}
       setHistory={setHighlights}
       focusedRegionId={focusedRegionId}
+      onModelConstraintChange={setModelConstraint}
       onFlightChange={setFlight}
       onSent={() => closeViewer()}
     />}

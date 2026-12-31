@@ -18,9 +18,10 @@ use crate::{
     },
     memory::memories::embeddings::{EmbedderConfig, Embedders},
     protocol::{
-        ApiError, ModelProviderAuth, OpenRouterAuthSource, ProviderAuthStart, ProviderAuthStatus,
-        ServerServiceKey,
+        ApiError, MediaModelKind, ModelProviderAuth, OpenRouterAuthSource, ProviderAuthStart,
+        ProviderAuthStatus, ServerServiceKey,
     },
+    tools::media::Service as MediaService,
 };
 use anyhow::Result;
 use flashmind::{
@@ -261,6 +262,16 @@ impl App {
                 openrouter_chat: None,
                 direct_chat: None,
                 direct_chat_off: None,
+                openrouter_images: Some(
+                    self.server_keys
+                        .media_allowed(MediaService::OpenRouter, MediaModelKind::Image),
+                ),
+                openrouter_video: Some(
+                    self.server_keys
+                        .media_allowed(MediaService::OpenRouter, MediaModelKind::Video),
+                ),
+                images_off: Some(self.server_keys.disabled_services(MediaModelKind::Image)),
+                video_off: Some(self.server_keys.disabled_services(MediaModelKind::Video)),
                 can_connect_chatgpt: false,
             });
         };
@@ -306,6 +317,16 @@ impl App {
                     .map(DirectService::key)
                     .collect(),
             ),
+            openrouter_images: Some(
+                self.server_keys
+                    .media_allowed(MediaService::OpenRouter, MediaModelKind::Image),
+            ),
+            openrouter_video: Some(
+                self.server_keys
+                    .media_allowed(MediaService::OpenRouter, MediaModelKind::Video),
+            ),
+            images_off: Some(self.server_keys.disabled_services(MediaModelKind::Image)),
+            video_off: Some(self.server_keys.disabled_services(MediaModelKind::Video)),
             can_connect_chatgpt: true,
         })
     }
@@ -695,6 +716,48 @@ impl App {
         log::info!(
             "owner changed a service for chat; user={user} service={} allowed={allowed}",
             direct.name()
+        );
+        Ok(self.provider_auth_status(user).await?)
+    }
+
+    /// The owner lets picture or video generation run on OpenRouter (`service` is `None`) or a
+    /// service key (`service` is `Some`), or keeps it off that provider.
+    pub async fn set_provider_media(
+        &self,
+        user: &User,
+        service: Option<ServerServiceKey>,
+        kind: MediaModelKind,
+        allowed: bool,
+    ) -> Result<ProviderAuthStatus, ApiError> {
+        if !self.is_owner(user).await? {
+            return Err(ApiError::Unauthorized {});
+        }
+
+        if !matches!(kind, MediaModelKind::Image | MediaModelKind::Video) {
+            return Err(ApiError::bad_request("unknown media kind"));
+        }
+
+        let media_service = match service {
+            None => MediaService::OpenRouter,
+            Some(key) => MediaService::from_key(key)
+                .ok_or_else(|| ApiError::bad_request("that service does not generate media"))?,
+        };
+
+        if !media_service.supports_media_kind(kind) {
+            return Err(ApiError::bad_request(
+                "that service does not support this media kind",
+            ));
+        }
+
+        self.store
+            .set_provider_media_allowed(service, kind, allowed, user.id())
+            .await?;
+        self.server_keys
+            .set_media_allowed(media_service, kind, allowed);
+        self.catalog.clear();
+        log::info!(
+            "owner changed provider media; user={user} service={} kind={kind:?} allowed={allowed}",
+            media_service.name()
         );
         Ok(self.provider_auth_status(user).await?)
     }

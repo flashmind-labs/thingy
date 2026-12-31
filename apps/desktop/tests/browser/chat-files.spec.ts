@@ -326,10 +326,30 @@ test("short code blocks stay inline with syntax highlighting while 15+ line bloc
   await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-code" } }));
 
   // Short (< 15 lines) block renders inline with language badge and syntax highlighting.
+  const errors = pageErrors(page);
   const inlineBox = page.locator(".dcode-box");
   await expect(inlineBox).toHaveCount(1);
   await expect(inlineBox.locator(".dcode-lang")).toHaveText("Rust");
   await expect(inlineBox.locator(".hljs-keyword").first()).toHaveText("fn");
+
+  // Re-patching the reply as more text arrives keeps the inline snippet intact without HierarchyRequestError.
+  const updatedHistory = [
+    history[0],
+    {
+      role: "assistant",
+      read_shared: false,
+      steps: [{ kind: "text", html: `${replyHtml}<p>Follow-up line after code.</p>` }],
+      replies: [],
+      model: "",
+    },
+  ];
+  await page.evaluate(next => {
+    window.__navigation.respond("open_session", next);
+    window.__navigation.emit("sessions-changed", "chat-code");
+  }, updatedHistory);
+  await expect(page.locator("#body")).toContainText("Follow-up line after code.");
+  await expect(inlineBox).toHaveCount(1);
+  expect(errors).toEqual([]);
 
   // Long (15+ lines) block renders as a code artifact card and opens in the side panel.
   const artifactCard = page.locator(".dfile.dpage.dcode-card");

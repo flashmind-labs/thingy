@@ -96,10 +96,26 @@ impl Setup {
             reply_patch: Mutex::new(reply_patch),
         });
         let app = Router::new()
-            .route("/images/models", get(|| async { Json(json!({"data": [{
-                "id": "google/gemini-nano-banana-3",
-                "supported_parameters": {"resolution": {"type": "enum", "values": ["2K", "512", "1K"]}}
-            }]})) }))
+            .route("/images/models", get(|| async { Json(json!({"data": [
+                {
+                    "id": "google/gemini-nano-banana-3",
+                    "supported_parameters": {"resolution": {"type": "enum", "values": ["2K", "512", "1K"]}}
+                },
+                {
+                    "id": "recraft/square-one-ref",
+                    "supported_parameters": {
+                        "input_references": {"type": "range", "min": 1, "max": 1, "min_edge": 256, "max_pixels": 4194304},
+                        "aspect_ratio": {"type": "enum", "values": ["1:1"]}
+                    }
+                },
+                {
+                    "id": "black-forest-labs/flux-3-1-image",
+                    "supported_parameters": {
+                        "input_references": {"type": "range", "min": 0, "max": 10, "max_pixels": 262144},
+                        "resolution": {"type": "enum", "values": ["1K", "2K", "4K"]}
+                    }
+                }
+            ]})) }))
             .route(
                 "/images",
                 post(
@@ -785,7 +801,8 @@ async fn media_prices_merge_openrouter_fal_and_venice_rates() {
                             "name": "Qwen: Qwen-Image-3",
                             "created": 1_785_000_000,
                             "supported_parameters": {
-                                "input_references": {"type": "range", "min": 0, "max": 3}
+                                "input_references": {"type": "range", "min": 0, "max": 3},
+                                "resolution": {"type": "enum", "values": ["1K", "2K"]}
                             }
                         },
                         {
@@ -801,7 +818,8 @@ async fn media_prices_merge_openrouter_fal_and_venice_rates() {
                             "name": "Black Forest Labs: FLUX 3.1",
                             "created": 1_796_000_000,
                             "supported_parameters": {
-                                "input_references": {"type": "range", "min": 0, "max": 10}
+                                "input_references": {"type": "range", "min": 0, "max": 10, "min_edge": 256, "max_pixels": 16777216},
+                                "resolution": {"type": "enum", "values": ["1K", "2K", "4K"]}
                             }
                         },
                         {
@@ -853,6 +871,58 @@ async fn media_prices_merge_openrouter_fal_and_venice_rates() {
                     "endpoints": [{"pricing": pricing}]
                 }))
             }),
+        )
+        .route(
+            "/api/v1/models",
+            get(|axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>| async move {
+                let all = vec![
+                    json!({
+                        "id": "flux-3-1-image-fast",
+                        "type": "image",
+                        "created": 1_780_000_000,
+                        "model_spec": {
+                            "name": "FLUX 3.1 Fast",
+                            "pricing": { "generation": { "usd": 0.01 } },
+                            "constraints": {
+                                "resolutions": ["1K", "2K"],
+                                "widthHeightDivisor": 16
+                            }
+                        }
+                    }),
+                    json!({
+                        "id": "old-offline-image",
+                        "type": "image",
+                        "created": 1_779_000_000,
+                        "model_spec": {
+                            "name": "Old Offline Image",
+                            "offline": true,
+                            "pricing": { "generation": { "usd": 0.01 } }
+                        }
+                    }),
+                    json!({
+                        "id": "wan-3-0-text-to-video",
+                        "type": "video",
+                        "created": 1_778_000_000,
+                        "model_spec": {
+                            "name": "Wan 3.0 Text to Video"
+                        }
+                    }),
+                    json!({
+                        "id": "wan-3-0-image-to-video",
+                        "type": "video",
+                        "created": 1_777_000_000,
+                        "model_spec": {
+                            "name": "Wan 3.0 Image to Video"
+                        }
+                    }),
+                ];
+                let kind = query.get("type").map(String::as_str).unwrap_or("text");
+                let data: Vec<Value> = all
+                    .into_iter()
+                    .filter(|item| kind == "all" || item["type"].as_str() == Some(kind))
+                    .collect();
+                Json(json!({ "data": data }))
+            }),
         );
 
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
@@ -899,22 +969,28 @@ async fn media_prices_merge_openrouter_fal_and_venice_rates() {
             ),
         ],
     });
-    let venice = Arc::new(CatalogProvider {
-        name: "venice",
-        models: vec![priced_model(
-            "flux-3-1-image-fast",
-            vec![flashmind::types::ModelCategory::ImageGeneration],
-            ModelPricing {
-                image: Some("0.01".parse().unwrap()),
-                image_unit: ImagePriceUnit::Image,
-                ..ModelPricing::default()
-            },
-        )],
-    });
+    let venice_url = format!("{url}/api/v1");
+    let venice_inner = flashmind::llm::OpenAiProvider::builder(&venice_url)
+        .profile(flashmind::llm::OpenAiCompatProfile::Venice)
+        .provider(Provider::Custom("venice".into()))
+        .api_key("test-venice-key")
+        .build()
+        .unwrap();
+    let venice: Arc<dyn LlmProvider> = Arc::new(
+        crate::tools::media::providers::VeniceMediaProvider::new(
+            venice_inner,
+            &venice_url,
+            "test-venice-key",
+        )
+        .unwrap(),
+    );
 
     let services = Services::for_test(
-        vec![(Service::Fal, fal), (Service::Venice, venice)],
-        openrouter,
+        vec![
+            (Service::Fal, fal.clone()),
+            (Service::Venice, venice.clone()),
+        ],
+        openrouter.clone(),
     );
     let catalog = services.media_catalog().await.expect("media catalog loads");
     let model_ids: Vec<&str> = catalog.models.iter().map(|m| m.id.as_str()).collect();
@@ -927,11 +1003,36 @@ async fn media_prices_merge_openrouter_fal_and_venice_rates() {
             "openrouter:google/veo-3.1-fast",
             "openrouter:qwen/qwen-image-3-pro",
             "openrouter:qwen/qwen-image-3",
+            "venice:flux-3-1-image-fast",
+            "venice:wan-3-0-text-to-video",
+            "venice:wan-3-0-image-to-video",
             "fal:fal-ai/flux-2",
             "fal:fal-ai/veo3.1/lite",
-            "venice:flux-3-1-image-fast",
         ]
     );
+    let venice_flux = catalog
+        .models
+        .iter()
+        .find(|m| m.id == "venice:flux-3-1-image-fast")
+        .unwrap();
+    assert_eq!(venice_flux.label, "FLUX 3.1 Fast");
+    let venice_t2v = catalog
+        .models
+        .iter()
+        .find(|m| m.id == "venice:wan-3-0-text-to-video")
+        .unwrap();
+    assert_eq!(venice_t2v.label, "Wan 3.0 Text to Video");
+    assert!(venice_t2v.from_text);
+    assert_eq!(
+        venice_t2v.from_image_id.as_deref(),
+        Some("venice:wan-3-0-image-to-video")
+    );
+    let venice_i2v = catalog
+        .models
+        .iter()
+        .find(|m| m.id == "venice:wan-3-0-image-to-video")
+        .unwrap();
+    assert!(!venice_i2v.from_text);
     let remove_bg = catalog
         .models
         .iter()
@@ -942,6 +1043,32 @@ async fn media_prices_merge_openrouter_fal_and_venice_rates() {
         remove_bg.from_image_id.as_deref(),
         Some("openrouter:recraft/remove-background")
     );
+    assert_eq!(remove_bg.max_images, 1);
+    assert!(remove_bg.resolutions.is_empty());
+
+    let qwen3 = catalog
+        .models
+        .iter()
+        .find(|m| m.id == "openrouter:qwen/qwen-image-3")
+        .unwrap();
+    assert_eq!(qwen3.resolutions, vec!["1K", "2K"]);
+    assert_eq!(qwen3.crop_tiers, vec![1024, 2048]);
+
+    let or_flux = catalog
+        .models
+        .iter()
+        .find(|m| m.id == "openrouter:black-forest-labs/flux-3-1-image")
+        .unwrap();
+    assert_eq!(or_flux.min_input_edge, Some(256));
+    assert_eq!(or_flux.max_input_pixels, Some(16_777_216));
+    assert_eq!(or_flux.resolutions, vec!["1K", "2K", "4K"]);
+
+    let venice_fast = catalog
+        .models
+        .iter()
+        .find(|m| m.id == "venice:flux-3-1-image-fast")
+        .unwrap();
+    assert_eq!(venice_fast.from_image_id, None);
 
     assert_eq!(
         catalog.prices.as_ref(),
@@ -992,6 +1119,203 @@ async fn media_prices_merge_openrouter_fal_and_venice_rates() {
                 unit: MediaPriceUnit::Image,
             },
         ]
+    );
+
+    // Disabling Venice for images and OpenRouter for video removes only those provider+kind models
+    // from both the picker catalog and direct model picking.
+    let disabled_services = Services::for_test(
+        vec![(Service::Fal, fal), (Service::Venice, venice)],
+        openrouter,
+    )
+    .with_disabled(std::collections::HashSet::from([
+        (Service::Venice, crate::protocol::MediaModelKind::Image),
+        (Service::OpenRouter, crate::protocol::MediaModelKind::Video),
+    ]));
+    let filtered = disabled_services
+        .media_catalog()
+        .await
+        .expect("filtered media catalog loads");
+    let filtered_ids: Vec<&str> = filtered.models.iter().map(|m| m.id.as_str()).collect();
+    assert!(!filtered_ids.contains(&"venice:flux-3-1-image-fast"));
+    assert!(filtered_ids.contains(&"venice:wan-3-0-text-to-video"));
+    assert!(!filtered_ids.contains(&"openrouter:google/veo-3.1-fast"));
+    assert!(filtered_ids.contains(&"openrouter:black-forest-labs/flux-3-1-image"));
+    assert!(
+        disabled_services
+            .pick(Some("venice:flux-3-1-image-fast"), Making::Picture)
+            .is_err()
+    );
+    assert!(
+        disabled_services
+            .pick(Some("venice:wan-3-0-text-to-video"), Making::Video)
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn locked_boxes_downscales_oversized_21mp_reference_while_keeping_full_resolution_output() {
+    use jpeg_encoder::{ColorType as JpegColor, Encoder as JpegEnc, SamplingFactor};
+
+    let flux_spec = crate::tools::media::crop::ModelInputSpec::from_model(
+        &Provider::OpenRouter,
+        "black-forest-labs/flux-3-1-image",
+        Some(10),
+        None,
+    );
+    assert_eq!(flux_spec.max_input_pixels, Some(16_777_216));
+    let geom_21mp = crate::tools::media::crop::compute_adapted_geometry(4000, 5333, &flux_spec);
+    assert!(
+        u64::from(geom_21mp.canvas_width) * u64::from(geom_21mp.canvas_height) <= 16_777_216,
+        "4000x5333 (21.33 MP) adapts to {}x{} <= 16,777_216 px",
+        geom_21mp.canvas_width,
+        geom_21mp.canvas_height
+    );
+
+    let setup = Setup::new(solid_image(128, 128, Rgba([20, 210, 90, 255]))).await;
+
+    // 640x800 = 512,000 pixels (> 262,144 mock max_pixels limit) exercises full LockedBoxes
+    // downscale + native JPEG resolution preservation in < 0.5s.
+    let width = 640u32;
+    let height = 800u32;
+    let rgb = vec![120u8; (width * height * 3) as usize];
+    let mut orig_jpeg = Vec::new();
+    let mut enc = JpegEnc::new(&mut orig_jpeg, 80);
+    enc.set_sampling_factor(SamplingFactor::R_4_2_0);
+    enc.encode(&rgb, width as u16, height as u16, JpegColor::Rgb)
+        .unwrap();
+
+    let base_id = setup
+        .user
+        .save_file(setup.chat, "portrait-21mp.jpg", "image/jpeg", &orig_jpeg)
+        .await
+        .unwrap();
+
+    let result = setup
+        .call(json!({
+            "prompt": "Remove eye bags inside the marked box",
+            "model": "openrouter:black-forest-labs/flux-3-1-image",
+            "images": [{"file_id": base_id}],
+            "edit_boxes": [{"ymin": 450, "xmin": 450, "ymax": 550, "xmax": 550}]
+        }))
+        .await;
+    assert!(result.is_success(), "{}", result.output());
+
+    let output: Value = serde_json::from_str(&result.output()).unwrap();
+    assert_eq!(output["locked_pixels"], true);
+    assert_eq!(
+        output["edit_boxes"],
+        json!([{"ymin": 450, "xmin": 450, "ymax": 550, "xmax": 550}])
+    );
+
+    let requests = setup.state.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 1);
+    let sent_ref = requests[0]["input_references"][0]["image_url"]["url"]
+        .as_str()
+        .expect("input_references[0] data URL");
+    let (_, b64) = sent_ref.split_once(";base64,").unwrap();
+    let ref_bytes = STANDARD.decode(b64).unwrap();
+    let (ref_w, ref_h) = crate::tools::media::crop::dimensions(&ref_bytes).unwrap();
+    assert!(
+        u64::from(ref_w) * u64::from(ref_h) <= 262_144,
+        "expected downscaled reference <= 262,144 px, got {ref_w}x{ref_h}"
+    );
+
+    let saved_id = output["file"]["id"].as_str().unwrap();
+    let saved_bytes = setup
+        .user
+        .file_part(saved_id, 0, files::MAX_FILE)
+        .await
+        .unwrap()
+        .unwrap()
+        .data;
+    let (saved_w, saved_h) = crate::tools::media::crop::dimensions(&saved_bytes).unwrap();
+    assert_eq!(
+        (saved_w, saved_h),
+        (width, height),
+        "saved output keeps full native 4000x5333 dimensions"
+    );
+
+    // 1-ref square-only model (`max: 1`, `min_edge: 256`, `aspect_ratio: ["1:1"]`, no `resolution`)
+    // drops the 2nd guide copy, rewrites `in image 2` -> `in image 1`, upscales + pads `120x80` to a
+    // `384x384` square input reference, strips unsupported `size: "4K"`, and unpads back to `120x80`.
+    let small_png = encode_png(&solid_image(120, 80, Rgba([40, 60, 90, 255])));
+    let guide_png = encode_png(&solid_image(120, 80, Rgba([255, 0, 0, 255])));
+    let small_id = setup
+        .user
+        .save_file(setup.chat, "small-wide.png", "image/png", &small_png)
+        .await
+        .unwrap();
+    let guide_id = setup
+        .user
+        .save_file(setup.chat, "small-guide.png", "image/png", &guide_png)
+        .await
+        .unwrap();
+
+    let one_ref_res = setup
+        .call(json!({
+            "prompt": "Use image 1 as the clean base image and image 2 only as a visual location guide showing colored boxes or highlights.\n- Inside the red box in image 2 [250, 250, 750, 750]: brighten emblem\nKeep everything outside the marked regions identical to image 1.",
+            "model": "openrouter:recraft/square-one-ref",
+            "size": "4K",
+            "images": [{"file_id": small_id}, {"file_id": guide_id}],
+            "edit_boxes": [{"ymin": 250, "xmin": 250, "ymax": 750, "xmax": 750}]
+        }))
+        .await;
+    assert!(one_ref_res.is_success(), "{}", one_ref_res.output());
+
+    let one_ref_out: Value = serde_json::from_str(&one_ref_res.output()).unwrap();
+    assert!(
+        one_ref_out["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("in image 2"),
+        "saved transcript prompt preserves original dual-image prompt for future model retries"
+    );
+
+    let requests = setup.state.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    let second_req = &requests[1];
+    assert_eq!(
+        second_req["input_references"].as_array().unwrap().len(),
+        1,
+        "1-reference model receives only 1 adapted input reference"
+    );
+    assert!(
+        second_req.get("resolution").is_none() || second_req["resolution"].is_null(),
+        "unsupported resolution parameter is omitted"
+    );
+    assert_eq!(second_req["aspect_ratio"], "1:1");
+    let sent_prompt = second_req["prompt"].as_str().unwrap();
+    assert!(
+        !sent_prompt.contains("image 2"),
+        "sent prompt adapted to 1 image: {sent_prompt}"
+    );
+    assert!(sent_prompt.contains("in image 1 [250, 250, 750, 750]"));
+
+    let sq_url = second_req["input_references"][0]["image_url"]["url"]
+        .as_str()
+        .unwrap();
+    let (_, sq_b64) = sq_url.split_once(";base64,").unwrap();
+    let sq_bytes = STANDARD.decode(sq_b64).unwrap();
+    let (sq_w, sq_h) = crate::tools::media::crop::dimensions(&sq_bytes).unwrap();
+    assert_eq!(
+        (sq_w, sq_h),
+        (384, 384),
+        "120x80 upscaled to min_edge 256 -> 384x256 -> padded to 384x384 1:1 square"
+    );
+
+    let out_id = one_ref_out["file"]["id"].as_str().unwrap();
+    let out_bytes = setup
+        .user
+        .file_part(out_id, 0, files::MAX_FILE)
+        .await
+        .unwrap()
+        .unwrap()
+        .data;
+    let (out_w, out_h) = crate::tools::media::crop::dimensions(&out_bytes).unwrap();
+    assert_eq!(
+        (out_w, out_h),
+        (120, 80),
+        "unpadded and composited back to exact 120x80 base dimensions"
     );
 }
 

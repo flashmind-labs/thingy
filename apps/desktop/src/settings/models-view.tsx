@@ -1,5 +1,5 @@
 import { KeyRow } from "./key-row.tsx";
-import { ProviderAccounts, type DirectKey } from "./provider-accounts.tsx";
+import { ProviderAccounts, ServiceModalitySwitches, type DirectKey } from "./provider-accounts.tsx";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Combo, type ComboAfterPick } from "./combo-view.tsx";
 import { OpenRouterRouting } from "./providers-view.tsx";
@@ -8,7 +8,7 @@ import { invoke } from "../ui/tauri.ts";
 import { Badge } from "./model-badge.tsx";
 import { CAP_CHOICES, capLabel, compactionNote, parseCap, parsePercent, PERCENT_CHOICES, type CompactionSettings, type Parsed } from "./compaction-state.ts";
 import { embeddingProvider, litModel, modelDimensions, modelLabel, modelPrice, moveView, pickerLocked, pickFor, searchModels, type EmbeddingModelChoice, type EmbeddingSettings } from "./embedding-state.ts";
-import { MEDIA_KEY_META, currentModel, defaultLabel, picksThinking, providerLabel, type JobThinking, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, testLine, SERVER_KEY_META, serverKeyLine, firecrawlLine, type DirectChatService, type FirecrawlIntegration, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
+import { MEDIA_KEY_META, MODEL_PROVIDER_SERVICES, currentModel, defaultLabel, picksThinking, providerLabel, type JobThinking, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, testLine, SERVER_KEY_META, serverKeyLine, firecrawlLine, type DirectChatService, type FirecrawlIntegration, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
 
 /// A job's thinking menu, loaded on its own, as react-aria needs a DOM.
 const Explained = lazy(() => import("./explained.tsx"));
@@ -64,7 +64,7 @@ interface ModelsViewProps {
   /// Connected status of ChatGPT plan usage and OpenRouter; null from an older server.
   providerAuth: ProviderAuthStatus | null;
   /// Which provider OAuth action is currently in flight, if any.
-  providerAuthBusy: ModelProviderAuth | DirectChatService | null;
+  providerAuthBusy: ModelProviderAuth | ServerServiceKey | null;
   /// Last OAuth connect/disconnect error, if any.
   providerAuthError: string | null;
   /// Runs the browser OAuth flow to connect ChatGPT or OpenRouter.
@@ -75,6 +75,8 @@ interface ModelsViewProps {
   allowOpenRouterChat(allowed: boolean): void;
   /// The same for a direct service.
   allowDirectChat(service: DirectChatService, allowed: boolean): void;
+  /// Lets image or video generation run on OpenRouter (`service` is null) or a service key.
+  allowProviderMedia(service: ServerServiceKey | null, kind: "image" | "video", allowed: boolean): void;
   /// Whose Firecrawl key the user's chats use; null from an older server.
   firecrawl: FirecrawlIntegration | null;
   firecrawlBusy: boolean;
@@ -91,7 +93,7 @@ export function ModelsView(p: ModelsViewProps) {
   return <>
     <div className="dmuted dmodels-intro">Connect model providers, choose which model does each job, and control routing.</div>
     {!p.models.can_change && <div className="dmuted">Only the assistant's owner can change its models or providers.</div>}
-    {p.providerAuth && <ProviderAccounts openUsage={url => void invoke("open_url", { url })} status={p.providerAuth} busy={p.providerAuthBusy} error={p.providerAuthError} connect={p.connectProvider} disconnect={p.disconnectProvider} allowChat={p.allowOpenRouterChat} allowDirectChat={p.allowDirectChat} direct={p.directKeys} />}
+    {p.providerAuth && <ProviderAccounts openUsage={url => void invoke("open_url", { url })} status={p.providerAuth} busy={p.providerAuthBusy} error={p.providerAuthError} connect={p.connectProvider} disconnect={p.disconnectProvider} allowChat={p.allowOpenRouterChat} allowDirectChat={p.allowDirectChat} allowMedia={p.allowProviderMedia} direct={p.directKeys} />}
     {p.firecrawl && <OwnFirecrawlKey info={p.firecrawl} busy={p.firecrawlBusy} error={p.firecrawlError} save={p.setFirecrawl} />}
     <h3 className="dsec-title">What each job uses</h3>
     <div className="djobs-box"><div className="djobs">
@@ -133,6 +135,10 @@ export function ServiceKeys(p: {
   busy: ServerServiceKey | null;
   error: string | null;
   save(service: ServerServiceKey, apiKey: string | null): Promise<boolean>;
+  providerAuth?: ProviderAuthStatus | null;
+  providerAuthBusy?: ModelProviderAuth | ServerServiceKey | null;
+  allowDirectChat?: (service: DirectChatService, allowed: boolean) => void;
+  allowProviderMedia?: (service: ServerServiceKey | null, kind: "image" | "video", allowed: boolean) => void;
 }) {
   const byService = new Map(p.status.keys.map(entry => [entry.service, entry]));
 
@@ -144,11 +150,17 @@ export function ServiceKeys(p: {
         const entry = byService.get(meta.service);
         const configured = entry?.configured ?? false;
         const line = serverKeyLine(entry ?? null);
+        const providerMeta = MODEL_PROVIDER_SERVICES.find(item => item.service === meta.service) ?? null;
+        const footer = configured && p.status.can_change && providerMeta && p.providerAuth && p.allowDirectChat && p.allowProviderMedia
+          ? <ServiceModalitySwitches meta={providerMeta} status={p.providerAuth} idPrefix="key-"
+              disabled={p.busy !== null || (p.providerAuthBusy ?? null) !== null}
+              allowDirectChat={p.allowDirectChat} allowMedia={p.allowProviderMedia} />
+          : null;
 
         return <KeyRow key={meta.service} id={`key-${meta.service}`} name={meta.name} logo={meta.logo} label={`${meta.name} API key`} about={meta.about}
           line={meta.service === "firecrawl" && p.personalFirecrawl ? `${line} · Your chats use your personal key in Models` : line}
           placeholder={meta.placeholder} guide={meta.guide} configured={configured} canChange={p.status.can_change}
-          busy={p.busy === meta.service} locked={p.busy !== null} save={apiKey => p.save(meta.service, apiKey)} footer={null} />;
+          busy={p.busy === meta.service} locked={p.busy !== null} save={apiKey => p.save(meta.service, apiKey)} footer={footer} />;
       })}
       {p.error && <div className="derr djob-note" role="alert">{p.error}</div>}
     </div>

@@ -275,6 +275,20 @@ pub(super) async fn set_openrouter_chat(
     cx.app.set_openrouter_chat(&cx.user, allowed).await
 }
 
+/// The owner lets image or video generation run on OpenRouter or a service key, or turns it off.
+pub(super) async fn set_provider_media(
+    cx: Cx,
+    SetProviderMedia {
+        service,
+        kind,
+        allowed,
+    }: SetProviderMedia,
+) -> Reply<ProviderAuthStatus> {
+    cx.app
+        .set_provider_media(&cx.user, service, kind, allowed)
+        .await
+}
+
 /// Configurable server API keys (Firecrawl, ElevenLabs, Mistral, OpenAI, Google).
 pub(super) async fn get_server_keys(cx: Cx, _: GetServerKeys) -> Reply<ServerKeysStatus> {
     Ok(cx.app.server_keys_status(&cx.user).await?)

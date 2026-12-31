@@ -582,6 +582,24 @@ ffi_structs! {
         /// For video models, whether the first attached image is sent as `first_frame`.
         #[serde(default)]
         pub uses_first_frame: bool,
+        /// Maximum input reference area (`width * height`) accepted by the edit endpoint, when constrained.
+        #[serde(default)]
+        pub max_input_pixels: Option<u64>,
+        /// Minimum input reference edge in pixels required by the edit endpoint, when constrained.
+        #[serde(default)]
+        pub min_input_edge: Option<u32>,
+        /// Required pixel multiple for input width and height (`> 1` when constrained, such as `8` or `16`).
+        #[serde(default)]
+        pub input_divisor: Option<u32>,
+        /// Output resolution tiers accepted by the edit endpoint (such as `["1K", "2K", "4K"]`).
+        #[serde(default)]
+        pub resolutions: Vec<String>,
+        /// Supported aspect ratios for the edit endpoint (such as `["auto", "1:1", "4:3"]`).
+        #[serde(default)]
+        pub aspect_ratios: Vec<String>,
+        /// Native square crop tile sides in pixels supported by the edit endpoint, ascending up to `4096`.
+        #[serde(default)]
+        pub crop_tiers: Vec<u32>,
     }
 
     /// What a connected media model (`service:model`) charges per unit.
@@ -994,6 +1012,18 @@ wire_structs! {
         /// from a server from before `SetDirectChat`.
         #[serde(default)]
         pub direct_chat_off: Option<Vec<ServerServiceKey>>,
+        /// Whether image generation and editing may run on OpenRouter; `None` from an older server.
+        #[serde(default)]
+        pub openrouter_images: Option<bool>,
+        /// Whether video generation may run on OpenRouter; `None` from an older server.
+        #[serde(default)]
+        pub openrouter_video: Option<bool>,
+        /// The services the owner keeps image generation and editing off; `None` from an older server.
+        #[serde(default)]
+        pub images_off: Option<Vec<ServerServiceKey>>,
+        /// The services the owner keeps video generation off; `None` from an older server.
+        #[serde(default)]
+        pub video_off: Option<Vec<ServerServiceKey>>,
         /// Whether the caller may connect ChatGPT for their own chats, as every person may;
         /// `can_change` is about the server's OpenRouter.
         #[serde(default)]

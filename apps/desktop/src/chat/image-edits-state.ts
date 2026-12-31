@@ -22,6 +22,9 @@ export interface GeneratedMeta {
   prompt: string;
   model: string;
   lockedPixels: boolean;
+  cropEdit: boolean;
+  size: EditResolution | null;
+  editBoxes: readonly EditBox1000[];
   sources: readonly ImageInputRef[];
 }
 
@@ -35,12 +38,55 @@ function optNonNegInt(value: unknown): number | null {
     : null;
 }
 
+function parseBox1000(item: unknown): EditBox1000 | null {
+  if (!isRecord(item)) return null;
+  const ymin = optNonNegInt(item.ymin);
+  const xmin = optNonNegInt(item.xmin);
+  const ymax = optNonNegInt(item.ymax);
+  const xmax = optNonNegInt(item.xmax);
+  if (
+    ymin === null || xmin === null || ymax === null || xmax === null
+    || ymin >= ymax || xmin >= xmax || ymax > 1000 || xmax > 1000
+  ) {
+    return null;
+  }
+  return { ymin, xmin, ymax, xmax };
+}
+
+function extractBoxesFromPrompt(prompt: string): EditBox1000[] {
+  const out: EditBox1000[] = [];
+  const re = /\[\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*\]/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(prompt)) !== null && out.length < MAX_EDIT_BOXES) {
+    const parsed = parseBox1000({
+      ymin: Number(match[1]),
+      xmin: Number(match[2]),
+      ymax: Number(match[3]),
+      xmax: Number(match[4]),
+    });
+    if (parsed) out.push(parsed);
+  }
+  return out;
+}
+
 /// Narrows raw `SentImage.generated` data from Rust at the boundary.
 export function parseGeneratedMeta(raw: unknown): GeneratedMeta | null {
   if (!isRecord(raw)) return null;
   const prompt = typeof raw.prompt === "string" ? raw.prompt : "";
   const model = typeof raw.model === "string" ? raw.model : "";
   const lockedPixels = raw.locked_pixels === true;
+  const cropEdit = raw.crop_edit === true;
+  const size: EditResolution | null = isEditResolution(raw.size) ? raw.size : null;
+  const editBoxes: EditBox1000[] = [];
+  if (Array.isArray(raw.edit_boxes)) {
+    for (const item of raw.edit_boxes) {
+      const box = parseBox1000(item);
+      if (box && editBoxes.length < MAX_EDIT_BOXES) editBoxes.push(box);
+    }
+  }
+  if (editBoxes.length === 0 && lockedPixels) {
+    editBoxes.push(...extractBoxesFromPrompt(prompt));
+  }
   const sources: ImageInputRef[] = [];
 
   if (Array.isArray(raw.sources)) {
@@ -68,6 +114,9 @@ export function parseGeneratedMeta(raw: unknown): GeneratedMeta | null {
     prompt,
     model,
     lockedPixels,
+    cropEdit,
+    size,
+    editBoxes,
     sources,
     costUsd,
     inputTokens,
@@ -101,6 +150,9 @@ export type ChatPictureEntry =
       prompt: string;
       model: string;
       lockedPixels: boolean;
+      cropEdit?: boolean;
+      size?: EditResolution | null;
+      editBoxes?: readonly EditBox1000[];
       sources: readonly ImageInputRef[];
     };
 
@@ -116,6 +168,9 @@ export interface ImageIteration {
   prompt: string;
   model: string | null;
   lockedPixels: boolean;
+  cropEdit: boolean;
+  size: EditResolution | null;
+  editBoxes: readonly EditBox1000[];
   parentKey: string | null;
   fileId: string | null;
   viewerPic: ViewerPic;
@@ -250,6 +305,9 @@ export function analyzeIterations(entries: readonly ChatPictureEntry[]): Iterati
           totalTokens: null,
           model: null,
           lockedPixels: false,
+          cropEdit: false,
+          size: null,
+          editBoxes: [],
           parentKey,
           fileId: entry.fileId,
           viewerPic,
@@ -268,6 +326,9 @@ export function analyzeIterations(entries: readonly ChatPictureEntry[]): Iterati
         totalTokens: entry.totalTokens,
         model: entry.model || null,
         lockedPixels: entry.lockedPixels,
+        cropEdit: entry.cropEdit ?? false,
+        size: entry.size ?? null,
+        editBoxes: entry.editBoxes ?? [],
         parentKey,
         fileId: entry.file.id,
         viewerPic: {
@@ -958,9 +1019,145 @@ export interface ImageEditModelOption {
   readonly id: string;
   readonly label: string;
   readonly service: string;
+  readonly maxImages: number;
+  readonly maxInputPixels: number | null;
+  readonly minInputEdge: number | null;
+  readonly inputDivisor: number | null;
+  readonly resolutions: readonly EditResolution[];
+  readonly aspectRatios: readonly string[];
+  readonly cropTiers: readonly number[];
 }
 
 export const CUSTOM_MODEL_PICK = "__custom__";
+
+const DEFAULT_MAX_INPUT_PIXELS = 16_777_216;
+const MAX_STAGE_SIDE = 8192;
+
+export function isEditResolution(value: unknown): value is EditResolution {
+  return value === "512"
+    || value === "1K"
+    || value === "2K"
+    || value === "4K"
+    || value === "1024x1024";
+}
+
+function normalizeListedResolutions(raw: readonly string[]): EditResolution[] {
+  const mapped = new Set<EditResolution>();
+  for (const item of raw) {
+    const trimmed = item.trim();
+    if (trimmed === "512" || trimmed === "0.5K" || trimmed === "0.5k" || trimmed === "512px") {
+      mapped.add("512");
+    } else if (trimmed === "1K" || trimmed === "1k") {
+      mapped.add("1K");
+    } else if (trimmed === "2K" || trimmed === "2k") {
+      mapped.add("2K");
+    } else if (trimmed === "4K" || trimmed === "4k") {
+      mapped.add("4K");
+    } else if (trimmed === "1024x1024" || trimmed === "1024X1024") {
+      mapped.add("1024x1024");
+    }
+  }
+  const ordered: EditResolution[] = [];
+  for (const tier of ["512", "1K", "2K", "4K", "1024x1024"] as const) {
+    if (mapped.has(tier)) ordered.push(tier);
+  }
+  return ordered;
+}
+
+export function fallbackEditModelSpec(
+  id: string,
+  label?: string,
+  service?: string,
+): ImageEditModelOption {
+  const lower = id.trim().toLowerCase();
+  const resolvedLabel = label ?? shortModelLabel(id) ?? id;
+  const resolvedService = service ?? (
+    lower.startsWith("openrouter:") ? "OpenRouter"
+      : lower.startsWith("venice:") ? "Venice"
+        : lower.startsWith("google:") ? "Google AI"
+          : lower.startsWith("openai:") ? "OpenAI"
+            : lower.startsWith("fal:") ? "fal"
+              : lower.startsWith("kling:") ? "Kling"
+                : "Auto"
+  );
+
+  if (lower.startsWith("openai:") && lower.includes("dall-e-2")) {
+    return {
+      id,
+      label: resolvedLabel,
+      service: resolvedService,
+      maxImages: 1,
+      maxInputPixels: 1_048_576,
+      minInputEdge: null,
+      inputDivisor: null,
+      resolutions: ["1024x1024"],
+      aspectRatios: ["1:1"],
+      cropTiers: [256, 512, 1024],
+    };
+  }
+  if (lower.startsWith("openai:")) {
+    return {
+      id,
+      label: resolvedLabel,
+      service: resolvedService,
+      maxImages: 4,
+      maxInputPixels: DEFAULT_MAX_INPUT_PIXELS,
+      minInputEdge: null,
+      inputDivisor: null,
+      resolutions: ["1024x1024"],
+      aspectRatios: ["auto", "1:1", "3:2", "2:3"],
+      cropTiers: [1024],
+    };
+  }
+  if (lower.startsWith("fal:")) {
+    const twoK = lower.includes("qwen-image") || lower.includes("flux-2");
+    return {
+      id,
+      label: resolvedLabel,
+      service: resolvedService,
+      maxImages: 4,
+      maxInputPixels: DEFAULT_MAX_INPUT_PIXELS,
+      minInputEdge: null,
+      inputDivisor: null,
+      resolutions: [],
+      aspectRatios: ["auto"],
+      cropTiers: twoK ? [1024, 2048] : [512, 1024, 2048, 4096],
+    };
+  }
+  const cropTiers = lower.startsWith("openrouter:openai/gpt-image-")
+    || lower.includes("gemini-3.1-flash-lite")
+    || lower.includes("gemini-2.5-flash")
+    ? [1024]
+    : (lower.includes("gemini-3.1-flash-image")
+      ? [512, 1024, 2048, 4096]
+      : (lower.includes("qwen-image") || lower.includes("flux-2") || lower.includes("flux.2") || lower.includes("grok-imagine")
+        ? [1024, 2048]
+        : [1024, 2048, 4096]));
+  return {
+    id,
+    label: resolvedLabel,
+    service: resolvedService,
+    maxImages: lower.includes("flux-3") ? 10 : 4,
+    maxInputPixels: DEFAULT_MAX_INPUT_PIXELS,
+    minInputEdge: lower.includes("flux-3") ? 256 : null,
+    inputDivisor: null,
+    resolutions: ["1K", "2K", "4K"],
+    aspectRatios: ["auto"],
+    cropTiers,
+  };
+}
+
+export function resolveEditModelOption(
+  models: readonly ImageEditModelOption[],
+  modelId: string | null,
+): ImageEditModelOption {
+  if (modelId) {
+    const found = models.find(item => item.id === modelId);
+    if (found) return found;
+    return fallbackEditModelSpec(modelId);
+  }
+  return models[0] ?? fallbackEditModelSpec("openrouter:google/gemini-nano-banana-3", "Auto", "Auto");
+}
 
 const CURATED_EDIT_MODELS: readonly {
   serviceKey: "fal" | "venice" | "openrouter" | "google" | "open_ai" | "kling";
@@ -981,6 +1178,42 @@ const CURATED_EDIT_MODELS: readonly {
   { serviceKey: "openrouter", id: "openrouter:openai/gpt-image-2.5-flare", label: "GPT-Image 2.5", service: "OpenRouter" },
   { serviceKey: "kling", id: "kling:kling-4.0", label: "Kling 4.0", service: "Kling" },
 ];
+
+function listedEntryToEditOption(
+  editId: string,
+  entry: ListedMediaModel,
+): ImageEditModelOption {
+  const fallback = fallbackEditModelSpec(editId, entry.label, entry.service);
+  const resolutions = Array.isArray(entry.resolutions)
+    ? normalizeListedResolutions(entry.resolutions)
+    : fallback.resolutions;
+  const cropTiers = Array.isArray(entry.crop_tiers) && entry.crop_tiers.length > 0
+    ? [...entry.crop_tiers].filter(n => Number.isFinite(n) && n > 0).sort((a, b) => a - b)
+    : fallback.cropTiers;
+  const aspectRatios = Array.isArray(entry.aspect_ratios) && entry.aspect_ratios.length > 0
+    ? [...entry.aspect_ratios]
+    : fallback.aspectRatios;
+  return {
+    id: editId,
+    label: entry.label,
+    service: entry.service,
+    maxImages: typeof entry.max_images === "number" && entry.max_images > 0
+      ? entry.max_images
+      : fallback.maxImages,
+    maxInputPixels: typeof entry.max_input_pixels === "number" && entry.max_input_pixels > 0
+      ? entry.max_input_pixels
+      : fallback.maxInputPixels,
+    minInputEdge: typeof entry.min_input_edge === "number" && entry.min_input_edge > 0
+      ? entry.min_input_edge
+      : fallback.minInputEdge,
+    inputDivisor: typeof entry.input_divisor === "number" && entry.input_divisor > 1
+      ? entry.input_divisor
+      : fallback.inputDivisor,
+    resolutions,
+    aspectRatios,
+    cropTiers: cropTiers.length > 0 ? cropTiers : fallback.cropTiers,
+  };
+}
 
 /// Lists `service:model` edit choices backed by keys connected on the server, newest
 /// release first, falling back to curated defaults only for services without live catalog rows.
@@ -1012,7 +1245,7 @@ export function availableEditModels(
     const prev = byEditId.get(editId);
     if (!prev || (directEdit && !prev.directEdit) || (directEdit === prev.directEdit && created > prev.created)) {
       byEditId.set(editId, {
-        option: { id: editId, label: entry.label, service: entry.service },
+        option: listedEntryToEditOption(editId, entry),
         created,
         directEdit,
       });
@@ -1025,9 +1258,606 @@ export function availableEditModels(
 
   const fallbacks = CURATED_EDIT_MODELS
     .filter(item => !liveServices.has(item.serviceKey) && serviceAllowed(item.serviceKey))
-    .map(({ id, label, service }) => ({ id, label, service }));
+    .map(({ id, label, service }) => fallbackEditModelSpec(id, label, service));
 
   return [...live, ...fallbacks];
+}
+
+// ---------- Per-model live input frame & selection box limiting ----------
+
+export interface CropBoxLimit {
+  readonly maxTilePixelsSide: number;
+  readonly maxSpanU: number;
+  readonly maxSpanV: number;
+}
+
+export interface ModelInputFrame {
+  readonly kind: "crop" | "padded" | "scaled" | "native";
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+  readonly inputWidth: number;
+  readonly inputHeight: number;
+  readonly outputWidth: number;
+  readonly outputHeight: number;
+  readonly badge: string;
+  readonly detail: string;
+}
+
+export interface ModelCanvasConstraint {
+  readonly model: ImageEditModelOption;
+  readonly baseWidth: number;
+  readonly baseHeight: number;
+  readonly scope: EditScope;
+  readonly cropLimit: CropBoxLimit | null;
+  readonly frame: ModelInputFrame;
+}
+
+function maxModelCropSide(model: ImageEditModelOption): number {
+  const maxFromTiers = model.cropTiers.length > 0
+    ? Math.max(...model.cropTiers)
+    : 4096;
+  const maxFromPixels = model.maxInputPixels !== null && model.maxInputPixels > 0
+    ? Math.floor(Math.sqrt(model.maxInputPixels))
+    : 4096;
+  return Math.max(64, Math.min(4096, maxFromTiers, maxFromPixels));
+}
+
+export function computeCropBoxLimit(
+  model: ImageEditModelOption,
+  baseWidth: number,
+  baseHeight: number,
+  scope: EditScope,
+): CropBoxLimit | null {
+  if (scope !== "crop" || baseWidth <= 0 || baseHeight <= 0) return null;
+  const maxTilePixelsSide = maxModelCropSide(model);
+  return {
+    maxTilePixelsSide,
+    maxSpanU: Math.min(1, maxTilePixelsSide / baseWidth),
+    maxSpanV: Math.min(1, maxTilePixelsSide / baseHeight),
+  };
+}
+
+function unionUnitBounds(
+  boxes: readonly { left: number; top: number; width: number; height: number }[],
+): { minU: number; minV: number; maxU: number; maxV: number } | null {
+  if (boxes.length === 0) return null;
+  let minU = 1, minV = 1, maxU = 0, maxV = 0;
+  for (const b of boxes) {
+    if (b.left < minU) minU = b.left;
+    if (b.top < minV) minV = b.top;
+    if (b.left + b.width > maxU) maxU = b.left + b.width;
+    if (b.top + b.height > maxV) maxV = b.top + b.height;
+  }
+  return { minU, minV, maxU, maxV };
+}
+
+/// Clamps a newly dragged `[start, end]` box so its span (and union with `otherBoxes` in Crop mode)
+/// stays inside the selected model's maximum supported square tile.
+export function clampNewUnitBox(
+  start: readonly [number, number],
+  end: readonly [number, number],
+  limit: CropBoxLimit | null,
+  otherBoxes: readonly { left: number; top: number; width: number; height: number }[] = [],
+): { left: number; top: number; width: number; height: number } {
+  if (!limit) return normalizeUnitBox(start, end);
+  const su = clampUnit(start[0]);
+  const sv = clampUnit(start[1]);
+  let minAllowedU = Math.max(0, su - limit.maxSpanU);
+  let maxAllowedU = Math.min(1, su + limit.maxSpanU);
+  let minAllowedV = Math.max(0, sv - limit.maxSpanV);
+  let maxAllowedV = Math.min(1, sv + limit.maxSpanV);
+
+  const others = unionUnitBounds(otherBoxes);
+  if (others) {
+    const unionMinU = Math.max(0, others.maxU - limit.maxSpanU);
+    const unionMaxU = Math.min(1, others.minU + limit.maxSpanU);
+    if (unionMinU <= unionMaxU) {
+      minAllowedU = Math.max(minAllowedU, unionMinU);
+      maxAllowedU = Math.min(maxAllowedU, unionMaxU);
+    }
+    const unionMinV = Math.max(0, others.maxV - limit.maxSpanV);
+    const unionMaxV = Math.min(1, others.minV + limit.maxSpanV);
+    if (unionMinV <= unionMaxV) {
+      minAllowedV = Math.max(minAllowedV, unionMinV);
+      maxAllowedV = Math.min(maxAllowedV, unionMaxV);
+    }
+  }
+
+  const clampedStartU = Math.max(minAllowedU, Math.min(maxAllowedU, su));
+  const clampedStartV = Math.max(minAllowedV, Math.min(maxAllowedV, sv));
+  const clampedEndU = Math.max(minAllowedU, Math.min(maxAllowedU, clampUnit(end[0])));
+  const clampedEndV = Math.max(minAllowedV, Math.min(maxAllowedV, clampUnit(end[1])));
+  return normalizeUnitBox([clampedStartU, clampedStartV], [clampedEndU, clampedEndV]);
+}
+
+/// Clamps a single-click point box to the selected model's maximum supported square tile.
+export function createClampedPointRegion(
+  id: string,
+  u: number,
+  v: number,
+  color: RegionColor,
+  limit: CropBoxLimit | null,
+  otherBoxes: readonly { left: number; top: number; width: number; height: number }[] = [],
+  span = DEFAULT_POINT_SPAN,
+): ColorRegion {
+  if (!limit) return createPointRegion(id, u, v, color, span);
+  const w = Math.min(Math.max(0.05, Math.min(0.5, span)), limit.maxSpanU);
+  const h = Math.min(Math.max(0.05, Math.min(0.5, span)), limit.maxSpanV);
+  let minLeft = 0;
+  let maxLeft = Math.max(0, 1 - w);
+  let minTop = 0;
+  let maxTop = Math.max(0, 1 - h);
+  const others = unionUnitBounds(otherBoxes);
+  if (others) {
+    const uMin = Math.max(0, others.maxU - limit.maxSpanU);
+    const uMax = Math.min(maxLeft, others.minU + limit.maxSpanU - w);
+    if (uMin <= uMax) {
+      minLeft = uMin;
+      maxLeft = uMax;
+    }
+    const vMin = Math.max(0, others.maxV - limit.maxSpanV);
+    const vMax = Math.min(maxTop, others.minV + limit.maxSpanV - h);
+    if (vMin <= vMax) {
+      minTop = vMin;
+      maxTop = vMax;
+    }
+  }
+  const left = clampUnit(Math.min(maxLeft, Math.max(minLeft, u - w / 2)));
+  const top = clampUnit(Math.min(maxTop, Math.max(minTop, v - h / 2)));
+  return { id, color, left, top, width: w, height: h, note: "" };
+}
+
+/// Clamps an 8-way box resize handle drag to the selected model's maximum supported square tile.
+export function clampResizedUnitBox(
+  orig: { left: number; top: number; width: number; height: number },
+  dir: ResizeDir,
+  u: number,
+  v: number,
+  minSpan: number,
+  limit: CropBoxLimit | null,
+  otherBoxes: readonly { left: number; top: number; width: number; height: number }[] = [],
+): { left: number; top: number; width: number; height: number } {
+  const effectiveMinU = limit ? Math.min(minSpan, limit.maxSpanU) : minSpan;
+  const effectiveMinV = limit ? Math.min(minSpan, limit.maxSpanV) : minSpan;
+  const raw = resizeUnitBox(orig, dir, u, v, Math.min(effectiveMinU, effectiveMinV));
+  if (!limit) return raw;
+
+  const origRight = orig.left + orig.width;
+  const origBottom = orig.top + orig.height;
+  let { left, top, width, height } = raw;
+
+  if (width > limit.maxSpanU) {
+    width = limit.maxSpanU;
+    left = dir.includes("w") ? clampUnit(origRight - width) : orig.left;
+  }
+  if (height > limit.maxSpanV) {
+    height = limit.maxSpanV;
+    top = dir.includes("n") ? clampUnit(origBottom - height) : orig.top;
+  }
+
+  const others = unionUnitBounds(otherBoxes);
+  if (others) {
+    const minLeft = Math.max(0, others.maxU - limit.maxSpanU);
+    const maxRight = Math.min(1, others.minU + limit.maxSpanU);
+    if (minLeft < maxRight) {
+      if (left < minLeft) {
+        const right = left + width;
+        left = minLeft;
+        width = Math.max(effectiveMinU, right - left);
+      }
+      if (left + width > maxRight) {
+        width = Math.max(effectiveMinU, maxRight - left);
+      }
+    }
+    const minTop = Math.max(0, others.maxV - limit.maxSpanV);
+    const maxBottom = Math.min(1, others.minV + limit.maxSpanV);
+    if (minTop < maxBottom) {
+      if (top < minTop) {
+        const bottom = top + height;
+        top = minTop;
+        height = Math.max(effectiveMinV, bottom - top);
+      }
+      if (top + height > maxBottom) {
+        height = Math.max(effectiveMinV, maxBottom - top);
+      }
+    }
+  }
+
+  return { left, top, width, height };
+}
+
+export function clampMovedUnitPosition(
+  nextLeft: number,
+  nextTop: number,
+  width: number,
+  height: number,
+  limit: CropBoxLimit | null,
+  otherBoxes: readonly { left: number; top: number; width: number; height: number }[] = [],
+): { left: number; top: number } {
+  let minLeft = 0;
+  let maxLeft = Math.max(0, 1 - width);
+  let minTop = 0;
+  let maxTop = Math.max(0, 1 - height);
+  const others = limit ? unionUnitBounds(otherBoxes) : null;
+  if (limit && others) {
+    const uMin = Math.max(0, others.maxU - limit.maxSpanU);
+    const uMax = Math.min(maxLeft, others.minU + limit.maxSpanU - width);
+    if (uMin <= uMax) {
+      minLeft = uMin;
+      maxLeft = uMax;
+    }
+    const vMin = Math.max(0, others.maxV - limit.maxSpanV);
+    const vMax = Math.min(maxTop, others.minV + limit.maxSpanV - height);
+    if (vMin <= vMax) {
+      minTop = vMin;
+      maxTop = vMax;
+    }
+  }
+  return {
+    left: clampUnit(Math.min(maxLeft, Math.max(minLeft, nextLeft))),
+    top: clampUnit(Math.min(maxTop, Math.max(minTop, nextTop))),
+  };
+}
+
+/// Shrinks/clamps existing region boxes around their union midpoint whenever the user switches
+/// into `Crop` mode or picks a model with a smaller maximum crop tile side.
+export function clampHistoryToCropLimit(
+  history: HighlightHistory,
+  limit: CropBoxLimit | null,
+): HighlightHistory {
+  if (!limit || (history.regions.length === 0 && !history.marks.some(m => m.kind === "box"))) {
+    return history;
+  }
+  const allBoxes: { left: number; top: number; width: number; height: number }[] = [
+    ...history.regions,
+    ...history.marks.flatMap(m => m.kind === "box" ? [m] : []),
+  ];
+  const bounds = unionUnitBounds(allBoxes);
+  if (!bounds) return history;
+
+  const unionW = bounds.maxU - bounds.minU;
+  const unionH = bounds.maxV - bounds.minV;
+  if (unionW <= limit.maxSpanU + 1e-6 && unionH <= limit.maxSpanV + 1e-6) {
+    return history;
+  }
+
+  const scaleU = unionW > limit.maxSpanU ? limit.maxSpanU / unionW : 1;
+  const scaleV = unionH > limit.maxSpanV ? limit.maxSpanV / unionH : 1;
+  const centerU = (bounds.minU + bounds.maxU) / 2;
+  const centerV = (bounds.minV + bounds.maxV) / 2;
+  const minW = Math.min(0.04, limit.maxSpanU);
+  const minH = Math.min(0.04, limit.maxSpanV);
+
+  const transformBox = <T extends { left: number; top: number; width: number; height: number }>(box: T): T => {
+    const newW = Math.min(limit.maxSpanU, Math.max(minW, box.width * scaleU));
+    const newH = Math.min(limit.maxSpanV, Math.max(minH, box.height * scaleV));
+    const boxCenterU = centerU + ((box.left + box.width / 2) - centerU) * scaleU;
+    const boxCenterV = centerV + ((box.top + box.height / 2) - centerV) * scaleV;
+    const left = clampUnit(Math.min(1 - newW, Math.max(0, boxCenterU - newW / 2)));
+    const top = clampUnit(Math.min(1 - newH, Math.max(0, boxCenterV - newH / 2)));
+    return { ...box, left, top, width: newW, height: newH };
+  };
+
+  return {
+    ...history,
+    regions: history.regions.map(transformBox),
+    marks: history.marks.map(m => m.kind === "box" ? transformBox(m) : m),
+    past: pushSnapshot(history),
+    future: [],
+  };
+}
+
+function parseAspectPair(raw: string): readonly [number, number] | null {
+  const idx = raw.indexOf(":");
+  if (idx <= 0) return null;
+  const rw = Number(raw.slice(0, idx).trim());
+  const rh = Number(raw.slice(idx + 1).trim());
+  if (!Number.isInteger(rw) || !Number.isInteger(rh) || rw <= 0 || rh <= 0 || rw > 100 || rh > 100) {
+    return null;
+  }
+  return [rw, rh];
+}
+
+export interface AdaptedImageGeometry {
+  readonly contentWidth: number;
+  readonly contentHeight: number;
+  readonly canvasWidth: number;
+  readonly canvasHeight: number;
+  readonly padX: number;
+  readonly padY: number;
+  readonly matchedAspect: string | null;
+}
+
+/// Mirrors server `crop::compute_adapted_geometry` so the canvas preview shows exact adapted pixels.
+export function computeAdaptedImageGeometry(
+  widthRaw: number,
+  heightRaw: number,
+  model: ImageEditModelOption,
+): AdaptedImageGeometry {
+  const width = Math.max(1, Math.round(widthRaw));
+  const height = Math.max(1, Math.round(heightRaw));
+  const maxPx = Math.max(
+    1,
+    Math.min(DEFAULT_MAX_INPUT_PIXELS, model.maxInputPixels ?? DEFAULT_MAX_INPUT_PIXELS),
+  );
+
+  let scale = 1;
+  if (model.minInputEdge !== null && model.minInputEdge > 1) {
+    const minDim = Math.min(width, height);
+    if (minDim < model.minInputEdge) {
+      scale = model.minInputEdge / minDim;
+    }
+  }
+  const scaledArea = (width * scale) * (height * scale);
+  if (scaledArea > maxPx) {
+    scale *= Math.sqrt(maxPx / scaledArea);
+  }
+  const scaledSide = Math.max(width, height) * scale;
+  if (scaledSide > MAX_STAGE_SIDE) {
+    scale *= MAX_STAGE_SIDE / scaledSide;
+  }
+
+  let contentW = Math.max(1, Math.min(MAX_STAGE_SIDE, Math.round(width * scale)));
+  let contentH = Math.max(1, Math.min(MAX_STAGE_SIDE, Math.round(height * scale)));
+  while (contentW * contentH > maxPx) {
+    if (contentW >= contentH && contentW > 1) contentW -= 1;
+    else if (contentH > 1) contentH -= 1;
+    else break;
+  }
+
+  const allowsAuto = model.aspectRatios.length === 0
+    || model.aspectRatios.some(r => r.toLowerCase() === "auto");
+  const parsedRatios: { label: string; rw: number; rh: number }[] = [];
+  if (!allowsAuto) {
+    for (const raw of model.aspectRatios) {
+      const pair = parseAspectPair(raw);
+      if (pair) parsedRatios.push({ label: raw, rw: pair[0], rh: pair[1] });
+    }
+  }
+
+  let canvasW = contentW;
+  let canvasH = contentH;
+  let matchedAspect: string | null = null;
+
+  if (parsedRatios.length > 0) {
+    const cur = contentW / contentH;
+    let nearLabel: string | null = null;
+    let nearRel = Infinity;
+    for (const item of parsedRatios) {
+      const target = item.rw / item.rh;
+      const rel = Math.abs((cur - target) / target);
+      if (rel <= 0.02 && rel < nearRel) {
+        nearRel = rel;
+        nearLabel = item.label;
+      }
+    }
+
+    if (nearLabel !== null) {
+      matchedAspect = nearLabel;
+    } else {
+      let bestLabel = parsedRatios[0].label;
+      let bestW = contentW;
+      let bestH = contentH;
+      let bestArea = Infinity;
+
+      for (const item of parsedRatios) {
+        const target = item.rw / item.rh;
+        const cw = cur >= target ? contentW : Math.max(contentW, Math.round(contentH * target));
+        const ch = cur >= target ? Math.max(contentH, Math.round(contentW / target)) : contentH;
+        const area = cw * ch;
+        if (area < bestArea) {
+          bestArea = area;
+          bestLabel = item.label;
+          bestW = cw;
+          bestH = ch;
+        }
+      }
+
+      const paddedArea = bestW * bestH;
+      const maxDim = Math.max(bestW, bestH);
+      if (paddedArea > maxPx || maxDim > MAX_STAGE_SIDE) {
+        const shrink = Math.min(1, Math.sqrt(maxPx / paddedArea), MAX_STAGE_SIDE / maxDim);
+        contentW = Math.max(1, Math.floor(contentW * shrink));
+        contentH = Math.max(1, Math.floor(contentH * shrink));
+        bestW = Math.max(contentW, Math.floor(bestW * shrink));
+        bestH = Math.max(contentH, Math.floor(bestH * shrink));
+        while (bestW * bestH > maxPx) {
+          if (bestW >= bestH && bestW > 1) {
+            bestW -= 1;
+            contentW = Math.min(contentW, bestW);
+          } else if (bestH > 1) {
+            bestH -= 1;
+            contentH = Math.min(contentH, bestH);
+          } else {
+            break;
+          }
+        }
+      }
+      canvasW = bestW;
+      canvasH = bestH;
+      matchedAspect = bestLabel;
+    }
+  }
+
+  const div = model.inputDivisor;
+  if (div !== null && div > 1) {
+    const align = (v: number) => (v < div ? div : Math.floor(v / div) * div);
+    if (canvasW === contentW && canvasH === contentH) {
+      let aw = align(contentW);
+      let ah = align(contentH);
+      if (model.minInputEdge !== null) {
+        while (Math.min(aw, ah) < model.minInputEdge && (aw + div) * (ah + div) <= maxPx) {
+          if (aw < model.minInputEdge) aw += div;
+          if (ah < model.minInputEdge) ah += div;
+        }
+      }
+      contentW = aw;
+      contentH = ah;
+      canvasW = aw;
+      canvasH = ah;
+    } else {
+      canvasW = Math.max(div, align(canvasW));
+      canvasH = Math.max(div, align(canvasH));
+      contentW = Math.min(contentW, canvasW);
+      contentH = Math.min(contentH, canvasH);
+    }
+  }
+
+  return {
+    contentWidth: contentW,
+    contentHeight: contentH,
+    canvasWidth: canvasW,
+    canvasHeight: canvasH,
+    padX: Math.floor((canvasW - contentW) / 2),
+    padY: Math.floor((canvasH - contentH) / 2),
+    matchedAspect,
+  };
+}
+
+/// Computes the live model input frame (crop tile square in `Crop` mode, or adapted/padded/native
+/// input frame in `Lock rest` / `Whole` mode) for canvas feedback.
+export function computeModelInputFrame(
+  model: ImageEditModelOption,
+  baseWidth: number,
+  baseHeight: number,
+  scope: EditScope,
+  history: HighlightHistory,
+  draftBox: { left: number; top: number; width: number; height: number } | null = null,
+): ModelInputFrame {
+  const maxCrop = maxModelCropSide(model);
+  const boxes = [...collectEditBoxes(history)];
+  if (draftBox && draftBox.width > 0 && draftBox.height > 0) {
+    const draft1000 = unitRectToBox1000(draftBox);
+    if (draft1000) boxes.push(draft1000);
+  }
+
+  if (scope === "crop" && boxes.length > 0 && baseWidth > 0 && baseHeight > 0) {
+    const edge = (coord: number, side: number) => Math.floor((coord * side + 499) / 1000);
+    let minX = baseWidth, minY = baseHeight, maxX = 0, maxY = 0;
+    for (const b of boxes) {
+      const x0 = edge(b.xmin, baseWidth);
+      const y0 = edge(b.ymin, baseHeight);
+      const x1 = Math.max(x0 + 1, edge(b.xmax, baseWidth));
+      const y1 = Math.max(y0 + 1, edge(b.ymax, baseHeight));
+      if (x0 < minX) minX = x0;
+      if (y0 < minY) minY = y0;
+      if (x1 > maxX) maxX = x1;
+      if (y1 > maxY) maxY = y1;
+    }
+    const bw = Math.max(1, maxX - minX);
+    const bh = Math.max(1, maxY - minY);
+    const span = Math.max(bw, bh);
+    const padded = span + 2 * Math.ceil(span / 4);
+    const available = Math.min(baseWidth, baseHeight, maxCrop, 4096);
+    const sortedTiers = [...model.cropTiers].filter(t => t > 0).sort((a, b) => a - b);
+    const chooseTier = (minimum: number): number => {
+      const clampedMin = Math.max(model.minInputEdge ?? 1, minimum);
+      const hit = sortedTiers.find(side => side >= clampedMin && side <= available);
+      return hit ?? Math.min(available, Math.max(clampedMin, sortedTiers.at(-1) ?? available));
+    };
+    const side = span > Math.min(baseWidth, baseHeight)
+      ? padded
+      : chooseTier(Math.min(padded, available));
+    const tileW = Math.min(baseWidth, Math.max(bw, side));
+    const tileH = Math.min(baseHeight, Math.max(bh, side));
+    const tileX = Math.min(baseWidth - tileW, Math.max(0, minX - Math.floor((tileW - bw) / 2)));
+    const tileY = Math.min(baseHeight - tileH, Math.max(0, minY - Math.floor((tileH - bh) / 2)));
+    const capped = baseWidth > maxCrop || baseHeight > maxCrop;
+    return {
+      kind: "crop",
+      left: tileX / baseWidth,
+      top: tileY / baseHeight,
+      width: tileW / baseWidth,
+      height: tileH / baseHeight,
+      inputWidth: tileW,
+      inputHeight: tileH,
+      outputWidth: baseWidth,
+      outputHeight: baseHeight,
+      badge: capped ? `${tileW} × ${tileH} crop · max ${maxCrop}` : `${tileW} × ${tileH} crop`,
+      detail: `Sends a ${tileW} × ${tileH} px crop tile to ${model.label} (supports up to ${maxCrop} × ${maxCrop} px) and stitches it back into ${baseWidth} × ${baseHeight} px.`,
+    };
+  }
+
+  const geom = computeAdaptedImageGeometry(baseWidth, baseHeight, model);
+  const outW = scope === "lock" ? baseWidth : geom.contentWidth;
+  const outH = scope === "lock" ? baseHeight : geom.contentHeight;
+  const singleRefNote = model.maxImages === 1 ? " · 1 ref" : "";
+
+  if (geom.padX > 0 || geom.padY > 0) {
+    const ratioTag = geom.matchedAspect ?? "padded";
+    return {
+      kind: "padded",
+      left: -geom.padX / Math.max(1, geom.contentWidth),
+      top: -geom.padY / Math.max(1, geom.contentHeight),
+      width: geom.canvasWidth / Math.max(1, geom.contentWidth),
+      height: geom.canvasHeight / Math.max(1, geom.contentHeight),
+      inputWidth: geom.canvasWidth,
+      inputHeight: geom.canvasHeight,
+      outputWidth: baseWidth,
+      outputHeight: baseHeight,
+      badge: `${geom.canvasWidth} × ${geom.canvasHeight} input · ${ratioTag}${singleRefNote}`,
+      detail: `Adapts ${baseWidth} × ${baseHeight} px into a ${geom.canvasWidth} × ${geom.canvasHeight} px (${ratioTag}) frame for ${model.label}, then crops back to ${baseWidth} × ${baseHeight} px.`,
+    };
+  }
+
+  if (geom.canvasWidth !== baseWidth || geom.canvasHeight !== baseHeight) {
+    const maxPx = model.maxInputPixels ?? DEFAULT_MAX_INPUT_PIXELS;
+    const reason = baseWidth * baseHeight > maxPx
+      ? `${Math.max(1, Math.round(maxPx / 1_000_000))} MP max`
+      : (model.minInputEdge !== null && Math.min(baseWidth, baseHeight) < model.minInputEdge
+        ? `min ${model.minInputEdge} px`
+        : (model.inputDivisor !== null && model.inputDivisor > 1
+          ? `×${model.inputDivisor} aligned`
+          : "adapted"));
+    return {
+      kind: "scaled",
+      left: 0,
+      top: 0,
+      width: 1,
+      height: 1,
+      inputWidth: geom.canvasWidth,
+      inputHeight: geom.canvasHeight,
+      outputWidth: outW,
+      outputHeight: outH,
+      badge: `${geom.canvasWidth} × ${geom.canvasHeight} input · ${reason}${singleRefNote}`,
+      detail: scope === "lock"
+        ? `Adapts ${baseWidth} × ${baseHeight} px to ${geom.canvasWidth} × ${geom.canvasHeight} px (${reason}) for ${model.label} and composites locked pixels at full ${baseWidth} × ${baseHeight} px.`
+        : `Adapts ${baseWidth} × ${baseHeight} px to ${geom.canvasWidth} × ${geom.canvasHeight} px (${reason}) for ${model.label}.`,
+    };
+  }
+
+  return {
+    kind: "native",
+    left: 0,
+    top: 0,
+    width: 1,
+    height: 1,
+    inputWidth: baseWidth,
+    inputHeight: baseHeight,
+    outputWidth: baseWidth,
+    outputHeight: baseHeight,
+    badge: `${baseWidth} × ${baseHeight} px · max crop ${maxCrop}${singleRefNote}`,
+    detail: `Sends native ${baseWidth} × ${baseHeight} px to ${model.label}. Crop mode supports square tiles up to ${maxCrop} × ${maxCrop} px.`,
+  };
+}
+
+export function computeModelCanvasConstraint(
+  model: ImageEditModelOption,
+  baseSize: { width: number; height: number } | null,
+  scope: EditScope,
+  history: HighlightHistory,
+): ModelCanvasConstraint | null {
+  if (!baseSize || baseSize.width <= 0 || baseSize.height <= 0) return null;
+  return {
+    model,
+    baseWidth: baseSize.width,
+    baseHeight: baseSize.height,
+    scope,
+    cropLimit: computeCropBoxLimit(model, baseSize.width, baseSize.height, scope),
+    frame: computeModelInputFrame(model, baseSize.width, baseSize.height, scope, history),
+  };
 }
 
 // ---------- Positive Set-of-Mark prompt preparation ----------
@@ -1042,7 +1872,7 @@ export function guideAttachmentPlace(promptText: string): number | null {
 }
 
 export const EDIT_RESOLUTIONS = ["1K", "2K", "4K"] as const;
-export type EditResolution = typeof EDIT_RESOLUTIONS[number];
+export type EditResolution = "512" | "1K" | "2K" | "4K" | "1024x1024";
 
 export interface PreparedEditInput {
   readonly resolution: EditResolution | null;
@@ -1225,6 +2055,162 @@ export function prepareDirectImageEdit(input: PreparedEditInput): PreparedDirect
   };
 }
 
+export interface RetryColorBox {
+  readonly color: RegionColor;
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+  readonly note: string;
+}
+
+export interface PreparedVersionRetry {
+  readonly parent: ImageIteration;
+  readonly userMessage: string;
+  readonly modelPrompt: string;
+  readonly model: string | null;
+  readonly size: string | null;
+  readonly editBoxes: readonly EditBox1000[];
+  readonly cropEdit: boolean;
+  readonly guideBoxes: readonly RetryColorBox[];
+  readonly scope: EditScope;
+  readonly chips: readonly { key: string; label: string; colorStroke: string | null; text: string }[];
+}
+
+export function canRetryIteration(
+  group: IterationGroup | null,
+  item: ImageIteration | null,
+): boolean {
+  if (!group || !item || item.parentKey === null || !item.prompt.trim()) return false;
+  return group.iterations.some(candidate => candidate.key === item.parentKey);
+}
+
+/// Reconstructs an `EditImage` request from an existing version `item` so the user can right-click
+/// any generated version (`v1`, `v2`, ...) and retry that exact modification against its parent picture
+/// with another model.
+export function prepareIterationRetry(
+  group: IterationGroup,
+  item: ImageIteration,
+  chosenModelRaw: string | null,
+  parentMentionTag: string | null,
+  hasGuideImage: boolean,
+): PreparedVersionRetry | null {
+  if (item.parentKey === null || !item.prompt.trim()) return null;
+  const parent = group.iterations.find(candidate => candidate.key === item.parentKey) ?? null;
+  if (!parent) return null;
+
+  const chosenModel = chosenModelRaw?.trim() || null;
+  const size = item.size && !chosenModel?.startsWith("fal:")
+    ? (chosenModel?.startsWith("openai:") ? "1024x1024" : item.size)
+    : null;
+  const editBoxes = item.lockedPixels ? item.editBoxes : [];
+  const cropEdit = item.cropEdit && editBoxes.length > 0;
+  const scope: EditScope = cropEdit ? "crop" : (editBoxes.length > 0 ? "lock" : "full");
+
+  const lines = item.prompt.split("\n").map(line => line.trim()).filter(Boolean);
+  const parsedBoxSteps: { color: RegionColor; box: EditBox1000 | null; note: string }[] = [];
+  const parsedBrushSteps: { color: RegionColor; note: string }[] = [];
+
+  for (const line of lines) {
+    const boxHit = /^-\s*Inside the\s+([a-z]+)\s+box in image 2(?:\s*\[\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*\])?:\s*(.+)$/i.exec(line);
+    if (boxHit) {
+      const color = matchRegionColorName(boxHit[1]) ?? REGION_COLORS[0];
+      const box = boxHit[2] !== undefined
+        ? parseBox1000({
+            ymin: Number(boxHit[2]),
+            xmin: Number(boxHit[3]),
+            ymax: Number(boxHit[4]),
+            xmax: Number(boxHit[5]),
+          })
+        : null;
+      parsedBoxSteps.push({ color, box, note: boxHit[6].trim() });
+      continue;
+    }
+    const brushHit = /^-\s*Inside the\s+([a-z]+)\s+highlight in image 2:\s*(.+)$/i.exec(line);
+    if (brushHit) {
+      const color = matchRegionColorName(brushHit[1]) ?? REGION_COLORS[3];
+      parsedBrushSteps.push({ color, note: brushHit[2].trim() });
+    }
+  }
+
+  const guideBoxes: RetryColorBox[] = [];
+  for (let i = 0; i < parsedBoxSteps.length; i++) {
+    const step = parsedBoxSteps[i];
+    const resolvedBox = step.box ?? (parsedBoxSteps.length === item.editBoxes.length ? item.editBoxes[i] : null);
+    if (!resolvedBox) continue;
+    guideBoxes.push({
+      color: step.color,
+      left: clampUnit(resolvedBox.xmin / 1000),
+      top: clampUnit(resolvedBox.ymin / 1000),
+      width: clampUnit((resolvedBox.xmax - resolvedBox.xmin) / 1000),
+      height: clampUnit((resolvedBox.ymax - resolvedBox.ymin) / 1000),
+      note: step.note,
+    });
+  }
+
+  const userLines: string[] = [];
+  if (parentMentionTag) userLines.push(`Edit ${parentMentionTag}`);
+  if (parsedBoxSteps.length > 0 || parsedBrushSteps.length > 0) {
+    for (const step of parsedBoxSteps) {
+      userLines.push(`- ${step.color.label} box: ${step.note}`);
+    }
+    for (const step of parsedBrushSteps) {
+      userLines.push(`- ${step.color.label} highlight: ${step.note}`);
+    }
+  } else {
+    const summary = summarizeEditPrompt(item.prompt).trim();
+    if (summary) userLines.push(summary);
+  }
+
+  const needsGuide = guideAttachmentPlace(item.prompt) !== null;
+  let modelPrompt = item.prompt;
+  if (needsGuide && !hasGuideImage) {
+    const cleanTasks = [
+      ...parsedBoxSteps.map(step => step.note),
+      ...parsedBrushSteps.map(step => step.note),
+    ].filter(Boolean);
+    const fallbackTask = cleanTasks.length > 0
+      ? cleanTasks.join("; ")
+      : (summarizeEditPrompt(item.prompt).trim() || item.prompt.trim());
+    modelPrompt = `Edit image 1: ${fallbackTask}\nKeep all unrequested details, composition, and subjects identical to image 1.`;
+  }
+
+  const chips = parsedBoxSteps.length > 0 || parsedBrushSteps.length > 0
+    ? [
+        ...parsedBoxSteps.map((step, index) => ({
+          key: `retry-r:${index}`,
+          label: step.color.label,
+          colorStroke: step.color.stroke,
+          text: step.note,
+        })),
+        ...parsedBrushSteps.map((step, index) => ({
+          key: `retry-b:${index}`,
+          label: `${step.color.label} brush`,
+          colorStroke: step.color.stroke,
+          text: step.note,
+        })),
+      ]
+    : [{
+        key: "retry-whole",
+        label: item.badge,
+        colorStroke: null,
+        text: summarizeEditPrompt(item.prompt).trim() || item.prompt.trim(),
+      }];
+
+  return {
+    parent,
+    userMessage: userLines.join("\n"),
+    modelPrompt,
+    model: chosenModel,
+    size,
+    editBoxes,
+    cropEdit,
+    guideBoxes,
+    scope,
+    chips,
+  };
+}
+
 export interface DisplayedEditItem {
   readonly color: RegionColor | null;
   readonly text: string;
@@ -1325,6 +2311,7 @@ export interface ImageStudioSession {
   readonly attachedUrl: string | null;
   readonly companion: StudioCompanion | null;
   readonly chatSession: string | null;
+  readonly pendingRetryKey: string | null;
 }
 
 export interface ImageStudioState {
@@ -1340,6 +2327,7 @@ export interface OpenImageStudioInput {
   readonly attachedUrl?: string | null;
   readonly companion?: StudioCompanion | null;
   readonly chatSession: string | null;
+  readonly pendingRetryKey?: string | null;
 }
 
 let nextStudioKey = 1;
@@ -1365,10 +2353,22 @@ export function openImageStudio(input: OpenImageStudioInput): boolean {
       attachedUrl: input.attachedUrl ?? null,
       companion: input.companion ?? null,
       chatSession: input.chatSession,
+      pendingRetryKey: input.pendingRetryKey ?? null,
     },
     minimized: false,
   });
   return true;
+}
+
+export function clearImageStudioPendingRetry(): void {
+  const current = imageStudio.getState();
+  if (!current.session || current.session.pendingRetryKey === null) return;
+  imageStudio.setState({
+    session: {
+      ...current.session,
+      pendingRetryKey: null,
+    },
+  });
 }
 
 export function minimizeImageStudio(): void {
