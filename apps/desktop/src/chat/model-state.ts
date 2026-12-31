@@ -1,7 +1,7 @@
 // Per-chat model overrides and pure view-model helpers for the Beep-style
 // combined model and thinking picker in the composer.
 
-import { formatContext, formatInputCost, formatMediaPrice, isChatGptModel, pricePair, seconds, SHOWN, takesThinking, typedModel, vendorOf, type ListedModel, type MediaModelPrice, type ProviderAuthStatus, type ServerKeysStatus } from "../settings/models-state.ts";
+import { formatContext, formatInputCost, formatMediaPrice, isChatGptModel, isVeniceModel, pricePair, seconds, SHOWN, takesThinking, typedModel, vendorOf, type ListedModel, type MediaModelPrice, type ProviderAuthStatus, type ServerKeysStatus } from "../settings/models-state.ts";
 import { pickLabel, THINKING_PICKS, type ThinkingLevel } from "./thinking-state.ts";
 
 export const MAX_KLING_REFERENCES = 10;
@@ -78,7 +78,7 @@ export interface MediaReference {
 }
 
 /// Model provider or media mode shown in the model picker's left rail.
-export type ModelPickerProvider = "chat_gpt" | "open_router" | "images" | "video";
+export type ModelPickerProvider = "chat_gpt" | "open_router" | "venice" | "images" | "video";
 
 /// One entry in the model picker's left provider rail.
 export interface ProviderRailItem {
@@ -138,8 +138,9 @@ export function availableVideoModels(
 }
 
 /// Which provider serves `id`.
-export function providerOfModel(id: string): "chat_gpt" | "open_router" {
-  return isChatGptModel(id) ? "chat_gpt" : "open_router";
+export function providerOfModel(id: string): "chat_gpt" | "open_router" | "venice" {
+  if (isChatGptModel(id)) return "chat_gpt";
+  return isVeniceModel(id) ? "venice" : "open_router";
 }
 
 /// Providers and media modes shown in the model picker's left rail.
@@ -151,13 +152,15 @@ export function providerRailItems(
   allowMedia = true,
 ): readonly ProviderRailItem[] {
   const hasChatGpt = providerAuth ? providerAuth.chatgpt_connected : models.some(model => isChatGptModel(model.id));
-  const hasOpenRouter = providerAuth ? providerAuth.openrouter_connected && providerAuth.openrouter_chat !== false : models.some(model => !isChatGptModel(model.id));
+  const hasOpenRouter = providerAuth ? providerAuth.openrouter_connected && providerAuth.openrouter_chat !== false : models.some(model => providerOfModel(model.id) === "open_router");
+  const hasVenice = providerAuth ? providerAuth.venice_connected : models.some(model => isVeniceModel(model.id));
   const hasImages = allowMedia && (mediaPick?.kind === "image" || availableImageModels(providerAuth, serverKeys).length > 0);
   const hasVideo = allowMedia && (mediaPick?.kind === "video" || availableVideoModels(providerAuth, serverKeys).length > 0);
   const showMedia = allowMedia && (providerAuth !== null || serverKeys !== null);
   return [
     { id: "chat_gpt", label: "ChatGPT", enabled: hasChatGpt, section: "chat" },
     { id: "open_router", label: "OpenRouter", enabled: hasOpenRouter, section: "chat" },
+    ...(hasVenice ? [{ id: "venice" as const, label: "Venice", enabled: true, section: "chat" as const }] : []),
     ...(hasImages || showMedia ? [{ id: "images" as const, label: "Images", enabled: hasImages, section: "media" as const }] : []),
     ...(hasVideo || showMedia ? [{ id: "video" as const, label: "Video", enabled: hasVideo, section: "media" as const }] : []),
   ];
@@ -358,6 +361,7 @@ function duplicateNote(model: ListedModel, peers: readonly ListedModel[], search
   const mineIsChatGpt = isChatGptModel(model.id);
   const relevant = searching ? peers : peers.filter(peer => isChatGptModel(peer.id) === mineIsChatGpt);
   if (relevant.length <= 1) return "";
+  if (isVeniceModel(model.id)) return "Venice";
 
   const hasChatGpt = relevant.some(peer => isChatGptModel(peer.id));
   const hasOpenRouter = relevant.some(peer => !isChatGptModel(peer.id));
@@ -564,7 +568,7 @@ export function chatModelHeading(
   if (row?.kind === "image") return rows[index - 1]?.kind === "image" ? null : "Images";
   if (row?.kind === "video") return rows[index - 1]?.kind === "video" ? null : "Video";
   if (row?.kind !== "listed") return null;
-  if (provider === "chat_gpt") return null;
+  if (provider === "chat_gpt" || provider === "venice") return null;
   const group = isChatGptModel(row.model.id) ? "ChatGPT plan" : row.model.suggested ? "Recommended" : "All models";
   const before = rows[index - 1];
   const prev = before?.kind === "listed"
@@ -580,7 +584,9 @@ export function chatModelTooltip(row: ChatModelRow): string {
     case "normal_chat": return "Return to normal chat";
     case "image": return `Generate image with ${row.label} (${row.id})`;
     case "video": return `Generate video with ${row.label} (${row.id})`;
-    case "typed": return isChatGptModel(row.id) ? `Use ChatGPT model ${row.id}` : `Use custom OpenRouter id ${row.id}`;
+    case "typed":
+      if (isChatGptModel(row.id)) return `Use ChatGPT model ${row.id}`;
+      return isVeniceModel(row.id) ? `Use Venice model ${row.id}` : `Use custom OpenRouter id ${row.id}`;
     case "listed": {
       const details = [
         row.model.id,

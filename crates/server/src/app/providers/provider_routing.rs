@@ -5,7 +5,10 @@
 use crate::app::{App, TurnKind};
 use crate::{
     account::user::User,
-    agent::routing::{self, endpoints},
+    agent::{
+        routing::{self, endpoints},
+        venice,
+    },
     protocol::{
         ApiError, ModelEndpoint, ModelPrivacy, ModelPurpose, ModelUse, ProviderRouting,
         ProviderRoutingSettings, RoutedModel, RoutedModels,
@@ -94,7 +97,9 @@ impl App {
         };
         let mut routed: Vec<RoutedModel> = uses
             .into_iter()
-            .filter(|(_, _, model, _)| model.provider != flashmind::types::Provider::OpenAi)
+            .filter(|(_, _, model, _)| {
+                model.provider != flashmind::types::Provider::OpenAi && !venice::is_venice(model)
+            })
             .map(|(purpose, label, model, tools)| RoutedModel {
                 purpose,
                 label,

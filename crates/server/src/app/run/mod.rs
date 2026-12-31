@@ -15,8 +15,9 @@ mod turn;
 
 use crate::agent::provider::{
     CHATGPT_NOT_CONNECTED, MEMBER_NEEDS_CHATGPT, OPENROUTER_CHAT_OFF, OPENROUTER_NOT_CONNECTED,
-    OPENROUTER_NOT_SHARED,
+    OPENROUTER_NOT_SHARED, VENICE_NOT_CONNECTED, VENICE_NOT_SHARED,
 };
+use crate::agent::venice;
 use crate::apps::permissions;
 use crate::store::RunStatus;
 use crate::tools::{self, blocked};
@@ -188,6 +189,9 @@ fn provider_off(error: &str) -> Option<&'static str> {
         CHATGPT_NOT_CONNECTED,
         MEMBER_NEEDS_CHATGPT,
         OPENROUTER_NOT_SHARED,
+        VENICE_NOT_CONNECTED,
+        VENICE_NOT_SHARED,
+        venice::NOT_PRIVATE,
     ]
     .into_iter()
     .find(|refusal| error.contains(refusal))

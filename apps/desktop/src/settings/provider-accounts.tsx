@@ -1,7 +1,19 @@
 import { useState } from "react";
 import { MOBILE } from "../ui/platform.ts";
 import { Logo } from "./model-badge.tsx";
-import { canConnect, type ModelProviderAuth, type ProviderAuthStatus } from "./models-state.ts";
+import { KeyRow } from "./key-row.tsx";
+import { canConnect, serverKeyLine, type ModelProviderAuth, type ProviderAuthStatus, type ServerServiceKeyStatus } from "./models-state.ts";
+
+/// The server's Venice key, which its chat models, pictures and videos share.
+export interface VeniceKey {
+  entry: ServerServiceKeyStatus;
+  /// It is being saved or removed.
+  busy: boolean;
+  /// A server key is, so no other change starts.
+  locked: boolean;
+  error: string | null;
+  save(apiKey: string | null): Promise<boolean>;
+}
 
 export function ProviderAccounts(p: {
   openUsage(url: string): void;
@@ -12,17 +24,22 @@ export function ProviderAccounts(p: {
   disconnect(provider: ModelProviderAuth): void;
   /// Lets chat models run on OpenRouter, or keeps them off it.
   allowChat(allowed: boolean): void;
+  venice: VeniceKey | null;
 }) {
   const s = p.status;
   const [expanded, setExpanded] = useState<ModelProviderAuth | null>(null);
   const chatgptLabel = [s.chatgpt_email, s.chatgpt_plan ? `${s.chatgpt_plan} plan` : null].filter(Boolean).join(" · ");
 
-  /// Under the providers, on the desktop and the phone.
+  /// Under the sign-ins, on the desktop and the phone.
   const rest = <>
+    {p.venice && <KeyRow id="provider-venice" name="Venice" logo="venice" label="Venice API key" about="Private chat models, and pictures and videos"
+      line={serverKeyLine(p.venice.entry)} placeholder="Venice API key" guide={null} configured={p.venice.entry.configured} canChange
+      busy={p.venice.busy} locked={p.venice.locked} save={p.venice.save} />}
+    {p.venice?.error && <div className="derr djob-note" role="alert">{p.venice.error}</div>}
     {s.can_change && s.openrouter_connected && s.openrouter_chat !== null && <div className="dtoggle">
-      <span><b>Use OpenRouter for chat</b><small>{s.chatgpt_connected || !s.openrouter_chat
-        ? "Off: chat runs only on your ChatGPT plan"
-        : "Connect ChatGPT to turn this off"}</small></span>
+      <span><b>Use OpenRouter for chat</b><small>{!s.chatgpt_connected && s.openrouter_chat
+        ? "Connect ChatGPT to turn this off"
+        : s.venice_connected ? "Off: chat runs only on ChatGPT and Venice" : "Off: chat runs only on your ChatGPT plan"}</small></span>
       <button type="button" className="dswitch" role="switch" id="openrouter-chat" aria-label="Use OpenRouter for chat" aria-checked={s.openrouter_chat}
         disabled={p.busy !== null || (s.openrouter_chat && !s.chatgpt_connected)} onClick={() => p.allowChat(!s.openrouter_chat)} />
     </div>}

@@ -6,6 +6,7 @@ use crate::{
     agent::{
         forward::forward_llm,
         metering::{billed_user, current_work, with_work},
+        venice,
     },
     store::Store,
 };
@@ -46,7 +47,7 @@ forward_llm!(Routed {
         let work = current_work();
 
         Box::pin(async_stream::stream! {
-            if request.model.provider == Provider::OpenAi {
+            if request.model.provider == Provider::OpenAi || venice::is_venice(&request.model) {
                 request.provider_preferences = None;
             } else {
                 request.provider_preferences = resolve(

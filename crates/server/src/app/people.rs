@@ -99,7 +99,10 @@ impl App {
                 let on_openrouter = decision.on_openrouter().then_some(OPENROUTER);
                 on_openrouter.into_iter().chain(on_google).collect()
             }
-            SharedUse::ChatModels => openrouter.into_iter().collect(),
+            SharedUse::ChatModels => [openrouter, key(ServerServiceKey::Venice, "Venice")]
+                .into_iter()
+                .flatten()
+                .collect(),
             SharedUse::MemorySearch if !self.store.has_embedders() => Vec::new(),
             SharedUse::MemorySearch => [openrouter, openai, google].into_iter().flatten().collect(),
             SharedUse::Voice => [

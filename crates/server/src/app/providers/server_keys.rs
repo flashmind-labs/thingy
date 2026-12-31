@@ -478,8 +478,15 @@ impl App {
                 self.apply_google_key(google).await?;
                 self.catalog.clear();
             }
-            // The media tools read these on every turn; clear cached media prices when fal or Venice changes.
-            ServerServiceKey::Fal | ServerServiceKey::Venice => {
+            // The media tools read the key on every turn; the cached media prices do not.
+            ServerServiceKey::Fal => {
+                self.catalog.clear();
+            }
+            ServerServiceKey::Venice => {
+                if let Some(runtime) = &self.provider_auth {
+                    runtime.set_venice_key(self.server_keys.key(ServerServiceKey::Venice))?;
+                }
+
                 self.catalog.clear();
             }
             ServerServiceKey::Kling

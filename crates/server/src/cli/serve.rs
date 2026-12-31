@@ -182,7 +182,7 @@ pub async fn run(config_path: &Path) -> Result<()> {
         chatgpt_tokens,
     ));
     multi.set_openrouter_chat(store.openrouter_chat().await?);
-    let provider_auth = Arc::new(ProviderAuthRuntime::with_openrouter_state(
+    let provider_auth = ProviderAuthRuntime::with_openrouter_state(
         multi.clone(),
         openrouter_config_present,
         openrouter_source,
@@ -190,7 +190,10 @@ pub async fn run(config_path: &Path) -> Result<()> {
         config.routing.clone(),
         embedder_config,
         config.decision_model.clone(),
-    ));
+    );
+    // Before the first model list, which prices Venice's models.
+    provider_auth.set_venice_key(server_keys.key(ServerServiceKey::Venice))?;
+    let provider_auth = Arc::new(provider_auth);
 
     let cached = Arc::new(SharedCacheSessions::new(multi, &secret_key.public()));
     let metered = Arc::new(Metered::new(cached, store.clone()).await);

@@ -11,6 +11,7 @@ use crate::{
         decision::{DecisionModel, GOOGLE_DECISION_MODEL, NotADecisionModel},
         metering::billed_to,
         models::per_million,
+        venice,
     },
     cached::Cached,
     lock,
@@ -368,6 +369,8 @@ pub(crate) fn probe_failure(model: &Model, error: &str) -> String {
         let said = provider_message(error).unwrap_or_default();
         let vendor = if model.provider == Provider::OpenAi {
             "ChatGPT"
+        } else if venice::is_venice(model) {
+            "Venice"
         } else {
             "OpenRouter"
         };
@@ -420,16 +423,19 @@ impl From<TurnKind> for ModelUse {
     }
 }
 
-/// Wire/UI model id: `openai:<slug>` for ChatGPT plan models, `vendor/model` for OpenRouter.
+/// Wire/UI model id: `openai:<slug>` for ChatGPT plan models, `venice:<model>` for Venice,
+/// `vendor/model` for OpenRouter.
 pub(crate) fn display_model_id(model: &Model) -> String {
     match model.provider {
         Provider::OpenAi => format!("openai:{}", model.name()),
+        _ if venice::is_venice(model) => format!("{}{}", venice::MODEL_PREFIX, model.name()),
         _ => model.name().to_owned(),
     }
 }
 
 /// Parses a model id accepted by Settings and per-turn overrides:
 /// - `openai:<slug>` for ChatGPT plan usage
+/// - `venice:<model>` for Venice
 /// - `vendor/model` or `openrouter:vendor/model` for OpenRouter
 pub(crate) fn openrouter_model(id: &str) -> Result<Model, ApiError> {
     let id = id.trim();
@@ -444,6 +450,16 @@ pub(crate) fn openrouter_model(id: &str) -> Result<Model, ApiError> {
         return format!("openai:{slug}").parse().map_err(|_| {
             ApiError::bad_request(format!("\"{id}\" is not a valid ChatGPT model id"))
         });
+    }
+
+    if let Some(name) = id.strip_prefix(venice::MODEL_PREFIX) {
+        let invalid = || ApiError::bad_request(format!("\"{id}\" is not a valid Venice model id"));
+
+        if name.is_empty() || name.len() > 200 || name.contains([' ', '\t', '\n', ',']) {
+            return Err(invalid());
+        }
+
+        return id.parse().map_err(|_| invalid());
     }
 
     let id = id.strip_prefix("openrouter:").unwrap_or(id);
@@ -779,6 +795,10 @@ impl App {
                 .is_some_and(|auth| auth.multi.has_openrouter());
             let msg = if model.provider == Provider::OpenAi {
                 "ChatGPT is not connected. Connect ChatGPT in Settings > Models first."
+            } else if venice::is_venice(model) && user.is_member() {
+                "This server does not share Venice. Pick a ChatGPT model."
+            } else if venice::is_venice(model) {
+                "Venice is not connected. Add a Venice key in Settings > Models first."
             } else if user.is_member() {
                 "This server does not share OpenRouter. Pick a ChatGPT model."
             } else if kept_off {
@@ -807,6 +827,13 @@ impl App {
         if model.provider == Provider::OpenAi {
             return Err(ApiError::bad_request(format!(
                 "Your ChatGPT account does not list model \"{}\".",
+                model.name()
+            )));
+        }
+
+        if venice::is_venice(model) {
+            return Err(ApiError::bad_request(format!(
+                "Venice lists no private model \"{}\".",
                 model.name()
             )));
         }

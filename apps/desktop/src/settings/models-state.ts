@@ -129,6 +129,8 @@ export interface ProviderAuthStatus {
   embeddings_enabled: boolean;
   /// Whether chat and the other jobs on a chat model may run on OpenRouter; null from an older server.
   openrouter_chat: boolean | null;
+  /// Whether the user's chat models may run on Venice, with the server's key.
+  venice_connected: boolean;
   /// Whether the user may connect their own ChatGPT; false from an older server, where only
   /// `can_change` says it.
   can_connect_chatgpt: boolean;
@@ -150,6 +152,13 @@ export interface ServerServiceKeyStatus {
   configured: boolean;
   source: ServerKeySource;
   last4: string | null;
+}
+
+/// Where a server key stands, as its row says it.
+export function serverKeyLine(entry: ServerServiceKeyStatus | null): string {
+  if (!entry?.configured) return "Not configured";
+  const suffix = entry.last4 ? ` · ••••${entry.last4}` : "";
+  return `${entry.source === "config" ? "Connected via server config" : "Saved on server"}${suffix}`;
 }
 
 /// Configurable server API keys and whether the caller owns the server (ServerKeysStatus).
@@ -212,7 +221,7 @@ export const SERVER_KEY_META: readonly ServerKeyMeta[] = [
 /// Keys that only make pictures, videos and 3D models. An older server does not list them.
 export const MEDIA_KEY_META: readonly ServerKeyMeta[] = [
   { service: "fal", name: "fal", logo: "fal", about: "Pictures and videos", placeholder: "fal API key", guide: null },
-  { service: "venice", name: "Venice", logo: "venice", about: "Pictures and videos", placeholder: "Venice API key", guide: null },
+  { service: "venice", name: "Venice", logo: "venice", about: "Chat models, pictures and videos", placeholder: "Venice API key", guide: null },
   { service: "kling", name: "Kling", logo: "kling", about: "Pictures and videos", placeholder: "Kling bearer token", guide: null },
   { service: "zai", name: "Z.ai", logo: "zai", about: "Pictures", placeholder: "Z.ai API key", guide: null },
   { service: "meshy", name: "Meshy", logo: "meshy", about: "3D models", placeholder: "Meshy API key", guide: null },
@@ -223,19 +232,26 @@ export function isChatGptModel(id: string): boolean {
   return id.startsWith("openai:");
 }
 
+/// Whether `id` is a Venice model (`venice:<model>`).
+export function isVeniceModel(id: string): boolean {
+  return id.startsWith("venice:");
+}
+
 /// Whether `id` is a decision model on the server's own Google key (`google:<model>`).
 export function isGoogleKeyModel(id: string): boolean {
   return id.startsWith("google:");
 }
 
 /// Who serves `id`: the connected ChatGPT plan for `openai:` ids, the server's Google
-/// key for `google:` ones, else OpenRouter.
-export function providerLabel(id: string): "ChatGPT" | "Google" | "OpenRouter" {
+/// key for `google:` ones, Venice for `venice:` ones, else OpenRouter.
+export function providerLabel(id: string): "ChatGPT" | "Google" | "Venice" | "OpenRouter" {
   if (isChatGptModel(id)) return "ChatGPT";
+  if (isVeniceModel(id)) return "Venice";
   return isGoogleKeyModel(id) ? "Google" : "OpenRouter";
 }
 
-/// A model id typed in: an OpenRouter `vendor/model` or ChatGPT `openai:<slug>` id, or why it is not one.
+/// A model id typed in: an OpenRouter `vendor/model`, ChatGPT `openai:<slug>` or `venice:<model>`
+/// id, or why it is not one.
 export type TypedModel = { ok: true; id: string } | { ok: false; error: string };
 
 export function typedModel(text: string, allowDecision = false): TypedModel {
@@ -246,6 +262,7 @@ export function typedModel(text: string, allowDecision = false): TypedModel {
     if (!slug || /\s/.test(slug)) return { ok: false, error: `"${raw}" is not a valid ChatGPT model id, such as openai:gpt-6.2-sol.` };
     return { ok: true, id: raw };
   }
+  if (!allowDecision && /^venice:[^\s,]+$/.test(raw)) return { ok: true, id: raw };
   if (allowDecision && /^google:[^\s/]+$/.test(raw)) return { ok: true, id: raw };
   const id = raw.replace(/^openrouter:/, "");
   if (allowDecision && /^jev-\S+$/.test(id)) return { ok: true, id };

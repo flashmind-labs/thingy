@@ -73,6 +73,7 @@ export const SETTINGS: readonly SettingEntry[] = [
   page("models", ["ai models", "llm"]),
   row("models", "ChatGPT plan", ["openai account", "codex", "subscription"], ["ChatGPT plan", "Model providers"]),
   row("models", "OpenRouter", ["provider"], ["OpenRouter", "Model providers"]),
+  row("models", "Venice", ["provider", "private models"], ["Venice", "Model providers"]),
   row("models", "Use OpenRouter for chat", [], ["Use OpenRouter for chat", "OpenRouter"]),
   row("models", "Your own Firecrawl key", ["your own keys", "add your own API key"], ["Your own keys", "Firecrawl"]),
   ...MODEL_USES.map(job => row("models", `${job.title} model`, [`model for ${job.title}`, ...job.about ? [job.about] : []], [job.title, JOBS])),

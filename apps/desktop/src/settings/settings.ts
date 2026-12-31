@@ -11,6 +11,7 @@ import { ComputerView, GeneralView, VoiceView } from "./general-view.tsx";
 import { parseRecallSensitivity, RECALL_SENSITIVITY_EVENT, type RecallSensitivity } from "../chat/memory-preview.tsx";
 import { AppearanceView } from "./local-view.tsx";
 import { ModelsView, ServiceKeys, type ModelNote, type ModelTesting } from "./models-view.tsx";
+import type { VeniceKey } from "./provider-accounts.tsx";
 import { settingOf, type FirecrawlIntegration, type JobThinking, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModelChoices, type OwnerModels, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
 import type { LanguageCode, SpeakingLanguages } from "./speaking-state.ts";
 import { downloadsLater, type PhoneDictation, type PhoneDictationSaving, type SpeechLanguage } from "./phone-dictation-state.ts";
@@ -377,6 +378,7 @@ function mobileSubtitle(page: SettingsPage): string {
       const providers: string[] = [];
       if (SET.providerAuth?.chatgpt_connected) providers.push("ChatGPT");
       if (SET.providerAuth?.openrouter_connected) providers.push("OpenRouter");
+      if (SET.providerAuth?.venice_connected) providers.push("Venice");
       return providers.length ? providers.join(" · ") : "Providers, API keys & jobs";
     }
     case "instructions":
@@ -793,6 +795,7 @@ function localView(kind: LocalView): ReactNode {
       connectProvider: (provider: ModelProviderAuth) => void runProviderAuth("connect_provider_auth", provider),
       disconnectProvider: (provider: ModelProviderAuth) => void runProviderAuth("disconnect_provider_auth", provider),
       allowOpenRouterChat: (allowed: boolean) => void changeProviders("open_router", "set_openrouter_chat", { allowed }),
+      veniceKey: veniceKey(),
       firecrawl: SET.firecrawl, firecrawlBusy, firecrawlError, setFirecrawl: saveFirecrawl,
     }) : null;
     case "apps": return createElement(AppsOverview, { apps: A.apps, servers: A.servers, open: () => setAway("apps", renderApps) });
@@ -1181,6 +1184,16 @@ async function saveServerKey(service: ServerServiceKey, apiKey: string | null): 
     serverKeyBusy = null;
     redrawSettings();
   }
+}
+
+/// Venice's row among the model providers; only the server's owner gets its key.
+function veniceKey(): VeniceKey | null {
+  const entry = SET.serverKeys?.can_change ? SET.serverKeys.keys.find(key => key.service === "venice") : null;
+  if (!entry) return null;
+  return {
+    entry, busy: serverKeyBusy === "venice", locked: serverKeyBusy !== null, error: serverKeyError,
+    save: apiKey => saveServerKey("venice", apiKey),
+  };
 }
 
 let firecrawlBusy = false, firecrawlError: string | null = null;

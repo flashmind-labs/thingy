@@ -1,14 +1,14 @@
-import { ProviderAccounts } from "./provider-accounts.tsx";
+import { KeyRow } from "./key-row.tsx";
+import { ProviderAccounts, type VeniceKey } from "./provider-accounts.tsx";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Combo, type ComboAfterPick } from "./combo-view.tsx";
 import { OpenRouterRouting } from "./providers-view.tsx";
 import { type ProviderRoutingSettings, type RoutedModels } from "./providers-state.ts";
 import { invoke } from "../ui/tauri.ts";
-import { MOBILE } from "../ui/platform.ts";
-import { Badge, Logo } from "./model-badge.tsx";
+import { Badge } from "./model-badge.tsx";
 import { CAP_CHOICES, capLabel, compactionNote, parseCap, parsePercent, PERCENT_CHOICES, type CompactionSettings, type Parsed } from "./compaction-state.ts";
 import { embeddingProvider, litModel, modelDimensions, modelLabel, modelPrice, moveView, pickerLocked, pickFor, searchModels, type EmbeddingModelChoice, type EmbeddingSettings } from "./embedding-state.ts";
-import { MEDIA_KEY_META, currentModel, defaultLabel, picksThinking, providerLabel, type JobThinking, type KeyGuide, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, testLine, SERVER_KEY_META, firecrawlLine, type FirecrawlIntegration, type ListedModel, type MakerLogo, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
+import { MEDIA_KEY_META, currentModel, defaultLabel, picksThinking, providerLabel, type JobThinking, formatContext, groupHeading, isCurrent, jobModelsKey, optionKey, pickableUses, settingOf, optionModel, pickerOptions, pricePair, seconds, testLine, SERVER_KEY_META, serverKeyLine, firecrawlLine, type FirecrawlIntegration, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModels, type PickerOption, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
 
 /// A job's thinking menu, loaded on its own, as react-aria needs a DOM.
 const Explained = lazy(() => import("./explained.tsx"));
@@ -59,6 +59,8 @@ interface ModelsViewProps {
   pickEmbedding(model: string | null): void;
   /// Starts a failed move again.
   retryEmbedding(): void;
+  /// The server's Venice key; null unless the user owns a server that takes one.
+  veniceKey: VeniceKey | null;
   /// Connected status of ChatGPT plan usage and OpenRouter; null from an older server.
   providerAuth: ProviderAuthStatus | null;
   /// Which provider OAuth action is currently in flight, if any.
@@ -79,7 +81,7 @@ interface ModelsViewProps {
   setFirecrawl(apiKey: string | null): Promise<boolean>;
 }
 
-/// Settings > Models: connected providers (ChatGPT plan usage and OpenRouter),
+/// Settings > Models: connected providers (ChatGPT plan usage, OpenRouter and Venice),
 /// what each job uses, and which hosts may run OpenRouter models.
 export function ModelsView(p: ModelsViewProps) {
   const routed = useRouted(p.models, p.embedding);
@@ -87,7 +89,7 @@ export function ModelsView(p: ModelsViewProps) {
   return <>
     <div className="dmuted dmodels-intro">Connect ChatGPT or OpenRouter, choose which model does each job, and control routing.</div>
     {!p.models.can_change && <div className="dmuted">Only the assistant's owner can change its models or providers.</div>}
-    {p.providerAuth && <ProviderAccounts openUsage={url => void invoke("open_url", { url })} status={p.providerAuth} busy={p.providerAuthBusy} error={p.providerAuthError} connect={p.connectProvider} disconnect={p.disconnectProvider} allowChat={p.allowOpenRouterChat} />}
+    {p.providerAuth && <ProviderAccounts openUsage={url => void invoke("open_url", { url })} status={p.providerAuth} busy={p.providerAuthBusy} error={p.providerAuthError} connect={p.connectProvider} disconnect={p.disconnectProvider} allowChat={p.allowOpenRouterChat} venice={p.veniceKey} />}
     {p.firecrawl && <OwnFirecrawlKey info={p.firecrawl} busy={p.firecrawlBusy} error={p.firecrawlError} save={p.setFirecrawl} />}
     <h3 className="dsec-title">What each job uses</h3>
     <div className="djobs-box"><div className="djobs">
@@ -139,10 +141,7 @@ export function ServiceKeys(p: {
       {[...SERVER_KEY_META, ...MEDIA_KEY_META.filter(meta => byService.has(meta.service))].map(meta => {
         const entry = byService.get(meta.service);
         const configured = entry?.configured ?? false;
-        const suffix = entry?.last4 ? ` · ••••${entry.last4}` : "";
-        const line = configured
-          ? `${entry?.source === "config" ? "Connected via server config" : "Saved on server"}${suffix}`
-          : "Not configured";
+        const line = serverKeyLine(entry ?? null);
 
         return <KeyRow key={meta.service} id={`key-${meta.service}`} name={meta.name} logo={meta.logo} label={`${meta.name} API key`} about={meta.about}
           line={meta.service === "firecrawl" && p.personalFirecrawl ? `${line} · Your chats use your personal key in Models` : line}
@@ -164,110 +163,6 @@ function OwnFirecrawlKey(p: { info: FirecrawlIntegration; busy: boolean; error: 
       {p.error && <div className="derr djob-note" role="alert">{p.error}</div>}
     </div>
   </>;
-}
-
-/// One API key: what it is for, whether it is set, and a form to add, replace or remove it.
-function KeyRow(p: {
-  /// Starts the ids of the row's controls.
-  id: string;
-  name: string;
-  logo: MakerLogo;
-  /// Names the box the key is typed in.
-  label: string;
-  about: string;
-  line: string;
-  placeholder: string;
-  guide: KeyGuide | null;
-  configured: boolean;
-  canChange: boolean;
-  /// This key is being saved or removed.
-  busy: boolean;
-  /// A key of the same section is, so no other change starts.
-  locked: boolean;
-  save(apiKey: string | null): Promise<boolean>;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
-  const editing = p.canChange && draft !== null;
-
-  const submit = async () => {
-    const key = (draft ?? "").trim();
-    if (key && await p.save(key)) setDraft(null);
-  };
-
-  const edit = editing && <>
-    {p.guide && <KeySteps guide={p.guide} />}
-    <form className="dkey-edit" onSubmit={event => { event.preventDefault(); void submit(); }}>
-      <input
-        type="password"
-        className="dinput-sm"
-        id={`${p.id}-input`}
-        aria-label={p.label}
-        placeholder={p.placeholder}
-        autoComplete="off"
-        spellCheck={false}
-        autoFocus
-        disabled={p.busy}
-        value={draft}
-        onChange={event => setDraft(event.currentTarget.value)}
-      />
-      <button type="submit" className={`dbtn${MOBILE ? " pri" : ""} small`} id={`${p.id}-save`} disabled={p.locked || !draft.trim()}>{p.busy ? "Saving…" : "Save"}</button>
-      <button type="button" className="dbtn quiet small" disabled={p.busy} onClick={() => setDraft(null)}>Cancel</button>
-    </form>
-  </>;
-
-  if (MOBILE) {
-    const expanded = open || editing;
-    const statusText = p.configured
-      ? (p.line.includes("····") || p.line.includes("••••") ? p.line.slice(p.line.lastIndexOf("·") + 1).trim() : "Connected")
-      : "Not set";
-    return <div className="dprovider-m" role="group" aria-label={p.name}>
-      <button type="button" className="dprovider-mhead" aria-expanded={expanded} onClick={() => setOpen(cur => !cur)}>
-        <Logo logo={p.logo} />
-        <span className="dprovider-mname">{p.name}</span>
-        <span className={`dprovider-mpill${p.configured ? " on" : ""}`}>
-          <span className="dprovider-mdot" />
-          {statusText}
-        </span>
-        <svg className={`dprovider-mchev${expanded ? " open" : ""}`} width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6" /></svg>
-      </button>
-      {expanded && <div className="dprovider-mbody">
-        <div className="djob-about">{p.about}</div>
-        <div className="djob-h">{p.line}</div>
-        {p.canChange && !editing && <div className="dprovider-macts">
-          {p.configured ? <>
-            <button type="button" className="dbtn small" id={`${p.id}-replace`} disabled={p.locked} onClick={() => setDraft("")}>Replace key</button>
-            <button type="button" className="dbtn quiet small" id={`${p.id}-remove`} disabled={p.locked} onClick={() => void p.save(null)}>{p.busy ? "Removing…" : "Disconnect"}</button>
-          </> : <button type="button" className="dbtn pri small" id={`${p.id}-add`} disabled={p.locked} onClick={() => setDraft("")}>Add key</button>}
-        </div>}
-        {edit}
-      </div>}
-    </div>;
-  }
-
-  return <div className="dprovider" role="group" aria-label={p.name}>
-    <Logo logo={p.logo} />
-    <div className="djob-text">
-      <div className="djob-k">{p.name}</div>
-      <div className="djob-about">{p.about}</div>
-      <div className="djob-h">{p.line}</div>
-    </div>
-    {p.canChange && !editing && <div className="dprovider-actions">
-      {p.configured ? <>
-        <button type="button" className="dbtn quiet small" id={`${p.id}-replace`} disabled={p.locked} onClick={() => setDraft("")}>Replace</button>
-        <button type="button" className="dbtn quiet small" id={`${p.id}-remove`} disabled={p.locked} onClick={() => void p.save(null)}>{p.busy ? "Removing…" : "Disconnect"}</button>
-      </> : <button type="button" className="dbtn small" id={`${p.id}-add`} disabled={p.locked} onClick={() => setDraft("")}>Add key</button>}
-    </div>}
-    {edit}
-  </div>;
-}
-
-/// How to get a key, step by step, with a button to the page that makes one.
-function KeySteps({ guide }: { guide: KeyGuide }) {
-  return <div className="dkey-steps">
-    <ol>{guide.steps.map(step => <li key={step}>{step}</li>)}</ol>
-    <button type="button" className="dbtn small" onClick={() => void invoke("open_url", { url: guide.url })}>{guide.open}</button>
-  </div>;
 }
 
 /// The jobs and their models, read again when a pick changes one. A server too old

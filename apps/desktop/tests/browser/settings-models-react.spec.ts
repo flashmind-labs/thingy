@@ -77,6 +77,7 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
       { service: "eleven_labs", configured: false, source: "none" },
       { service: "mistral", configured: false, source: "none" },
       { service: "open_ai", configured: false, source: "none" },
+      { service: "venice", configured: false, source: "none" },
       { service: "kling", configured: false, source: "none" },
     ],
   };
@@ -87,6 +88,7 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
       { service: "eleven_labs", configured: true, source: "saved" },
       { service: "mistral", configured: false, source: "none" },
       { service: "open_ai", configured: false, source: "none" },
+      { service: "venice", configured: false, source: "none" },
       { service: "kling", configured: false, source: "none" },
     ],
   };
@@ -106,7 +108,7 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
     disconnect_provider_auth: disconnectedAuth,
     server_keys: serverKeys,
     firecrawl_integration: { user_key: true, server_key: true, last4: "test" },
-    set_server_key: savedKeys,
+    set_server_key: { ...serverKeys, keys: serverKeys.keys.map(key => key.service === "venice" ? { ...key, configured: true, source: "saved" } : key) },
   });
   const sheet = await openSettings(page);
   await sheet.getByRole("button", { name: /^Models/ }).click();
@@ -127,6 +129,18 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
   )).toEqual([{ provider: "open_router" }]);
   await expect(orRow.getByRole("button", { name: "Connect with OpenRouter" })).toBeVisible();
 
+  // Venice sits with the model providers, on the key its pictures and videos use.
+  const venice = sheet.getByRole("group", { name: "Venice", exact: true });
+  await expect(venice).toContainText("Not configured");
+  await venice.getByRole("button", { name: "Add key" }).click();
+  await venice.getByLabel("Venice API key").fill("venice-secret-test");
+  await venice.getByRole("button", { name: "Save" }).click();
+  await expect.poll(() => page.evaluate(() =>
+    window.__navigation.calls().filter(c => c.command === "set_server_key").map(c => c.args),
+  )).toEqual([{ service: "venice", apiKey: "venice-secret-test" }]);
+  await expect(venice).toContainText("Saved on server");
+  await page.evaluate(keys => window.__navigation.respond("set_server_key", keys), savedKeys);
+
   await expect(sheet).toContainText("Your key ••••test");
   await expect(sheet).not.toContainText("Shared API keys");
   await sheet.getByRole("button", { name: "Thingy server", exact: true }).click();
@@ -146,7 +160,7 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
   await elRow.getByRole("button", { name: "Save" }).click();
   await expect.poll(() => page.evaluate(() =>
     window.__navigation.calls().filter(c => c.command === "set_server_key").map(c => c.args),
-  )).toEqual([{ service: "eleven_labs", apiKey: "xi-secret-test" }]);
+  )).toContainEqual({ service: "eleven_labs", apiKey: "xi-secret-test" });
   await expect(elRow).toContainText("Saved on server");
 });
 
@@ -165,6 +179,7 @@ test.describe("mobile", () => {
       openrouter_source: "config",
       embeddings_enabled: true,
       openrouter_chat: false,
+      venice_connected: true,
     };
     const serverKeys = {
       can_change: true,
@@ -190,6 +205,9 @@ test.describe("mobile", () => {
     });
     await page.locator(".cc-menu-btn").click();
     const sheet = await openSettings(page);
+    await sheet.getByRole("button", { name: /^Models/ }).click();
+    await expect(sheet).toContainText("Off: chat runs only on ChatGPT and Venice");
+    await sheet.getByRole("button", { name: "Back to Settings" }).click();
     await sheet.locator('[data-goto="devices"]').click();
     const firecrawlHead = sheet.getByRole("group", { name: "Firecrawl" }).locator(".dprovider-mhead");
     await expect(firecrawlHead).toBeVisible();

@@ -475,7 +475,7 @@ test("composer selects video models across providers for text-to-video and attac
     status: { link: "linked", signed_out: false, server: true, live: false, session: null },
     owner_models: owner,
     owner_model_choices: {
-      models: [],
+      models: [{ id: "venice:quiet-model", name: "Venice: Quiet Model", context_length: 65536, input_price: 0.1, output_price: 0.4, images: false, audio: false, suggested: false, first_token_ms: null, reasoning: false }],
       decision_models: [],
       media_prices: [
         { id: "openrouter:google/veo-3.1-fast", usd: 0.1, unit: "second" },
@@ -493,6 +493,7 @@ test("composer selects video models across providers for text-to-video and attac
       openrouter_source: "config",
       embeddings_enabled: true,
       openrouter_chat: true,
+      venice_connected: true,
     },
     server_keys: {
       can_change: true,
@@ -532,6 +533,8 @@ test("composer selects video models across providers for text-to-video and attac
   const dialog = page.getByRole("dialog", { name: "Provider, model and thinking" });
   await expect(dialog.locator(".dmodel-rail .dmodel-sep")).toHaveCount(1);
   await expect(dialog.getByRole("button", { name: "Kling" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Venice", exact: true }).click();
+  await expect(dialog.getByRole("option", { name: /Quiet Model/ })).toBeVisible();
   await dialog.getByRole("button", { name: "Video" }).click();
   await expect(dialog.getByRole("radiogroup", { name: "Thinking" })).toHaveCount(0);
   await expect(dialog.getByRole("option", { name: /Veo 3\.1 Fast.*OpenRouter/ })).toContainText("$0.10/s · OpenRouter");

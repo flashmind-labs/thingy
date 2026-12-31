@@ -14,6 +14,7 @@ use crate::{
         },
         decision::{DecisionKeys, DecisionTool},
         provider::{CHATGPT_MODEL_PREFIX, MultiProvider},
+        venice::{self, VeniceChat},
     },
     memory::memories::embeddings::{EmbedderConfig, Embedders},
     protocol::{
@@ -47,6 +48,7 @@ pub struct ProviderAuthRuntime {
     pub chatgpt_endpoints: chatgpt::Endpoints,
     pub openrouter_authorize_url: String,
     pub openrouter_exchange_url: String,
+    pub(crate) venice_url: String,
     pending: PendingFlows,
     /// The model unpicked jobs of each person on ChatGPT alone run on.
     chatgpt_default_model: RwLock<HashMap<Seat, Model>>,
@@ -79,6 +81,7 @@ impl ProviderAuthRuntime {
             chatgpt_endpoints: chatgpt::Endpoints::default(),
             openrouter_authorize_url: openrouter::AUTHORIZE_URL.to_owned(),
             openrouter_exchange_url: openrouter::EXCHANGE_URL.to_owned(),
+            venice_url: venice::default_url().to_owned(),
             pending: PendingFlows::default(),
             chatgpt_default_model: RwLock::default(),
             http,
@@ -96,6 +99,22 @@ impl ProviderAuthRuntime {
         self.openrouter_authorize_url = openrouter_authorize_url;
         self.openrouter_exchange_url = openrouter_exchange_url;
         self
+    }
+
+    /// Overrides Venice's API address for integration tests.
+    pub fn with_venice_url(mut self, venice_url: String) -> Self {
+        self.venice_url = venice_url;
+        self
+    }
+
+    /// Puts Venice on `key` for chats, or takes it off when there is none.
+    pub fn set_venice_key(&self, key: Option<SecretString>) -> Result<()> {
+        let provider = key
+            .map(|key| VeniceChat::connect(&key, &self.venice_url))
+            .transpose()?
+            .map(|provider| Arc::new(provider) as Arc<dyn LlmProvider>);
+        self.multi.set_venice(provider);
+        Ok(())
     }
 
     fn chatgpt_default_model(&self, seat: &Seat) -> Option<Model> {
@@ -240,6 +259,7 @@ impl App {
                 openrouter_source: OpenRouterAuthSource::Config,
                 embeddings_enabled: self.store.embeds_for(user.id()),
                 openrouter_chat: None,
+                venice_connected: false,
                 can_connect_chatgpt: false,
             });
         };
@@ -271,6 +291,7 @@ impl App {
             openrouter_source,
             embeddings_enabled: self.store.embeds_for(user.id()),
             openrouter_chat: Some(runtime.multi.openrouter_chat()),
+            venice_connected: runtime.multi.chats_on_venice(&seat),
             can_connect_chatgpt: true,
         })
     }
@@ -643,6 +664,7 @@ impl App {
 
         match model.provider {
             Provider::OpenAi => runtime.multi.has_chatgpt(&seat),
+            _ if venice::is_venice(model) => runtime.multi.chats_on_venice(&seat),
             _ => runtime.multi.chats_on_openrouter(&seat),
         }
     }

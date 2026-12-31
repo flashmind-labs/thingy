@@ -1,6 +1,10 @@
 //! People the admin invites: their own accounts, what is shared with them, and losing access.
 
 use async_trait::async_trait;
+use axum::{
+    Json, Router,
+    routing::{get, post},
+};
 use flashmind::types::{
     AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider,
     ReasoningLevel, Role, SessionId, StreamEvent, TokenUsage,
@@ -31,11 +35,12 @@ use thingy_server::{
         AddMcpServerWith, ApiError, CancelMemberInvite, Chat, ChatPick, CompactionSettings,
         DeleteMemberData, DeleteSession, GetChatDraft, GetChatPick, GetCredits,
         GetFirecrawlIntegration, GetOwnerModels, GetProviderAuth, GetServerKeys, GetServerPeople,
-        InviteDevice, InviteMember, JoinAccount, ListSessions, McpAuth, McpPlace, McpTransport,
-        MeetingHeard, ModelProviderAuth, ModelUse, OpenRouterAuthSource, PeekInvite, RemoveMember,
-        RunEvent, Say, SecretText, ServerPeople, ServerServiceKey, SetChatDraft, SetChatPick,
-        SetCompactionSettings, SetOwnerModel, SetPublicUrl, SetServerKey, SetSharedUse, SharedUse,
-        StartProviderAuth, TranscribeMeeting, client::Client,
+        InviteDevice, InviteMember, JoinAccount, ListOwnerModelChoices, ListSessions, McpAuth,
+        McpPlace, McpTransport, MeetingHeard, ModelProviderAuth, ModelUse, OpenRouterAuthSource,
+        PeekInvite, RemoveMember, RunEvent, Say, SecretText, ServerPeople, ServerServiceKey,
+        SetChatDraft, SetChatPick, SetCompactionSettings, SetOwnerModel, SetPublicUrl,
+        SetServerKey, SetSharedUse, SharedUse, StartProviderAuth, TranscribeMeeting,
+        client::Client,
     },
     push::Pulse,
     store::{NewKey, Seat, TestDb},
@@ -197,7 +202,63 @@ impl LlmProvider for OpenRouter {
     }
 }
 
+/// Venice's API with one model it keeps private and one it passes on to another company.
+#[derive(Clone, Default)]
+struct Venice {
+    /// The completions asked of it.
+    asked: Arc<Mutex<Vec<serde_json::Value>>>,
+}
+
+impl Venice {
+    /// Serves it on this machine and gives its base address.
+    async fn serve(&self) -> String {
+        let model = |id: &str, privacy: &str| {
+            serde_json::json!({
+                "id": id,
+                "type": "text",
+                "model_spec": {
+                    "privacy": privacy,
+                    "availableContextTokens": 65536,
+                    "capabilities": { "supportsFunctionCalling": true },
+                },
+            })
+        };
+        let models = serde_json::json!({ "data": [
+            model("quiet-model", "private"),
+            model("passed-on-model", "anonymized"),
+        ]});
+        let asked = self.asked.clone();
+        let router = Router::new()
+            .route(
+                "/api/v1/models",
+                get(move || std::future::ready(Json(models.clone()))),
+            )
+            .route(
+                "/api/v1/chat/completions",
+                post(move |Json(body): Json<serde_json::Value>| {
+                    asked.lock().unwrap().push(body);
+                    let delta = serde_json::json!({ "id": "1", "choices": [
+                        { "index": 0, "delta": { "content": "Hello." }, "finish_reason": "stop" }
+                    ]});
+                    std::future::ready((
+                        [("content-type", "text/event-stream")],
+                        format!("data: {delta}\n\ndata: [DONE]\n\n"),
+                    ))
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+
+        format!("http://{address}/api/v1")
+    }
+}
+
 struct Server {
+    multi: Arc<MultiProvider>,
+    venice: Venice,
     _db: TestDb,
     http: http::Local,
     app: Arc<App>,
@@ -223,6 +284,7 @@ impl Server {
             Some(openrouter.clone()),
             None,
         ));
+        let venice = Venice::default();
         let runtime = ProviderAuthRuntime::with_openrouter_state(
             multi.clone(),
             true,
@@ -231,9 +293,13 @@ impl Server {
             Default::default(),
             EmbedderConfig::default(),
             None,
-        );
+        )
+        .with_venice_url(venice.serve().await);
         let server_key = SecretKey::generate();
-        let cached = Arc::new(SharedCacheSessions::new(multi, &server_key.public()));
+        let cached = Arc::new(SharedCacheSessions::new(
+            multi.clone(),
+            &server_key.public(),
+        ));
         let metered = Arc::new(Metered::new(cached, store.clone()).await);
         let provider = Arc::new(Routed::new(metered, store.clone(), Default::default()));
         let tools = ServerTools {
@@ -277,6 +343,8 @@ impl Server {
             http,
             app,
             openrouter,
+            multi,
+            venice,
             admin,
             admin_id,
         }
@@ -384,6 +452,92 @@ async fn say_with(
 
 fn api_error(error: anyhow::Error) -> ApiError {
     error.downcast::<ApiError>().unwrap()
+}
+
+/// The Venice models `client` may pick.
+async fn venice_choices(client: &Client) -> Vec<String> {
+    let choices = client.call(&ListOwnerModelChoices {}).await.unwrap();
+    let ids = choices.models.into_iter().map(|model| model.id);
+    ids.filter(|id| id.starts_with("venice:")).collect()
+}
+
+#[tokio::test]
+async fn venice_chats_on_private_models_only_and_is_shared_with_chat_models() {
+    let server = Server::new().await;
+    let sam = server.join("Sam").await;
+    server.multi.set_openrouter_chat(false);
+    let save = |key: Option<&str>| SetServerKey {
+        service: ServerServiceKey::Venice,
+        api_key: key.map(SecretText::new),
+    };
+    let pick = |id: &str| SetOwnerModel {
+        kind: ModelUse::Chat,
+        model: Some(id.to_owned()),
+    };
+
+    server
+        .admin
+        .call(&save(Some("example-venice-key")))
+        .await
+        .unwrap();
+    let auth = server.admin.call(&GetProviderAuth {}).await.unwrap();
+    assert!(auth.venice_connected);
+    assert_eq!(venice_choices(&server.admin).await, ["venice:quiet-model"]);
+    assert!(
+        server
+            .admin
+            .call(&pick("venice:passed-on-model"))
+            .await
+            .is_err()
+    );
+    server
+        .admin
+        .call(&pick("venice:quiet-model"))
+        .await
+        .unwrap();
+    assert_eq!(chat(&server.admin).await, None);
+    let asked = server.venice.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1);
+    assert!(
+        asked[0].get("user").is_none(),
+        "Venice is not told who asks"
+    );
+    assert_eq!(asked[0]["model"], "quiet-model");
+    assert!(asked[0].get("provider").is_none(), "no OpenRouter routing");
+    let venice = &asked[0]["venice_parameters"];
+    assert_eq!(venice["include_venice_system_prompt"], false);
+
+    // A typed id cannot get round the privacy rule.
+    let typed = ChatPick {
+        model: Some("venice:passed-on-model".into()),
+        thinking: None,
+    };
+    let failed = say_with(&server.admin, Uuid::new_v4(), "hello", typed).await;
+    let failed = failed.expect("the turn is refused");
+    assert!(failed.contains("private"), "{failed}");
+    assert_eq!(server.venice.asked.lock().unwrap().len(), 1);
+
+    assert!(venice_choices(&sam.client).await.is_empty());
+    server.share(SharedUse::ChatModels, true).await;
+    assert_eq!(venice_choices(&sam.client).await, ["venice:quiet-model"]);
+    assert!(
+        sam.client
+            .call(&GetProviderAuth {})
+            .await
+            .unwrap()
+            .venice_connected
+    );
+
+    server.admin.call(&save(None)).await.unwrap();
+    assert!(venice_choices(&server.admin).await.is_empty());
+    assert!(
+        !server
+            .admin
+            .call(&GetProviderAuth {})
+            .await
+            .unwrap()
+            .venice_connected
+    );
 }
 
 #[tokio::test]

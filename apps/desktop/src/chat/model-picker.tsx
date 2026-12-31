@@ -40,6 +40,7 @@ import { pickLabel, THINKING_PICKS, type ThinkingLevel } from "./thinking-state.
 function ProviderBadge({ provider }: { provider: ModelPickerProvider }) {
   if (provider === "images") return <span className="dmodel-rmk" aria-hidden="true"><Icon name="image" size={15} /></span>;
   if (provider === "video") return <span className="dmodel-rmk" aria-hidden="true"><Icon name="video" size={15} /></span>;
+  if (provider === "venice") return <span className="dmodel-rmk" aria-hidden="true"><Logo logo="venice" /></span>;
   const mark = providerMark(provider === "chat_gpt" ? "chatgpt" : "openrouter");
   return <span className="dmodel-rmk" aria-hidden="true">{mark ?? <Icon name="paneModel" />}</span>;
 }
@@ -555,7 +556,9 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
                 ? "No video model matches. Type service:model to use it anyway."
                 : provider === "chat_gpt"
                   ? "No ChatGPT model matches. Type openai:<model> to use it anyway."
-                  : "No OpenRouter model matches. Type vendor/model to use it anyway."}
+                  : provider === "venice"
+                    ? "No private Venice model matches."
+                    : "No OpenRouter model matches. Type vendor/model to use it anyway."}
           </p>}
           {provider === "chat_gpt" && providerAuth?.chatgpt_connected && <p className="dmodel-none">
             Using ChatGPT plan · <button type="button" className="dlink" onClick={() => chat?.openUsage(providerAuth.chatgpt_usage_url)}>Manage usage</button>
