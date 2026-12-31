@@ -255,3 +255,123 @@ test("an interactive page shows without HTML file framing, gets Thingy's theme, 
   await expect(panel(page).locator(".cc-beside-head")).toContainText("Energy production 1965-2024");
 });
 
+const SHORT_RUST = [
+  "fn add(a: i32, b: i32) -> i32 {",
+  "    a + b",
+  "}",
+].join("\n");
+
+const LONG_RUST = [
+  "pub async fn parse_config(raw: &str) -> Result<ServerConfig, ConfigError> {",
+  "    let trimmed = raw.trim();",
+  "    if trimmed.is_empty() {",
+  "        return Err(ConfigError::Empty);",
+  "    }",
+  "    let mut host = \"127.0.0.1\".to_owned();",
+  "    let mut port: u16 = 8080;",
+  "    for line in trimmed.lines() {",
+  "        let Some((key, value)) = line.split_once('=') else { continue };",
+  "        match key.trim() {",
+  "            \"host\" => host = value.trim().to_owned(),",
+  "            \"port\" => port = value.trim().parse().map_err(|_| ConfigError::InvalidPort)?,",
+  "            _ => {}",
+  "        }",
+  "    }",
+  "    Ok(ServerConfig { host, port })",
+  "}",
+].join("\n");
+
+test("short code blocks stay inline with syntax highlighting while 15+ line blocks render as right-panel code artifacts", async ({ page }) => {
+  const esc = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  const replyHtml = `<p>Here is a helper and the parser:</p><pre><code class="language-rust">${esc(SHORT_RUST)}\n</code></pre><pre><code class="language-rust">${esc(LONG_RUST)}\n</code></pre>`;
+  const history = [
+    { role: "user", text: "Write a config parser in Rust", at: 1, images: [], model: "", thinking: "" },
+    { role: "assistant", read_shared: false, steps: [{ kind: "text", html: replyHtml }], replies: [], model: "" },
+  ];
+  await openDesktop(page, {
+    status: { link: "linked", signed_out: false, server: true, live: false, session: null },
+    list_sessions: [{ id: "chat-code", title: "Rust parser", pinned: false, updated_at: Date.now() }],
+    open_session: history,
+    session_agents: [],
+    session_files: [],
+    session_sources: [],
+    list_apps: [],
+    save_text: "/downloads/parse_config.rs",
+  });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-code" } }));
+
+  // Short (< 15 lines) block renders inline with language badge and syntax highlighting.
+  const inlineBox = page.locator(".dcode-box");
+  await expect(inlineBox).toHaveCount(1);
+  await expect(inlineBox.locator(".dcode-lang")).toHaveText("Rust");
+  await expect(inlineBox.locator(".hljs-keyword").first()).toHaveText("fn");
+
+  // Long (15+ lines) block renders as a code artifact card and opens in the side panel.
+  const artifactCard = page.locator(".dfile.dpage.dcode-card");
+  await expect(artifactCard).toHaveCount(1);
+  await expect(artifactCard).toContainText("parse_config");
+  await expect(artifactCard).toContainText("Rust · 17 lines");
+
+  await artifactCard.click();
+  await expect(artifactCard).toContainText("Showing in side panel · 17 lines");
+  await expect(panel(page).locator(".cc-beside-head")).toContainText("parse_config");
+  await expect(panel(page).locator(".cc-beside-head")).toContainText("Rust · 17 lines");
+  await expect(panel(page).locator(".cc-code-gutter")).toContainText("17");
+  await expect(panel(page).locator(".cc-code-pre .hljs-keyword").first()).toHaveText("pub");
+
+  await panel(page).getByRole("button", { name: "Save to Downloads" }).click();
+  expect(await calls(page, "save_text")).toEqual([{ name: "parse_config.rs", text: LONG_RUST }]);
+
+  // Quick bar handoff opens the main window with the code artifact open in the side panel.
+  await panel(page).getByRole("button", { name: "Close" }).click();
+  const quickBar = await page.context().newPage();
+  await servePages(quickBar);
+  await quickBar.addInitScript(initial => {
+    const callsList: { command: string; args: Record<string, unknown> }[] = [];
+    const handlers = new Map<string, Set<(event: { payload: unknown }) => void>>();
+    const listen = async (name: string, handler: (event: { payload: unknown }) => void) => {
+      let set = handlers.get(name);
+      if (!set) { set = new Set(); handlers.set(name, set); }
+      set.add(handler);
+      return () => { set?.delete(handler); };
+    };
+    Object.defineProperty(window, "__barCalls", { value: () => callsList });
+    Object.defineProperty(window, "__barEmit", { value: (name: string, payload: unknown) => { for (const fn of handlers.get(name) ?? []) fn({ payload }); } });
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { value: { transformCallback: () => 1, unregisterCallback() {} } });
+    Object.defineProperty(window, "__TAURI__", {
+      value: {
+        core: {
+          async invoke(command: string, args: Record<string, unknown> = {}) {
+            callsList.push({ command, args });
+            return structuredClone(initial[command] ?? null);
+          },
+          Channel: class { id = 0; onmessage(): void {} },
+        },
+        event: { async emit() {}, listen },
+        webviewWindow: { getCurrentWebviewWindow: () => ({ listen, async setTheme() {}, async theme() { return null; } }) },
+      },
+    });
+  }, {
+    status: { link: "linked", signed_out: false, server: true, live: false, session: "chat-code" },
+    list_sessions: [{ id: "chat-code", title: "Rust parser", pinned: false, updated_at: Date.now() }],
+    open_session: history,
+    session_agents: [],
+    session_files: [],
+    session_sources: [],
+    list_apps: [],
+  } as Record<string, unknown>);
+  await quickBar.goto("https://app.test/index.html");
+  await quickBar.evaluate(() => (window as unknown as { __barEmit(name: string, payload: unknown): void }).__barEmit("bar-shown", "open"));
+  const barCodeCard = quickBar.locator(".dfile.dpage.dcode-card", { hasText: "parse_config" });
+  await expect(barCodeCard).toBeVisible();
+  await barCodeCard.click();
+
+  const barCalls = await quickBar.evaluate(() => (window as unknown as { __barCalls(): { command: string; args: Record<string, unknown> }[] }).__barCalls());
+  const handoff = barCalls.find(call => call.command === "center_open");
+  expect(handoff).toBeDefined();
+  await quickBar.close();
+
+  await page.evaluate(target => window.__navigation.open(target as never), (handoff!.args as { target: unknown }).target);
+  await expect(panel(page).locator(".cc-beside-head")).toContainText("parse_config");
+});
+

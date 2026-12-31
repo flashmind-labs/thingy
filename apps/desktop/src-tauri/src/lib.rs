@@ -262,6 +262,7 @@ pub fn run_with(context: tauri::Context) {
             chat::files::reveal_file,
             chat::files::save_file,
             chat::files::save_picture,
+            chat::files::save_text,
             chat::phone_speech::download_speech_language,
             chat::phone_speech::phone_dictation,
             chat::phone_speech::set_phone_dictation,

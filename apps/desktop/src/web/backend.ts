@@ -1776,6 +1776,21 @@ export async function webInvoke<T = unknown>(
       return next as T;
     }
 
+    case "save_text": {
+      const name = strArg(args, "name") || "snippet.txt";
+      const text = strArg(args, "text");
+      if (typeof document !== "undefined") {
+        const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+        const href = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = href;
+        link.download = name;
+        link.click();
+        URL.revokeObjectURL(href);
+      }
+      return name as T;
+    }
+
     case "zoom_level":
       return 1 as T;
 

@@ -95,6 +95,7 @@ pub fn click_target(notice: &Notice) -> CenterTarget {
             session: Some(session),
             bot_id: None,
             panel: None,
+            code: None,
         };
     }
     // An app that lost its login: Apps is where it signs in again.

@@ -17,8 +17,9 @@ const SLIDE_MS = 200;
 export const panelKind = createStore<{
   kind: PanelContent["kind"] | null;
   fileId: string | null;
+  codeId: string | null;
   attachedUrl: string | null;
-}>(() => ({ kind: null, fileId: null, attachedUrl: null }));
+}>(() => ({ kind: null, fileId: null, codeId: null, attachedUrl: null }));
 
 const overlays = createDocumentScope<"panel">();
 /// What shows, until it has slid out.
@@ -49,10 +50,11 @@ export function openPanel(content: PanelContent): boolean {
 
   shown = content;
   const fileId = content.kind === "file" ? content.file.id : null;
+  const codeId = content.kind === "code" ? content.id : null;
   const attachedUrl = content.kind === "pictures"
     ? (content.attachedUrl ?? (content.attachedAt !== undefined ? content.pictures[content.at]?.url ?? null : null))
     : null;
-  panelKind.setState({ kind: content.kind, fileId, attachedUrl });
+  panelKind.setState({ kind: content.kind, fileId, codeId, attachedUrl });
   leaveLayer ??= pushLayer(() => closePanel());
   draw(host);
   return true;
@@ -73,6 +75,11 @@ export function showPage(file: SentFile) {
   openPanel({ kind: "file", file, preview: "page", quiet: true, held: false });
 }
 
+/// Shows a code block in the side panel, leaving focus alone when `quiet`.
+export function showCode(code: { id: string; title: string; language: string; source: string }, quiet: boolean): boolean {
+  return openPanel({ kind: "code", ...code, quiet });
+}
+
 /// Slides the panel out. Focus goes back to what opened it, unless the user moved on.
 export function closePanel() {
   const host = panelHost();
@@ -84,7 +91,7 @@ export function closePanel() {
   leaveLayer = null;
   if (focused && focusBack?.isConnected) focusBack.focus({ preventScroll: true });
   focusBack = null;
-  panelKind.setState({ kind: null, fileId: null, attachedUrl: null });
+  panelKind.setState({ kind: null, fileId: null, codeId: null, attachedUrl: null });
 
   const closing = leaving = { off: false };
   draw(host);

@@ -5,7 +5,9 @@ import { pushLayer } from "../ui/escape.ts";
 import { MOBILE, WINDOWS } from "../ui/platform.ts";
 import { skinChanged } from "../ui/skin.ts";
 import { invoke } from "../ui/tauri.ts";
-import { copyPic, copyUrl, fileKind, fileSize, GONE, savePic, saveSentFile, saveUrl, type SentFile, type ViewerPic } from "./media.ts";
+import { copyCodeText, copyPic, copyUrl, fileKind, fileSize, GONE, saveCodeText, savePic, saveSentFile, saveUrl, type SentFile, type ViewerPic } from "./media.ts";
+import { codeDownloadName, countCodeLines, languageForExtension, languageLabel } from "./code-state.ts";
+import { CodeStage } from "./code-view.tsx";
 import { CANNOT_SHOW, extensionOf, HELD_FILE, isInteractivePage, pageTitle, swipeCloses, type FilePreview, type PanelContent } from "./panel-state.ts";
 import { frameClicked, pageRequest, readPageTheme, type PageAnswer } from "../lists/dashboard-page-state.ts";
 import { heldPage } from "../share/held-page.ts";
@@ -56,6 +58,7 @@ function Page({ content, show, close }: Pick<Props, "content" | "show" | "close"
     case "file": return <FilePage file={content.file} preview={content.preview} quiet={content.quiet} held={content.held} close={close} />;
     case "pictures": return <PicturesPage attachedAt={content.attachedAt ?? null} pictures={content.pictures} at={content.at} initialEditing={content.editing === true} rootKey={content.rootKey ?? null} turn={at => show({ ...content, at, editing: false })} close={close} />;
     case "browser": return <BrowserPanel quiet={content.quiet} close={close} />;
+    case "code": return <CodePanel title={content.title} language={content.language} source={content.source} quiet={content.quiet} close={close} />;
     case "email": return <EmailPanel email={content.email} title={content.title} close={close} />;
   }
 }
@@ -104,6 +107,28 @@ function BrowserPanel({ quiet, close }: { quiet: boolean; close(): void }) {
   return <><Head title="Browser" about={url} close={close} quiet={quiet} /><BrowserPage setUrl={setUrl} /></>;
 }
 
+// ---------- Code artifacts ----------
+
+function CodePanel({ title, language, source, quiet, close }: { title: string; language: string; source: string; quiet: boolean; close(): void }) {
+  const [annotating, setAnnotating] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  const lines = useMemo(() => countCodeLines(source), [source]);
+  const about = `${languageLabel(language)} · ${lines} ${lines === 1 ? "line" : "lines"}`;
+  const downloadName = useMemo(() => codeDownloadName(title, language), [title, language]);
+
+  return <>
+    <Head title={title} about={about} close={close} quiet={quiet}>
+      <Act label="Annotate" pressed={annotating} run={() => setAnnotating(on => !on)}><AnnotateIcon /></Act>
+      <Act label="Copy" run={() => copyCodeText(source)}><Icon name="copy" /></Act>
+      <Act label="Save to Downloads" run={() => void saveCodeText(downloadName, source)}><Icon name="save" /></Act>
+    </Head>
+    <div ref={body} className="cc-beside-body">
+      <CodeStage source={source} language={language} />
+      {annotating && <AnnotateOverlay container={body} source={{ kind: "text", name: title }} onClose={() => setAnnotating(false)} />}
+    </div>
+  </>;
+}
+
 // ---------- Files ----------
 
 type Loaded = { kind: "loading" } | { kind: "ready"; bytes: Uint8Array<ArrayBuffer> } | { kind: "failed"; message: string };
@@ -136,6 +161,7 @@ function FilePage({ file, preview, quiet, held, close }: { file: SentFile; previ
   return <>
     <Head title={title} about={about} close={close} quiet={quiet}>
       {loaded.kind === "ready" && annotateSource && <Act label="Annotate" pressed={annotating} run={() => setAnnotating(on => !on)}><AnnotateIcon /></Act>}
+      {preview === "text" && loaded.kind === "ready" && <Act label="Copy" run={() => copyCodeText(new TextDecoder().decode(loaded.bytes))}><Icon name="copy" /></Act>}
       {!held && <Act label="Open in another app" run={openOutside}><OutIcon /></Act>}
       <Act label="Save to Downloads" run={() => void saveSentFile(file)}><Icon name="save" /></Act>
     </Head>
@@ -157,7 +183,7 @@ function FileBody({ file, preview, held, bytes, fail }: { file: SentFile; previe
     case "model": return <ModelStage bytes={bytes} extension={extensionOf(file)} held={held} />;
     case "markdown": return <MarkdownPage bytes={bytes} held={held} />;
     case "page": return held ? <HeldPage file={file} bytes={bytes} /> : <WebPage file={file} bytes={bytes} />;
-    case "text": return <pre className="cc-beside-text" tabIndex={0}>{new TextDecoder().decode(bytes)}</pre>;
+    case "text": return <CodeStage source={new TextDecoder().decode(bytes)} language={languageForExtension(extensionOf(file))} />;
   }
 }
 

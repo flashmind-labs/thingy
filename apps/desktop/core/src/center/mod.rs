@@ -19,8 +19,17 @@ pub struct CenterPanelFile {
     pub held: bool,
 }
 
+/// A code block in a chat to open immediately in the window's side panel.
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct CenterPanelCode {
+    pub id: String,
+    pub title: String,
+    pub language: String,
+    pub source: String,
+}
+
 /// A view of the window that the bar, the tray or another window can hand
-/// over to. `Chat { session: None, bot_id: None, panel: None }` is a new chat.
+/// over to. `Chat { session: None, bot_id: None, panel: None, code: None }` is a new chat.
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum CenterTarget {
@@ -30,6 +39,8 @@ pub enum CenterTarget {
         bot_id: Option<Uuid>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         panel: Option<CenterPanelFile>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<CenterPanelCode>,
     },
     Dashboard {
         id: Uuid,
@@ -62,6 +73,7 @@ impl CenterTarget {
             session: None,
             bot_id: None,
             panel: None,
+            code: None,
         }
     }
 
@@ -75,6 +87,7 @@ impl CenterTarget {
                 session: *session,
                 bot_id: *bot_id,
                 panel: None,
+                code: None,
             }),
             other => Some(other.clone()),
         }

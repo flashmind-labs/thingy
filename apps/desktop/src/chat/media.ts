@@ -4,11 +4,12 @@ import { Viewer, ViewerNotice } from "./viewer-view.tsx";
 import { IMAGE_TYPES } from "./compose-text.ts";
 import { focusAsk, toWindow } from "./chat.ts";
 import { $, bar, PANE, S } from "../bar/core.ts";
-import { openPanel, openPanelElement } from "./panel.ts";
+import { openPanel, openPanelElement, showCode } from "./panel.ts";
 import { HELD_FILE, heldPreviewOf, previewOf } from "./panel-state.ts";
 import { isHeldFile } from "../share/held-files.ts";
 import { invoke } from "../ui/tauri.ts";
 import { pushLayer } from "../ui/escape.ts";
+import { writeClipboard } from "../ui/parts.ts";
 
 export { fileKind, fileSize } from "./file-label.ts";
 
@@ -203,6 +204,29 @@ export async function openFile(file: SentFile, held: boolean): Promise<void> {
   }
 
   await invoke("open_file", { id: file.id, name: file.name, mime: file.mime || null });
+}
+
+/// Opens a fenced code block in the window's side panel, or hands off from the quick bar to the main window's side panel.
+export function openCodeInPanel(code: { id: string; title: string; language: string; source: string }, quiet = false): void {
+  if (showCode(code, quiet)) return;
+  if (!quiet && !PANE && S.link === "linked" && S.session !== null) {
+    void toWindow({ chat: { session: S.session, code } });
+  }
+}
+
+/// Copies code or text to the clipboard and announces it.
+export function copyCodeText(text: string) {
+  writeClipboard(text).then(() => notice("Copied to clipboard"), () => notice("Could not copy", { bad: true }));
+}
+
+/// Saves a code or text snippet to Downloads and shows a Reveal button.
+export async function saveCodeText(name: string, text: string) {
+  try {
+    const path = await invoke<string>("save_text", { name, text });
+    notice(`Saved ${path.split("/").pop() ?? name} to Downloads`, { path });
+  } catch (e) {
+    notice(`Could not save it. ${e}`, { bad: true });
+  }
 }
 
 /// Says that file `id` went to Downloads as `path`. A held one has no button that shows it in

@@ -14,6 +14,8 @@ export type PanelContent =
   | { kind: "file"; file: SentFile; preview: FilePreview | null; quiet: boolean; held: true }
   | { kind: "pictures"; pictures: ViewerPic[]; at: number; editing?: boolean; attachedAt?: number; attachedUrl?: string; rootKey?: string | null }
   | { kind: "email"; email: EmailRef; title: string }
+  /// A fenced code block opened in the side panel.
+  | { kind: "code"; id: string; title: string; language: string; source: string; quiet: boolean }
   /// The server's browser, live.
   | { kind: "browser"; quiet: boolean };
 
@@ -103,6 +105,7 @@ export function panelIdentity(content: PanelContent): string {
     case "file": return `file:${content.file.id}${content.held ? ":held" : ""}`;
     case "pictures": return content.attachedUrl ? `attached:${content.attachedUrl}` : content.attachedAt !== undefined ? `attached:${content.attachedAt}:${content.pictures[content.at]?.url ?? ""}` : content.rootKey ? `pictures:group:${content.rootKey}` : `pictures:${content.pictures.map(picture => picture.file ? picture.file.id : picture.url).join(" ")}`;
     case "browser": return "browser";
+    case "code": return `code:${content.id}`;
     case "email": return `email:${content.email.app}:${content.email.id}:${content.email.account ?? ""}`;
   }
 }

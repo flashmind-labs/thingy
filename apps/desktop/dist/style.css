@@ -410,6 +410,24 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dfile.dpage.active .sz { color: var(--accent) }
 .dfile.dpage .dpill { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 999px; background: color-mix(in srgb, var(--fg) 7%, transparent); color: var(--fg); font-size: 11.5px; font-weight: 600; letter-spacing: .01em }
 .dfile.dpage.active .dpill { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent) }
+/* Inline syntax-highlighted code snippets (< 15 lines) and shared hljs token palette. */
+.dcode-host { margin: 10px 0 }
+.dcode-box { border: 1px solid var(--border); border-radius: var(--radius); background: color-mix(in srgb, var(--surface) 70%, var(--ink)); overflow: hidden }
+.dcode-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px 6px 12px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--elev) 55%, transparent) }
+.dcode-lang { font: 600 11.5px/16px var(--mono); color: var(--muted); letter-spacing: .01em }
+.dcode-acts { display: inline-flex; align-items: center; gap: 4px }
+.dcode-btn { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font: 500 11.5px/16px var(--body); cursor: pointer }
+.dcode-btn:hover, .dcode-btn:focus-visible { background: var(--elev); border-color: var(--border); color: var(--fg) }
+.dcoderen .dcode-inline { margin: 0; padding: 11px 13px; border: 0; border-radius: 0; background: transparent; font: 12.5px/19px var(--mono); overflow-x: auto; white-space: pre; -webkit-user-select: text; user-select: text }
+.hljs { color: var(--fg) }
+.hljs-comment, .hljs-quote { color: var(--muted); font-style: italic }
+.hljs-keyword, .hljs-selector-tag, .hljs-storage, .hljs-operator { color: color-mix(in srgb, var(--accent) 82%, #ff7b72) }
+.hljs-string, .hljs-regexp, .hljs-addition, .hljs-template-variable { color: color-mix(in srgb, var(--ok, #4ade80) 78%, var(--fg)) }
+.hljs-number, .hljs-literal, .hljs-symbol, .hljs-bullet { color: color-mix(in srgb, var(--warn, #f59e0b) 80%, var(--fg)) }
+.hljs-title, .hljs-title.function_, .hljs-section { color: color-mix(in srgb, #60a5fa 78%, var(--fg)) }
+.hljs-type, .hljs-title.class_, .hljs-built_in, .hljs-attr, .hljs-variable.language_ { color: color-mix(in srgb, #c084fc 76%, var(--fg)) }
+.hljs-meta, .hljs-attribute, .hljs-doctag { color: color-mix(in srgb, #38bdf8 75%, var(--fg)) }
+.hljs-deletion { color: var(--err) }
 /* Sound and video, played in the chat. */
 .dplayer { display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 340px; max-width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev); -webkit-user-select: none; user-select: none }
 .dplayer .go { flex: none; display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: var(--action); color: var(--on-action); cursor: pointer }

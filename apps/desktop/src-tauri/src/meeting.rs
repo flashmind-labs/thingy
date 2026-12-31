@@ -91,6 +91,7 @@ impl Shell for AppShell {
                 session: Some(chat),
                 bot_id: None,
                 panel: None,
+                code: None,
             };
 
             if let Err(e) = center::open_on(&app, &app.state::<center::Pending>(), target) {

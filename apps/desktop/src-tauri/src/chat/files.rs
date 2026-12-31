@@ -88,6 +88,12 @@ pub fn save_picture(app: AppHandle, name: String, url: String) -> Result<PathBuf
     )?)
 }
 
+/// Saves a code or text snippet to Downloads as `name`, returning its saved path.
+#[tauri::command]
+pub fn save_text(app: AppHandle, name: String, text: String) -> Result<PathBuf, CommandError> {
+    Ok(files::save_text(&app.path().download_dir()?, &name, &text)?)
+}
+
 /// Copies the renderer's PNG through the native clipboard, without webview permissions.
 #[tauri::command]
 pub async fn copy_diagram_image(

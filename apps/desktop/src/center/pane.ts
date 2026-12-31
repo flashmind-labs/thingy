@@ -18,6 +18,7 @@ import { dashboardUpdatedMs } from "../lists/dashboards-state.ts";
 import { deleteDashboardById, findCachedDashboard, reloadOpenDashboard } from "../lists/dashboards.ts";
 import { openShare } from "../share/share-view.tsx";
 import { openPanelFile } from "../chat/media.ts";
+import { showCode } from "../chat/panel.ts";
 import { confirmSheet } from "../ui/menu.ts";
 import { showNotices } from "./notices.ts";
 
@@ -153,10 +154,17 @@ export interface CenterPanelFile {
   held?: boolean;
 }
 
+export interface CenterPanelCode {
+  id: string;
+  title: string;
+  language: string;
+  source: string;
+}
+
 /// What the bar, the tray, another window or startup restore asks this window to show (`CenterTarget` in center.rs).
 export type CenterTarget =
   | "chats" | "profile" | "memories" | "routines" | "skills" | "bots" | "highlights" | "apps" | "settings" | "report"
-  | { chat: { session: string | null; bot_id?: string | null; panel?: CenterPanelFile | null } }
+  | { chat: { session: string | null; bot_id?: string | null; panel?: CenterPanelFile | null; code?: CenterPanelCode | null } }
   | { dashboard: { id: string } }
   | { ask: { prompt: string } }
   | { notice: { session: string | null } };
@@ -191,6 +199,7 @@ export function showPending(target: CenterTarget | null, home: boolean) {
     const shown = go({ chat: { session: target.chat.session, botId: target.chat.bot_id ?? null } });
     const panel = target.chat.panel;
     if (panel) openPanelFile({ id: panel.id, name: panel.name, mime: panel.mime, size: panel.size, opens: panel.opens === true }, panel.held === true);
+    else if (target.chat.code) showCode(target.chat.code, false);
     return shown;
   }
 

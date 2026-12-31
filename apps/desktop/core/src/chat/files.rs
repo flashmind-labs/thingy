@@ -167,6 +167,13 @@ pub fn save_picture(downloads: &Path, name: &str, url: &str) -> Result<PathBuf> 
     Ok(to)
 }
 
+/// Saves a text or code snippet to `downloads` as `name`, without overwriting an existing file.
+pub fn save_text(downloads: &Path, name: &str, text: &str) -> Result<PathBuf> {
+    let to = free_name(downloads, &file_name(name));
+    fs::write(&to, text.as_bytes()).map_err(anyhow::Error::from)?;
+    Ok(to)
+}
+
 /// `name` as a file name, with the extension of `mime` when it has none.
 fn picture_name(name: &str, mime: &str) -> String {
     let name = file_name(name);

@@ -40,6 +40,7 @@ import { VOICE_ICON } from "../bar/live.ts";
 import { windowHooks } from "../bar/core.ts";
 import { mentionSpansIn, type Mention } from "./mentions-state.ts";
 import { openSession } from "./history.ts";
+import { drawCodeBlocks, dropCodeBlocks } from "./code-view.tsx";
 import { drawOpenUi, dropOpenUi } from "../ui/openui.tsx";
 import { paneShown } from "../ui/active.ts";
 import { isHeldFile, noteFile } from "../share/held-files.ts";
@@ -364,11 +365,11 @@ const Reply = memo(function Reply({ html: written, sources, origin, face, writin
   useLayoutEffect(() => {
     if (!box.current) return;
     if (last && (writing || typing.has(box.current))) typeHtml(box.current, html, held);
-    else { stopTyping(box.current); showHtml(box.current, html, held); }
+    else { stopTyping(box.current); showHtml(box.current, html, held, writing); }
   }, [html, held, writing, last]);
   useLayoutEffect(() => {
     const element = box.current;
-    return () => { if (element) { stopTyping(element); dropOpenUi(element); } };
+    return () => { if (element) { stopTyping(element); dropOpenUi(element); dropCodeBlocks(element); } };
   }, []);
 
   const parts = useReplySections(box, running);
@@ -415,7 +416,7 @@ function typeHtml(el: HTMLElement, html: string, held: boolean) {
     const at = performance.now();
 
     if (!paneShown() || !el.isConnected || reducedMotion() || selecting(el)) {
-      showHtml(el, now.html, now.held);
+      showHtml(el, now.html, now.held, true);
       now.shown = now.total;
       endTextFade(el);
       return;
@@ -426,8 +427,8 @@ function typeHtml(el: HTMLElement, html: string, held: boolean) {
     now.at = at;
 
     const whole = now.shown >= now.total;
-    if (whole) showHtml(el, now.html, now.held);
-    else keepingScroll(el, () => { patchHtml(el, now.html, Math.floor(now.shown)); written.set(el, { html: null, held: now.held }); drawOpenUi(el, answerFromBlock, now.held); });
+    if (whole) showHtml(el, now.html, now.held, true);
+    else keepingScroll(el, () => { patchHtml(el, now.html, Math.floor(now.shown)); written.set(el, { html: null, held: now.held }); drawOpenUi(el, answerFromBlock, now.held); drawCodeBlocks(el, { streaming: true, held: now.held }); });
 
     const fading = fadeNewText(el, at);
     if (whole && !fading) return;
@@ -458,11 +459,11 @@ function keepingScroll(el: HTMLElement, write: () => void) {
 /// Puts sanitized `html` in `el`, unless it shows it already. While the
 /// user selects in `el` the newest waits until the selection leaves, but a text that is held
 /// from now on does not wait.
-export function showHtml(el: HTMLElement, html: string, held: boolean) {
+export function showHtml(el: HTMLElement, html: string, held: boolean, streaming = false) {
   const shown = written.get(el);
   if (!selecting(el) || (held && shown && !shown.held)) {
     waiting.delete(el);
-    if (shown?.html !== html || shown.held !== held) keepingScroll(el, () => { patchHtml(el, html); written.set(el, { html, held }); drawOpenUi(el, answerFromBlock, held); });
+    if (shown?.html !== html || shown.held !== held) keepingScroll(el, () => { patchHtml(el, html); written.set(el, { html, held }); drawOpenUi(el, answerFromBlock, held); drawCodeBlocks(el, { streaming, held }); });
     return;
   }
 
