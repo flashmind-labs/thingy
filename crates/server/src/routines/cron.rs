@@ -26,6 +26,9 @@ use crate::{
     store::{ArmedCronJob, CreateRun, RoutineTitle, SessionRef, Store, decode_schedule},
 };
 
+/// How far ahead a one-time job must be: a nearer one is already due.
+const ONCE_MIN_LEAD: TimeDelta = TimeDelta::seconds(10);
+
 /// Cron jobs kept in the `crons` table, all of them or one user's.
 pub struct ThingyCronStore {
     store: Store,
@@ -52,6 +55,16 @@ impl CronStore for ThingyCronStore {
     }
 
     async fn upsert(&self, job: &CronJob) -> Result<()> {
+        if let JobSchedule::Once(at) = job.schedule
+            && job.enabled
+            && at < Utc::now() + ONCE_MIN_LEAD
+        {
+            anyhow::bail!(
+                "That time is under {} seconds away. Pick a later time, or do the task now.",
+                ONCE_MIN_LEAD.num_seconds()
+            );
+        }
+
         self.store.upsert_cron_job(job).await?;
         self.store.notify_crons_changed();
         Ok(())

@@ -8,6 +8,7 @@ use axum::{
     routing::post,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE};
+use chrono::Utc;
 use flashmind::types::{
     AgentLlmConfig, CompletionRequest, CompletionStream, ContentPart, FinishReason, LlmProvider,
     Model, ModelCapabilities, Provider, ReasoningLevel, Role, StreamEvent,
@@ -139,6 +140,10 @@ impl LlmProvider for Scripted {
             (true, "remind") => Some((
                 "schedule_once".to_owned(),
                 json!({"datetime": "2999-01-01T09:00:00Z", "task": rest}),
+            )),
+            (true, "once") => Some((
+                "schedule_once".to_owned(),
+                serde_json::from_str(rest).expect("arguments"),
             )),
             (true, "wake") => Some((
                 "wake_me".to_owned(),
@@ -1019,6 +1024,20 @@ async fn a_routine_lives_in_the_chat_that_made_it() {
     let crons = h.user.list_crons().await.unwrap();
     assert_eq!(crons.len(), 1);
     assert_eq!(crons[0].chat_id, Some(chat.to_string()));
+
+    let soon = (Utc::now() + Duration::from_secs(5)).to_rfc3339();
+    let soon = json!({"datetime": soon, "task": "soon"});
+    h.run(typed(chat, &format!("once:{soon}"))).await;
+    assert_eq!(h.user.list_crons().await.unwrap().len(), 1);
+    let shown = h.user.session_messages(chat).await.unwrap().unwrap();
+    assert!(format!("{shown:?}").contains("under 10 seconds away"));
+
+    let past = (Utc::now() - Duration::from_secs(30)).to_rfc3339();
+    let past = json!({"datetime": past, "task": "past"});
+    h.run(typed(chat, &format!("once:{past}"))).await;
+    assert_eq!(h.user.list_crons().await.unwrap().len(), 1);
+    let shown = h.user.session_messages(chat).await.unwrap().unwrap();
+    assert!(format!("{shown:?}").contains("Schedule is in the past"));
 }
 
 #[tokio::test]
