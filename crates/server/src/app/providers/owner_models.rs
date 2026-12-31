@@ -15,10 +15,11 @@ use crate::{
     cached::Cached,
     lock,
     protocol::{
-        ApiError, JobModel, ModelChoiceInfo, ModelSetting, ModelTest, ModelUse, OwnerModelChoices,
-        OwnerModels,
+        ApiError, JobModel, MediaModelPrice, ModelChoiceInfo, ModelSetting, ModelTest, ModelUse,
+        OwnerModelChoices, OwnerModels, SharedUse,
     },
     store::Seat,
+    tools::media::Services,
 };
 use anyhow::Result;
 use flashmind::types::{
@@ -145,6 +146,7 @@ type Listing = Cached<Arc<[ModelInfo]>>;
 pub(crate) struct Catalog {
     listed: Mutex<HashMap<Seat, Arc<Listing>>>,
     decisions: Cached<Arc<[ModelChoiceInfo]>>,
+    media_prices: Cached<Arc<[MediaModelPrice]>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -241,6 +243,7 @@ impl Catalog {
         // A list still being read goes to the entry dropped here.
         lock(&self.listed).clear();
         self.decisions.clear();
+        self.media_prices.clear();
     }
 
     /// Every model `user` can run on, from the cache unless it is older than `CATALOG_FOR`
@@ -267,6 +270,16 @@ impl Catalog {
     pub(crate) async fn decision_models(&self, fresh: bool) -> Option<Arc<[ModelChoiceInfo]>> {
         let read = async { fetch_decision_models().await.map(Into::into) };
         self.decisions.get(lasts(fresh), read).await
+    }
+
+    /// Connected OpenRouter, fal and Venice media model prices, cached for `CATALOG_FOR`.
+    pub(crate) async fn media_prices(
+        &self,
+        services: Services,
+        fresh: bool,
+    ) -> Option<Arc<[MediaModelPrice]>> {
+        let read = async move { services.media_prices().await.map(Into::into) };
+        self.media_prices.get(lasts(fresh), read).await
     }
 }
 
@@ -664,8 +677,9 @@ impl App {
 
     /// The models `user` may pick; none when the provider lists nothing.
     pub async fn owner_model_choices(&self, user: &User) -> OwnerModelChoices {
-        let (listed, decisions) =
-            tokio::join!(self.catalog.models(self, user.id(), false), async {
+        let (listed, decisions, media_prices) = tokio::join!(
+            self.catalog.models(self, user.id(), false),
+            async {
                 let decision = self.decision().filter(|_| !user.is_member())?;
                 let mut choices = if decision.on_google() {
                     google_decision_choices()
@@ -680,11 +694,24 @@ impl App {
                 }
 
                 Some(choices)
-            });
+            },
+            async {
+                if user.is_member() || !user.may_use(SharedUse::Media) {
+                    return Vec::new();
+                }
+
+                self.catalog
+                    .media_prices(self.media_services(user), false)
+                    .await
+                    .map(|prices| prices.iter().cloned().collect())
+                    .unwrap_or_default()
+            }
+        );
 
         OwnerModelChoices {
             models: listed.as_deref().map(model_choices).unwrap_or_default(),
             decision_models: decisions.unwrap_or_default(),
+            media_prices,
         }
     }
 

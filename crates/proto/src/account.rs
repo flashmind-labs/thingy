@@ -508,7 +508,7 @@ ffi_structs! {
     }
 
     /// The OpenRouter models the owner may pick: those that write text and call tools,
-    /// plus decision models for `ModelUse::Decisions`.
+    /// plus decision models for `ModelUse::Decisions` and live prices for connected media models.
     pub struct OwnerModelChoices {
         /// The suggested ones first, fastest first, then the rest by name.
         pub models: Vec<ModelChoiceInfo>,
@@ -516,6 +516,19 @@ ffi_structs! {
         /// Google's own as `google:<model>` when the server has a Google key.
         #[serde(default)]
         pub decision_models: Vec<ModelChoiceInfo>,
+        /// Live prices for connected image, edit and video models (`service:model`).
+        #[serde(default)]
+        pub media_prices: Vec<MediaModelPrice>,
+    }
+
+    /// What a connected media model (`service:model`) charges per unit.
+    pub struct MediaModelPrice {
+        /// Full `service:model` id, such as `openrouter:qwen/qwen-image-3`.
+        pub id: String,
+        /// USD per `unit`.
+        pub usd: f64,
+        /// What `usd` buys.
+        pub unit: MediaPriceUnit,
     }
 
     /// One OpenRouter model, as the picker lists it.
@@ -1127,6 +1140,38 @@ pub enum ServerServiceKey {
     Meshy,
     #[serde(other)]
     Unknown,
+}
+
+/// What one unit of a media model's price buys.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::IntoStaticStr,
+    strum::EnumString,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum MediaPriceUnit {
+    Image,
+    Megapixel,
+    Second,
+    #[serde(other)]
+    Unknown,
+}
+
+impl From<flashmind_types::llm::ImagePriceUnit> for MediaPriceUnit {
+    fn from(unit: flashmind_types::llm::ImagePriceUnit) -> Self {
+        match unit {
+            flashmind_types::llm::ImagePriceUnit::Image => Self::Image,
+            flashmind_types::llm::ImagePriceUnit::Megapixel => Self::Megapixel,
+        }
+    }
 }
 
 /// Where a configurable server API key came from.

@@ -166,6 +166,8 @@ test("composer defaults thinking to Settings without Auto and switches models ac
   await modelBtn.click();
   const dialog = page.getByRole("dialog", { name: "Model and thinking" });
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("option", { name: /^GPT 6\.3 Astra \$1\.25\/M$/ })).toBeVisible();
+  await expect(dialog.getByRole("option", { name: /^Claude Sonnet 5\.6 \$2\.00\/M$/ })).toBeVisible();
   const thinkingGroup = dialog.getByRole("radiogroup", { name: "Thinking" });
   await expect(thinkingGroup.getByRole("radio", { name: /Auto/ })).toHaveCount(0);
   await expect(thinkingGroup.getByRole("radio", { name: /Default/ })).toHaveAttribute("aria-checked", "true");
@@ -230,10 +232,12 @@ test("composer defaults thinking to Settings without Auto and switches models ac
   await expect(modelBtn).toHaveAccessibleName("Model: Claude Sonnet 5.6, Thinking: High");
   await expect(page.locator("#ask")).toBeFocused();
 
-  // A ChatGPT plan model thinks at Low at the least.
+  // A ChatGPT plan model thinks at Low at the least and omits per-token pricing.
   await modelBtn.click();
   await dialog.getByRole("button", { name: "ChatGPT" }).click();
-  await dialog.getByRole("option", { name: /GPT 6\.2 Sol/ }).click();
+  const chatGptOption = dialog.getByRole("option", { name: /GPT 6\.2 Sol/ });
+  await expect(chatGptOption).not.toContainText("$");
+  await chatGptOption.click();
   await modelBtn.click();
   await expect(thinkingGroup.getByRole("radio")).toHaveText([/Default/, "Off", "Low", "Medium", "High", "Extra high", "Max"]);
   await page.keyboard.press("Escape");
@@ -422,6 +426,14 @@ test("composer selects video models across providers for text-to-video and attac
   await openDesktop(page, {
     status: { link: "linked", signed_out: false, server: true, live: false, session: null },
     owner_models: owner,
+    owner_model_choices: {
+      models: [],
+      decision_models: [],
+      media_prices: [
+        { id: "openrouter:google/veo-3.1-fast", usd: 0.1, unit: "second" },
+        { id: "fal:fal-ai/veo3.1/lite", usd: 0.05, unit: "second" },
+      ],
+    },
     provider_auth: {
       can_change: true,
       needs_setup: false,
@@ -474,8 +486,8 @@ test("composer selects video models across providers for text-to-video and attac
   await expect(dialog.getByRole("button", { name: "Kling" })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Video" }).click();
   await expect(dialog.getByRole("radiogroup", { name: "Thinking" })).toHaveCount(0);
-  await expect(dialog.getByRole("option", { name: /Veo 3\.1 Fast.*OpenRouter/ })).toBeVisible();
-  await expect(dialog.getByRole("option", { name: /Veo 3\.1 Lite.*fal/ })).toBeVisible();
+  await expect(dialog.getByRole("option", { name: /Veo 3\.1 Fast.*OpenRouter/ })).toContainText("$0.10/s · OpenRouter");
+  await expect(dialog.getByRole("option", { name: /Veo 3\.1 Lite.*fal/ })).toContainText("$0.05/s · fal");
   await expect(dialog.getByRole("option", { name: /Wan 3\.0.*Venice/ })).toBeVisible();
   await dialog.getByRole("option", { name: /^Kling 4\.0 Kling$/ }).click();
 
@@ -641,6 +653,14 @@ test("composer selects image models for text-to-image and reference edits, enfor
   await openDesktop(page, {
     status: { link: "linked", signed_out: false, server: true, live: false, session: null },
     owner_models: owner,
+    owner_model_choices: {
+      models: [],
+      decision_models: [],
+      media_prices: [
+        { id: "openrouter:qwen/qwen-image-3", usd: 0.03, unit: "image" },
+        { id: "fal:fal-ai/flux-2", usd: 0.012, unit: "megapixel" },
+      ],
+    },
     provider_auth: {
       can_change: true,
       needs_setup: false,
@@ -688,6 +708,8 @@ test("composer selects image models for text-to-image and reference edits, enfor
   const dialog = page.getByRole("dialog", { name: "Provider, model and thinking" });
   await dialog.getByRole("button", { name: "Images" }).click();
   await expect(dialog.getByRole("radiogroup", { name: "Thinking" })).toHaveCount(0);
+  await expect(dialog.getByRole("option", { name: /^Qwen-Image-3 \$0\.03 · OpenRouter$/ })).toBeVisible();
+  await expect(dialog.getByRole("option", { name: /^FLUX\.2 \$0\.012\/MP · fal$/ })).toBeVisible();
   await expect(dialog.getByRole("option", { name: /Kling 4\.0/ })).toBeVisible();
   await dialog.getByRole("option", { name: /Nano Banana 3/ }).click();
 

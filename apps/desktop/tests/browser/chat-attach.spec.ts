@@ -331,6 +331,11 @@ test.describe("on a phone", () => {
 test("edit an unsent image with the composer and the image provider picker", async ({ page }) => {
   const errors = pageErrors(page);
   await openChat(page);
+  await page.evaluate(() => window.__navigation.respond("owner_model_choices", {
+    models: [],
+    decision_models: [],
+    media_prices: [{ id: "openrouter:qwen/qwen-image-3", usd: 0.03, unit: "image" }],
+  }));
   const chooser = page.waitForEvent("filechooser");
   await choose(page, "Files…");
   await (await chooser).setFiles({ name: "dot.png", mimeType: "image/png", buffer: PNG });
@@ -355,7 +360,8 @@ test("edit an unsent image with the composer and the image provider picker", asy
   await expect(picker.getByRole("radiogroup")).toHaveCount(0);
   await picker.getByRole("button", { name: "OpenRouter" }).click();
   await expect(picker.getByRole("option", { name: /\(OpenRouter\)/ })).toHaveCount(0);
-  await expect(picker.getByRole("option").first()).toHaveText("Qwen-Image-3");
+  await expect(picker.getByRole("option").first()).toContainText("Qwen-Image-3");
+  await expect(picker.getByRole("option").first()).toContainText("$0.03");
   await picker.getByRole("combobox").fill("Qwen-Image-3");
   await picker.getByRole("combobox").press("Enter");
   await expect(page.locator("#modelAsk")).toContainText("Qwen-Image-3");

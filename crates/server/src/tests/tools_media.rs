@@ -523,3 +523,178 @@ async fn crop_edit_keeps_a_native_photo_larger_than_the_tile_limit() {
     assert_eq!(*saved.get_pixel(39, 27), unchanged);
     assert_eq!(*saved.get_pixel(4005, 5332), unchanged);
 }
+
+#[tokio::test]
+async fn media_prices_merge_openrouter_fal_and_venice_rates() {
+    use crate::protocol::{MediaModelPrice, MediaPriceUnit};
+    use axum::{extract::Path, routing::get};
+    use flashmind::types::{ModelCapabilities, ModelInfo, ModelPricing, llm::ImagePriceUnit};
+
+    struct CatalogProvider {
+        name: &'static str,
+        models: Vec<ModelInfo>,
+    }
+
+    #[async_trait]
+    impl LlmProvider for CatalogProvider {
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        fn provider(&self) -> Provider {
+            Provider::Custom(self.name.into())
+        }
+
+        fn complete(&self, _request: CompletionRequest) -> CompletionStream {
+            unreachable!()
+        }
+
+        async fn list_models(&self) -> Option<Vec<ModelInfo>> {
+            Some(self.models.clone())
+        }
+    }
+
+    let app = Router::new()
+        .route(
+            "/videos/models",
+            get(|| async {
+                Json(json!({
+                    "data": [{
+                        "id": "google/veo-3.1-fast",
+                        "name": "Google: Veo 3.1 Fast",
+                        "generate_audio": true,
+                        "supported_resolutions": ["720p", "1080p", "4K"],
+                        "pricing_skus": {
+                            "duration_seconds_with_audio_720p": "0.10",
+                            "duration_seconds_with_audio": "0.12",
+                            "duration_seconds_with_audio_4k": "0.30"
+                        }
+                    }]
+                }))
+            }),
+        )
+        .route(
+            "/images/models/{author}/{slug}/endpoints",
+            get(|Path((author, slug)): Path<(String, String)>| async move {
+                let id = format!("{author}/{slug}");
+                let pricing = match id.as_str() {
+                    "qwen/qwen-image-3" => json!([
+                        {"billable": "output_image", "unit": "image", "cost_usd": 0.03, "variant": "1k"},
+                        {"billable": "output_image", "unit": "image", "cost_usd": 0.03, "variant": "2k"}
+                    ]),
+                    "qwen/qwen-image-3-pro" => json!([
+                        {"billable": "output_image", "unit": "image", "cost_usd": 0.04, "variant": "1k"},
+                        {"billable": "output_image", "unit": "image", "cost_usd": 0.075, "variant": "2k"}
+                    ]),
+                    "black-forest-labs/flux-3-1-image" => json!([
+                        {"billable": "output_image", "unit": "image", "cost_usd": 0.01125, "variant": "low_1k"},
+                        {"billable": "output_image", "unit": "image", "cost_usd": 0.0225, "variant": "high_1k"}
+                    ]),
+                    _ => json!([
+                        {"billable": "output_image", "unit": "token", "cost_usd": 0.00003}
+                    ]),
+                };
+                Json(json!({
+                    "id": id,
+                    "endpoints": [{"pricing": pricing}]
+                }))
+            }),
+        );
+
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+
+    let openrouter =
+        Arc::new(OpenRouterProvider::new("test-key".into()).with_base_url(url.parse().unwrap()));
+    let priced_model = |id: &str, pricing: ModelPricing| ModelInfo {
+        id: id.into(),
+        name: None,
+        context_length: None,
+        max_completion_tokens: None,
+        capabilities: ModelCapabilities::default(),
+        pricing,
+        categories: Vec::new(),
+        created_at: None,
+        image: Default::default(),
+    };
+    let fal = Arc::new(CatalogProvider {
+        name: "fal",
+        models: vec![
+            priced_model(
+                "fal-ai/flux-2",
+                ModelPricing {
+                    image: Some("0.012".parse().unwrap()),
+                    image_unit: ImagePriceUnit::Megapixel,
+                    ..ModelPricing::default()
+                },
+            ),
+            priced_model(
+                "fal-ai/veo3.1/lite",
+                ModelPricing {
+                    video_second: Some("0.05".parse().unwrap()),
+                    ..ModelPricing::default()
+                },
+            ),
+        ],
+    });
+    let venice = Arc::new(CatalogProvider {
+        name: "venice",
+        models: vec![priced_model(
+            "flux-3-1-image-fast",
+            ModelPricing {
+                image: Some("0.01".parse().unwrap()),
+                image_unit: ImagePriceUnit::Image,
+                ..ModelPricing::default()
+            },
+        )],
+    });
+
+    let services = Services::for_test(
+        vec![(Service::Fal, fal), (Service::Venice, venice)],
+        openrouter,
+    );
+    let prices = services.media_prices().await.expect("media prices load");
+    assert_eq!(
+        prices,
+        vec![
+            MediaModelPrice {
+                id: "fal:fal-ai/flux-2".into(),
+                usd: 0.012,
+                unit: MediaPriceUnit::Megapixel,
+            },
+            MediaModelPrice {
+                id: "fal:fal-ai/veo3.1/lite".into(),
+                usd: 0.05,
+                unit: MediaPriceUnit::Second,
+            },
+            MediaModelPrice {
+                id: "openrouter:black-forest-labs/flux-3-1-image".into(),
+                usd: 0.0225,
+                unit: MediaPriceUnit::Image,
+            },
+            MediaModelPrice {
+                id: "openrouter:google/veo-3.1-fast".into(),
+                usd: 0.1,
+                unit: MediaPriceUnit::Second,
+            },
+            MediaModelPrice {
+                id: "openrouter:qwen/qwen-image-3".into(),
+                usd: 0.03,
+                unit: MediaPriceUnit::Image,
+            },
+            MediaModelPrice {
+                id: "openrouter:qwen/qwen-image-3-pro".into(),
+                usd: 0.04,
+                unit: MediaPriceUnit::Image,
+            },
+            MediaModelPrice {
+                id: "venice:flux-3-1-image-fast".into(),
+                usd: 0.01,
+                unit: MediaPriceUnit::Image,
+            },
+        ]
+    );
+}

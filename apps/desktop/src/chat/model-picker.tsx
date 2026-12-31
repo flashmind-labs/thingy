@@ -11,7 +11,7 @@ import { pushLayer } from "../ui/escape.ts";
 import { dialogOpen } from "../ui/parts.ts";
 import { commandKey, MOBILE } from "../ui/platform.ts";
 import { Badge, Logo } from "../settings/model-badge.tsx";
-import { takesThinking, type ProviderAuthStatus, type ListedModel, type ServerKeysStatus } from "../settings/models-state.ts";
+import { formatMediaPrice, takesThinking, type ProviderAuthStatus, type ListedModel, type MediaModelPrice, type ServerKeysStatus } from "../settings/models-state.ts";
 import {
   BAR_PICKER_MARGIN,
   BAR_PICKER_SIZE,
@@ -20,6 +20,7 @@ import {
   chatModelRows,
   chatModelRowValue,
   chatModelTooltip,
+  findMediaPrice,
   initialPickerProvider,
   modelPillView,
   PICKER_SIZE,
@@ -83,6 +84,7 @@ interface ConversationPicker extends PickerSelection {
   serverKeys?: ServerKeysStatus | null;
   imageModels?: readonly ImagePromptModelOption[];
   videoModels?: readonly VideoPromptModelOption[];
+  mediaPrices?: readonly MediaModelPrice[];
   mediaPick?: MediaPromptPick | null;
   setMediaPick?: (pick: MediaPromptPick | null) => void;
   openUsage: (url: string) => void;
@@ -95,10 +97,12 @@ interface ConversationPicker extends PickerSelection {
 
 interface ImagePicker extends PickerSelection {
   images: readonly ImageEditModelOption[];
+  mediaPrices?: readonly MediaModelPrice[];
 }
 
 export function ModelPicker(props: ConversationPicker | ImagePicker) {
   const { images, modelOverride, setModelPick } = props;
+  const mediaPrices = props.mediaPrices ?? [];
   const chat = props.images ? null : props;
   const all = chat?.all ?? [];
   const defaultId = chat?.defaultId ?? "";
@@ -145,9 +149,9 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
   const activeChatShort = activeId ? shortModelName(activeListed.name) : "Chat";
   const { rows: chatRows, more } = useMemo(
     () => (open && !images && (defaultId || videoModels.length > 0 || imageModels.length > 0)
-      ? chatModelRows(all, defaultListed, query, scope, { imageModels, videoModels, activeChatLabel: activeChatShort })
+      ? chatModelRows(all, defaultListed, query, scope, { imageModels, videoModels, mediaPrices, activeChatLabel: activeChatShort })
       : { rows: [] as readonly ChatModelRow[], more: 0 }),
-    [open, images, defaultId, videoModels, imageModels, all, defaultListed, query, scope, activeChatShort],
+    [open, images, defaultId, videoModels, imageModels, mediaPrices, all, defaultListed, query, scope, activeChatShort],
   );
   const trimmedImageQuery = query.trim().toLowerCase();
   const rows: readonly ChatModelRow[] = images ? [...images]
@@ -163,7 +167,11 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
       const bService = b.service === service ? 0 : 1;
       return aService - bService;
     })
-    .map(item => ({ kind: "typed", id: item.id, label: item.label, thinking: null, note: trimmedImageQuery ? item.service : "" })) : chatRows;
+    .map(item => {
+      const cost = formatMediaPrice(findMediaPrice(mediaPrices, item.id, "image"));
+      const note = trimmedImageQuery ? [cost, item.service].filter(Boolean).join(" · ") : cost;
+      return { kind: "typed", id: item.id, label: item.label, thinking: null, note };
+    }) : chatRows;
   const highlight = lit === null ? -1 : rows.findIndex(row => chatModelRowKey(row) === lit.key);
   const previewThinking = (rows[highlight] ?? rows[0])?.thinking ?? null;
 

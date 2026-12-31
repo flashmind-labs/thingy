@@ -1,6 +1,9 @@
 //! The services that make media, and the models each uses when a call names none.
 
-use crate::{protocol::ServerServiceKey, voice::GEORGE};
+use crate::{
+    protocol::{MediaModelPrice, MediaPriceUnit, ServerServiceKey},
+    voice::GEORGE,
+};
 use anyhow::{Context, Result, ensure};
 use async_trait::async_trait;
 use flashmind::{
@@ -8,11 +11,12 @@ use flashmind::{
         KlingProvider, MistralProvider, OpenAiCompatProfile, OpenAiProvider, OpenRouterProvider,
         elevenlabs::ElevenLabsProvider,
         image_edit::{ImageEditBackend, ImageEditProvider},
-        openrouter::VideoPriceQuery,
+        openrouter::{ImageModelEndpoint, VideoPriceQuery, image_endpoint_pricing},
     },
     types::{LlmProvider, Provider, ProviderRegistry, VideoGenRequest},
 };
-use rust_decimal::Decimal;
+use futures::future::join_all;
+use rust_decimal::{Decimal, prelude::ToPrimitive};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 use std::{
@@ -21,6 +25,19 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use tokio::time::timeout;
+
+/// Per-service timeout when reading live media model prices for the picker.
+const MEDIA_PRICE_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// Curated OpenRouter image models shown in the desktop composer and image editor.
+const OPENROUTER_IMAGE_MODELS: [&str; 5] = [
+    "black-forest-labs/flux-3-1-image",
+    "google/gemini-nano-banana-3",
+    "openai/gpt-image-2.5-flare",
+    "qwen/qwen-image-3",
+    "qwen/qwen-image-3-pro",
+];
 
 /// What a call makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -282,6 +299,147 @@ impl Services {
             .flatten()
     }
 
+    /// Live per-unit prices for connected OpenRouter, fal and Venice media models.
+    /// Returns `None` when priced services are configured and every upstream fetch failed.
+    pub(crate) async fn media_prices(&self) -> Option<Vec<MediaModelPrice>> {
+        let openrouter = self.catalog.clone();
+        let catalog_clients: Vec<(Service, Arc<dyn LlmProvider>)> = self
+            .clients
+            .iter()
+            .filter(|(service, _)| matches!(service, Service::Fal | Service::Venice))
+            .map(|(service, client)| (*service, client.clone()))
+            .collect();
+
+        if openrouter.is_none() && catalog_clients.is_empty() {
+            return Some(Vec::new());
+        }
+
+        let openrouter_future = async {
+            let Some(provider) = openrouter else {
+                return (false, Vec::new());
+            };
+            let video_future = timeout(MEDIA_PRICE_TIMEOUT, provider.list_video_models());
+            let image_futures = OPENROUTER_IMAGE_MODELS.map(|slug| {
+                let provider = provider.clone();
+                async move {
+                    let endpoints =
+                        timeout(MEDIA_PRICE_TIMEOUT, provider.image_model_endpoints(slug)).await;
+                    (slug, endpoints)
+                }
+            });
+            let (videos, images) = tokio::join!(video_future, join_all(image_futures));
+            let mut succeeded = false;
+            let mut out = Vec::new();
+
+            match videos {
+                Ok(Ok(models)) => {
+                    succeeded = true;
+                    for model in models {
+                        let rate =
+                            model
+                                .rate_per_second(&VideoPriceQuery::default())
+                                .or_else(|| {
+                                    let first = model.supported_resolutions.as_deref()?.first()?;
+                                    model.rate_per_second(&VideoPriceQuery {
+                                        resolution: Some(first),
+                                        ..VideoPriceQuery::default()
+                                    })
+                                });
+                        if let Some(usd) = decimal_usd(rate) {
+                            out.push(MediaModelPrice {
+                                id: format!("openrouter:{}", model.id),
+                                usd,
+                                unit: MediaPriceUnit::Second,
+                            });
+                        }
+                    }
+                }
+                Ok(Err(error)) => {
+                    log::warn!("media: unable to read OpenRouter video prices: {error:#}");
+                }
+                Err(_) => {
+                    log::warn!("media: timed out reading OpenRouter video prices");
+                }
+            }
+
+            for (slug, result) in images {
+                match result {
+                    Ok(Ok(endpoints)) => {
+                        succeeded = true;
+                        if let Some((usd, unit)) = openrouter_image_price(&endpoints) {
+                            out.push(MediaModelPrice {
+                                id: format!("openrouter:{slug}"),
+                                usd,
+                                unit,
+                            });
+                        }
+                    }
+                    Ok(Err(error)) => {
+                        log::warn!(
+                            "media: unable to read OpenRouter image price; model={slug} error={error:#}"
+                        );
+                    }
+                    Err(_) => {
+                        log::warn!("media: timed out reading OpenRouter image price; model={slug}");
+                    }
+                }
+            }
+
+            (succeeded, out)
+        };
+
+        let client_futures = catalog_clients
+            .into_iter()
+            .map(|(service, client)| async move {
+                match timeout(MEDIA_PRICE_TIMEOUT, client.list_models()).await {
+                    Ok(Some(models)) => {
+                        let prefix = service.as_ref();
+                        let mut out = Vec::new();
+                        for info in models {
+                            if let Some(usd) = decimal_usd(info.pricing.video_second) {
+                                out.push(MediaModelPrice {
+                                    id: format!("{prefix}:{}", info.id),
+                                    usd,
+                                    unit: MediaPriceUnit::Second,
+                                });
+                            } else if let Some(usd) = decimal_usd(info.pricing.image) {
+                                out.push(MediaModelPrice {
+                                    id: format!("{prefix}:{}", info.id),
+                                    usd,
+                                    unit: MediaPriceUnit::from(info.pricing.image_unit),
+                                });
+                            }
+                        }
+                        (true, out)
+                    }
+                    Ok(None) => (false, Vec::new()),
+                    Err(_) => {
+                        log::warn!("media: timed out reading {} model prices", service.name());
+                        (false, Vec::new())
+                    }
+                }
+            });
+
+        let ((or_ok, mut prices), client_lists) =
+            tokio::join!(openrouter_future, join_all(client_futures));
+        let mut any_ok = or_ok;
+        for (ok, list) in client_lists {
+            any_ok |= ok;
+            prices.extend(list);
+        }
+
+        if !any_ok {
+            return None;
+        }
+
+        prices.sort_by(|a, b| {
+            a.id.cmp(&b.id)
+                .then_with(|| unit_order(a.unit).cmp(&unit_order(b.unit)))
+        });
+        prices.dedup_by(|a, b| a.id == b.id && a.unit == b.unit);
+        Some(prices)
+    }
+
     /// About what `request` costs with `picked` in dollars, or `None` where nobody says.
     pub(super) async fn price(
         &self,
@@ -386,4 +544,68 @@ impl Services {
             .collect();
         Arc::new(clients)
     }
+}
+
+fn decimal_usd(value: Option<Decimal>) -> Option<f64> {
+    let usd = value?.to_f64()?;
+    (usd.is_finite() && usd >= 0.0).then_some(usd)
+}
+
+fn unit_order(unit: MediaPriceUnit) -> u8 {
+    match unit {
+        MediaPriceUnit::Image => 0,
+        MediaPriceUnit::Megapixel => 1,
+        MediaPriceUnit::Second => 2,
+        MediaPriceUnit::Unknown => 3,
+    }
+}
+
+fn openrouter_image_price(endpoints: &[ImageModelEndpoint]) -> Option<(f64, MediaPriceUnit)> {
+    let direct = image_endpoint_pricing(endpoints);
+    if let Some(usd) = decimal_usd(direct.image) {
+        return Some((usd, MediaPriceUnit::from(direct.image_unit)));
+    }
+
+    let endpoint = endpoints.first()?;
+    let mut unit: Option<MediaPriceUnit> = None;
+    let mut variants: Vec<(&str, Decimal)> = Vec::new();
+
+    for entry in &endpoint.pricing {
+        if entry.billable != "output_image" {
+            continue;
+        }
+        if entry.unit == "request" && entry.variant.is_some() {
+            continue;
+        }
+        if entry.cost_usd.is_sign_negative() {
+            return None;
+        }
+        let entry_unit = match entry.unit.as_str() {
+            "image" => MediaPriceUnit::Image,
+            "megapixel" => MediaPriceUnit::Megapixel,
+            _ => return None,
+        };
+        if unit
+            .replace(entry_unit)
+            .is_some_and(|prev| prev != entry_unit)
+        {
+            return None;
+        }
+        if let Some(variant) = entry.variant.as_deref() {
+            variants.push((variant, entry.cost_usd));
+        }
+    }
+
+    let unit = unit?;
+    for preferred in ["1k", "high_1k", "low_1k"] {
+        if let Some((_, cost)) = variants
+            .iter()
+            .find(|(variant, _)| variant.eq_ignore_ascii_case(preferred))
+            && let Some(usd) = decimal_usd(Some(*cost))
+        {
+            return Some((usd, unit));
+        }
+    }
+
+    None
 }

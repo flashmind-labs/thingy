@@ -6,7 +6,7 @@ import { createStore } from "zustand";
 import { changeListeners, PANE, S, type LinkState } from "../bar/core.ts";
 import { onShownChange } from "../ui/active.ts";
 import { invoke, listen } from "../ui/tauri.ts";
-import type { ListedModel, ModelProviderAuth, OwnerModelChoices, OwnerModels, ProviderAuthStatus, ServerKeysStatus } from "../settings/models-state.ts";
+import type { ListedModel, MediaModelPrice, ModelProviderAuth, OwnerModelChoices, OwnerModels, ProviderAuthStatus, ServerKeysStatus } from "../settings/models-state.ts";
 import { klingAvailable, type MediaPromptPick } from "./model-state.ts";
 import { adopt, choose, normalizeThinking, overrideOf, picksOf, savePicks, storedPicks, type Picks, type ThinkingLevel } from "./thinking-state.ts";
 
@@ -16,6 +16,7 @@ const STORED = picksOf(z.string().min(1).max(200));
 export interface ChatModelsState {
   owner: OwnerModels | null;
   choices: ListedModel[] | null;
+  mediaPrices: readonly MediaModelPrice[];
   providerAuth: ProviderAuthStatus | null;
   serverKeys: ServerKeysStatus | null;
   mediaPick: MediaPromptPick | null;
@@ -26,6 +27,7 @@ export interface ChatModelsState {
 export const chatModels = createStore<ChatModelsState>(() => ({
   owner: null,
   choices: null,
+  mediaPrices: [],
   providerAuth: null,
   serverKeys: null,
   mediaPick: null,
@@ -57,6 +59,7 @@ export function ensureChatModelsLoaded() {
     chatModels.setState(prev => ({
       owner: owner ?? prev.owner,
       choices: listed ? listed.models : prev.choices,
+      mediaPrices: listed ? (listed.media_prices ?? []) : prev.mediaPrices,
       providerAuth: providerAuth ?? prev.providerAuth,
       serverKeys: serverKeys ?? prev.serverKeys,
     }));
@@ -77,8 +80,14 @@ export function syncOwnerModels(owner: OwnerModels | null) {
 }
 
 /// Keeps the composer's choices in sync whenever Settings > Models loads choices.
-export function syncModelChoices(choices: ListedModel[] | null) {
-  chatModels.setState({ choices });
+export function syncModelChoices(
+  choices: ListedModel[] | null,
+  mediaPrices: readonly MediaModelPrice[] | null = null,
+) {
+  chatModels.setState(prev => ({
+    choices,
+    mediaPrices: mediaPrices ?? prev.mediaPrices,
+  }));
 }
 
 function stillAllowed(

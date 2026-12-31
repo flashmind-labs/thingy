@@ -476,11 +476,13 @@ impl App {
             ServerServiceKey::Google => {
                 let google = self.server_keys.key(ServerServiceKey::Google);
                 self.apply_google_key(google).await?;
+                self.catalog.clear();
             }
-            // The media tools read these on every turn.
-            ServerServiceKey::Fal
-            | ServerServiceKey::Venice
-            | ServerServiceKey::Kling
+            // The media tools read these on every turn; clear cached media prices when fal or Venice changes.
+            ServerServiceKey::Fal | ServerServiceKey::Venice => {
+                self.catalog.clear();
+            }
+            ServerServiceKey::Kling
             | ServerServiceKey::Zai
             | ServerServiceKey::Meshy
             | ServerServiceKey::Unknown => {}

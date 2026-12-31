@@ -146,6 +146,7 @@ sample_values! {
     VoiceJob => [VoiceJob::Input, VoiceJob::Speech, VoiceJob::Unknown]
     VoiceModelBlock => [VoiceModelBlock::Privacy, VoiceModelBlock::Key, VoiceModelBlock::Unknown]
     ServerKeySource => [ServerKeySource::None, ServerKeySource::Saved, ServerKeySource::Config, ServerKeySource::Unknown]
+    MediaPriceUnit => [MediaPriceUnit::Image, MediaPriceUnit::Megapixel, MediaPriceUnit::Second, MediaPriceUnit::Unknown]
     ImprovementStatus => [ImprovementStatus::Queued, ImprovementStatus::Running, ImprovementStatus::Pausing,
         ImprovementStatus::Paused, ImprovementStatus::Completed, ImprovementStatus::Failed, ImprovementStatus::Unknown]
     ProfileSection => [

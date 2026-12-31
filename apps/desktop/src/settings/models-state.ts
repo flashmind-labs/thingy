@@ -274,10 +274,21 @@ export interface ListedModel {
   reasoning: boolean | null;
 }
 
+/// What one unit of a media model's price buys (MediaPriceUnit).
+export type MediaPriceUnit = "image" | "megapixel" | "second" | "unknown";
+
+/// Live price for one connected media model (`service:model`) (MediaModelPrice).
+export interface MediaModelPrice {
+  readonly id: string;
+  readonly usd: number;
+  readonly unit: MediaPriceUnit;
+}
+
 /// What ListOwnerModelChoices answers (OwnerModelChoices).
 export interface OwnerModelChoices {
   models: ListedModel[];
   decision_models?: ListedModel[];
+  media_prices?: MediaModelPrice[];
 }
 
 /// The models whose id or name holds every word of `query`, in their order.
@@ -295,6 +306,29 @@ export function formatPrice(price: number | null): string {
   if (price === null) return "?";
   if (price === 0) return "free";
   return `$${price < 0.1 ? price.toPrecision(2) : price.toFixed(2)}`;
+}
+
+/// Input token price for a compact picker row, such as "$1.25/M" or "free"; empty when unlisted.
+export function formatInputCost(price: number | null): string {
+  if (price === null || !Number.isFinite(price) || price < 0) return "";
+  if (price === 0) return "free";
+  return `${formatPrice(price)}/M`;
+}
+
+/// Media unit price for a compact picker row, such as "$0.03", "$0.012/MP", "$0.10/s" or "free".
+export function formatMediaPrice(price: MediaModelPrice | null): string {
+  if (price === null || price.unit === "unknown" || !Number.isFinite(price.usd) || price.usd < 0) return "";
+  if (price.usd === 0) return "free";
+  const amount = price.usd < 0.01
+    ? `$${Number(price.usd.toPrecision(2))}`
+    : price.usd < 0.1
+      ? `$${price.usd.toFixed(3).replace(/0$/, "")}`
+      : `$${price.usd.toFixed(2)}`;
+  switch (price.unit) {
+    case "second": return `${amount}/s`;
+    case "megapixel": return `${amount}/MP`;
+    case "image": return amount;
+  }
 }
 
 /// A context window, such as "128K" or "1M" tokens.

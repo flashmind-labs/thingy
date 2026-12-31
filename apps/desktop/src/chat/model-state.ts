@@ -1,7 +1,7 @@
 // Per-chat model overrides and pure view-model helpers for the Beep-style
 // combined model and thinking picker in the composer.
 
-import { formatContext, isChatGptModel, pricePair, seconds, SHOWN, takesThinking, typedModel, vendorOf, type ListedModel, type ProviderAuthStatus, type ServerKeysStatus } from "../settings/models-state.ts";
+import { formatContext, formatInputCost, formatMediaPrice, isChatGptModel, pricePair, seconds, SHOWN, takesThinking, typedModel, vendorOf, type ListedModel, type MediaModelPrice, type ProviderAuthStatus, type ServerKeysStatus } from "../settings/models-state.ts";
 import { pickLabel, THINKING_PICKS, type ThinkingLevel } from "./thinking-state.ts";
 
 export const MAX_KLING_REFERENCES = 10;
@@ -379,6 +379,21 @@ function duplicateNote(model: ListedModel, peers: readonly ListedModel[], search
 const TYPED_IMAGE_MODEL = /^(?:openrouter|openai|google|fal|venice|kling|zai):[a-z0-9][a-z0-9._/-]{0,190}$/i;
 const TYPED_VIDEO_MODEL = /^(?:openrouter|google|fal|venice|kling):[a-z0-9][a-z0-9._/-]{0,190}$/i;
 
+/// Looks up the reported unit price of `id` (`service:model`) for `kind`.
+export function findMediaPrice(
+  mediaPrices: readonly MediaModelPrice[],
+  id: string,
+  kind: "image" | "video",
+): MediaModelPrice | null {
+  const lower = id.toLowerCase();
+  for (const entry of mediaPrices) {
+    if (entry.id.toLowerCase() !== lower) continue;
+    if (kind === "video" && entry.unit === "second") return entry;
+    if (kind === "image" && (entry.unit === "image" || entry.unit === "megapixel")) return entry;
+  }
+  return null;
+}
+
 export function chatModelRows(
   models: readonly ListedModel[],
   defaultModel: ListedModel,
@@ -387,6 +402,7 @@ export function chatModelRows(
   options?: {
     readonly imageModels?: readonly ImagePromptModelOption[];
     readonly videoModels?: readonly VideoPromptModelOption[];
+    readonly mediaPrices?: readonly MediaModelPrice[];
     readonly activeChatLabel?: string;
   },
 ): ChatModelSearch {
@@ -396,6 +412,7 @@ export function chatModelRows(
   const backHaystack = normalizeSearch(`normal chat default ${chatNote}`);
   const imageModels = options?.imageModels ?? [];
   const videoModels = options?.videoModels ?? [];
+  const mediaPrices = options?.mediaPrices ?? [];
 
   if (provider === "images") {
     const rows: ChatModelRow[] = [];
@@ -405,7 +422,9 @@ export function chatModelRows(
     for (const item of imageModels) {
       const haystack = normalizeSearch(`${item.label} ${item.service} ${item.id} image`);
       if (!words.length || words.every(word => haystack.includes(word))) {
-        rows.push({ kind: "image", id: item.id, label: item.label, note: item.service, thinking: null });
+        const cost = formatMediaPrice(findMediaPrice(mediaPrices, item.id, "image"));
+        const note = [cost, item.service].filter(Boolean).join(" · ");
+        rows.push({ kind: "image", id: item.id, label: item.label, note, thinking: null });
       }
     }
     if (TYPED_IMAGE_MODEL.test(trimmed) && !imageModels.some(item => item.id.toLowerCase() === trimmed.toLowerCase())) {
@@ -422,7 +441,9 @@ export function chatModelRows(
     for (const item of videoModels) {
       const haystack = normalizeSearch(`${item.label} ${item.service} ${item.id} video`);
       if (!words.length || words.every(word => haystack.includes(word))) {
-        rows.push({ kind: "video", id: item.id, label: item.label, note: item.service, thinking: null });
+        const cost = formatMediaPrice(findMediaPrice(mediaPrices, item.id, "video"));
+        const note = [cost, item.service].filter(Boolean).join(" · ");
+        rows.push({ kind: "video", id: item.id, label: item.label, note, thinking: null });
       }
     }
     if (TYPED_VIDEO_MODEL.test(trimmed) && !videoModels.some(item => item.id.toLowerCase() === trimmed.toLowerCase())) {
@@ -442,7 +463,9 @@ export function chatModelRows(
     const short = shortModelName(model.name);
     const label = thinking ? `${short} · ${pickLabel(thinking)}` : short;
     const peers = groups.get(short.toLowerCase()) ?? [];
-    const note = duplicateNote(model, peers, searching);
+    const dup = duplicateNote(model, peers, searching);
+    const cost = formatInputCost(model.input_price);
+    const note = [dup, cost].filter(Boolean).join(" · ");
     return { kind: "listed", model, label, note, thinking };
   };
 
@@ -454,13 +477,17 @@ export function chatModelRows(
     for (const item of imageModels) {
       const haystack = normalizeSearch(`${item.label} ${item.service} ${item.id} image`);
       if (words.every(word => haystack.includes(word))) {
-        rows.push({ kind: "image", id: item.id, label: item.label, note: `Image · ${item.service}`, thinking: null });
+        const cost = formatMediaPrice(findMediaPrice(mediaPrices, item.id, "image"));
+        const note = ["Image", cost, item.service].filter(Boolean).join(" · ");
+        rows.push({ kind: "image", id: item.id, label: item.label, note, thinking: null });
       }
     }
     for (const item of videoModels) {
       const haystack = normalizeSearch(`${item.label} ${item.service} ${item.id} video`);
       if (words.every(word => haystack.includes(word))) {
-        rows.push({ kind: "video", id: item.id, label: item.label, note: `Video · ${item.service}`, thinking: null });
+        const cost = formatMediaPrice(findMediaPrice(mediaPrices, item.id, "video"));
+        const note = ["Video", cost, item.service].filter(Boolean).join(" · ");
+        rows.push({ kind: "video", id: item.id, label: item.label, note, thinking: null });
       }
     }
   }

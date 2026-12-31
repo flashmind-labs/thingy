@@ -254,3 +254,64 @@ mod tool_details {
         assert_eq!(released.text, older.text);
     }
 }
+
+mod model_choices {
+    use serde::{Deserialize, Serialize};
+    use thingy_proto::{
+        MediaModelPrice, MediaPriceUnit, ModelChoiceInfo, OwnerModelChoices,
+        http::{decode, encode},
+    };
+
+    #[test]
+    fn owner_model_choices_stay_compatible_across_media_prices_and_new_units() {
+        #[derive(Serialize, Deserialize)]
+        struct ReleasedChoices {
+            models: Vec<ModelChoiceInfo>,
+            #[serde(default)]
+            decision_models: Vec<ModelChoiceInfo>,
+        }
+
+        let older = ReleasedChoices {
+            models: Vec::new(),
+            decision_models: Vec::new(),
+        };
+        let decoded: OwnerModelChoices = decode(&encode(&older).unwrap()).unwrap();
+        assert!(decoded.media_prices.is_empty());
+
+        let current = OwnerModelChoices {
+            models: Vec::new(),
+            decision_models: Vec::new(),
+            media_prices: vec![MediaModelPrice {
+                id: "openrouter:google/veo-3.1-fast".to_owned(),
+                usd: 0.1,
+                unit: MediaPriceUnit::Second,
+            }],
+        };
+        let released: ReleasedChoices = decode(&encode(&current).unwrap()).unwrap();
+        assert!(released.models.is_empty());
+
+        #[derive(Serialize)]
+        struct FuturePrice<'a> {
+            id: &'a str,
+            usd: f64,
+            unit: &'a str,
+        }
+        #[derive(Serialize)]
+        struct FutureChoices<'a> {
+            models: Vec<ModelChoiceInfo>,
+            decision_models: Vec<ModelChoiceInfo>,
+            media_prices: Vec<FuturePrice<'a>>,
+        }
+        let future = FutureChoices {
+            models: Vec::new(),
+            decision_models: Vec::new(),
+            media_prices: vec![FuturePrice {
+                id: "fal:example/model",
+                usd: 0.25,
+                unit: "frame",
+            }],
+        };
+        let fallback: OwnerModelChoices = decode(&encode(&future).unwrap()).unwrap();
+        assert_eq!(fallback.media_prices[0].unit, MediaPriceUnit::Unknown);
+    }
+}

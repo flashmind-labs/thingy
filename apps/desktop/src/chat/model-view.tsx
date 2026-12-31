@@ -12,11 +12,13 @@ import { useImageEditModels } from "./image-edit-view.tsx";
 
 function AttachmentModelPicker() {
   const { models: images, recent } = useImageEditModels();
+  const mediaPrices = useStore(chatModels, state => state.mediaPrices);
   const model = useStore(panelKind, state => state.imageModel);
+  useEffect(() => { ensureChatModelsLoaded(); }, []);
   useEffect(() => {
     if (recent && !panelKind.getState().imageModel) panelKind.setState({ imageModel: recent });
   }, [recent]);
-  return <ModelPicker images={images} modelOverride={model}
+  return <ModelPicker images={images} mediaPrices={mediaPrices} modelOverride={model}
     setModelPick={imageModel => panelKind.setState({ imageModel })} />;
 }
 
@@ -40,7 +42,7 @@ function ConversationModelPicker({ allowVideo }: { allowVideo: boolean }) {
     defaultId={defaultId ?? ""} modelOverride={overrideOf(state.picks, state.session)}
     settingsThinking={defaultChatThinking(state.owner)} thinkingOverride={overrideOf(levels.picks, levels.session)}
     providerAuth={state.providerAuth} serverKeys={serverKeys}
-    imageModels={imageModels} videoModels={videoModels}
+    imageModels={imageModels} videoModels={videoModels} mediaPrices={state.mediaPrices}
     mediaPick={mediaPick} setMediaPick={allowVideo ? setMediaPick : undefined}
     openUsage={url => void invoke("open_url", { url })}
     setModelPick={pickModel} setPick={pickThinking} />;
