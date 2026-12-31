@@ -1,7 +1,7 @@
 //! Turn kind selection (chat vs voice) and carrying a resumed turn's model and thinking.
 
 use super::{App, TurnKind};
-use crate::{account::user::User, routines::history, store::TurnRecord};
+use crate::{account::user::User, store::TurnRecord};
 use flashmind::types::{Model, ReasoningLevel};
 use uuid::Uuid;
 
@@ -31,29 +31,6 @@ impl App {
             spoken_prompt,
             resumed_on.as_deref(),
         )
-    }
-
-    /// The model `session` last ran on, when the user has a conversation there. `None` for a
-    /// routine's own chat, and for one that last ran on the voice model.
-    pub(super) async fn conversation_model(
-        &self,
-        user: &User,
-        session: Uuid,
-    ) -> anyhow::Result<Option<Model>> {
-        let talks = user
-            .context(session)
-            .await?
-            .is_some_and(|context| history::has_conversation(&context.conversation));
-
-        if !talks {
-            return Ok(None);
-        }
-
-        let model = self
-            .resumed_turn(user, session)
-            .await
-            .map(|turn| turn.model);
-        Ok(model.filter(|model| *model != self.model_for(user.id(), TurnKind::Voice)))
     }
 
     /// The model and thinking override for the turn a resumed session stopped in,

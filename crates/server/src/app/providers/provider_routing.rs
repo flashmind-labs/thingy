@@ -46,7 +46,6 @@ impl App {
         let mut uses: Vec<(ModelPurpose, String, Model, bool)> = [
             (ModelPurpose::Chat, "Chat", TurnKind::Chat),
             (ModelPurpose::Chat, "Sub-agents", TurnKind::SubAgents),
-            (ModelPurpose::Chat, "Routines", TurnKind::Routines),
             (ModelPurpose::Live, "Live voice", TurnKind::Voice),
             (
                 ModelPurpose::Background,

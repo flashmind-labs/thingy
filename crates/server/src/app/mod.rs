@@ -284,9 +284,7 @@ pub(crate) enum TurnKind {
     Background,
     /// Agents a turn starts with `spawn_agent`.
     SubAgents,
-    /// A routine's or an event's turn.
-    Routines,
-    /// Sorting new events from connected apps.
+    /// Sorting new events from connected apps, and the turns they wake.
     EventTriage,
     /// The chat review that writes skills.
     SkillReviewer,
@@ -298,10 +296,9 @@ pub(crate) enum TurnKind {
 
 impl TurnKind {
     /// Every job, in the order Settings lists them.
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Chat,
         Self::SubAgents,
-        Self::Routines,
         Self::Voice,
         Self::Background,
         Self::SkillReviewer,

@@ -10,7 +10,7 @@ use axum::{
 use base64::{Engine, engine::general_purpose::URL_SAFE};
 use flashmind::types::{
     AgentLlmConfig, CompletionRequest, CompletionStream, ContentPart, FinishReason, LlmProvider,
-    Model, Provider, Role, StreamEvent,
+    Model, ModelCapabilities, Provider, ReasoningLevel, Role, StreamEvent,
 };
 use iroh::SecretKey;
 use serde_json::{Value, json};
@@ -25,10 +25,10 @@ use thingy_server::{
     api::http::Local,
     app::{Answer, App, Draws, Message, ServerTools},
     memory::skills::INDEX_HEADER,
-    protocol::{ApprovalDecision, DeviceKind},
+    protocol::{ApprovalDecision, ChatPick, DeviceKind, ModelUse},
     push::Pulse,
-    routines::{cron, events},
-    store::{CreateRun, TestDb},
+    routines::{cron, events, wake},
+    store::{CreateRun, StoredBody, TestDb},
 };
 use tokio::{
     net::TcpListener,
@@ -43,6 +43,7 @@ use uuid::Uuid;
 struct Seen {
     asked: String,
     model: String,
+    thinking: ReasoningLevel,
     /// All the messages it held, as one text.
     text: String,
     /// All tools offered to the model (deferred or loaded).
@@ -79,6 +80,12 @@ impl LlmProvider for Scripted {
     }
     fn provider(&self) -> Provider {
         Provider::OpenAi
+    }
+    async fn capabilities(&self, _model: &Model) -> ModelCapabilities {
+        ModelCapabilities {
+            reasoning: true,
+            ..ModelCapabilities::default()
+        }
     }
     fn complete(&self, request: CompletionRequest) -> CompletionStream {
         let main = request.tools.iter().any(|tool| tool.name == "notify_user")
@@ -145,6 +152,7 @@ impl LlmProvider for Scripted {
             let texts = request.messages.iter().map(|m| m.content.as_str());
             self.seen.lock().unwrap().push(Seen {
                 model: request.model.to_string(),
+                thinking: request.reasoning,
                 text: texts.collect::<Vec<_>>().join("\n---\n"),
                 tools: request.tools.iter().map(|tool| tool.name.clone()).collect(),
                 deferred: request
@@ -419,10 +427,37 @@ async fn a_page_the_model_writes_opens_by_itself_but_not_on_outside_text() {
 #[tokio::test]
 async fn a_routine_runs_on_its_chats_model() {
     let h = Harness::new().await;
+    let models = h.app.owner_models(&h.user).await.unwrap();
+    assert!(models.jobs.iter().all(|job| job.job != ModelUse::Routines));
+    assert!(
+        h.app
+            .set_owner_model(&h.user, ModelUse::Routines, Some("openai:unused"))
+            .await
+            .is_err()
+    );
+
+    h.app
+        .set_owner_model(&h.user, ModelUse::Chat, Some("openai:chat-default"))
+        .await
+        .unwrap();
+    h.app
+        .set_job_thinking(&h.user, ModelUse::Chat, Some(ReasoningLevel::Low))
+        .await
+        .unwrap();
+    h.app
+        .set_owner_model(&h.user, ModelUse::EventTriage, Some("openai:triage"))
+        .await
+        .unwrap();
+    h.app
+        .set_job_thinking(&h.user, ModelUse::EventTriage, Some(ReasoningLevel::Medium))
+        .await
+        .unwrap();
+
     let chat = Uuid::new_v4();
     let other: Model = "openai:other".parse().unwrap();
     let first = Message {
         model: Some(other.clone()),
+        thinking: Some(ReasoningLevel::High),
         ..typed(chat, "say:plan")
     };
 
@@ -431,8 +466,125 @@ async fn a_routine_runs_on_its_chats_model() {
     h.run(routine(Uuid::new_v4(), Uuid::new_v4(), "say:alone"))
         .await;
 
-    assert_eq!(h.model.turn("say:here").model, other.to_string());
-    assert_ne!(h.model.turn("say:alone").model, other.to_string());
+    let here = h.model.turn("say:here");
+    assert_eq!(here.model, other.to_string());
+    assert_eq!(here.thinking, ReasoningLevel::High);
+
+    let alone = h.model.turn("say:alone");
+    assert_eq!(alone.model, "openai:chat-default");
+    assert_eq!(alone.thinking, ReasoningLevel::Low);
+
+    // Changing the chat's pick moves future routine runs in that chat with it.
+    h.user
+        .set_chat_pick(
+            chat,
+            &ChatPick {
+                model: Some("openai:astra".into()),
+                thinking: Some(ReasoningLevel::XHigh),
+            },
+        )
+        .await
+        .unwrap();
+
+    // Firing while the chat is running waits for the turn to finish, uses Astra, and shows only the marker.
+    let made = json!({"schedule": "0 9 * * *", "task": "say:queued SECRET_PROMPT"});
+    h.run(typed(chat, &format!("schedule:{made}"))).await;
+    let raw_id = h.user.list_crons().await.unwrap()[0].id.clone();
+    h.user
+        .update_cron_with_bot(&raw_id, None, Some("Morning check"), None, None, None)
+        .await
+        .unwrap();
+    let job = h
+        .user
+        .cron_job(raw_id.parse().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+
+    let CreateRun::Created(busy) = h
+        .app
+        .submit(&h.user, typed(chat, "hang:busy"))
+        .await
+        .unwrap()
+    else {
+        panic!("the chat was busy");
+    };
+    timeout(Duration::from_secs(4), h.model.hanging.acquire())
+        .await
+        .expect("busy turn started")
+        .unwrap()
+        .forget();
+
+    let waiting = {
+        let (app, user) = (h.app.clone(), h.user.clone());
+        tokio::spawn(async move { cron::run_job(&app, &user, &job, cron::Start::Due).await })
+    };
+    tokio::task::yield_now().await;
+    assert!(
+        !waiting.is_finished(),
+        "routine waits while the chat is running"
+    );
+
+    h.app.cancel(&busy.id).await;
+    let queued = timeout(Duration::from_secs(4), waiting)
+        .await
+        .expect("routine starts once the chat finishes")
+        .unwrap()
+        .unwrap()
+        .expect("routine run created");
+    timeout(Duration::from_secs(4), async {
+        while h.app.live(&queued.id).is_some() {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("queued routine finishes");
+
+    let seen = h.model.turn("say:queued SECRET_PROMPT");
+    assert_eq!(seen.model, "openai:astra");
+    assert_eq!(seen.thinking, ReasoningLevel::XHigh);
+
+    let messages = h.user.session_messages(chat).await.unwrap().unwrap();
+    assert!(
+        messages.iter().any(|msg| matches!(
+            &msg.body,
+            StoredBody::Scheduled { label, .. } if label == "Morning check"
+        )),
+        "routine marker is shown in the chat"
+    );
+    assert!(
+        !messages.iter().any(|msg| matches!(
+            &msg.body,
+            StoredBody::User { content, .. } if content == "say:queued SECRET_PROMPT"
+        )),
+        "routine prompt text is hidden from the chat"
+    );
+
+    // An event wake after Event triage runs on the Event triage model and thinking.
+    let woken = wake::wake_with(
+        &h.app,
+        &h.user,
+        wake::Event {
+            label: "New email".into(),
+            description: "say:triaged".into(),
+            data: Value::Null,
+        },
+        wake::Rule::Triaged,
+    )
+    .await
+    .unwrap()
+    .expect("woken run starts");
+    timeout(Duration::from_secs(4), async {
+        while h.app.live(&woken.id).is_some() {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("woken run finishes");
+
+    let triaged = h.model.turn("say:triaged");
+    assert_eq!(triaged.model, "openai:triage");
+    assert_eq!(triaged.thinking, ReasoningLevel::Medium);
 }
 
 #[tokio::test]

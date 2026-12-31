@@ -56,14 +56,13 @@ export interface ModelJob {
 }
 
 export const MODEL_USES: readonly ModelJob[] = [
-  { use: "chat", title: "Chat", about: null, explained: "Answers what you type in chats." },
+  { use: "chat", title: "Chat", about: null, explained: "Answers what you type in chats, and runs routines in their chat." },
   { use: "sub_agents", title: "Sub-agents", about: null, explained: "Helpers Thingy starts during a turn to work on part of a task." },
-  { use: "routines", title: "Routines", about: null, explained: "The same assistant as in your chats, when a schedule or an event starts it. A pick here only changes its model." },
   { use: "voice", title: "Live voice", about: null, explained: "Answers when you talk in live mode." },
   { use: "background", title: "Memory keeper", about: null, explained: "Reads each chat after a turn and saves what is worth remembering. Its model also tidies memories and keeps your profile up to date." },
   { use: "skill_reviewer", title: "Skill reviewer", about: null, explained: "Reads a finished chat for tasks worth keeping as a skill, and updates the skills you have." },
   { use: "improvement_reviewer", title: "Improvement reviewer", about: null, explained: "Read finished chats for what Thingy could do better. It no longer runs, so this model is not used." },
-  { use: "event_triage", title: "Event triage", about: null, explained: "Decides which new events from your connected apps are worth telling you about." },
+  { use: "event_triage", title: "Event triage", about: null, explained: "Decides which new events from your connected apps are worth telling you about, and runs the turn when one wakes Thingy." },
   { use: "helpers", title: "Small helpers", about: "Titles, suggestions, summaries", explained: "Names chats, suggests what to ask, and summarizes long chats so they still fit the model." },
   { use: "decisions", title: "Decisions", about: "Sorting and filtering", explained: "A fast model for yes-or-no and sorting choices, such as which category a memory belongs to." },
 ];

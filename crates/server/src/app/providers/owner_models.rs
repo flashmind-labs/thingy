@@ -394,12 +394,11 @@ impl TryFrom<ModelUse> for TurnKind {
             ModelUse::Voice => Ok(Self::Voice),
             ModelUse::Background => Ok(Self::Background),
             ModelUse::SubAgents => Ok(Self::SubAgents),
-            ModelUse::Routines => Ok(Self::Routines),
             ModelUse::EventTriage => Ok(Self::EventTriage),
             ModelUse::SkillReviewer => Ok(Self::SkillReviewer),
             ModelUse::ImprovementReviewer => Ok(Self::ImprovementReviewer),
             ModelUse::Helpers => Ok(Self::Helpers),
-            ModelUse::Decisions | ModelUse::Unknown => {
+            ModelUse::Routines | ModelUse::Decisions | ModelUse::Unknown => {
                 Err(ApiError::bad_request("unknown kind of turn"))
             }
         }
@@ -413,7 +412,6 @@ impl From<TurnKind> for ModelUse {
             TurnKind::Voice => Self::Voice,
             TurnKind::Background => Self::Background,
             TurnKind::SubAgents => Self::SubAgents,
-            TurnKind::Routines => Self::Routines,
             TurnKind::EventTriage => Self::EventTriage,
             TurnKind::SkillReviewer => Self::SkillReviewer,
             TurnKind::ImprovementReviewer => Self::ImprovementReviewer,
@@ -552,9 +550,7 @@ impl App {
     /// model, the memory keeper's when the config names none.
     pub(crate) fn config_model(&self, kind: TurnKind) -> Model {
         match kind {
-            TurnKind::Chat | TurnKind::SubAgents | TurnKind::Routines => {
-                self.models.default_model().clone()
-            }
+            TurnKind::Chat | TurnKind::SubAgents => self.models.default_model().clone(),
             TurnKind::Helpers => default_helpers_model(),
             TurnKind::Voice => self.voice.config().turn_model.clone(),
             TurnKind::Background => self.memory_model.model.clone(),
@@ -640,7 +636,7 @@ impl App {
     /// low for the helpers and chat reviews, as their plain completions ask.
     pub(crate) fn config_thinking(&self, kind: TurnKind) -> ReasoningLevel {
         match kind {
-            TurnKind::Chat | TurnKind::SubAgents | TurnKind::Routines => self.llm.reasoning,
+            TurnKind::Chat | TurnKind::SubAgents => self.llm.reasoning,
             TurnKind::Voice => self.voice.config().turn_thinking,
             TurnKind::Background => self.memory_model.thinking,
             TurnKind::Helpers => ReasoningLevel::Low,

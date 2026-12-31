@@ -157,9 +157,9 @@ impl App {
         let kind = self
             .turn_kind(user, chat, message.is_voice_turn(), resuming)
             .await;
-        // A routine's or an event's typed turn runs on the routines' pick.
+        // An event wake runs on the event triage pick; a routine runs as a turn of its chat.
         let kind = match kind {
-            TurnKind::Chat if background => TurnKind::Routines,
+            TurnKind::Chat if message.woken.is_some() => TurnKind::EventTriage,
             kind => kind,
         };
         let resumed = if resuming {
@@ -227,20 +227,28 @@ impl App {
             true => Sees::NoteOnly,
             false => Sees::Chat,
         };
-        let chats_model =
-            match own_routine.is_some() && self.job_pick(user.id(), TurnKind::Routines).is_none() {
-                true => self.conversation_model(user, chat).await?,
-                false => None,
-            };
+        let chat_pick = match is_cron && !resuming {
+            true => user.chat_pick(chat).await?,
+            false => None,
+        };
+        let chat_model = chat_pick
+            .as_ref()
+            .and_then(|pick| pick.model.as_deref())
+            .and_then(|id| {
+                super::super::openrouter_model(id)
+                    .ok()
+                    .or_else(|| self.models.find(id).cloned())
+            });
+        let chat_thinking = chat_pick.and_then(|pick| pick.thinking);
         let model = if kind == TurnKind::Voice {
             self.model_for(user.id(), TurnKind::Voice)
         } else {
             message
                 .model
                 .clone()
+                .or_else(|| chat_model.clone())
                 .or_else(|| resumed.as_ref().map(|turn| turn.model.clone()))
                 .or(bot_model)
-                .or(chats_model)
                 .unwrap_or_else(|| self.model_for(user.id(), kind))
         };
 
@@ -287,16 +295,18 @@ impl App {
 
         let thinking = message
             .thinking
+            .or(chat_thinking)
             .or_else(|| resumed.as_ref().and_then(|turn| turn.thinking))
             .unwrap_or_else(|| self.thinking_for(user.id(), kind));
         // Where the model was picked, named when it fails.
-        let picked = if message.model.as_ref() == Some(&model) {
-            Some(PickedIn::Chat)
-        } else {
-            self.job_pick(user.id(), kind)
-                .filter(|pick| *pick == model)
-                .map(|_| PickedIn::Settings)
-        };
+        let picked =
+            if message.model.as_ref() == Some(&model) || chat_model.as_ref() == Some(&model) {
+                Some(PickedIn::Chat)
+            } else {
+                self.job_pick(user.id(), kind)
+                    .filter(|pick| *pick == model)
+                    .map(|_| PickedIn::Settings)
+            };
 
         let mut llm = self
             .llm
