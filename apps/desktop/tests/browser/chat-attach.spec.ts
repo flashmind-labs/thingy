@@ -1199,6 +1199,7 @@ test("generated image card expands into Image Studio with in-progress spotlight,
   await page.evaluate(({ uriGen1, uriGen2 }) => {
     const baseInvoke = window.__TAURI__.core.invoke;
     let extraTurns: unknown[] = [];
+    let editSeq = 2;
     let releaseEdit: ((cancelled: boolean) => void) | null = null;
     (window as unknown as { __releaseImageEdit?: (cancelled: boolean) => void; __cancelledRuns?: string[] }).__cancelledRuns = [];
     (window as unknown as { __releaseImageEdit?: (cancelled: boolean) => void }).__releaseImageEdit = (cancelled: boolean) => {
@@ -1208,7 +1209,7 @@ test("generated image card expands into Image Studio with in-progress spotlight,
 
     window.__TAURI__.core.invoke = async <T>(called: string, args?: Record<string, unknown>) => {
       if (called === "picture") {
-        return (args?.id === "gen-v2" ? uriGen2 : uriGen1) as T;
+        return (String(args?.id ?? "") === "gen-v1" ? uriGen1 : uriGen2) as T;
       }
       if (called === "open_session") {
         const base = await baseInvoke<unknown[]>(called, args);
@@ -1224,15 +1225,19 @@ test("generated image card expands into Image Studio with in-progress spotlight,
         return null as T;
       }
       if (called === "edit_image") {
+        await baseInvoke(called, args);
         const cancelled = await new Promise<boolean>(resolve => { releaseEdit = resolve; });
         if (cancelled) throw new Error("cancelled");
+        const nextId = `gen-v${editSeq++}`;
+        const sourceId = String(args?.baseFileId ?? "gen-v1");
         const userMessage = String(args?.userMessage ?? "");
         extraTurns = [
+          ...extraTurns,
           {
             role: "user",
             text: userMessage,
             html: `<p>${userMessage}</p>`,
-            at: 2,
+            at: editSeq,
             images: [],
             mentions: Array.isArray(args?.mentions) ? args.mentions : [],
             model: String(args?.model ?? ""),
@@ -1249,7 +1254,7 @@ test("generated image card expands into Image Studio with in-progress spotlight,
               shown: null,
               file: null,
               images: [{
-                file: { id: "gen-v2", name: "alpine-sailboat.jpg", mime: "image/jpeg", size: 6120 },
+                file: { id: nextId, name: "alpine-sailboat.jpg", mime: "image/jpeg", size: 6120 },
                 caption: "",
                 generated: {
                   prompt: String(args?.prompt ?? ""),
@@ -1258,8 +1263,10 @@ test("generated image card expands into Image Studio with in-progress spotlight,
                   output_tokens: 1290,
                   total_tokens: 2400,
                   model: "google:gemini-nano-banana-3",
-                  locked_pixels: true,
-                  sources: [{ file_id: "gen-v1" }],
+                  locked_pixels: Array.isArray(args?.editBoxes) && args.editBoxes.length > 0,
+                  crop_edit: args?.cropEdit === true,
+                  edit_boxes: Array.isArray(args?.editBoxes) ? args.editBoxes : [],
+                  sources: [{ file_id: sourceId }],
                 },
               }],
               products: null,
@@ -1275,7 +1282,7 @@ test("generated image card expands into Image Studio with in-progress spotlight,
         ];
         return {
           session_id: "chat-one",
-          file: { id: "gen-v2", name: "alpine-sailboat.jpg", mime: "image/jpeg", size: 6120 },
+          file: { id: nextId, name: "alpine-sailboat.jpg", mime: "image/jpeg", size: 6120 },
           model: "google:gemini-nano-banana-3",
           cost_usd: "0.042",
           input_tokens: 1110,
@@ -1395,6 +1402,87 @@ test("generated image card expands into Image Studio with in-progress spotlight,
   expect(transforms).toHaveLength(2);
   expect(transforms[0].length).toBeGreaterThan(0);
   expect(transforms[0]).toBe(transforms[1]);
+
+  // Return from wipe compare and reset zoom before exercising 1-click quick actions.
+  await studio.locator(".cc-iedit-zoom").click();
+  await wipeToggle.click();
+  await expect(wipeToggle).toHaveAttribute("aria-pressed", "false");
+
+  // 1-click quick actions: whole-image chips ("Remove BG", "Enhance") run with zero typing and hide while applying.
+  const quickGroup = studio.getByRole("group", { name: "Quick actions" });
+  await expect(quickGroup.locator(".cc-iedit-qchip")).toHaveText(["Remove BG", "Enhance"]);
+  await quickGroup.getByRole("button", { name: "Remove BG" }).click();
+  await expect(studio.locator(".cc-iedit-qactions")).toHaveCount(0);
+  await expect(studio.locator(".cc-iedit-whole-shimmer")).toBeVisible();
+  await page.evaluate(() => (window as unknown as { __releaseImageEdit: (c: boolean) => void }).__releaseImageEdit(false));
+  await expect(studio.getByRole("tab")).toHaveCount(3);
+
+  await quickGroup.getByRole("button", { name: "Enhance" }).click();
+  await expect(studio.locator(".cc-iedit-qactions")).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as { __releaseImageEdit: (c: boolean) => void }).__releaseImageEdit(false));
+  await expect(studio.getByRole("tab")).toHaveCount(4);
+
+  // Marking a box switches quick actions to "Remove" (Lock rest) and "Fix detail" (Crop), running in 1 click without typing.
+  const qbox1 = await studio.getByLabel("Highlight canvas").boundingBox();
+  if (!qbox1) throw new Error("Missing canvas box for Remove quick action");
+  await page.mouse.click(qbox1.x + qbox1.width * 0.4, qbox1.y + qbox1.height * 0.5);
+  await expect(quickGroup.locator(".cc-iedit-qchip")).toHaveText(["Remove", "Fix detail"]);
+  await quickGroup.getByRole("button", { name: "Remove" }).click();
+  await expect(studio.locator(".cc-iedit-qactions")).toHaveCount(0);
+  await expect(studio.locator(".cc-iedit-lock-pill")).toHaveText("Outside pixels locked");
+  await page.evaluate(() => (window as unknown as { __releaseImageEdit: (c: boolean) => void }).__releaseImageEdit(false));
+  await expect(studio.getByRole("tab")).toHaveCount(5);
+
+  const qbox2 = await studio.getByLabel("Highlight canvas").boundingBox();
+  if (!qbox2) throw new Error("Missing canvas box for Fix detail quick action");
+  await page.mouse.click(qbox2.x + qbox2.width * 0.6, qbox2.y + qbox2.height * 0.45);
+  await quickGroup.getByRole("button", { name: "Fix detail" }).click();
+  await expect(studio.locator(".cc-iedit-qactions")).toHaveCount(0);
+  await expect(studio.locator(".cc-iedit-lock-pill")).toHaveText("Crop detail · outside locked");
+  await page.evaluate(() => (window as unknown as { __releaseImageEdit: (c: boolean) => void }).__releaseImageEdit(false));
+  await expect(studio.getByRole("tab")).toHaveCount(6);
+
+  const recordedEdits = await edits(page);
+  const [removeBgCall, enhanceCall, removeMarkedCall, fixDetailCall] = recordedEdits.slice(-4);
+  expect(removeBgCall).toMatchObject({
+    guideImage: null,
+    editBoxes: [],
+    cropEdit: false,
+  });
+  expect(String(removeBgCall.userMessage)).toContain("Remove background");
+  expect(String(removeBgCall.prompt)).toContain(
+    "isolate the main foreground subject and replace the background with a clean solid neutral studio backdrop while keeping exact subject edges, hair, and lighting",
+  );
+
+  expect(enhanceCall).toMatchObject({
+    guideImage: null,
+    editBoxes: [],
+    cropEdit: false,
+  });
+  expect(String(enhanceCall.userMessage)).toContain("Enhance image detail");
+  expect(String(enhanceCall.prompt)).toContain(
+    "increase clarity, fine surface texture, natural lighting balance, and crisp high-resolution detail while keeping the exact composition, colors, and subjects unchanged",
+  );
+
+  expect(removeMarkedCall).toMatchObject({
+    guideImage: expect.stringMatching(/^data:image\/jpeg;base64,/),
+    cropEdit: false,
+  });
+  expect(removeMarkedCall.editBoxes).toHaveLength(1);
+  expect(String(removeMarkedCall.userMessage)).toContain("Remove marked object");
+  expect(String(removeMarkedCall.prompt)).toContain(
+    "remove the marked object completely and reconstruct the background to match surrounding textures, perspective, and lighting",
+  );
+
+  expect(fixDetailCall).toMatchObject({
+    guideImage: expect.stringMatching(/^data:image\/jpeg;base64,/),
+    cropEdit: true,
+  });
+  expect(fixDetailCall.editBoxes).toHaveLength(1);
+  expect(String(fixDetailCall.userMessage)).toContain("Fix detail in marked area");
+  expect(String(fixDetailCall.prompt)).toContain(
+    "sharpen and restore crisp natural details, clean edges, and realistic surface texture inside this area",
+  );
 
   expect(errors).toEqual([]);
 });

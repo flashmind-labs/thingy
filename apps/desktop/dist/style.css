@@ -2719,3 +2719,14 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 .cc-wipe-stage[data-peeking="1"] .cc-wipe-pill.before, .cc-wipe-peek .cc-wipe-pill.before { max-width: calc(100% - 24px) }
 .cc-wipe-pill.before { left: 10px }
 .cc-wipe-pill.after { right: 10px }
+
+/* Image Studio 1-click quick actions. */
+.cc-iedit-qactions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 25px }
+.cc-iedit-qlabel { font-size: 11px; font-weight: 600; color: var(--dim); margin-right: 1px; white-space: nowrap }
+.cc-iedit-qchip { height: 25px; padding: 0 9px 0 7px; border-radius: 999px; border: 1px solid var(--border); background: var(--elev); color: var(--fg); font: inherit; font-size: 11.5px; font-weight: 500; line-height: 1; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; white-space: nowrap; transition: border-color .12s ease, background .12s ease, color .12s ease }
+.cc-iedit-qchip svg { flex: none; color: var(--muted); transition: color .12s ease }
+.cc-iedit-qchip:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-hi)); background: color-mix(in srgb, var(--accent) 10%, var(--elev)); color: var(--fg) }
+.cc-iedit-qchip:hover:not(:disabled) svg { color: var(--accent) }
+.cc-iedit-qchip:active:not(:disabled) { transform: translateY(.5px) }
+.cc-iedit-qchip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.cc-iedit-qchip:disabled { opacity: .42; cursor: default }

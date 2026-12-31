@@ -59,6 +59,7 @@ import { peekTranscriptStore, type TurnView } from "./transcript.ts";
 import { turnState } from "./turn-state.ts";
 import { ImagePeekLayer, ImageWipeCurtain, useHoldToPeek } from "./image-wipe-curtain.tsx";
 import { pictureName, ViewerImage } from "./viewer-view.tsx";
+import { buildQuickActionEdit, ImageQuickActions, type ImageQuickAction } from "./image-quick-actions.tsx";
 
 const EMPTY_TURNS: readonly TurnView[] = [];
 const MIN_DRAG_UNIT = 0.025;
@@ -2071,6 +2072,197 @@ export function ImageEditBar({
     }
   };
 
+  const commitQuickAction = async (action: ImageQuickAction) => {
+    if (applying) return;
+    setError(null);
+    setFailure(null);
+
+    const chosenModel = resolvedModel;
+    const chosenOption = resolveEditModelOption(models, chosenModel);
+    const fileId = iteration?.fileId ?? picture.file?.id ?? null;
+    const targetName = picture.file?.name ?? iteration?.name ?? pictureName(picture);
+    const inPlace = (attachedUrl !== null || attachedAt !== null) && fileId === null;
+
+    let cleanUrl: string | null = null;
+    if (fileId === null) {
+      cleanUrl = !picture.file && picture.url.startsWith("data:")
+        ? picture.url
+        : renderCleanPictureFromStage(container.current);
+      if (!cleanUrl) {
+        setError("Wait for the picture to load before editing.");
+        return;
+      }
+    }
+
+    const referencePic = companion?.picture ?? null;
+    const referenceFileId = referencePic?.file?.id ?? null;
+    let referenceImage: string | null = null;
+    if (referencePic && referenceFileId === null) {
+      referenceImage = !referencePic.file && referencePic.url.startsWith("data:")
+        ? referencePic.url
+        : renderCleanPictureFromStage(companionContainer?.current ?? null);
+    }
+
+    const mentionTag = fileId !== null ? pickPictureMention(fileId, targetName) : null;
+    const referenceMentionTag = referenceFileId !== null && referencePic
+      ? pickPictureMention(referenceFileId, referencePic.file?.name ?? pictureName(referencePic))
+      : null;
+    const hasReference = referenceFileId !== null || referenceImage !== null;
+    const plan = buildQuickActionEdit({
+      action,
+      history,
+      activeModel: chosenOption,
+      baseSize,
+      chosenModel,
+      resolution,
+      mentionTag,
+      referenceMentionTag,
+      hasReference,
+    });
+    if (!plan.ok) {
+      setError(plan.error);
+      return;
+    }
+
+    if (plan.runHistory !== history) {
+      setHistory(plan.runHistory);
+    }
+
+    let guideUrl: string | null = null;
+    if (action.kind === "marked") {
+      guideUrl = renderGuideFromStage(container.current, plan.runHistory);
+      if (!guideUrl) {
+        setError("Could not capture the marked regions.");
+        return;
+      }
+    }
+
+    if ((cleanUrl?.length ?? 0) + (guideUrl?.length ?? 0) + (referenceImage?.length ?? 0) > MAX_TOTAL_PIC_CHARS) {
+      attachError(TOTAL_PICS_LIMIT_ERROR);
+      setError(TOTAL_PICS_LIMIT_ERROR);
+      return;
+    }
+
+    const { prepared } = plan;
+    const mentions = mentionsIn(prepared.userMessage);
+    const wasNewChat = S.session === null;
+    const targetSession = S.session ?? crypto.randomUUID();
+    const token = { aborted: false };
+    flightTokenRef.current = token;
+
+    const modelOption = models.find(item => item.id === chosenModel);
+    const modelLabel = modelOption?.label ?? shortModelLabel(chosenModel) ?? "Auto model";
+
+    const cancelFlight = () => {
+      if (token.aborted) return;
+      token.aborted = true;
+      if (mountedRef.current) {
+        setApplying(false);
+        updateFlight(null);
+      }
+      void (async () => {
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const run = await invoke<{ id: string } | null>("active_run", { session: targetSession }).catch(() => null);
+          if (run?.id) {
+            await invoke("cancel_run", { runId: run.id }).catch(() => {});
+            return;
+          }
+          await new Promise(resolve => setTimeout(resolve, 80));
+        }
+      })();
+    };
+
+    setApplying(true);
+    updateFlight({
+      startedAt: Date.now(),
+      targetSession,
+      modelLabel,
+      scope: plan.scope,
+      lockedBoxes: plan.lockedBoxes,
+      chips: plan.chips,
+      nextBadge,
+      cancel: cancelFlight,
+    });
+
+    try {
+      const reply = await invoke<EditImageReplyInfo | null>("edit_image", {
+        session: targetSession,
+        baseFileId: fileId,
+        baseImage: cleanUrl,
+        guideImage: guideUrl,
+        referenceFileId,
+        referenceImage,
+        userMessage: prepared.userMessage,
+        prompt: prepared.modelPrompt,
+        model: prepared.model,
+        size: prepared.size,
+        editBoxes: prepared.editBoxes,
+        cropEdit: prepared.cropEdit,
+        name: null,
+        mentions,
+        botId: S.botId ?? null,
+      });
+
+      if (token.aborted) return;
+
+      if (!reply) {
+        if (mountedRef.current) setError("The server did not return an edit response.");
+        return;
+      }
+
+      if (reply.failure || !reply.file) {
+        if (mountedRef.current) {
+          if (reply.failure) setFailure(reply.failure);
+          else setError("The image model returned no edited picture.");
+        }
+        return;
+      }
+
+      rememberModel(chosenModel);
+      const sessionId = reply.session_id;
+      const savedFile = reply.file;
+      const consumedPrimaryUrl = attachedUrl ?? (inPlace && attachedAt !== null ? (attached.pics[attachedAt] ?? null) : null);
+      const consumedCompanionUrl = companion?.attachedUrl ?? null;
+
+      rebindImageStudioChatSession(sessionId);
+      onSent({ sessionId, file: savedFile });
+
+      if (inPlace) {
+        if (consumedPrimaryUrl) unattachPictureUrl(consumedPrimaryUrl);
+        else if (attachedAt !== null && attachedAt >= 0 && attachedAt < attached.pics.length) unattach(attachedAt);
+        if (chatAsk.current?.value.trim()) setAsk("");
+      }
+      if (consumedCompanionUrl) {
+        unattachPictureUrl(consumedCompanionUrl);
+      }
+      if (mountedRef.current) {
+        setWholeNote("");
+        setHistory(EMPTY_HIGHLIGHTS);
+        updateFlight(null);
+      }
+
+      if (wasNewChat || S.session !== sessionId) {
+        S.session = sessionId;
+        touch(sessionId, prepared.userMessage || "Image edit");
+        await openSession(sessionId);
+      } else {
+        touch(sessionId);
+        await refreshSession(sessionId);
+      }
+    } catch (err) {
+      if (token.aborted) return;
+      if (mountedRef.current) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!/cancel/i.test(msg)) setError(msg);
+      }
+    } finally {
+      if (!token.aborted && mountedRef.current) {
+        setApplying(false);
+        updateFlight(null);
+      }
+    }
+  };
+
   const onEnterSubmit = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
@@ -2208,6 +2400,12 @@ export function ImageEditBar({
         >{`Try ${opt.label} (${opt.service})`}</button>)}
       </div>}
     </div>}
+
+    {!applying && <ImageQuickActions
+      hasMarks={hasMarks}
+      disabled={hasMarks && editBoxes.length > MAX_EDIT_BOXES}
+      onSelect={action => void commitQuickAction(action)}
+    />}
 
     {applying && flightState ? <div className="cc-iedit-inflight">
       <div className="cc-iedit-flight-chips" aria-label="Active modifications">
