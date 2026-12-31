@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { createStore, useStore } from "zustand";
 import { SideGrip } from "./sidewidth.tsx";
+import { ImageStudioHost } from "../chat/image-edit-view.tsx";
 import { chatModels } from "../chat/model.ts";
 import { closePanel, openPanel, panelKind } from "../chat/panel.ts";
 import { Icon } from "../ui/icons.tsx";
@@ -112,6 +113,7 @@ export function CenterWindow() {
         <span id="bell" className="nt" ref={refs.bell}>{parts.notices}</span>
         <SyncTopPill />
       </div>
+      <ImageStudioHost />
       <div className="cc-box" id="pane-box" hidden={!shown} ref={refs.paneBox} />
     </div>
     <div id="panel-host" className="cc-beside-host" />

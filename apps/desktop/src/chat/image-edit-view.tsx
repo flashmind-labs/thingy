@@ -1,11 +1,11 @@
 // Image iteration strip, before/after comparison, color-box point-to-correct,
 // brush highlighting, model picker, and pixel-lock edit bar.
 import {
-  useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type KeyboardEvent, type PointerEvent, type RefObject,
 } from "react";
 import { useStore } from "zustand";
-import { S } from "../bar/core.ts";
+import { changeListeners, current, S, type View } from "../bar/core.ts";
 import type { ProviderAuthStatus, ServerKeysStatus } from "../settings/models-state.ts";
 import { pushLayer } from "../ui/escape.ts";
 import { Icon } from "../ui/icons.tsx";
@@ -24,27 +24,33 @@ import {
   EDIT_RESOLUTIONS, type EditResolution, EMPTY_HIGHLIGHTS, HIGHLIGHT_SIZES,
   MAX_EDIT_BOXES, REGION_COLORS, RESIZE_DIRS,
   addColorRegion, addHighlightMark, analyzeIterations, availableEditModels,
-  brushOutline, clampUnit, clearHighlights, collectEditBoxes, createPointRegion,
-  cycleRegionColor, distinctBrushColors, findIterationByKey, findIterationForPic,
-  guideAttachmentPlace, hasAnyAnnotations, imageContainBox, nextRegionColor,
-  normalizeUnitBox, parseGeneratedMeta, prepareDirectImageEdit, recordHighlightSnapshot,
+  brushOutline, clampUnit, clearHighlights, closeImageStudio, collectEditBoxes,
+  createPointRegion, cycleRegionColor, distinctBrushColors, expandImageStudio,
+  findIterationByKey, findIterationForPic, formatImageUsage, guideAttachmentPlace,
+  hasAnyAnnotations, imageContainBox, imageStudio, minimizeImageStudio,
+  nextRegionColor, normalizeUnitBox, openImageStudio, parseGeneratedMeta,
+  prepareDirectImageEdit, rebindImageStudioChatSession, recordHighlightSnapshot,
   redoHighlight, removeBrushColor, removeColorRegion, resizeUnitBox, shortModelLabel,
-  snapshotOf, trimMarksWithEraser, undoHighlight, updateBrushNote, updateColorRegion,
-  userPictureKey,
+  snapshotOf, summarizeEditPrompt, trimMarksWithEraser, undoHighlight,
+  updateBrushNote, updateColorRegion, userPictureKey,
   type ChatPictureEntry, type ColorRegion, type EditImageReplyInfo, type EditMarkTool,
   type EditScope, type HighlightHistory, type HighlightMark, type HighlightPoint,
   type HighlightSnapshot, type ImageEditFailureInfo, type ImageEditModelOption,
-  type ImageIteration, type IterationAnalysis, type IterationGroup, type RegionColor,
-  type ResizeDir,
+  type ImageIteration, type ImageStudioSession, type IterationAnalysis,
+  type IterationGroup, type RegionColor, type ResizeDir,
 } from "./image-edits-state.ts";
-import { loadPic, openViewer, type PicRef, type ViewerPic } from "./media.ts";
+import {
+  copyPic, copyUrl, fileKind, fileSize, loadPic, openViewer,
+  savePic, saveUrl, type PicRef, type ViewerPic,
+} from "./media.ts";
 import { mentionsIn, pickPictureMention } from "./mentions.tsx";
 import { chatModels, ensureChatModelsLoaded } from "./model.ts";
 import { ModelPicker } from "./model-picker.tsx";
+import { closePanel, panelKind } from "./panel.ts";
 import { setAsk } from "./queue.ts";
 import { peekTranscriptStore, type TurnView } from "./transcript.ts";
 import { turnState } from "./turn-state.ts";
-import { pictureName } from "./viewer-view.tsx";
+import { pictureName, ViewerImage } from "./viewer-view.tsx";
 
 const EMPTY_TURNS: readonly TurnView[] = [];
 const MIN_DRAG_UNIT = 0.025;
@@ -184,6 +190,9 @@ export function entriesFromTurns(turns: readonly TurnView[]): ChatPictureEntry[]
           turnIndex,
           prompt: meta.prompt,
           costUsd: meta.costUsd,
+          inputTokens: meta.inputTokens,
+          outputTokens: meta.outputTokens,
+          totalTokens: meta.totalTokens,
           model: meta.model,
           lockedPixels: meta.lockedPixels,
           sources: meta.sources,
@@ -230,11 +239,12 @@ export function openChatPicture(fileId: string, editing = false): void {
   const groups = currentIterationGroups();
   const hit = findIterationByKey(groups, `file:${fileId}`);
   if (hit) {
-    openViewer(
-      hit.group.iterations.map(item => item.viewerPic),
-      hit.index,
-      { editing, rootKey: hit.group.rootKey },
-    );
+    const pics = hit.group.iterations.map(item => item.viewerPic);
+    if (editing && openImageStudio({ pictures: pics, at: hit.index, rootKey: hit.group.rootKey, chatSession: S.session })) {
+      if (panelKind.getState().kind === "pictures") closePanel();
+      return;
+    }
+    openViewer(pics, hit.index, { editing, rootKey: hit.group.rootKey });
     return;
   }
 
@@ -244,6 +254,10 @@ export function openChatPicture(fileId: string, editing = false): void {
   for (const view of store.getState().turns) {
     for (const pic of view.sent?.pictures ?? []) {
       if (pic.file?.id === fileId) {
+        if (editing && openImageStudio({ pictures: [pic], at: 0, chatSession: S.session })) {
+          if (panelKind.getState().kind === "pictures") closePanel();
+          return;
+        }
         openViewer([pic], 0, { editing });
         return;
       }
@@ -268,14 +282,19 @@ export function openPictureWithIterations(
     const targetIndex = (preferLatest || editing) && hit.index === 0
       ? hit.group.iterations.length - 1
       : hit.index;
-    openViewer(
-      hit.group.iterations.map(item => item.viewerPic),
-      targetIndex,
-      { editing, rootKey: hit.group.rootKey },
-    );
+    const chainPics = hit.group.iterations.map(item => item.viewerPic);
+    if (editing && openImageStudio({ pictures: chainPics, at: targetIndex, rootKey: hit.group.rootKey, chatSession: S.session })) {
+      if (panelKind.getState().kind === "pictures") closePanel();
+      return;
+    }
+    openViewer(chainPics, targetIndex, { editing, rootKey: hit.group.rootKey });
     return;
   }
 
+  if (editing && openImageStudio({ pictures: [...pics], at, rootKey: hit?.group.rootKey ?? null, chatSession: S.session })) {
+    if (panelKind.getState().kind === "pictures") closePanel();
+    return;
+  }
   openViewer([...pics], at, { editing, rootKey: hit?.group.rootKey ?? null });
 }
 
@@ -448,7 +467,7 @@ function paintMark(
 
 function stageImageElement(container: HTMLElement | null): HTMLImageElement | null {
   if (!container) return null;
-  return container.querySelector<HTMLImageElement>(".cc-beside-picture img, .vi img, img");
+  return container.querySelector<HTMLImageElement>(".cc-studio-stage img, .cc-beside-picture img, .vi img, img");
 }
 
 /// Renders the colored-outline guide (`image 2`) without digits or UI handles on the pixels.
@@ -490,6 +509,48 @@ function renderCleanPictureFromStage(container: HTMLElement | null): string | nu
   }
 }
 
+// ---------- In-flight progress state & elapsed timer ----------
+
+export interface FlightChip {
+  readonly key: string;
+  readonly label: string;
+  readonly colorStroke: string | null;
+  readonly text: string;
+}
+
+export interface EditFlightState {
+  readonly startedAt: number;
+  readonly targetSession: string;
+  readonly modelLabel: string;
+  readonly scope: EditScope;
+  readonly lockedBoxes: readonly { left: number; top: number; width: number; height: number }[];
+  readonly chips: readonly FlightChip[];
+  readonly nextBadge: string;
+  cancel(): void;
+}
+
+export function nextVersionBadge(group: IterationGroup | null): string {
+  if (!group || group.iterations.length === 0) return "v1";
+  const startsFromUser = group.iterations[0]?.badge === "Original";
+  return startsFromUser ? `v${group.iterations.length}` : `v${group.iterations.length + 1}`;
+}
+
+function formatFlightSeconds(ms: number): string {
+  const secs = Math.max(0, ms) / 1000;
+  return `${secs < 10 ? "0" : ""}${secs.toFixed(1)}s`;
+}
+
+function useFlightElapsed(startedAt: number | null): string {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (startedAt === null) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 100);
+    return () => clearInterval(timer);
+  }, [startedAt]);
+  return startedAt === null ? "00.0s" : formatFlightSeconds(now - startedAt);
+}
+
 // ---------- Interactive color-box & brush overlay ----------
 
 let nextRegionSeq = 1;
@@ -499,14 +560,21 @@ export function ImageHighlightOverlay({
   history,
   setHistory,
   onFocusRegion,
+  flight = null,
+  justCompleted = false,
   onClose,
 }: {
   container: RefObject<HTMLDivElement | null>;
   history: HighlightHistory;
   setHistory(next: HighlightHistory | ((prev: HighlightHistory) => HighlightHistory)): void;
   onFocusRegion?: (regionId: string) => void;
+  flight?: EditFlightState | null;
+  justCompleted?: boolean;
   onClose(): void;
 }) {
+  const veilMaskId = useId();
+  const elapsed = useFlightElapsed(flight?.startedAt ?? null);
+  const inFlight = flight !== null;
   const layer = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const historyRef = useRef(history);
@@ -531,9 +599,10 @@ export function ImageHighlightOverlay({
   const anyMarks = hasAnyAnnotations(history);
 
   useEffect(() => pushLayer(() => {
-    if (anyMarks) setHistory(clearHighlights);
+    if (flight) flight.cancel();
+    else if (anyMarks) setHistory(clearHighlights);
     else onClose();
-  }), [anyMarks, onClose, setHistory]);
+  }), [anyMarks, flight, onClose, setHistory]);
 
   useEffect(() => {
     const host = container.current;
@@ -639,7 +708,7 @@ export function ImageHighlightOverlay({
   };
 
   const onCanvasDown = (event: PointerEvent<HTMLCanvasElement>) => {
-    if (event.button !== 0 || activeDrag.current) return;
+    if (inFlight || event.button !== 0 || activeDrag.current) return;
     if (event.nativeEvent.getModifierState?.("Space")) return;
     const pt = toUnit(event.clientX, event.clientY, event.pressure);
     if (!pt) return;
@@ -741,9 +810,10 @@ export function ImageHighlightOverlay({
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (!commandKey(event) || event.altKey || event.key.toLowerCase() !== "z") return;
+      if (inFlight) return;
       const overlay = layer.current;
       if (!overlay || overlay.closest("[inert]")) return;
-      const scope = overlay.closest(".cc-beside-pictures, #viewer") ?? overlay;
+      const scope = overlay.closest(".cc-studio, .cc-beside-pictures, #viewer") ?? overlay;
       const target = event.target;
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
         if (!scope.contains(target) || target.value.length > 0) return;
@@ -759,14 +829,21 @@ export function ImageHighlightOverlay({
     return () => document.removeEventListener("keydown", onKey, true);
   }, [setHistory]);
 
+  const showSpotlight = Boolean(inFlight && imgRect && flight.scope !== "full" && flight.lockedBoxes.length > 0);
+  const scopeStatus = flight?.scope === "crop"
+    ? "Cropped region · outside pixels locked"
+    : flight?.scope === "lock"
+      ? `Outside pixels locked${flight.lockedBoxes.length > 1 ? ` · ${flight.lockedBoxes.length} areas` : ""}`
+      : "Whole image";
+
   return <div
     ref={layer}
     tabIndex={-1}
-    className="cc-iedit-layer"
+    className={`cc-iedit-layer${inFlight ? " in-flight" : ""}`}
     role="region"
     aria-label="Mark regions on the picture to edit"
   >
-    <div className="cc-iedit-tools" onPointerDown={e => e.stopPropagation()}>
+    <div className="cc-iedit-tools" hidden={inFlight} onPointerDown={e => e.stopPropagation()}>
       <div className="cc-iedit-group" role="group" aria-label="Edit marking mode">
         <button
           type="button"
@@ -862,6 +939,82 @@ export function ImageHighlightOverlay({
       onClick={() => container.current?.dispatchEvent(new CustomEvent("thingy:zoom-reset"))}
     >{`${zoomPct}% · Reset`}</button>}
 
+    {imgRect && showSpotlight && flight && <>
+      <svg
+        className="cc-iedit-veil"
+        aria-hidden="true"
+        viewBox={`0 0 ${Math.max(1, imgRect.width)} ${Math.max(1, imgRect.height)}`}
+        style={{
+          left: imgRect.left,
+          top: imgRect.top,
+          width: imgRect.width,
+          height: imgRect.height,
+        }}
+      >
+        <defs>
+          <mask id={veilMaskId}>
+            <rect x="0" y="0" width={imgRect.width} height={imgRect.height} fill="white" />
+            {flight.lockedBoxes.map((box, idx) => <rect
+              key={idx}
+              x={box.left * imgRect.width}
+              y={box.top * imgRect.height}
+              width={box.width * imgRect.width}
+              height={box.height * imgRect.height}
+              rx="6"
+              fill="black"
+            />)}
+          </mask>
+        </defs>
+        <rect
+          x="0"
+          y="0"
+          width={imgRect.width}
+          height={imgRect.height}
+          fill="rgba(7, 8, 12, 0.56)"
+          mask={`url(#${veilMaskId})`}
+        />
+      </svg>
+      <span
+        className="cc-iedit-lock-pill"
+        style={{ left: imgRect.left + 10, top: imgRect.top + 10 }}
+        aria-hidden="true"
+      >{flight.scope === "crop" ? "Crop detail · outside locked" : "Outside pixels locked"}</span>
+    </>}
+
+    {imgRect && inFlight && flight.scope === "full" && <div
+      className="cc-iedit-whole-shimmer"
+      aria-hidden="true"
+      style={{
+        left: imgRect.left,
+        top: imgRect.top,
+        width: imgRect.width,
+        height: imgRect.height,
+      }}
+    />}
+
+    {imgRect && inFlight && history.regions.length === 0 && flight.lockedBoxes.map((box, idx) => <div
+      key={`brush-synth:${idx}`}
+      className="cc-iedit-brush-synth"
+      aria-hidden="true"
+      style={{
+        left: imgRect.left + box.left * imgRect.width,
+        top: imgRect.top + box.top * imgRect.height,
+        width: box.width * imgRect.width,
+        height: box.height * imgRect.height,
+      }}
+    ><span className="cc-iedit-synth"><i className="cc-iedit-scan" /></span></div>)}
+
+    {imgRect && justCompleted && !inFlight && <div
+      className="cc-iedit-reveal"
+      aria-hidden="true"
+      style={{
+        left: imgRect.left,
+        top: imgRect.top,
+        width: imgRect.width,
+        height: imgRect.height,
+      }}
+    />}
+
     {imgRect && <canvas
       ref={canvasRef}
       className="cc-iedit-canvas"
@@ -872,6 +1025,7 @@ export function ImageHighlightOverlay({
         top: imgRect.top,
         width: imgRect.width,
         height: imgRect.height,
+        pointerEvents: inFlight ? "none" : undefined,
       }}
       onPointerDown={onCanvasDown}
       onPointerMove={onCanvasMove}
@@ -881,7 +1035,7 @@ export function ImageHighlightOverlay({
 
     {imgRect && history.regions.map(region => <div
       key={region.id}
-      className="cc-iedit-region"
+      className={`cc-iedit-region${inFlight ? " generating" : ""}`}
       data-owns-touch=""
       style={{
         left: imgRect.left + region.left * imgRect.width,
@@ -890,7 +1044,7 @@ export function ImageHighlightOverlay({
         height: region.height * imgRect.height,
         borderColor: region.color.stroke,
         backgroundColor: region.color.fill,
-        pointerEvents: tool === "region" ? undefined : "none",
+        pointerEvents: !inFlight && tool === "region" ? undefined : "none",
       }}
       onPointerDown={event => {
         if (event.button !== 0 || (event.target as Element).closest("button, .cc-iedit-rh")) return;
@@ -950,27 +1104,29 @@ export function ImageHighlightOverlay({
         if (activeDrag.current?.pointer === event.pointerId) activeDrag.current = null;
       }}
     >
+      {inFlight && <span className="cc-iedit-synth" aria-hidden="true"><i className="cc-iedit-scan" style={{ background: region.color.stroke }} /></span>}
       <span className="cc-iedit-region-tag" style={{ background: region.color.stroke }}>
         <button
           type="button"
           className="cc-iedit-tag-cycle"
           aria-label={`Change ${region.color.label.toLowerCase()} box color`}
           title="Click to cycle box color"
+          disabled={inFlight}
           onClick={event => {
             event.stopPropagation();
             setHistory(prev => updateColorRegion(prev, region.id, { color: cycleRegionColor(region.color) }, true));
           }}
         >{region.color.label}</button>
-        <button
+        {!inFlight && <button
           type="button"
           aria-label={`Remove ${region.color.label.toLowerCase()} region`}
           onClick={event => {
             event.stopPropagation();
             setHistory(prev => removeColorRegion(prev, region.id));
           }}
-        >×</button>
+        >×</button>}
       </span>
-      {RESIZE_DIRS.map(dir => <span
+      {!inFlight && RESIZE_DIRS.map(dir => <span
         key={dir}
         data-dir={dir}
         aria-label={`Resize ${region.color.label.toLowerCase()} box ${dir}`}
@@ -995,7 +1151,27 @@ export function ImageHighlightOverlay({
       />)}
     </div>)}
 
-    {!anyMarks && !draftMark && !draftBox && zoomPct === 100 && <div className="cc-iedit-hint" role="status">
+    {inFlight && flight && <div
+      className="cc-iedit-flight"
+      role="status"
+      aria-live="polite"
+      onPointerDown={e => e.stopPropagation()}
+    >
+      <span className="cc-iedit-orbit" aria-hidden="true" />
+      <div className="cc-iedit-flight-copy">
+        <strong>{`Generating ${flight.nextBadge}`}</strong>
+        <span>{`${flight.modelLabel} · ${scopeStatus}`}</span>
+      </div>
+      <time className="cc-iedit-timer">{elapsed}</time>
+      <button
+        type="button"
+        className="cc-iedit-cancel"
+        aria-label="Cancel image edit"
+        onClick={flight.cancel}
+      >Cancel</button>
+    </div>}
+
+    {!inFlight && !anyMarks && !draftMark && !draftBox && zoomPct === 100 && <div className="cc-iedit-hint" role="status">
       Click or drag to mark a box · ⌘+scroll to zoom
     </div>}
   </div>;
@@ -1057,18 +1233,22 @@ export function ImageEditBar({
   container,
   picture,
   iteration,
+  nextBadge = "v1",
   history,
   setHistory,
   focusedRegionId,
+  onFlightChange,
   onSent,
 }: {
   container: RefObject<HTMLDivElement | null>;
   picture: ViewerPic;
   attachedAt?: number | null;
   iteration: ImageIteration | null;
+  nextBadge?: string;
   history: HighlightHistory;
   setHistory(next: HighlightHistory | ((prev: HighlightHistory) => HighlightHistory)): void;
   focusedRegionId?: string | null;
+  onFlightChange?: (flight: EditFlightState | null) => void;
   onSent(): void;
 }) {
   const { models, recent } = useImageEditModels();
@@ -1120,10 +1300,22 @@ export function ImageEditBar({
   const [error, setError] = useState<string | null>(null);
   const [failure, setFailure] = useState<ImageEditFailureInfo | null>(null);
   const [applying, setApplying] = useState(false);
+  const [flightState, setFlightState] = useState<EditFlightState | null>(null);
+  const elapsed = useFlightElapsed(flightState?.startedAt ?? null);
+  const flightTokenRef = useRef<{ aborted: boolean } | null>(null);
+  const onFlightChangeRef = useRef(onFlightChange);
+  onFlightChangeRef.current = onFlightChange;
+  const updateFlight = (next: EditFlightState | null) => {
+    setFlightState(next);
+    onFlightChangeRef.current?.(next);
+  };
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; };
+    return () => {
+      mountedRef.current = false;
+      onFlightChangeRef.current?.(null);
+    };
   }, []);
   const regionInputs = useRef<Map<string, HTMLInputElement>>(new Map());
   const brushInputs = useRef<Map<string, HTMLInputElement>>(new Map());
@@ -1237,11 +1429,77 @@ export function ImageEditBar({
     });
     const mentions = mentionsIn(prepared.userMessage);
     const wasNewChat = S.session === null;
+    const targetSession = S.session ?? crypto.randomUUID();
+    const token = { aborted: false };
+    flightTokenRef.current = token;
+
+    const modelOption = models.find(item => item.id === chosenModel);
+    const modelLabel = modelOption?.label ?? shortModelLabel(chosenModel) ?? "Auto model";
+    const chips: FlightChip[] = hasMarks
+      ? [
+          ...history.regions
+            .filter(r => r.note.trim().length > 0)
+            .map(r => ({
+              key: `r:${r.id}`,
+              label: r.color.label,
+              colorStroke: r.color.stroke,
+              text: r.note.trim(),
+            })),
+          ...brushColors
+            .map(c => ({
+              key: `b:${c.id}`,
+              label: `${c.label} brush`,
+              colorStroke: c.stroke,
+              text: (history.brushNotes[c.id] ?? "").trim() || `Edit ${c.label.toLowerCase()} highlight`,
+            })),
+        ]
+      : [{
+          key: "whole",
+          label: "Whole",
+          colorStroke: null,
+          text: wholeNote.trim(),
+        }];
+    const lockedBoxes = (prepared.editBoxes ?? []).map(box => ({
+      left: clampUnit(box.xmin / 1000),
+      top: clampUnit(box.ymin / 1000),
+      width: clampUnit((box.xmax - box.xmin) / 1000),
+      height: clampUnit((box.ymax - box.ymin) / 1000),
+    }));
+
+    const cancelFlight = () => {
+      if (token.aborted) return;
+      token.aborted = true;
+      if (mountedRef.current) {
+        setApplying(false);
+        updateFlight(null);
+      }
+      void (async () => {
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const run = await invoke<{ id: string } | null>("active_run", { session: targetSession }).catch(() => null);
+          if (run?.id) {
+            await invoke("cancel_run", { runId: run.id }).catch(() => {});
+            return;
+          }
+          await new Promise(resolve => setTimeout(resolve, 80));
+        }
+      })();
+    };
 
     setApplying(true);
+    updateFlight({
+      startedAt: Date.now(),
+      targetSession,
+      modelLabel,
+      scope: effectiveScope,
+      lockedBoxes,
+      chips,
+      nextBadge,
+      cancel: cancelFlight,
+    });
+
     try {
       const reply = await invoke<EditImageReplyInfo | null>("edit_image", {
-        session: S.session,
+        session: targetSession,
         baseFileId: fileId,
         baseImage: cleanUrl,
         guideImage: guideUrl,
@@ -1255,6 +1513,8 @@ export function ImageEditBar({
         mentions,
         botId: S.botId ?? null,
       });
+
+      if (token.aborted) return;
 
       if (!reply) {
         if (mountedRef.current) setError("The server did not return an edit response.");
@@ -1277,10 +1537,13 @@ export function ImageEditBar({
       if (mountedRef.current) {
         setWholeNote("");
         setHistory(EMPTY_HIGHLIGHTS);
+        updateFlight(null);
       }
-      onSent();
 
       const sessionId = reply.session_id;
+      rebindImageStudioChatSession(sessionId);
+      onSent();
+
       if (wasNewChat || S.session !== sessionId) {
         S.session = sessionId;
         touch(sessionId, prepared.userMessage || "Image edit");
@@ -1290,11 +1553,16 @@ export function ImageEditBar({
         await refreshSession(sessionId);
       }
     } catch (err) {
+      if (token.aborted) return;
       if (mountedRef.current) {
-        setError(err instanceof Error ? err.message : String(err));
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!/cancel/i.test(msg)) setError(msg);
       }
     } finally {
-      if (mountedRef.current) setApplying(false);
+      if (!token.aborted && mountedRef.current) {
+        setApplying(false);
+        updateFlight(null);
+      }
     }
   };
 
@@ -1306,8 +1574,9 @@ export function ImageEditBar({
     }
   };
 
-  return <div className="cc-iedit-bar">
-    <div className="cc-iedit-meta">
+  return <div className={`cc-iedit-bar${applying ? " in-flight" : ""}`}>
+    {applying && <div className="cc-iedit-hairline" aria-hidden="true" />}
+    <div className="cc-iedit-meta" inert={applying}>
       <ModelPicker
         pillId="imageEditModel"
         images={models}
@@ -1409,7 +1678,21 @@ export function ImageEditBar({
       </div>}
     </div>}
 
-    {hasMarks ? <div className="cc-iedit-foot">
+    {applying && flightState ? <div className="cc-iedit-inflight">
+      <div className="cc-iedit-flight-chips" aria-label="Active modifications">
+        {flightState.chips.map(chip => <span key={chip.key} className="cc-iedit-flight-chip">
+          {chip.colorStroke && <i style={{ background: chip.colorStroke }} aria-hidden="true" />}
+          <b>{chip.label}</b>
+          <span>{chip.text}</span>
+        </span>)}
+      </div>
+      <time className="cc-iedit-timer">{elapsed}</time>
+      <button
+        type="button"
+        className="dbtn warn cc-iedit-cancel-btn"
+        onClick={flightState.cancel}
+      >Cancel</button>
+    </div> : hasMarks ? <div className="cc-iedit-foot">
       <div className="cc-iedit-regions" role="list" aria-label="Marked region edits">
         {history.regions.map(region => <div key={region.id} className="cc-iedit-region-row" role="listitem">
           <button
@@ -1508,6 +1791,7 @@ export function IterationsStrip({
   comparing,
   setComparing,
   compareTarget,
+  flight = null,
   onSelect,
 }: {
   group: IterationGroup;
@@ -1515,25 +1799,32 @@ export function IterationsStrip({
   comparing: boolean;
   setComparing(on: boolean): void;
   compareTarget: ImageIteration | null;
+  flight?: EditFlightState | null;
   onSelect(index: number): void;
 }) {
   const active = group.iterations[at] ?? group.iterations[0];
   const modelLabel = shortModelLabel(active.model);
+  const summary = active.prompt ? summarizeEditPrompt(active.prompt) : "";
+  const usage = useMemo(() => formatImageUsage(active, false), [active]);
+  const elapsed = useFlightElapsed(flight?.startedAt ?? null);
 
   return <div className="cc-iters" aria-label="Image iterations">
     <div className="cc-iters-info">
-      <span className="cc-iters-prompt" title={active.prompt || active.name}>
+      <span className="cc-iters-prompt" title={summary || active.name}>
         <b>{active.badge}</b>
         {active.lockedPixels ? " · Locked pixels" : ""}
-        {active.prompt ? ` · ${firstSummaryLine(active.prompt)}` : ` · ${active.name}`}
+        {summary ? ` · ${summary}` : ` · ${active.name}`}
       </span>
       <span className="cc-iters-right">
         {modelLabel && <small className="cc-iters-model">{modelLabel}</small>}
-        {active.costUsd !== null ? <small>${active.costUsd}</small> : active.model && <small>Cost unavailable</small>}
+        {usage && <small className="cc-iters-usage" title={usage.title}>
+          {[usage.tokensText, usage.costText].filter(Boolean).join(" · ")}
+        </small>}
         {compareTarget && <button
           type="button"
           className="dbtn cc-iters-cmp"
           aria-pressed={comparing}
+          disabled={flight !== null}
           title={`Compare with ${compareTarget.badge}`}
           onClick={() => setComparing(!comparing)}
         >{comparing ? `Showing ${compareTarget.badge}` : `Compare ${compareTarget.badge}`}</button>}
@@ -1543,25 +1834,32 @@ export function IterationsStrip({
       {group.iterations.map((item, index) => <IterationTile
         key={item.key}
         item={item}
-        active={index === at}
+        active={index === at && flight === null}
+        disabled={flight !== null}
         onClick={() => onSelect(index)}
       />)}
+      {flight && <div
+        className="cc-iter-tile pending"
+        role="status"
+        aria-label={`Generating ${flight.nextBadge}`}
+      >
+        <span className="cc-iter-pending-shimmer" aria-hidden="true" />
+        <span className="cc-iedit-orbit sm" aria-hidden="true" />
+        <span className="cc-iter-badge">{`${flight.nextBadge} · ${elapsed}`}</span>
+      </div>}
     </div>
   </div>;
-}
-
-function firstSummaryLine(prompt: string): string {
-  const line = prompt.split("\n")[0] ?? prompt;
-  return line.replace(/^Use image 1.*/i, "").trim() || line;
 }
 
 function IterationTile({
   item,
   active,
+  disabled = false,
   onClick,
 }: {
   item: ImageIteration;
   active: boolean;
+  disabled?: boolean;
   onClick(): void;
 }) {
   const file = item.viewerPic.file;
@@ -1580,17 +1878,297 @@ function IterationTile({
     return () => { alive = false; };
   }, [file?.id, file?.mime, file ? "" : item.viewerPic.url]);
 
+  const tileSummary = item.prompt ? summarizeEditPrompt(item.prompt) : "";
+  const tileUsage = useMemo(() => formatImageUsage(item, true), [item]);
+  const badgeExtra = tileUsage?.costText ?? tileUsage?.tokensText ?? null;
+  const titleParts = [
+    tileSummary ? `${item.badge}: ${tileSummary}` : item.badge,
+    tileUsage?.title ?? "",
+  ].filter(Boolean);
+
   return <button
     type="button"
     role="tab"
     aria-selected={active}
+    disabled={disabled}
     className={`cc-iter-tile${active ? " active" : ""}`}
-    title={item.prompt ? `${item.badge}: ${firstSummaryLine(item.prompt)}` : item.badge}
+    title={titleParts.join(" — ")}
     onClick={onClick}
   >
     {src ? <img src={src} alt={item.badge} /> : <span className="cc-iter-wait" />}
-    <span className="cc-iter-badge">{item.badge}{item.costUsd !== null && ` · $${item.costUsd}`}</span>
+    <span className="cc-iter-badge">{item.badge}{badgeExtra && ` · ${badgeExtra}`}</span>
   </button>;
+}
+
+// ---------- Main Conversation Image Studio ----------
+
+export function ImageStudioHost() {
+  const session = useStore(imageStudio, state => state.session);
+  const minimized = useStore(imageStudio, state => state.minimized);
+  if (!session) return null;
+  return <ImageStudioView key={session.key} studio={session} minimized={minimized} />;
+}
+
+function ImageStudioView({
+  studio,
+  minimized,
+}: {
+  studio: ImageStudioSession;
+  minimized: boolean;
+}) {
+  const [localAt, setLocalAt] = useState(studio.at);
+  const live = useLiveIterations(studio.pictures, localAt, studio.rootKey, setLocalAt);
+  const { pictures, at } = live;
+  const picture = pictures[at] ?? studio.pictures[0];
+  const many = pictures.length > 1;
+  const hasIterations = live.group !== null && (
+    live.group.iterations.length > 1
+    || live.group.iterations[0]?.model !== null
+  );
+
+  const [comparing, setComparing] = useState(false);
+  const [highlights, setHighlights] = useState<HighlightHistory>(EMPTY_HIGHLIGHTS);
+  const [focusedRegionId, setFocusedRegionId] = useState<string | null>(null);
+  const [flight, setFlight] = useState<EditFlightState | null>(null);
+  const [justCompleted, setJustCompleted] = useState(false);
+  const [paneView, setPaneView] = useState<View>(() => current().view);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const prevKeyRef = useRef<string | null>(live.activeIteration?.key ?? null);
+  const flightRef = useRef<EditFlightState | null>(null);
+  flightRef.current = flight;
+
+  useEffect(() => {
+    setComparing(false);
+    setHighlights(EMPTY_HIGHLIGHTS);
+    setFocusedRegionId(null);
+  }, [at, live.activeIteration?.key]);
+
+  useEffect(() => {
+    const nextKey = live.activeIteration?.key ?? null;
+    if (prevKeyRef.current !== null && nextKey !== null && nextKey !== prevKeyRef.current) {
+      setJustCompleted(true);
+      const timer = setTimeout(() => setJustCompleted(false), 950);
+      prevKeyRef.current = nextKey;
+      return () => clearTimeout(timer);
+    }
+    prevKeyRef.current = nextKey;
+  }, [live.activeIteration?.key]);
+
+  useEffect(() => {
+    const onPaneChange = (now: { view: View; session: string | null }) => {
+      setPaneView(now.view);
+      if (now.view !== "chat") {
+        minimizeImageStudio();
+        return;
+      }
+      const boundSession = imageStudio.getState().session?.chatSession ?? null;
+      if (now.session !== boundSession) {
+        if (flightRef.current !== null) minimizeImageStudio();
+        else closeImageStudio();
+      }
+    };
+    changeListeners.push(onPaneChange);
+    return () => {
+      const idx = changeListeners.indexOf(onPaneChange);
+      if (idx >= 0) changeListeners.splice(idx, 1);
+    };
+  }, []);
+
+  const shownPic = comparing && live.compareIteration ? live.compareIteration.viewerPic : picture;
+  const name = pictureName(picture);
+  const versionPart = live.activeIteration && (live.group?.iterations.length ?? 0) > 1
+    ? `${live.activeIteration.badge} (${at + 1} of ${pictures.length})`
+    : (live.activeIteration?.badge && live.activeIteration.model ? live.activeIteration.badge : (many ? `${at + 1} of ${pictures.length}` : ""));
+  const about = [
+    versionPart,
+    picture.file ? [fileKind(picture.file), picture.file.size ? fileSize(picture.file.size) : ""].filter(Boolean).join(", ") : "",
+  ].filter(Boolean).join(" · ");
+  const keeps = Boolean(picture.file || picture.saves);
+  const save = () => { if (picture.file) void savePic(picture.file); else void saveUrl(picture.url, picture.name || "image"); };
+  const copy = () => { if (picture.file) void copyPic(picture.file); else void copyUrl(picture.url); };
+  const upcomingBadge = nextVersionBadge(live.group);
+  const elapsed = useFlightElapsed(flight?.startedAt ?? null);
+
+  const syntheticGroup: IterationGroup | null = live.group ?? (flight ? {
+    rootKey: "draft",
+    iterations: [{
+      key: "draft:0",
+      step: 0,
+      badge: "Original",
+      name,
+      prompt: "",
+      costUsd: null,
+      inputTokens: null,
+      outputTokens: null,
+      totalTokens: null,
+      model: null,
+      lockedPixels: false,
+      parentKey: null,
+      fileId: picture.file?.id ?? null,
+      viewerPic: picture,
+    }],
+  } : null);
+  const showStrip = (hasIterations || flight !== null) && syntheticGroup !== null;
+
+  return <>
+    {minimized && (paneView === "chat" || flight !== null) && <div
+      id="image-studio-mini"
+      className={`cc-studio-mini${flight ? " running" : ""}`}
+      role="region"
+      aria-label="Minimized image editor"
+    >
+      <StudioMiniThumb picture={picture} />
+      {flight && <span className="cc-iedit-orbit sm" aria-hidden="true" />}
+      <div className="cc-studio-mini-copy">
+        <b>{flight
+          ? `Generating ${flight.nextBadge}…`
+          : (justCompleted && live.activeIteration
+            ? `${live.activeIteration.badge} ready · ${name}`
+            : `Editing ${name}`)}</b>
+        <small>{flight
+          ? `${flight.modelLabel} · ${elapsed}`
+          : (hasAnyAnnotations(highlights)
+            ? "Marked changes paused in Image Studio"
+            : (live.activeIteration ? `${live.activeIteration.badge} paused in Image Studio` : "Paused in Image Studio"))}</small>
+      </div>
+      <div className="cc-studio-mini-acts">
+        <button
+          type="button"
+          className="dbtn pri"
+          data-studio="expand"
+          onClick={expandImageStudio}
+        >{flight ? "Expand" : "Resume"}</button>
+        {flight ? <button
+          type="button"
+          className="dbtn warn"
+          data-studio="cancel-mini"
+          onClick={flight.cancel}
+        >Cancel</button> : <button
+          type="button"
+          className="dbtn"
+          data-studio="close-mini"
+          aria-label="Close minimized image editor"
+          onClick={closeImageStudio}
+        >Close</button>}
+      </div>
+    </div>}
+
+    <section
+      id="image-studio"
+      className="cc-studio"
+      aria-label={`Image editor: ${name}`}
+      hidden={minimized}
+    >
+      <header className="cc-studio-head">
+        <button
+          type="button"
+          className="dbtn cc-studio-back"
+          data-studio="minimize"
+          aria-label="Minimize to conversation"
+          title="Minimize editor and return to conversation"
+          onClick={minimizeImageStudio}
+        ><BackArrowIcon /><span>Conversation</span></button>
+        <div className="cc-studio-title">
+          <b>{name}</b>
+          {about && <small>{about}</small>}
+        </div>
+        <div className="cc-studio-acts">
+          {keeps && <>
+            <button type="button" className="dbtn" onClick={copy}><Icon name="copy" size={14} /><span>Copy</span></button>
+            <button type="button" className="dbtn" onClick={save}><Icon name="save" size={14} /><span>Save</span></button>
+          </>}
+          {flight ? <button
+            type="button"
+            className="dbtn warn"
+            data-studio="cancel"
+            onClick={flight.cancel}
+          >Cancel edit</button> : <button
+            type="button"
+            className="dbtn"
+            data-studio="close"
+            aria-label="Close image editor"
+            onClick={closeImageStudio}
+          >Close</button>}
+        </div>
+      </header>
+
+      <div ref={stageRef} className="cc-studio-stage">
+        <div className="cc-studio-picture">
+          <ViewerImage
+            key={comparing && live.compareIteration ? `cmp:${live.compareIteration.key}` : `${at}:${live.activeIteration?.key ?? ""}`}
+            picture={shownPic}
+          />
+          {comparing && live.compareIteration && <span className="cc-cmp-pill" role="status">{`Comparing: ${live.compareIteration.badge}`}</span>}
+        </div>
+        {!comparing && <ImageHighlightOverlay
+          container={stageRef}
+          history={highlights}
+          setHistory={setHighlights}
+          onFocusRegion={setFocusedRegionId}
+          flight={flight}
+          justCompleted={justCompleted}
+          onClose={closeImageStudio}
+        />}
+      </div>
+
+      <ImageEditBar
+        attachedAt={studio.attachedAt}
+        container={stageRef}
+        picture={picture}
+        iteration={live.activeIteration}
+        nextBadge={upcomingBadge}
+        history={highlights}
+        setHistory={setHighlights}
+        focusedRegionId={focusedRegionId}
+        onFlightChange={setFlight}
+        onSent={() => {
+          setComparing(false);
+          if (studio.attachedAt !== null) closeImageStudio();
+          else live.markWaitingForNext();
+        }}
+      />
+
+      {showStrip && syntheticGroup && <IterationsStrip
+        group={syntheticGroup}
+        at={live.group ? at : 0}
+        comparing={comparing}
+        setComparing={setComparing}
+        compareTarget={live.compareIteration}
+        flight={flight}
+        onSelect={index => {
+          setComparing(false);
+          live.selectIndex(index);
+        }}
+      />}
+    </section>
+  </>;
+}
+
+function StudioMiniThumb({ picture }: { picture: ViewerPic }) {
+  const file = picture.file;
+  const [src, setSrc] = useState<string | null>(file ? null : picture.url);
+
+  useEffect(() => {
+    if (!file) {
+      setSrc(picture.url);
+      return;
+    }
+    let alive = true;
+    void loadPic(file.id, file.mime).then(url => {
+      if (alive) setSrc(url);
+    });
+    return () => { alive = false; };
+  }, [file?.id, file?.mime, file ? "" : picture.url]);
+
+  return <span className="cc-studio-mini-thumb">
+    {src ? <img src={src} alt="" /> : <span className="cc-iter-wait" />}
+  </span>;
+}
+
+function BackArrowIcon() {
+  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M15 18l-6-6 6-6" />
+  </svg>;
 }
 
 function PinBoxIcon() {

@@ -1230,6 +1230,9 @@ export async function webInvoke<T = unknown>(
         model: string | null;
         cost_usd: string | null;
         failure: unknown;
+        input_tokens?: number | null;
+        output_tokens?: number | null;
+        total_tokens?: number | null;
       }>("EditImage", {
         session_id: uuidBytes(sessionId),
         request_id: uuidBytes(randomUuid()),
@@ -1256,6 +1259,9 @@ export async function webInvoke<T = unknown>(
         model: raw.model ?? null,
         cost_usd: raw.cost_usd ?? null,
         failure: raw.failure ?? null,
+        input_tokens: typeof raw.input_tokens === "number" ? raw.input_tokens : null,
+        output_tokens: typeof raw.output_tokens === "number" ? raw.output_tokens : null,
+        total_tokens: typeof raw.total_tokens === "number" ? raw.total_tokens : null,
       } as T;
     }
 

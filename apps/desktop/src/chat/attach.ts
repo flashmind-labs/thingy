@@ -7,7 +7,8 @@ import { createElement } from "react";
 import { createDocumentScope } from "../ui/document-root.tsx";
 import { Icon } from "../ui/icons.tsx";
 import { MOBILE } from "../ui/platform.ts";
-import { openPanel } from "./panel.ts";
+import { openImageStudio } from "./image-edits-state.ts";
+import { closePanel, openPanel, panelKind } from "./panel.ts";
 import { fits, joinQueued, type Attachment, type MessageLimits, type QueuedPrompt } from "./queue-state.ts";
 
 // ---------- Attached images and files ----------
@@ -396,8 +397,14 @@ bar.addEventListener("drop", e => {
     if (editDirectly && attached.pics.length > beforePics) {
       const index = beforePics;
       const url = attached.pics[index];
-      if (url && openPanel({ kind: "pictures", pictures: [{ url, name: "Attached image" }], at: 0, editing: true, attachedAt: index, attachedUrl: url })) {
-        return;
+      if (url) {
+        if (openImageStudio({ pictures: [{ url, name: "Attached image" }], at: 0, attachedAt: index, attachedUrl: url, chatSession: S.session })) {
+          if (panelKind.getState().kind === "pictures") closePanel();
+          return;
+        }
+        if (openPanel({ kind: "pictures", pictures: [{ url, name: "Attached image" }], at: 0, editing: true, attachedAt: index, attachedUrl: url })) {
+          return;
+        }
       }
     }
 

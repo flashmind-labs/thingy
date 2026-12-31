@@ -1,6 +1,8 @@
 // Iterative image editing state: version chains, color-coded region boxes, brush highlights,
 // connected edit model choices, and positive dual-image prompt formatting.
 import { getStroke } from "perfect-freehand";
+import { createStore } from "zustand";
+import { MOBILE } from "../ui/platform.ts";
 import type { Rect } from "./annotate-state.ts";
 import type { PicFile, ViewerPic } from "./media.ts";
 
@@ -12,6 +14,9 @@ export type ImageInputRef =
 
 export interface GeneratedMeta {
   costUsd: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
   prompt: string;
   model: string;
   lockedPixels: boolean;
@@ -20,6 +25,12 @@ export interface GeneratedMeta {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+function optNonNegInt(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.round(value)
+    : null;
 }
 
 /// Narrows raw `SentImage.generated` data from Rust at the boundary.
@@ -43,7 +54,24 @@ export function parseGeneratedMeta(raw: unknown): GeneratedMeta | null {
 
   const costUsd = typeof raw.cost_usd === "string" && /^\d+(?:\.\d+)?$/.test(raw.cost_usd)
     ? raw.cost_usd : null;
-  return { prompt, model, lockedPixels, sources, costUsd };
+  const inputTokens = optNonNegInt(raw.input_tokens);
+  const outputTokens = optNonNegInt(raw.output_tokens);
+  const rawTotal = optNonNegInt(raw.total_tokens);
+  const totalTokens = rawTotal !== null
+    ? rawTotal
+    : (inputTokens !== null || outputTokens !== null
+      ? (inputTokens ?? 0) + (outputTokens ?? 0)
+      : null);
+  return {
+    prompt,
+    model,
+    lockedPixels,
+    sources,
+    costUsd,
+    inputTokens,
+    outputTokens,
+    totalTokens,
+  };
 }
 
 // ---------- Iteration chains ----------
@@ -62,6 +90,9 @@ export type ChatPictureEntry =
   | {
       kind: "generated";
       costUsd: string | null;
+      inputTokens: number | null;
+      outputTokens: number | null;
+      totalTokens: number | null;
       file: PicFile;
       caption: string;
       turnIndex: number;
@@ -73,6 +104,9 @@ export type ChatPictureEntry =
 
 export interface ImageIteration {
   costUsd: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
   key: string;
   step: number;
   badge: string;
@@ -209,6 +243,9 @@ export function analyzeIterations(entries: readonly ChatPictureEntry[]): Iterati
           name: "Original picture",
           prompt: entry.prompt,
           costUsd: null,
+          inputTokens: null,
+          outputTokens: null,
+          totalTokens: null,
           model: null,
           lockedPixels: false,
           parentKey,
@@ -224,6 +261,9 @@ export function analyzeIterations(entries: readonly ChatPictureEntry[]): Iterati
         name: entry.file.name,
         prompt: entry.prompt,
         costUsd: entry.costUsd,
+        inputTokens: entry.inputTokens,
+        outputTokens: entry.outputTokens,
+        totalTokens: entry.totalTokens,
         model: entry.model || null,
         lockedPixels: entry.lockedPixels,
         parentKey,
@@ -285,6 +325,111 @@ export function shortModelLabel(model: string | null): string | null {
   }
 
   return parts[parts.length - 1] || model;
+}
+
+export function formatUsdCost(costUsd: string | null): string | null {
+  if (!costUsd) return null;
+  const num = Number(costUsd);
+  if (!Number.isFinite(num) || num < 0) return null;
+  if (num === 0) return "$0";
+  if (num >= 0.1) return `$${num.toFixed(2)}`;
+  if (num >= 0.01) {
+    return `$${num.toFixed(3).replace(/0$/, "")}`;
+  }
+  return `$${num.toFixed(4).replace(/0+$/, "").replace(/\.$/, "")}`;
+}
+
+export function formatTokenCount(tokens: number | null, compact = false): string | null {
+  if (tokens === null || !Number.isFinite(tokens) || tokens <= 0) return null;
+  if (compact && tokens >= 1000) {
+    const k = tokens / 1000;
+    const formatted = k >= 10 ? Math.round(k).toString() : k.toFixed(1).replace(/\.0$/, "");
+    return `${formatted}k tok`;
+  }
+  return `${Math.round(tokens).toLocaleString("en-US")} tok`;
+}
+
+export interface FormattedImageUsage {
+  readonly tokensText: string | null;
+  readonly costText: string | null;
+  readonly title: string;
+}
+
+export function formatImageUsage(
+  meta: {
+    costUsd: string | null;
+    totalTokens: number | null;
+    inputTokens?: number | null;
+    outputTokens?: number | null;
+  } | null,
+  compact = false,
+): FormattedImageUsage | null {
+  if (!meta) return null;
+  const tokensText = formatTokenCount(meta.totalTokens, compact);
+  const costText = formatUsdCost(meta.costUsd);
+  if (!tokensText && !costText) return null;
+
+  const details: string[] = [];
+  if (typeof meta.inputTokens === "number" && meta.inputTokens > 0) {
+    details.push(`Input: ${meta.inputTokens.toLocaleString("en-US")} tok`);
+  }
+  if (typeof meta.outputTokens === "number" && meta.outputTokens > 0) {
+    details.push(`Output: ${meta.outputTokens.toLocaleString("en-US")} tok`);
+  }
+  if (typeof meta.totalTokens === "number" && meta.totalTokens > 0 && details.length === 0) {
+    details.push(`Total: ${meta.totalTokens.toLocaleString("en-US")} tok`);
+  }
+  if (meta.costUsd) {
+    details.push(`Cost: $${meta.costUsd}`);
+  }
+  return {
+    tokensText,
+    costText,
+    title: details.join(" · "),
+  };
+}
+
+/// Extracts a concise human-readable description from a Set-of-Mark or whole-image `image_gen` prompt.
+export function summarizeEditPrompt(prompt: string): string {
+  const lines = prompt
+    .split("\n")
+    .map(line => line.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return "";
+
+  const extracted: string[] = [];
+  for (const line of lines) {
+    if (/^(?:Use image 1|Do not copy|Keep (?:everything|all unrequested)|Edit\s+@\S+$)/i.test(line)) {
+      continue;
+    }
+    const wholeMatch = /^Edit image 1:\s*(.+)$/i.exec(line);
+    if (wholeMatch) {
+      extracted.push(wholeMatch[1].trim());
+      continue;
+    }
+    const insideMatch = /^-\s*Inside the\s+([a-z]+)\s+(?:box|highlight)\s+in image 2(?:\s*\[[^\]]*\])?:\s*(.+)$/i.exec(line);
+    if (insideMatch) {
+      const colorWord = insideMatch[1];
+      const color = REGION_COLORS.find(c => c.promptWord.toLowerCase() === colorWord.toLowerCase());
+      const prefix = color ? `${color.label}: ` : "";
+      extracted.push(`${prefix}${insideMatch[2].trim()}`);
+      continue;
+    }
+    const userBoxMatch = /^-\s*([A-Za-z]+)\s+(?:box|highlight):\s*(.+)$/i.exec(line);
+    if (userBoxMatch) {
+      extracted.push(`${userBoxMatch[1]}: ${userBoxMatch[2].trim()}`);
+      continue;
+    }
+    extracted.push(line);
+  }
+
+  if (extracted.length === 0) {
+    return lines[0].replace(/^Use image 1[^.;]*[.;]\s*/i, "").trim() || lines[0];
+  }
+  if (extracted.length === 1) {
+    return extracted[0].replace(/^[A-Za-z]+:\s*/, "") || extracted[0];
+  }
+  return extracted.join(" · ");
 }
 
 // ---------- Color-coded region boxes & brush highlights ----------
@@ -956,6 +1101,9 @@ export interface EditImageReplyInfo {
   readonly model: string | null;
   readonly cost_usd: string | null;
   readonly failure: ImageEditFailureInfo | null;
+  readonly input_tokens?: number | null;
+  readonly output_tokens?: number | null;
+  readonly total_tokens?: number | null;
 }
 
 export interface PreparedDirectEdit {
@@ -1113,4 +1261,87 @@ export function parseDisplayedImageEdit(promptText: string): readonly DisplayedE
   }
 
   return edits.length > 0 ? edits : null;
+}
+
+// ---------- Main conversation Image Studio store ----------
+
+export interface ImageStudioSession {
+  readonly key: number;
+  readonly pictures: ViewerPic[];
+  readonly at: number;
+  readonly rootKey: string | null;
+  readonly attachedAt: number | null;
+  readonly attachedUrl: string | null;
+  readonly chatSession: string | null;
+}
+
+export interface ImageStudioState {
+  readonly session: ImageStudioSession | null;
+  readonly minimized: boolean;
+}
+
+export interface OpenImageStudioInput {
+  readonly pictures: ViewerPic[];
+  readonly at: number;
+  readonly rootKey?: string | null;
+  readonly attachedAt?: number | null;
+  readonly attachedUrl?: string | null;
+  readonly chatSession: string | null;
+}
+
+let nextStudioKey = 1;
+
+export const imageStudio = createStore<ImageStudioState>(() => ({
+  session: null,
+  minimized: false,
+}));
+
+export function canOpenImageStudio(): boolean {
+  return !MOBILE && typeof document !== "undefined" && document.getElementById("main") !== null;
+}
+
+export function openImageStudio(input: OpenImageStudioInput): boolean {
+  if (!canOpenImageStudio() || input.pictures.length === 0) return false;
+  imageStudio.setState({
+    session: {
+      key: nextStudioKey++,
+      pictures: [...input.pictures],
+      at: Math.min(Math.max(0, input.at), input.pictures.length - 1),
+      rootKey: input.rootKey ?? null,
+      attachedAt: input.attachedAt ?? null,
+      attachedUrl: input.attachedUrl ?? null,
+      chatSession: input.chatSession,
+    },
+    minimized: false,
+  });
+  return true;
+}
+
+export function minimizeImageStudio(): void {
+  if (imageStudio.getState().session !== null) {
+    imageStudio.setState({ minimized: true });
+  }
+}
+
+export function expandImageStudio(): void {
+  if (imageStudio.getState().session !== null) {
+    imageStudio.setState({ minimized: false });
+  }
+}
+
+export function closeImageStudio(): void {
+  if (imageStudio.getState().session !== null) {
+    imageStudio.setState({ session: null, minimized: false });
+  }
+}
+
+export function rebindImageStudioChatSession(chatSession: string | null): void {
+  const current = imageStudio.getState();
+  if (!current.session || current.session.chatSession === chatSession) return;
+  imageStudio.setState({
+    session: {
+      ...current.session,
+      chatSession,
+    },
+  });
 }

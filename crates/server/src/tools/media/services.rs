@@ -1,5 +1,6 @@
 //! The services that make media, and the models each uses when a call names none.
 
+use super::providers::{GoogleMediaProvider, OpenAiMediaProvider, normalize_usd};
 use crate::{
     protocol::{MediaModelPrice, MediaPriceUnit, ServerServiceKey},
     voice::GEORGE,
@@ -13,7 +14,7 @@ use flashmind::{
         image_edit::{ImageEditBackend, ImageEditProvider},
         openrouter::{ImageModelEndpoint, VideoPriceQuery, image_endpoint_pricing},
     },
-    types::{LlmProvider, Provider, ProviderRegistry, VideoGenRequest},
+    types::{ImagePriceUnit, LlmProvider, Provider, ProviderRegistry, VideoGenRequest},
 };
 use futures::future::join_all;
 use rust_decimal::{Decimal, prelude::ToPrimitive};
@@ -209,8 +210,21 @@ impl Service {
 
         match self {
             Self::OpenRouter => Ok(Arc::new(openrouter(key))),
-            Self::OpenAi => compatible(OpenAiCompatProfile::OpenAi),
-            Self::Google => native(ImageEditBackend::Google),
+            Self::OpenAi => {
+                let profile = OpenAiCompatProfile::OpenAi;
+                let url = profile.default_url().context("no address for it")?;
+                let inner = OpenAiProvider::builder(url)
+                    .profile(profile)
+                    .provider(Provider::Custom(self.as_ref().to_owned()))
+                    .api_key(key)
+                    .build()?;
+                Ok(Arc::new(OpenAiMediaProvider::new(
+                    inner,
+                    url::Url::parse(url)?,
+                    key.to_owned(),
+                )?))
+            }
+            Self::Google => Ok(Arc::new(GoogleMediaProvider::new(key.to_owned(), None)?)),
             Self::Fal => native(ImageEditBackend::Fal),
             Self::Kling => Ok(Arc::new(KlingProvider::new(
                 key.to_owned(),
@@ -444,6 +458,51 @@ impl Services {
         });
         prices.dedup_by(|a, b| a.id == b.id && a.unit == b.unit);
         Some(prices)
+    }
+
+    /// Estimates USD cost for an image call when the provider stream did not include an invoice.
+    pub(super) async fn estimate_image_cost(
+        &self,
+        picked: &Picked,
+        dimensions: Option<(u32, u32)>,
+    ) -> Option<Decimal> {
+        let scale_megapixels = |rate: Decimal| -> Option<Decimal> {
+            let (w, h) = dimensions?;
+            let pixels = Decimal::from(u64::from(w) * u64::from(h));
+            Some(normalize_usd(rate * pixels / Decimal::from(1_000_000u64)))
+        };
+
+        let lookup = async {
+            match picked.service {
+                Service::Fal | Service::Venice => {
+                    let models = picked.client.list_models().await?;
+                    let info = models.into_iter().find(|entry| entry.id == picked.model)?;
+                    let rate = info.pricing.image?;
+                    match info.pricing.image_unit {
+                        ImagePriceUnit::Image => Some(normalize_usd(rate)),
+                        ImagePriceUnit::Megapixel => scale_megapixels(rate),
+                    }
+                }
+                Service::OpenRouter => {
+                    let endpoints = self
+                        .catalog
+                        .as_ref()?
+                        .image_model_endpoints(&picked.model)
+                        .await
+                        .ok()?;
+                    let (usd, unit) = openrouter_image_price(&endpoints)?;
+                    let rate = Decimal::from_f64_retain(usd)?;
+                    match unit {
+                        MediaPriceUnit::Image => Some(normalize_usd(rate)),
+                        MediaPriceUnit::Megapixel => scale_megapixels(rate),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        };
+
+        timeout(Duration::from_secs(2), lookup).await.ok().flatten()
     }
 
     /// About what `request` costs with `picked` in dollars, or `None` where nobody says.

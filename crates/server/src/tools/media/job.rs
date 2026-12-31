@@ -14,8 +14,11 @@ const MAX_REFUSAL_CHARS: usize = 1024;
 pub(super) struct Made {
     pub(super) media_type: String,
     pub(super) data: Vec<u8>,
-    /// What the service charged in dollars, when it says.
+    /// What the service charged in dollars, when reported or calculated from usage.
     pub(super) cost: Option<Decimal>,
+    pub(super) input_tokens: Option<u64>,
+    pub(super) output_tokens: Option<u64>,
+    pub(super) total_tokens: Option<u64>,
 }
 
 /// The first file `stream` yields, with its progress shown on the call.
@@ -23,13 +26,17 @@ pub(super) async fn first_file(stream: CompletionStream, ctx: &ToolContext<'_>) 
     first_file_with(stream, ctx.cancel_token(), |line| ctx.progress(line)).await
 }
 
-/// The first file `stream` yields, stopping when `cancel` fires.
+/// The first file `stream` yields, draining trailing usage events and stopping when `cancel` fires.
 pub(super) async fn first_file_with(
     mut stream: CompletionStream,
     cancel: &CancellationToken,
     mut on_progress: impl FnMut(&str),
 ) -> Result<Made> {
     let mut cost = None;
+    let mut input_tokens = None;
+    let mut output_tokens = None;
+    let mut total_tokens = None;
+    let mut file: Option<(String, Vec<u8>)> = None;
     // Speech comes in pieces, whole once the service says it finished.
     let mut sound = Vec::new();
     let mut sound_type = String::new();
@@ -50,30 +57,82 @@ pub(super) async fn first_file_with(
                     other => format!("audio/{other}"),
                 };
             }
-            Some(Ok(StreamEvent::Finished(_))) if !sound.is_empty() => {
-                return Ok(Made {
-                    media_type: sound_type,
-                    data: sound,
-                    cost,
-                });
-            }
-            Some(Ok(StreamEvent::Finished(reason))) => {
-                return Err(missing_file_error(Some(reason), &notes));
-            }
-            None => {
-                return Err(missing_file_error(None, &notes));
-            }
-            Some(Err(error)) => return Err(error),
             Some(Ok(StreamEvent::FileAttachment {
                 media_type, data, ..
             })) => {
-                return Ok(Made {
-                    media_type,
-                    data,
-                    cost,
-                });
+                if file.is_none() {
+                    file = Some((media_type, data));
+                }
             }
-            Some(Ok(StreamEvent::Usage(usage))) => cost = usage.billed_usd.or(cost),
+            Some(Ok(StreamEvent::Usage(usage))) => {
+                cost = usage.billed_usd.or(cost);
+                if usage.prompt_tokens > 0 || usage.completion_tokens > 0 || usage.total_tokens > 0
+                {
+                    input_tokens = Some(u64::from(usage.prompt_tokens));
+                    output_tokens = Some(u64::from(usage.completion_tokens));
+                    let sum = usage.prompt_tokens.saturating_add(usage.completion_tokens);
+                    let total = if usage.total_tokens > 0 {
+                        usage.total_tokens
+                    } else {
+                        sum
+                    };
+                    total_tokens = Some(u64::from(total));
+                }
+            }
+            Some(Ok(StreamEvent::Finished(reason))) => {
+                if let Some((media_type, data)) = file {
+                    return Ok(Made {
+                        media_type,
+                        data,
+                        cost,
+                        input_tokens,
+                        output_tokens,
+                        total_tokens,
+                    });
+                }
+
+                if !sound.is_empty() {
+                    return Ok(Made {
+                        media_type: sound_type,
+                        data: sound,
+                        cost,
+                        input_tokens,
+                        output_tokens,
+                        total_tokens,
+                    });
+                }
+
+                return Err(missing_file_error(Some(reason), &notes));
+            }
+            None => {
+                if let Some((media_type, data)) = file {
+                    return Ok(Made {
+                        media_type,
+                        data,
+                        cost,
+                        input_tokens,
+                        output_tokens,
+                        total_tokens,
+                    });
+                }
+
+                return Err(missing_file_error(None, &notes));
+            }
+            Some(Err(error)) => {
+                if let Some((media_type, data)) = file {
+                    log::debug!("media: keeping file after trailing stream error: {error:#}");
+                    return Ok(Made {
+                        media_type,
+                        data,
+                        cost,
+                        input_tokens,
+                        output_tokens,
+                        total_tokens,
+                    });
+                }
+
+                return Err(error);
+            }
             Some(Ok(StreamEvent::ContentDelta(text))) => {
                 for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
                     on_progress(line);

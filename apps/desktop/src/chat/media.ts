@@ -302,6 +302,7 @@ let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 export function notice(text: string, { path, bad }: { path?: string; bad?: boolean } = {}) {
   clearTimeout(noticeTimer);
   overlays.remove(["notice"]);
-  overlays.set([{ slot: "notice", host: viewerOpen ? bar : openPanelElement() ?? bar, content: createElement(ViewerNotice, { text, path: path ?? null, bad: !!bad }) }]);
+  const studio = document.querySelector<HTMLElement>("#image-studio:not([hidden])");
+  overlays.set([{ slot: "notice", host: viewerOpen ? bar : studio ?? openPanelElement() ?? bar, content: createElement(ViewerNotice, { text, path: path ?? null, bad: !!bad }) }]);
   noticeTimer = setTimeout(() => overlays.remove(["notice"]), 5000);
 }

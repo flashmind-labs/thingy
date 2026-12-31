@@ -5,6 +5,7 @@ mod crop;
 mod input;
 mod job;
 mod meshy;
+mod providers;
 mod services;
 mod speech;
 mod tools;

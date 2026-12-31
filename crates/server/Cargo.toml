@@ -85,6 +85,8 @@ imagesize = "0.15"
 heic-decoder = "0.1.1"
 # Shrinks a picture a tool returns to the size the model takes.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+jpeg-encoder = "0.7"
+zune-jpeg = "0.5"
 rand = "0.10"
 regex = "1"
 jsonwebtoken = { version = "11.1", features = ["aws_lc_rs"] }

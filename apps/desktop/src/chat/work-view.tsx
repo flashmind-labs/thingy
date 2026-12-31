@@ -32,7 +32,7 @@ import { AudioPlayer, VideoPlayer } from "./player.tsx";
 import { panelKind } from "./panel.ts";
 import { isInteractivePage, pageTitle, playableAs } from "./panel-state.ts";
 import { fileKind, fileSize, GONE, GONE_PIC, loadPic, openFile, openViewer, pictures, savePic, saveSentFile, type PicRef, type ProductCard, type SentFile, type SentImage, type ViewerPic } from "./media.ts";
-import { findIterationByKey, parseDisplayedImageEdit, userPictureKey, type DisplayedEditItem } from "./image-edits-state.ts";
+import { findIterationByKey, formatImageUsage, parseDisplayedImageEdit, parseGeneratedMeta, userPictureKey, type DisplayedEditItem } from "./image-edits-state.ts";
 import { cleanMediaDirectiveHtml } from "./model-state.ts";
 import { isTransientGuidePicture, openChatPicture, openPictureWithIterations, useIterationAnalysis, useIterationGroups } from "./image-edit-view.tsx";
 import { turnState } from "./turn-state.ts";
@@ -683,6 +683,8 @@ function ReplyPicture({ image, images, index }: { image: SentImage; images: read
       : null) ?? (hit.index > 0 ? hit.group.iterations[hit.index - 1] : null))
     : null;
   const totalVersions = hit && hit.group.iterations.length > 1 ? hit.group.iterations.length : 0;
+  const generatedMeta = useMemo(() => (held ? null : parseGeneratedMeta(image.generated)), [held, image.generated]);
+  const usage = useMemo(() => formatImageUsage(activeIteration ?? generatedMeta, true), [activeIteration, generatedMeta]);
 
   const [src, setSrc] = useState<string | null>(file ? null : image.url);
   const [compareSrc, setCompareSrc] = useState<string | null>(null);
@@ -730,6 +732,7 @@ function ReplyPicture({ image, images, index }: { image: SentImage; images: read
 
   return <span className={`drpic${waiting ? " wait" : ""}`}>
     <button className="pic" aria-label={image.caption || name || "Picture"} onClick={open}>{displayedSrc && <img alt="" src={displayedSrc} referrerPolicy={held ? "no-referrer" : undefined} onLoad={() => setWaiting(false)} onError={() => setGone(true)} />}</button>
+    {usage && <span className="drpic-usage" title={usage.title}>{[usage.tokensText, usage.costText].filter(Boolean).join(" · ")}</span>}
     {!held && compareIteration && activeIteration ? <button
       type="button"
       className={`iter-badge${holdingCompare ? " holding" : ""}`}
@@ -751,7 +754,7 @@ function ReplyPicture({ image, images, index }: { image: SentImage; images: read
       onBlur={() => setHoldingCompare(false)}
     >{holdingCompare ? `Comparing ${compareIteration.badge}` : `${activeIteration.badge} · Hold to compare`}</button>
       : totalVersions > 1 && <button type="button" className="iter-badge" aria-label={`${totalVersions} versions`} title="Open stored versions" onClick={open}>{activeIteration ? `${activeIteration.badge} · ${totalVersions} versions` : `${totalVersions} versions`}</button>}
-    {!held && <button type="button" className="edit edit-cta" aria-label={name ? `Edit ${name}` : "Edit picture"} title="Edit in side panel" onClick={edit}><Icon name="edit" size={12} /><span>Edit</span></button>}
+    {!held && <button type="button" className="edit edit-cta" aria-label={name ? `Edit ${name}` : "Edit picture"} title="Edit image" onClick={edit}><Icon name="edit" size={12} /><span>Edit</span></button>}
     {file && <button className="save" aria-label={`Save ${name}`} title="Save to Downloads" onClick={() => void savePic(file)} dangerouslySetInnerHTML={{ __html: ICON.save }} />}
   </span>;
 }
@@ -823,7 +826,7 @@ function Picture({ image, versionCount, open, edit }: { image: PicRef; versionCo
     return <span className="dpicwrap">
       <button className="dpicbtn" aria-label="Open picture" onClick={open}><img className="dpic" src={loaded} alt="" /></button>
       {versionCount > 1 && <button type="button" className="iter-badge" aria-label={`${versionCount} versions`} title="Open stored versions" onClick={open}>{`${versionCount} versions`}</button>}
-      <button type="button" className="edit edit-cta" aria-label="Edit picture" title="Edit in side panel" onClick={edit}><Icon name="edit" size={11} /><span>Edit</span></button>
+      <button type="button" className="edit edit-cta" aria-label="Edit picture" title="Edit image" onClick={edit}><Icon name="edit" size={11} /><span>Edit</span></button>
     </span>;
   }
   if (loaded === null) return <span className="dpic gone">{GONE_PIC}</span>;

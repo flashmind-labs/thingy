@@ -20,8 +20,9 @@ import { offersImages, readerDate, type EmailRef } from "./reader-state.ts";
 import { pictureName, ViewerImage } from "./viewer-view.tsx";
 import { annotateSourceFor } from "./annotate-state.ts";
 import { AnnotateOverlay } from "./annotate-view.tsx";
-import { EMPTY_HIGHLIGHTS, type HighlightHistory } from "./image-edits-state.ts";
-import { ImageEditBar, ImageHighlightOverlay, IterationsStrip, useLiveIterations } from "./image-edit-view.tsx";
+import { S } from "../bar/core.ts";
+import { EMPTY_HIGHLIGHTS, openImageStudio, type HighlightHistory } from "./image-edits-state.ts";
+import { ImageEditBar, ImageHighlightOverlay, IterationsStrip, nextVersionBadge, useLiveIterations, type EditFlightState } from "./image-edit-view.tsx";
 
 /// How far an arrow key moves the panel's edge.
 const GRIP_STEP = 16;
@@ -360,6 +361,7 @@ function PicturesPage({
   const [comparing, setComparing] = useState(false);
   const [highlights, setHighlights] = useState<HighlightHistory>(EMPTY_HIGHLIGHTS);
   const [focusedRegionId, setFocusedRegionId] = useState<string | null>(null);
+  const [flight, setFlight] = useState<EditFlightState | null>(null);
   const body = useRef<HTMLDivElement>(null);
 
   useEffect(() => { setEditing(initialEditing); }, [initialEditing]);
@@ -379,6 +381,15 @@ function PicturesPage({
   const copy = () => { if (picture.file) void copyPic(picture.file); else void copyUrl(picture.url); };
   const move = (by: 1 | -1) => { if (at + by >= 0 && at + by < pictures.length) live.selectIndex(at + by); };
   const toggleEdit = () => {
+    if (!MOBILE && attachedAt === null && openImageStudio({
+      pictures: [...pictures],
+      at,
+      rootKey: live.group?.rootKey ?? rootKey,
+      chatSession: S.session,
+    })) {
+      close();
+      return;
+    }
     setComparing(false);
     setAnnotating(false);
     setEditing(on => !on);
@@ -406,7 +417,7 @@ function PicturesPage({
         <ViewerImage key={comparing && live.compareIteration ? `cmp:${live.compareIteration.key}` : `${at}:${live.activeIteration?.key ?? ""}`} picture={shownPic} />
         {comparing && live.compareIteration && <span className="cc-cmp-pill" role="status">{`Comparing: ${live.compareIteration.badge}`}</span>}
       </div>
-      {editing && <ImageHighlightOverlay container={body} history={highlights} setHistory={setHighlights} onFocusRegion={setFocusedRegionId} onClose={attachedAt !== null ? close : () => setEditing(false)} />}
+      {editing && <ImageHighlightOverlay container={body} history={highlights} setHistory={setHighlights} onFocusRegion={setFocusedRegionId} flight={flight} onClose={attachedAt !== null ? close : () => setEditing(false)} />}
       {annotating && <AnnotateOverlay container={body} source={{ kind: "picture", name: pictureName(picture) }} onClose={() => setAnnotating(false)} />}
     </div>
     {editing && <ImageEditBar
@@ -414,9 +425,11 @@ function PicturesPage({
       container={body}
       picture={picture}
       iteration={live.activeIteration}
+      nextBadge={nextVersionBadge(live.group)}
       history={highlights}
       setHistory={setHighlights}
       focusedRegionId={focusedRegionId}
+      onFlightChange={setFlight}
       onSent={attachedAt !== null ? close : () => { if (MOBILE) close(); else live.markWaitingForNext(); }}
     />}
     {!hasIterations && picture.caption && <p className="cc-beside-caption">{picture.caption}</p>}
@@ -426,6 +439,7 @@ function PicturesPage({
       comparing={comparing}
       setComparing={on => { if (on) setEditing(false); setComparing(on); }}
       compareTarget={live.compareIteration}
+      flight={flight}
       onSelect={index => live.selectIndex(index)}
     />}
     {!hasIterations && many && <div className="cc-beside-turn">

@@ -432,6 +432,12 @@ pub struct GeneratedImage {
     #[serde(default)]
     pub cost_usd: Option<String>,
     #[serde(default)]
+    pub input_tokens: Option<u64>,
+    #[serde(default)]
+    pub output_tokens: Option<u64>,
+    #[serde(default)]
+    pub total_tokens: Option<u64>,
+    #[serde(default)]
     pub prompt: String,
     #[serde(default)]
     pub model: String,
@@ -791,6 +797,12 @@ fn sent_file(name: &str, output: &str) -> Option<SentFile> {
 struct ImagesOutput {
     #[serde(default)]
     cost_usd: Option<String>,
+    #[serde(default)]
+    input_tokens: Option<u64>,
+    #[serde(default)]
+    output_tokens: Option<u64>,
+    #[serde(default)]
+    total_tokens: Option<u64>,
     images: Vec<SentImage>,
     #[serde(default)]
     prompt: Option<String>,
@@ -829,6 +841,9 @@ fn sent_images(name: &str, output: &str) -> Vec<SentImage> {
 
     let generated = GeneratedImage {
         cost_usd: parsed.cost_usd,
+        input_tokens: parsed.input_tokens,
+        output_tokens: parsed.output_tokens,
+        total_tokens: parsed.total_tokens,
         prompt: parsed.prompt.unwrap_or_default(),
         model: parsed.model.unwrap_or_default(),
         locked_pixels: parsed.locked_pixels,

@@ -301,6 +301,12 @@ ffi_structs! {
         pub model: Option<String>,
         pub cost_usd: Option<String>,
         pub failure: Option<ImageEditFailure>,
+        #[serde(default)]
+        pub input_tokens: Option<u64>,
+        #[serde(default)]
+        pub output_tokens: Option<u64>,
+        #[serde(default)]
+        pub total_tokens: Option<u64>,
     }
 }
 

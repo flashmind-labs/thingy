@@ -222,14 +222,35 @@ impl App {
         )
         .await;
 
-        let (file, model, cost_usd, tool_arguments, tool_output) = match outcome {
+        let (
+            file,
+            model,
+            cost_usd,
+            input_tokens,
+            output_tokens,
+            total_tokens,
+            tool_arguments,
+            tool_output,
+        ) = match outcome {
             Ok(DirectEditOutcome::Saved {
                 file,
                 model,
                 cost_usd,
+                input_tokens,
+                output_tokens,
+                total_tokens,
                 tool_arguments,
                 tool_output,
-            }) => (file, model, cost_usd, tool_arguments, tool_output),
+            }) => (
+                file,
+                model,
+                cost_usd,
+                input_tokens,
+                output_tokens,
+                total_tokens,
+                tool_arguments,
+                tool_output,
+            ),
             Ok(DirectEditOutcome::Failed(failure)) => {
                 let _ = user.finish(run, None, RunStatus::Failed).await;
                 live.push(RunEvent::RunFinished {
@@ -242,6 +263,9 @@ impl App {
                     model: Some(failure.model.clone()),
                     cost_usd: None,
                     failure: Some(failure),
+                    input_tokens: None,
+                    output_tokens: None,
+                    total_tokens: None,
                 });
             }
             Ok(DirectEditOutcome::Cancelled) => {
@@ -354,6 +378,9 @@ impl App {
             model: Some(model),
             cost_usd,
             failure: None,
+            input_tokens,
+            output_tokens,
+            total_tokens,
         })
     }
 }

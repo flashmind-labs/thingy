@@ -886,3 +886,195 @@ async fn media_prices_merge_openrouter_fal_and_venice_rates() {
         ]
     );
 }
+
+#[tokio::test]
+async fn direct_edit_captures_google_tokens_and_cost_and_preserves_jpeg_profile() {
+    use crate::tools::media::{crop::parse_jpeg_profile, providers::GoogleMediaProvider};
+    use jpeg_encoder::{ColorType as JpegColor, Encoder as JpegEnc, SamplingFactor};
+
+    let setup = Setup::new(solid_image(128, 128, Rgba([0, 0, 0, 255]))).await;
+
+    // Build an original 4:2:0 Q74 JPEG with an embedded ICC color profile and EXIF header.
+    let mut rgb = Vec::with_capacity(128 * 128 * 3);
+    for y in 0..128u32 {
+        for x in 0..128u32 {
+            rgb.push(((x * 2 + 15) & 0xff) as u8);
+            rgb.push(((y * 2 + 35) & 0xff) as u8);
+            rgb.push((((x + y) + 60) & 0xff) as u8);
+        }
+    }
+    let icc_bytes = b"DisplayP3-Test-ICC-Profile-Payload";
+    let exif_tiff: [u8; 26] = [
+        b'I', b'I', 0x2A, 0x00, 0x08, 0x00, 0x00,
+        0x00, // Little-endian TIFF header -> IFD0 at 8
+        0x01, 0x00, // 1 entry
+        0x12, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+        0x00, // Orientation = 1
+        0x00, 0x00, 0x00, 0x00, // Next IFD = 0
+    ];
+    let mut orig_jpeg = Vec::new();
+    let mut enc = JpegEnc::new(&mut orig_jpeg, 74);
+    enc.set_sampling_factor(SamplingFactor::R_4_2_0);
+    enc.add_icc_profile(icc_bytes).unwrap();
+    enc.add_exif_metadata(&exif_tiff).unwrap();
+    enc.encode(&rgb, 128, 128, JpegColor::Rgb).unwrap();
+
+    let orig_profile = parse_jpeg_profile(&orig_jpeg).expect("valid original JPEG profile");
+    let orig_decoded = image::load_from_memory(&orig_jpeg).unwrap().into_rgba8();
+    let base_id = setup
+        .user
+        .save_file(setup.chat, "wedding.jpg", "image/jpeg", &orig_jpeg)
+        .await
+        .unwrap();
+
+    // Local Google Gemini `:generateContent` server returning a 128x128 PNG + usageMetadata.
+    let edited_png = encode_png(&solid_image(128, 128, Rgba([245, 200, 80, 255])));
+    let app = Router::new().route(
+        "/v1beta/models/{model_and_action}",
+        post(move || {
+            let png_b64 = STANDARD.encode(&edited_png);
+            async move {
+                Json(json!({
+                    "candidates": [{
+                        "finishReason": "STOP",
+                        "content": {
+                            "parts": [{
+                                "inlineData": {
+                                    "mimeType": "image/png",
+                                    "data": png_b64,
+                                }
+                            }]
+                        }
+                    }],
+                    "usageMetadata": {
+                        "promptTokenCount": 548,
+                        "candidatesTokenCount": 1290,
+                        "thoughtsTokenCount": 120,
+                        "totalTokenCount": 1958,
+                        "candidatesTokensDetails": [
+                            { "modality": "IMAGE", "tokenCount": 1290 }
+                        ]
+                    }
+                }))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let google_url = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+
+    let google: Arc<dyn LlmProvider> = Arc::new(
+        GoogleMediaProvider::new("test-google-key", Some(google_url.parse().unwrap())).unwrap(),
+    );
+    let services = Services::for_test(
+        vec![(Service::Google, google)],
+        Arc::new(OpenRouterProvider::new("unused".into())),
+    );
+    let media = Media {
+        user: setup.user.clone(),
+        chat: setup.chat,
+        services,
+        sent: SentPictures::default(),
+        voices: Arc::new(NoVoices),
+    };
+
+    let cancel = CancellationToken::new();
+    let outcome = run_direct_edit(
+        &media,
+        DirectImageEdit {
+            base_file_id: Some(base_id),
+            guide_attached: false,
+            prompt: "Add gold embroidery in center".into(),
+            model: Some("google:gemini-nano-banana-3".into()),
+            size: None,
+            edit_boxes: vec![EditBox {
+                ymin: 400,
+                xmin: 400,
+                ymax: 600,
+                xmax: 600,
+            }],
+            crop_edit: false,
+            name: None,
+        },
+        &cancel,
+    )
+    .await
+    .expect("direct edit succeeds");
+
+    let (file, cost_usd, input_tokens, output_tokens, total_tokens, tool_output) = match outcome {
+        DirectEditOutcome::Saved {
+            file,
+            cost_usd,
+            input_tokens,
+            output_tokens,
+            total_tokens,
+            tool_output,
+            ..
+        } => (
+            file,
+            cost_usd,
+            input_tokens,
+            output_tokens,
+            total_tokens,
+            tool_output,
+        ),
+        _ => panic!("expected DirectEditOutcome::Saved"),
+    };
+
+    assert_eq!(file.mime, "image/jpeg");
+    assert_eq!(input_tokens, Some(548));
+    assert_eq!(output_tokens, Some(1410));
+    assert_eq!(total_tokens, Some(1958));
+    // 548 * $1.50/M + 120 * $7.50/M + 1290 * $30.00/M = $0.040422
+    assert_eq!(cost_usd.as_deref(), Some("0.040422"));
+    assert_eq!(tool_output["cost_usd"], "0.040422");
+    assert_eq!(tool_output["input_tokens"], 548);
+    assert_eq!(tool_output["output_tokens"], 1410);
+    assert_eq!(tool_output["total_tokens"], 1958);
+
+    let saved_bytes = setup
+        .user
+        .file_part(&file.id, 0, files::MAX_FILE)
+        .await
+        .unwrap()
+        .expect("saved JPEG exists")
+        .data;
+    let saved_profile = parse_jpeg_profile(&saved_bytes).expect("valid saved JPEG profile");
+
+    // Exact quantization tables, 4:2:0 subsampling, and ICC/EXIF metadata segments are preserved!
+    assert_eq!(saved_profile.sampling, orig_profile.sampling);
+    assert_eq!(saved_profile.luma_qtable, orig_profile.luma_qtable);
+    assert_eq!(saved_profile.chroma_qtable, orig_profile.chroma_qtable);
+    assert!(
+        saved_profile.app_segments.iter().any(|(nr, seg)| *nr == 2
+            && seg.starts_with(b"ICC_PROFILE\0")
+            && seg.ends_with(icc_bytes)),
+        "expected ICC_PROFILE APP2 segment to be preserved"
+    );
+    assert!(
+        saved_profile
+            .app_segments
+            .iter()
+            .any(|(nr, seg)| *nr == 1 && seg.starts_with(b"Exif\0\0")),
+        "expected Exif APP1 segment to be preserved"
+    );
+
+    let saved_decoded = image::load_from_memory(&saved_bytes).unwrap().into_rgba8();
+    let corner_orig = orig_decoded.get_pixel(6, 6).0;
+    let corner_saved = saved_decoded.get_pixel(6, 6).0;
+    for c in 0..3 {
+        assert!(
+            corner_orig[c].abs_diff(corner_saved[c]) <= 1,
+            "untouched corner channel {c} drifted: {} vs {}",
+            corner_orig[c],
+            corner_saved[c]
+        );
+    }
+    let center_saved = saved_decoded.get_pixel(64, 64).0;
+    assert!(
+        center_saved[0] > 220 && center_saved[1] > 180,
+        "center box received edit"
+    );
+}

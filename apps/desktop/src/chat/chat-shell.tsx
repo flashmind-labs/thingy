@@ -13,6 +13,7 @@ import { LIVE_CHATS, VOICE_ICON, type LiveView } from "../bar/live.ts";
 import type { ChatRow } from "../bar/core.ts";
 import { formatAgo } from "../ui/format.ts";
 import { MOBILE, RETURN_SENDS, WINDOWS } from "../ui/platform.ts";
+import { closeImageStudio, expandImageStudio, imageStudio, openImageStudio } from "./image-edits-state.ts";
 import { closePanel, openPanel, panelKind } from "./panel.ts";
 import { chatModels } from "./model.ts";
 import { mediaAskPlaceholder } from "./model-state.ts";
@@ -209,18 +210,33 @@ export function ChatShell({ body, session, hints, running, approval, steerable, 
   const inTalk = useStore(talk, talking);
   const seen = new Map<string, number>();
   const botColor = bot ? normalizeBotColor(bot.avatar_color) : null;
-  const editingUrl = useStore(panelKind, state => state.attachedUrl);
+  const panelEditingUrl = useStore(panelKind, state => state.attachedUrl);
+  const studioAttachedUrl = useStore(imageStudio, state => state.session?.attachedUrl ?? null);
+  const studioMinimized = useStore(imageStudio, state => state.minimized);
+  const editingUrl = studioAttachedUrl ?? panelEditingUrl;
   const mediaPick = useStore(chatModels, state => state.mediaPick);
   useLayoutEffect(() => {
-    if (editingUrl && !attachments.pics.includes(editingUrl)) closePanel();
-  }, [editingUrl, attachments]);
+    if (panelEditingUrl && !attachments.pics.includes(panelEditingUrl)) closePanel();
+    if (studioAttachedUrl && !attachments.pics.includes(studioAttachedUrl)) closeImageStudio();
+  }, [panelEditingUrl, studioAttachedUrl, attachments]);
   const greets = !followUp && !running;
   usePromptSlide(greets);
   return <>{(attachments.pics.length > 0 || attachments.files.length > 0 || attachments.error) && <div className="dthumbs" id="thumbs">{attachments.pics.map((url, index) => <span className="dthumb" key={`${url}:${index}`}><img src={url} alt={`Image ${index + 1}`} />{PANE && <button
     title="Edit image" aria-label={`Edit image ${index + 1}`} aria-pressed={editingUrl === url}
     style={{ top: "auto", bottom: -4, width: 22, height: 22 }}
     onClick={() => {
-      if (!MOBILE && editingUrl === url) {
+      if (!MOBILE) {
+        if (studioAttachedUrl === url) {
+          if (studioMinimized) expandImageStudio();
+          else closeImageStudio();
+          return;
+        }
+        if (openImageStudio({ pictures: [{ url, name: "Attached image" }], at: 0, attachedAt: index, attachedUrl: url, chatSession: S.session })) {
+          if (panelKind.getState().kind === "pictures") closePanel();
+          return;
+        }
+      }
+      if (!MOBILE && panelEditingUrl === url) {
         closePanel();
         return;
       }

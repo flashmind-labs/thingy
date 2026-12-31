@@ -484,28 +484,35 @@ test("self-contained image editor keeps New chat layout steady and supports mode
   const askAfterAttach = await ask.boundingBox();
   if (!askAfterAttach) throw new Error("Missing #ask after attachment");
 
-  // Dropping on the bottom square attaches and opens the image editor directly.
+  // Dropping on the bottom square attaches and opens the main-pane Image Studio directly (without opening #side-panel).
   await page.getByRole("button", { name: "Remove image 1" }).click();
   await expect(page.locator(".dthumb")).toHaveCount(0);
   await dragFileOverBar("drop", "sample.png", "image/png", 0.75, samplePngB64);
   await expect(page.locator(".dthumb")).toHaveCount(1);
+  await expect(page.locator("#side-panel")).toHaveCount(0);
+
+  const studio = page.locator("#image-studio");
+  await expect(studio.getByLabel("Highlight canvas")).toBeVisible();
+
+  // Minimizing folds Image Studio into #image-studio-mini and reveals New chat steady in place without hijacking #ask.
+  await studio.locator('[data-studio="minimize"]').click();
+  await expect(studio).toBeHidden();
+  await expect(page.locator("#image-studio-mini")).toBeVisible();
   await expect(page.getByRole("button", { name: "Edit image 1" })).toHaveAttribute("aria-pressed", "true");
-
-  const side = page.locator("#side-panel");
-  await expect(side.getByLabel("Highlight canvas")).toBeVisible();
-
-  // Opening the image editor must NOT unmount `.dwelcome`, jump `#ask` to the top, or hijack `#ask` / `#modelAsk`.
   await expect(page.locator(".dwelcome > h1")).toBeVisible();
   await expect(ask).not.toHaveAttribute("placeholder", "Describe your changes…");
   const askDuring = await ask.boundingBox();
   expect(askDuring !== null && askDuring.y > 220 && Math.abs(askDuring.y - askAfterAttach.y) < 60).toBe(true);
+  await page.locator('#image-studio-mini [data-studio="expand"]').click();
+  await expect(studio).toBeVisible();
+  await expect(page.locator("#image-studio-mini")).toHaveCount(0);
 
   for (const selector of [".cc-iedit-tools", ".cc-iedit-hint"]) {
-    await expect(side.locator(selector)).toHaveCSS("background-color", /^rgb\(/);
+    await expect(studio.locator(selector)).toHaveCSS("background-color", /^rgb\(/);
   }
 
   // Editor's own searchable ModelPicker pill shows recent model, pricing, Auto option, and custom IDs.
-  const editModelPill = side.locator("#imageEditModel");
+  const editModelPill = studio.locator("#imageEditModel");
   await expect(editModelPill).toContainText("Qwen-Image-3.5");
   await editModelPill.click();
   const picker = page.getByRole("dialog", { name: "Image editing model" });
@@ -517,18 +524,18 @@ test("self-contained image editor keeps New chat layout steady and supports mode
   await expect(editModelPill).toContainText("Qwen-Image-3");
 
   // Unmarked scope starts on Whole; Lock rest and Crop require a mark; hover tips explain each option.
-  const scopeGroup = side.getByRole("group", { name: "Edit area" });
+  const scopeGroup = studio.getByRole("group", { name: "Edit area" });
   await expect(scopeGroup.getByRole("button", { name: "Whole" })).toHaveAttribute("aria-pressed", "true");
   await expect(scopeGroup.getByRole("button", { name: "Lock rest" })).toBeDisabled();
   await expect(scopeGroup.getByRole("button", { name: "Crop" })).toBeDisabled();
-  await expect(side.locator(".cc-iedit-help")).toContainText("Lock rest keeps outside pixels untouched");
+  await expect(studio.locator(".cc-iedit-help")).toContainText("Lock rest keeps outside pixels untouched");
 
-  const sizeGroup = side.getByRole("group", { name: "Output resolution" });
+  const sizeGroup = studio.getByRole("group", { name: "Output resolution" });
   await sizeGroup.getByRole("button", { name: "2K" }).click();
   await expect(sizeGroup.getByRole("button", { name: "2K" })).toHaveAttribute("aria-pressed", "true");
 
   // Cmd+scroll zooms around cursor and shows the floating zoom reset pill; clicking it resets to 100%.
-  const canvas = side.getByLabel("Highlight canvas");
+  const canvas = studio.getByLabel("Highlight canvas");
   const baseCanvasBox = await canvas.boundingBox();
   if (!baseCanvasBox) throw new Error("Missing highlight canvas");
   await page.mouse.move(baseCanvasBox.x + baseCanvasBox.width * 0.5, baseCanvasBox.y + baseCanvasBox.height * 0.5);
@@ -540,46 +547,46 @@ test("self-contained image editor keeps New chat layout steady and supports mode
     bubbles: true,
     cancelable: true,
   });
-  const zoomBtn = side.locator(".cc-iedit-zoom");
+  const zoomBtn = studio.locator(".cc-iedit-zoom");
   await expect(zoomBtn).toBeVisible();
   await zoomBtn.click();
   await expect(zoomBtn).toHaveCount(0);
 
   // Brush + Eraser trims painted marks cleanly.
-  await side.getByRole("button", { name: "Brush highlight" }).click();
+  await studio.getByRole("button", { name: "Brush highlight" }).click();
   await page.mouse.move(baseCanvasBox.x + baseCanvasBox.width * 0.25, baseCanvasBox.y + baseCanvasBox.height * 0.5);
   await page.mouse.down();
   await page.mouse.move(baseCanvasBox.x + baseCanvasBox.width * 0.75, baseCanvasBox.y + baseCanvasBox.height * 0.5, { steps: 8 });
   await page.mouse.up();
-  await expect(side.getByLabel("Amber highlight modification")).toBeVisible();
-  await side.getByRole("button", { name: "Erase marks" }).click();
+  await expect(studio.getByLabel("Amber highlight modification")).toBeVisible();
+  await studio.getByRole("button", { name: "Erase marks" }).click();
   const eraseCanvasBox = await canvas.boundingBox();
   if (!eraseCanvasBox) throw new Error("Missing canvas for eraser");
   await page.mouse.move(eraseCanvasBox.x + eraseCanvasBox.width * 0.15, eraseCanvasBox.y + eraseCanvasBox.height * 0.5);
   await page.mouse.down();
   await page.mouse.move(eraseCanvasBox.x + eraseCanvasBox.width * 0.85, eraseCanvasBox.y + eraseCanvasBox.height * 0.5, { steps: 12 });
   await page.mouse.up();
-  await expect(side.getByLabel("Amber highlight modification")).toHaveCount(0);
+  await expect(studio.getByLabel("Amber highlight modification")).toHaveCount(0);
 
   // Exceeding 16 marked boxes shows a clear limit and blocks Apply.
-  await side.getByRole("button", { name: "Brush highlight" }).click();
+  await studio.getByRole("button", { name: "Brush highlight" }).click();
   for (let i = 0; i < 17; i++) {
     await page.mouse.click(baseCanvasBox.x + baseCanvasBox.width * (0.1 + (i % 8) * 0.1), baseCanvasBox.y + baseCanvasBox.height * (i < 8 ? 0.3 : 0.7));
   }
-  await expect(side.locator(".cc-iedit-err")).toContainText("Lock unmarked pixels supports up to 16 marked boxes (17 marked).");
-  await expect(side.getByRole("button", { name: "Apply edit" })).toBeDisabled();
-  await side.getByRole("button", { name: "Clear marks" }).click();
+  await expect(studio.locator(".cc-iedit-err")).toContainText("Lock unmarked pixels supports up to 16 marked boxes (17 marked).");
+  await expect(studio.getByRole("button", { name: "Apply edit" })).toBeDisabled();
+  await studio.getByRole("button", { name: "Clear marks" }).click();
 
   // Drawing a box auto-switches Edit area to Lock rest, hides the general input, and supports 8-way resize + undo + color cycling.
-  await side.getByRole("button", { name: "Point or drag a colored region box" }).click();
+  await studio.getByRole("button", { name: "Point or drag a colored region box" }).click();
   await page.mouse.click(baseCanvasBox.x + baseCanvasBox.width * 0.5, baseCanvasBox.y + baseCanvasBox.height * 0.5);
   await expect(scopeGroup.getByRole("button", { name: "Lock rest" })).toHaveAttribute("aria-pressed", "true");
-  await expect(side.locator(".cc-iedit-input")).toHaveCount(0);
-  await expect(side.locator(".cc-iedit-rh")).toHaveCount(8);
+  await expect(studio.locator(".cc-iedit-input")).toHaveCount(0);
+  await expect(studio.locator(".cc-iedit-rh")).toHaveCount(8);
 
-  const regionEl = side.locator(".cc-iedit-region").first();
+  const regionEl = studio.locator(".cc-iedit-region").first();
   const beforeResize = await regionEl.boundingBox();
-  const nwHandle = side.locator(".cc-iedit-rh-nw").first();
+  const nwHandle = studio.locator(".cc-iedit-rh-nw").first();
   const nwBox = await nwHandle.boundingBox();
   if (!beforeResize || !nwBox) throw new Error("Missing region or nw handle");
   await page.mouse.move(nwBox.x + nwBox.width / 2, nwBox.y + nwBox.height / 2);
@@ -590,14 +597,14 @@ test("self-contained image editor keeps New chat layout steady and supports mode
   expect(afterResize && afterResize.width > beforeResize.width + 12).toBe(true);
 
   // Meta+Z undoes the 8-way resize before undoing the box itself.
-  await side.getByLabel("Red box modification").focus();
+  await studio.getByLabel("Red box modification").focus();
   await page.keyboard.press("Meta+z");
   const undoneResize = await regionEl.boundingBox();
   expect(undoneResize && Math.abs(undoneResize.width - beforeResize.width) < 3).toBe(true);
 
   // Color chip cycles Red -> Blue, and Enter inside the box input submits directly.
-  await side.getByRole("button", { name: "Change red box color" }).last().click();
-  const blueInput = side.getByLabel("Blue box modification");
+  await studio.getByRole("button", { name: "Change red box color" }).last().click();
+  const blueInput = studio.getByLabel("Blue box modification");
   await expect(blueInput).toBeVisible();
   await scopeGroup.getByRole("button", { name: "Crop" }).click();
   await blueInput.fill("Lighten this spot");
@@ -662,12 +669,12 @@ test("draft and saved 4006x5333 crop edits preserve the original bytes and align
   await (await chooser).setFiles({ name: "portrait.png", mimeType: "image/png", buffer: photo4006 });
   await page.getByRole("button", { name: "Edit image 1" }).click();
 
-  const side = page.locator("#side-panel");
-  await expect(side.locator(".cc-iedit-help")).toContainText("4006 × 5333 px");
-  await expect(side.locator(".cc-iedit-bar")).not.toContainText("4096");
-  await expect(side.locator(".cc-iedit-bar")).not.toContainText("2 MB");
+  const studio = page.locator("#image-studio");
+  await expect(studio.locator(".cc-iedit-help")).toContainText("4006 × 5333 px");
+  await expect(studio.locator(".cc-iedit-bar")).not.toContainText("4096");
+  await expect(studio.locator(".cc-iedit-bar")).not.toContainText("2 MB");
 
-  const canvas = side.getByLabel("Highlight canvas");
+  const canvas = studio.getByLabel("Highlight canvas");
   await expect(canvas).toBeVisible();
   const canvasBox = await canvas.boundingBox();
   if (!canvasBox) throw new Error("Missing highlight canvas box");
@@ -675,10 +682,10 @@ test("draft and saved 4006x5333 crop edits preserve the original bytes and align
   expect(Math.abs(canvasBox.width / canvasBox.height - 4006 / 5333)).toBeLessThan(0.01);
 
   await page.mouse.click(canvasBox.x + canvasBox.width * 0.6, canvasBox.y + canvasBox.height * 0.7);
-  const draftRed = side.getByLabel("Red box modification");
+  const draftRed = studio.getByLabel("Red box modification");
   await draftRed.fill("Clean up the teal patch");
-  await side.getByRole("group", { name: "Edit area" }).getByRole("button", { name: "Crop" }).click();
-  await expect(side.locator(".cc-iedit-count")).toHaveText("1/16");
+  await studio.getByRole("group", { name: "Edit area" }).getByRole("button", { name: "Crop" }).click();
+  await expect(studio.locator(".cc-iedit-count")).toHaveText("1/16");
 
   await draftRed.press("Enter");
   await expect.poll(async () => (await edits(page)).length).toBe(1);
@@ -728,18 +735,18 @@ test("draft and saved 4006x5333 crop edits preserve the original bytes and align
 
   // 2) Saved 4006x5333 picture crop workflow from chat card.
   await page.locator(".dpicwrap .edit-cta").first().click();
-  await expect(side).toBeVisible();
-  await expect(side.locator(".cc-iedit-help")).toContainText("4006 × 5333 px");
-  const savedCanvas = side.getByLabel("Highlight canvas");
+  await expect(studio).toBeVisible();
+  await expect(studio.locator(".cc-iedit-help")).toContainText("4006 × 5333 px");
+  const savedCanvas = studio.getByLabel("Highlight canvas");
   const savedBox = await savedCanvas.boundingBox();
   if (!savedBox) throw new Error("Missing saved highlight canvas box");
   expect(Math.abs(savedBox.width / savedBox.height - 4006 / 5333)).toBeLessThan(0.01);
 
   await page.mouse.click(savedBox.x + savedBox.width * 0.6, savedBox.y + savedBox.height * 0.7);
-  await side.getByLabel("Red box modification").fill("Polish the saved patch");
-  await side.getByRole("group", { name: "Edit area" }).getByRole("button", { name: "Crop" }).click();
-  await expect(side.locator(".cc-iedit-count")).toHaveText("1/16");
-  await side.getByRole("button", { name: "Apply edit" }).click();
+  await studio.getByLabel("Red box modification").fill("Polish the saved patch");
+  await studio.getByRole("group", { name: "Edit area" }).getByRole("button", { name: "Crop" }).click();
+  await expect(studio.locator(".cc-iedit-count")).toHaveText("1/16");
+  await studio.getByRole("button", { name: "Apply edit" }).click();
 
   await expect.poll(async () => (await edits(page)).length).toBe(2);
   expect(await sent(page)).toEqual([]);
@@ -845,8 +852,11 @@ test("iterative image editing displays every generated picture card with hold-to
             },
             caption: "",
             generated: {
-              prompt: "Lit cabin windows",
+              prompt: "Use image 1 as the clean base.\n- Inside the red box in image 2 [580, 390, 720, 610]: Lit cabin windows",
               cost_usd: "0.024",
+              input_tokens: 1290,
+              output_tokens: 1320,
+              total_tokens: 2610,
               model: "fal:alibaba/qwen-image-3.5/edit",
               locked_pixels: true,
               sources: [{ file_id: "pic-v1" }, { attached: 1 }],
@@ -997,6 +1007,7 @@ test("iterative image editing displays every generated picture card with hold-to
   await expect(page.locator(".drpic")).toHaveCount(2);
   await expect(page.locator(".drpic").nth(0).locator(".iter-badge")).toHaveText("v1 · Hold to compare");
   const v2Card = page.locator(".drpic").nth(1);
+  await expect(v2Card.locator(".drpic-usage")).toHaveText("2.6k tok · $0.024");
   const v2Compare = v2Card.locator(".iter-badge");
   await expect(v2Compare).toHaveText("v2 · Hold to compare");
   await expect(v2Card.locator("img")).toHaveAttribute("src", uriV2);
@@ -1011,25 +1022,28 @@ test("iterative image editing displays every generated picture card with hold-to
   await page.mouse.up();
   await expect(v2Card.locator("img")).toHaveAttribute("src", uriV2);
 
-  // Clicking Edit on the first image opens the side panel on the newest version (v2).
+  // Clicking Edit on the first image opens the main-pane Image Studio on the newest version (v2).
   await page.locator(".dpicwrap .edit-cta").click();
-  const side = page.locator("#side-panel");
-  await expect(side).toBeVisible();
-  await expect(side.locator(".cc-iters")).toContainText("v2");
-  await expect(side.getByRole("tab")).toHaveCount(3);
-  await expect(side.getByRole("tab").last()).toContainText("$0.024");
-  await expect(side.locator(".cc-iters-info")).toContainText("$0.024");
-  await expect(side.locator(".cc-iedit-help")).toContainText("320 × 200 px");
+  await expect(page.locator("#side-panel")).toHaveCount(0);
+  const studio = page.locator("#image-studio");
+  await expect(studio).toBeVisible();
+  await expect(studio.locator(".cc-iters")).toContainText("v2");
+  await expect(studio.locator(".cc-iters-prompt")).toContainText("Lit cabin windows");
+  await expect(studio.locator(".cc-iters-prompt")).not.toContainText("Use image 1");
+  await expect(studio.getByRole("tab")).toHaveCount(3);
+  await expect(studio.getByRole("tab").last()).toContainText("$0.024");
+  await expect(studio.locator(".cc-iters-usage")).toHaveText("2,610 tok · $0.024");
+  await expect(studio.locator(".cc-iedit-help")).toContainText("320 × 200 px");
 
   // Check model-dependent resolution pills via ModelPicker (fal disables fixed sizes, OpenAI shows 1024, OpenRouter enables 4K).
   const pickModelInEditor = async (serviceName: string, modelLabel: string) => {
-    await side.locator("#imageEditModel").click();
+    await studio.locator("#imageEditModel").click();
     const dlg = page.getByRole("dialog", { name: "Image editing model" });
     await dlg.getByRole("button", { name: serviceName, exact: true }).click();
     await dlg.getByRole("option", { name: new RegExp(modelLabel) }).first().click();
   };
 
-  const sizeGroup = side.getByRole("group", { name: "Output resolution" });
+  const sizeGroup = studio.getByRole("group", { name: "Output resolution" });
   await pickModelInEditor("fal", "Qwen-Image-3.5");
   await expect(sizeGroup.getByRole("button", { name: "1K" })).toBeDisabled();
   await pickModelInEditor("OpenAI", "GPT-Image 2.6");
@@ -1037,39 +1051,44 @@ test("iterative image editing displays every generated picture card with hold-to
   await pickModelInEditor("Google AI", "Nano Banana 3");
   await sizeGroup.getByRole("button", { name: "4K" }).click();
 
-  const canvas = side.getByLabel("Highlight canvas");
+  const canvas = studio.getByLabel("Highlight canvas");
   await expect(canvas).toBeVisible();
   const box1 = await canvas.boundingBox();
   if (!box1) throw new Error("No highlight canvas");
   await page.mouse.click(box1.x + box1.width * 0.3, box1.y + box1.height * 0.4);
-  await side.getByLabel("Red box modification").fill("Add warm lantern glow");
+  await studio.getByLabel("Red box modification").fill("Add warm lantern glow");
 
   const box2 = await canvas.boundingBox();
   if (!box2) throw new Error("No highlight canvas after first region");
   await page.mouse.click(box2.x + box2.width * 0.75, box2.y + box2.height * 0.65);
-  await side.getByLabel("Blue box modification").fill("Add pine tree");
+  await studio.getByLabel("Blue box modification").fill("Add pine tree");
 
-  const scopeGroup = side.getByRole("group", { name: "Edit area" });
+  const scopeGroup = studio.getByRole("group", { name: "Edit area" });
   await expect(scopeGroup.getByRole("button", { name: "Lock rest" })).toHaveAttribute("aria-pressed", "true");
   await scopeGroup.getByRole("button", { name: "Crop" }).click();
-  await expect(side.locator(".cc-iedit-count")).toHaveText("2/16");
-  await side.getByRole("button", { name: "Apply edit" }).click();
+  await expect(studio.locator(".cc-iedit-count")).toHaveText("2/16");
+  await studio.getByRole("button", { name: "Apply edit" }).click();
 
-  // Model refusal keeps the editor open with boxes, inputs, and 1-click fallback retry buttons, saving 0 chat turns.
-  await expect(side).toBeVisible();
-  await expect(side.locator(".cc-iedit-err")).toContainText("gemini-nano-banana-3 on Google AI refused this edit (Google returned no image).");
-  await expect(side.locator(".cc-iedit-count")).toHaveText("2/16");
-  await expect(side.getByLabel("Red box modification")).toHaveValue("Add warm lantern glow");
-  await expect(side.getByLabel("Blue box modification")).toHaveValue("Add pine tree");
+  // Model refusal keeps Image Studio open with boxes, inputs, and 1-click fallback retry buttons, saving 0 chat turns.
+  await expect(studio).toBeVisible();
+  await expect(studio.locator(".cc-iedit-err")).toContainText("gemini-nano-banana-3 on Google AI refused this edit (Google returned no image).");
+  await expect(studio.locator(".cc-iedit-count")).toHaveText("2/16");
+  await expect(studio.getByLabel("Red box modification")).toHaveValue("Add warm lantern glow");
+  await expect(studio.getByLabel("Blue box modification")).toHaveValue("Add pine tree");
   expect(await sent(page)).toEqual([]);
   await expect(page.locator(".drpic")).toHaveCount(2);
 
   // Clicking a fallback model retries directly with the same boxes, crop scope, and 4K resolution,
-  // clearing the refusal alert and advancing the side panel live to v3 (4 of 4).
-  await side.getByRole("button", { name: "Try Qwen-Image-3 (OpenRouter)", exact: true }).click();
-  await expect(side.locator(".cc-iedit-err")).toHaveCount(0);
-  await expect(side.locator(".cc-iters")).toContainText("v3");
-  await expect(side.getByRole("tab")).toHaveCount(4);
+  // clearing the refusal alert and advancing Image Studio live to v3 (4 of 4).
+  await studio.getByRole("button", { name: "Try Qwen-Image-3 (OpenRouter)", exact: true }).click();
+  await expect(studio.locator(".cc-iedit-err")).toHaveCount(0);
+  await expect(studio.locator(".cc-iters")).toContainText("v3");
+  await expect(studio.getByRole("tab")).toHaveCount(4);
+
+  // Minimize back to conversation to inspect the updated chat cards and compact user edit bubble.
+  await studio.locator('[data-studio="minimize"]').click();
+  await expect(studio).toBeHidden();
+  await expect(page.locator("#image-studio-mini")).toBeVisible();
 
   await expect.poll(async () => (await edits(page)).length).toBe(2);
   expect(await sent(page)).toEqual([]);
@@ -1097,5 +1116,216 @@ test("iterative image editing displays every generated picture card with hold-to
   await expect(lastBubble).not.toContainText("Red box");
   await expect(lastBubble).not.toContainText("crop_edit");
   await expect(lastBubble).not.toContainText("4K");
+  expect(errors).toEqual([]);
+});
+
+test("generated image card expands into Image Studio with in-progress spotlight, background minimize and server cancel", async ({ page }) => {
+  const errors = pageErrors(page);
+  const svgGen1 = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#1f4e79"/></svg>`;
+  const svgGen2 = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#2e6b4e"/></svg>`;
+  const uriGen1 = `data:image/svg+xml;base64,${Buffer.from(svgGen1).toString("base64")}`;
+  const uriGen2 = `data:image/svg+xml;base64,${Buffer.from(svgGen2).toString("base64")}`;
+
+  const generatedHistory = [
+    {
+      role: "user",
+      text: "Generate an alpine lake at dusk",
+      at: 1,
+      images: [],
+      mentions: [],
+      model: "",
+      thinking: "",
+    },
+    {
+      role: "assistant",
+      steps: [
+        {
+          kind: "tool",
+          name: "image_gen",
+          label: "Making a picture",
+          success: true,
+          route: null,
+          shown: null,
+          file: null,
+          images: [{
+            file: { id: "gen-v1", name: "alpine-lake.jpg", mime: "image/jpeg", size: 6048 },
+            caption: "",
+            generated: {
+              prompt: "Alpine lake at dusk",
+              cost_usd: "0.039",
+              input_tokens: 668,
+              output_tokens: 1290,
+              total_tokens: 1958,
+              model: "google:gemini-nano-banana-3",
+              locked_pixels: false,
+              sources: [],
+            },
+          }],
+          products: null,
+          cards: null,
+          chart: null,
+          agent: null,
+          output: "",
+          arguments: null,
+        },
+      ],
+      replies: [],
+      model: "",
+    },
+  ];
+
+  await openDesktop(page, {
+    ...responses,
+    open_session: generatedHistory,
+    picture: uriGen1,
+    server_keys: {
+      can_change: true,
+      keys: [{ service: "google", configured: true, source: "saved", last4: "9999" }],
+    },
+  }, "simple");
+
+  await page.evaluate(({ uriGen1, uriGen2 }) => {
+    const baseInvoke = window.__TAURI__.core.invoke;
+    let extraTurns: unknown[] = [];
+    let releaseEdit: ((cancelled: boolean) => void) | null = null;
+    (window as unknown as { __releaseImageEdit?: (cancelled: boolean) => void; __cancelledRuns?: string[] }).__cancelledRuns = [];
+    (window as unknown as { __releaseImageEdit?: (cancelled: boolean) => void }).__releaseImageEdit = (cancelled: boolean) => {
+      releaseEdit?.(cancelled);
+      releaseEdit = null;
+    };
+
+    window.__TAURI__.core.invoke = async <T>(called: string, args?: Record<string, unknown>) => {
+      if (called === "picture") {
+        return (args?.id === "gen-v2" ? uriGen2 : uriGen1) as T;
+      }
+      if (called === "open_session") {
+        const base = await baseInvoke<unknown[]>(called, args);
+        return [...base, ...extraTurns] as T;
+      }
+      if (called === "active_run") {
+        return { id: "run-edit-83" } as T;
+      }
+      if (called === "cancel_run") {
+        (window as unknown as { __cancelledRuns: string[] }).__cancelledRuns.push(String(args?.runId ?? ""));
+        releaseEdit?.(true);
+        releaseEdit = null;
+        return null as T;
+      }
+      if (called === "edit_image") {
+        const cancelled = await new Promise<boolean>(resolve => { releaseEdit = resolve; });
+        if (cancelled) throw new Error("cancelled");
+        const userMessage = String(args?.userMessage ?? "");
+        extraTurns = [
+          {
+            role: "user",
+            text: userMessage,
+            html: `<p>${userMessage}</p>`,
+            at: 2,
+            images: [],
+            mentions: Array.isArray(args?.mentions) ? args.mentions : [],
+            model: String(args?.model ?? ""),
+            thinking: "",
+          },
+          {
+            role: "assistant",
+            steps: [{
+              kind: "tool",
+              name: "image_gen",
+              label: "Making a picture…",
+              success: true,
+              route: null,
+              shown: null,
+              file: null,
+              images: [{
+                file: { id: "gen-v2", name: "alpine-sailboat.jpg", mime: "image/jpeg", size: 6120 },
+                caption: "",
+                generated: {
+                  prompt: String(args?.prompt ?? ""),
+                  cost_usd: "0.042",
+                  input_tokens: 1110,
+                  output_tokens: 1290,
+                  total_tokens: 2400,
+                  model: "google:gemini-nano-banana-3",
+                  locked_pixels: true,
+                  sources: [{ file_id: "gen-v1" }],
+                },
+              }],
+              products: null,
+              cards: null,
+              chart: null,
+              agent: null,
+              output: "",
+              arguments: null,
+            }],
+            replies: [],
+            model: "",
+          },
+        ];
+        return {
+          session_id: "chat-one",
+          file: { id: "gen-v2", name: "alpine-sailboat.jpg", mime: "image/jpeg", size: 6120 },
+          model: "google:gemini-nano-banana-3",
+          cost_usd: "0.042",
+          input_tokens: 1110,
+          output_tokens: 1290,
+          total_tokens: 2400,
+          failure: null,
+        } as T;
+      }
+      return baseInvoke<T>(called, args);
+    };
+    window.__navigation.open({ chat: { session: "chat-one" } });
+  }, { uriGen1, uriGen2 });
+
+  // Generated v1 image card shows compact tokens + cost badge and an Edit button.
+  const genCard = page.locator(".drpic").first();
+  await expect(genCard.locator(".drpic-usage")).toHaveText("2k tok · $0.039");
+  await genCard.locator(".edit-cta").click();
+
+  const studio = page.locator("#image-studio");
+  await expect(studio).toBeVisible();
+  await expect(studio.locator(".cc-iters-usage")).toHaveText("1,958 tok · $0.039");
+  await expect(studio.locator(".cc-iters-prompt")).toContainText("Alpine lake at dusk");
+
+  // Mark a box on the generated v1 picture and start an edit.
+  const canvas = studio.getByLabel("Highlight canvas");
+  await expect(canvas).toBeVisible();
+  const cbox = await canvas.boundingBox();
+  if (!cbox) throw new Error("Missing canvas box");
+  await page.mouse.click(cbox.x + cbox.width * 0.5, cbox.y + cbox.height * 0.55);
+  await studio.getByLabel("Red box modification").fill("Add a wooden sailboat");
+  await studio.getByRole("button", { name: "Apply edit" }).click();
+
+  // In-flight spotlight veil, region synthesis shimmer, floating status pill + timer, bar hairline, and pending v2 tile appear.
+  await expect(studio.locator(".cc-iedit-veil")).toBeVisible();
+  await expect(studio.locator(".cc-iedit-lock-pill")).toHaveText("Outside pixels locked");
+  await expect(studio.locator(".cc-iedit-region.generating .cc-iedit-synth")).toBeVisible();
+  await expect(studio.locator(".cc-iedit-flight")).toContainText("Generating v2");
+  await expect(studio.locator(".cc-iedit-hairline")).toBeVisible();
+  await expect(studio.locator(".cc-iter-tile.pending")).toContainText("v2 ·");
+
+  // Minimize while generating keeps the edit running in the background above the conversation.
+  await studio.locator('[data-studio="minimize"]').click();
+  await expect(studio).toBeHidden();
+  const mini = page.locator("#image-studio-mini.running");
+  await expect(mini).toContainText("Generating v2…");
+  await expect(page.locator(".drpic").first()).toBeVisible();
+  await mini.locator('[data-studio="expand"]').click();
+  await expect(studio).toBeVisible();
+
+  // Cancelling aborts the server run via active_run -> cancel_run and restores the marked box and typed prompt intact.
+  await studio.locator(".cc-iedit-cancel").click();
+  await expect(studio.locator(".cc-iedit-flight")).toHaveCount(0);
+  await expect(studio.getByLabel("Red box modification")).toHaveValue("Add a wooden sailboat");
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __cancelledRuns: string[] }).__cancelledRuns)).toEqual(["run-edit-83"]);
+
+  // Re-applying and letting the server finish reveals v2 live in Image Studio with updated tokens and cost.
+  await studio.getByRole("button", { name: "Apply edit" }).click();
+  await expect(studio.locator(".cc-iedit-flight")).toContainText("Generating v2");
+  await page.evaluate(() => (window as unknown as { __releaseImageEdit: (c: boolean) => void }).__releaseImageEdit(false));
+
+  await expect(studio.locator(".cc-iters-usage")).toHaveText("2,400 tok · $0.042");
+  await expect(studio.getByRole("tab")).toHaveCount(2);
+  await expect(studio.locator(".cc-iters-cmp")).toHaveText("Compare v1");
   expect(errors).toEqual([]);
 });

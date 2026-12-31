@@ -1,9 +1,10 @@
 //! `image_gen`, `video_gen` and `media_models`.
 
 use super::{
-    crop::{self, Crop},
+    crop::{self, Crop, LockedBoxes},
     input::{self, LoadedPicture, Picture, SentPictures},
     job::{Made, first_file, first_file_with},
+    providers::normalize_usd,
     services::{Making, Picked, Services, VoiceList},
     speech::{AudioTool, VoicesTool},
 };
@@ -131,7 +132,16 @@ impl Media {
             keep_file_with_ref(&self.user, self.chat, name, made.media_type, made.data).await?;
 
         if let Some(cost) = made.cost {
-            output["cost_usd"] = json!(cost.to_string());
+            output["cost_usd"] = json!(normalize_usd(cost).to_string());
+        }
+        if let Some(input_tokens) = made.input_tokens {
+            output["input_tokens"] = json!(input_tokens);
+        }
+        if let Some(output_tokens) = made.output_tokens {
+            output["output_tokens"] = json!(output_tokens);
+        }
+        if let Some(total_tokens) = made.total_tokens {
+            output["total_tokens"] = json!(total_tokens);
         }
 
         output["model"] = json!(format!("{}:{}", picked.service.as_ref(), picked.model));
@@ -480,8 +490,9 @@ impl Tool for ImageTool {
             .first()
             .map(|url| crop::BaseEncoding::from_data_url(url))
             .unwrap_or_default();
-        // Only one compositor owns the boxes. Flashmind feathers them on full-image edits.
-        let (images, edit_boxes, crop) = if args.crop_edit {
+        // Server owns both crop compositing and feathered pixel-lock compositing so original
+        // JPEG compression, subsampling, metadata and untouched native YCbCr pixels are kept.
+        let (images, post) = if args.crop_edit {
             let model = crop::TileModel {
                 provider: picked.client.provider(),
                 model: picked.model.clone(),
@@ -492,11 +503,20 @@ impl Tool for ImageTool {
             })
             .await?
             {
-                Ok((images, crop)) => (images, Vec::new(), Some(crop)),
+                Ok((images, crop)) => (images, PostComposite::Crop(crop)),
+                Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
+            }
+        } else if !args.edit_boxes.is_empty() {
+            let base_url = images.first().cloned().unwrap_or_default();
+            let boxes = args.edit_boxes;
+            match tokio::task::spawn_blocking(move || LockedBoxes::prepare(&base_url, boxes))
+                .await?
+            {
+                Ok(locked) => (images, PostComposite::Locked(locked)),
                 Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
             }
         } else {
-            (images, args.edit_boxes, None)
+            (images, PostComposite::Normalize(base_encoding))
         };
 
         let prompt = args.prompt;
@@ -524,7 +544,7 @@ impl Tool for ImageTool {
                     quality: args.quality.filter(|_| profile.supports_quality),
                     mask,
                     output_format: requested_format.filter(|_| profile.supports_output_format),
-                    edit_boxes,
+                    edit_boxes: Vec::new(),
                 },
                 ImageEditOptions {
                     markup,
@@ -534,19 +554,13 @@ impl Tool for ImageTool {
         };
 
         let made = async {
-            let made = first_file(stream, &ctx).await?;
-            let made = match crop {
-                Some(crop) => {
-                    tokio::task::spawn_blocking(move || crop.composite(made, requested_format))
-                        .await??
-                }
-                None => {
-                    tokio::task::spawn_blocking(move || {
-                        crop::normalize_output(made, base_encoding, requested_format)
-                    })
-                    .await??
-                }
-            };
+            let mut made = first_file(stream, &ctx).await?;
+            if made.cost.is_none() {
+                let dims = crop::dimensions(&made.data);
+                made.cost = self.media.services.estimate_image_cost(&picked, dims).await;
+            }
+            let made =
+                tokio::task::spawn_blocking(move || post.apply(made, requested_format)).await??;
             let mut output = self.media.keep(made, &name, &picked).await?;
             output["prompt"] = json!(prompt);
 
@@ -564,6 +578,22 @@ impl Tool for ImageTool {
             Ok(output) => ToolResult::success(id, output.to_string()),
             Err(error) => failed(id, &picked, &error),
         })
+    }
+}
+
+enum PostComposite {
+    Crop(Crop),
+    Locked(LockedBoxes),
+    Normalize(crop::BaseEncoding),
+}
+
+impl PostComposite {
+    fn apply(self, made: Made, requested: Option<ImageOutputFormat>) -> Result<Made> {
+        match self {
+            Self::Crop(crop) => crop.composite(made, requested),
+            Self::Locked(locked) => locked.composite(made, requested),
+            Self::Normalize(base) => crop::normalize_output(made, base, requested),
+        }
     }
 }
 
@@ -585,6 +615,9 @@ pub(crate) enum DirectEditOutcome {
         file: FileRef,
         model: String,
         cost_usd: Option<String>,
+        input_tokens: Option<u64>,
+        output_tokens: Option<u64>,
+        total_tokens: Option<u64>,
         tool_arguments: Value,
         tool_output: Value,
     },
@@ -669,7 +702,7 @@ pub(crate) async fn run_direct_edit(
         tool_arguments["edit_boxes"] = json!(req.edit_boxes);
     }
 
-    let (images, edit_boxes, crop) = if req.crop_edit {
+    let (images, post) = if req.crop_edit {
         let model = crop::TileModel {
             provider: picked.client.provider(),
             model: picked.model.clone(),
@@ -680,11 +713,21 @@ pub(crate) async fn run_direct_edit(
             .await
             .map_err(|error| format!("crop preparation failed: {error}"))?
         {
-            Ok((images, crop)) => (images, Vec::new(), Some(crop)),
+            Ok((images, crop)) => (images, PostComposite::Crop(crop)),
+            Err(error) => return Err(format!("{error:#}")),
+        }
+    } else if !req.edit_boxes.is_empty() {
+        let base_url = images.first().cloned().unwrap_or_default();
+        let boxes = req.edit_boxes;
+        match tokio::task::spawn_blocking(move || LockedBoxes::prepare(&base_url, boxes))
+            .await
+            .map_err(|error| format!("pixel lock preparation failed: {error}"))?
+        {
+            Ok(locked) => (images, PostComposite::Locked(locked)),
             Err(error) => return Err(format!("{error:#}")),
         }
     } else {
-        (images, req.edit_boxes, None)
+        (images, PostComposite::Normalize(base_encoding))
     };
 
     let name = file_name(req.name.as_deref(), &prompt);
@@ -698,30 +741,36 @@ pub(crate) async fn run_direct_edit(
             quality: None,
             mask: None,
             output_format: None,
-            edit_boxes,
+            edit_boxes: Vec::new(),
         },
         ImageEditOptions::default(),
     );
 
     let execution = timeout(Duration::from_secs(PICTURE_SECS), async {
-        let made = first_file_with(stream, cancel, |_| {}).await?;
-        let cost_usd = made.cost.map(|cost| cost.to_string());
-        let made = match crop {
-            Some(crop) => tokio::task::spawn_blocking(move || crop.composite(made, None)).await??,
-            None => {
-                tokio::task::spawn_blocking(move || {
-                    crop::normalize_output(made, base_encoding, None)
-                })
-                .await??
-            }
-        };
+        let mut made = first_file_with(stream, cancel, |_| {}).await?;
+        if made.cost.is_none() {
+            let dims = crop::dimensions(&made.data);
+            made.cost = media.services.estimate_image_cost(&picked, dims).await;
+        }
+        let cost_usd = made.cost.map(|cost| normalize_usd(cost).to_string());
+        let input_tokens = made.input_tokens;
+        let output_tokens = made.output_tokens;
+        let total_tokens = made.total_tokens;
+        let made = tokio::task::spawn_blocking(move || post.apply(made, None)).await??;
         let (file, mut output) = media.keep_with_ref(made, &name, &picked).await?;
         output["prompt"] = json!(prompt);
         output["sources"] = json!([lineage_source]);
         if locked_pixels {
             output["locked_pixels"] = json!(true);
         }
-        anyhow::Ok((file, cost_usd, output))
+        anyhow::Ok((
+            file,
+            cost_usd,
+            input_tokens,
+            output_tokens,
+            total_tokens,
+            output,
+        ))
     })
     .await;
 
@@ -730,13 +779,18 @@ pub(crate) async fn run_direct_edit(
     }
 
     match execution {
-        Ok(Ok((file, cost_usd, tool_output))) => Ok(DirectEditOutcome::Saved {
-            file,
-            model: model_id,
-            cost_usd,
-            tool_arguments,
-            tool_output,
-        }),
+        Ok(Ok((file, cost_usd, input_tokens, output_tokens, total_tokens, tool_output))) => {
+            Ok(DirectEditOutcome::Saved {
+                file,
+                model: model_id,
+                cost_usd,
+                input_tokens,
+                output_tokens,
+                total_tokens,
+                tool_arguments,
+                tool_output,
+            })
+        }
         Ok(Err(error)) => Ok(DirectEditOutcome::Failed(classify_failure(&picked, &error))),
         Err(_) => Ok(DirectEditOutcome::Failed(ImageEditFailure {
             service: picked.service.name().to_owned(),
