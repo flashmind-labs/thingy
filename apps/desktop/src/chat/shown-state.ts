@@ -143,9 +143,9 @@ function parseEmail(value: unknown): ShownEmail | null {
 
 function parseFile(value: unknown): SentFile | null {
   if (!isRecord(value)) return null;
-  const { id, name, mime, size } = value;
+  const { id, name, mime, size, opens } = value;
   if (typeof id !== "string" || !id || typeof name !== "string") return null;
-  return { id, name, mime: text(mime), size: typeof size === "number" ? size : 0 };
+  return { id, name, mime: text(mime), size: typeof size === "number" ? size : 0, ...(opens === true ? { opens: true } : {}) };
 }
 
 /// The map in the `output` of an `open_maps` call, or null when it names no

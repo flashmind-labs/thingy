@@ -7,19 +7,7 @@ import { AskToRead } from "../ui/openui-asks.tsx";
 import { invoke } from "../ui/tauri.ts";
 import { yesOf } from "./dashboard-yes.ts";
 import type { Dashboard } from "./dashboards-state.ts";
-import { pageRequest, THEME_TOKENS, type PageAnswer, type PageRequest, type PageTheme } from "./dashboard-page-state.ts";
-
-function theme(): PageTheme {
-  const style = getComputedStyle(document.documentElement);
-  const tokens = Object.fromEntries(THEME_TOKENS.map(name => [name, style.getPropertyValue(`--${name}`).trim()]));
-  return { dark: style.colorScheme === "dark", tokens };
-}
-
-/// Whether the user just clicked in `frame`. A webview before Safari 16.4 only tells that the
-/// frame has the focus.
-function clicked(frame: HTMLIFrameElement): boolean {
-  return "userActivation" in navigator ? navigator.userActivation.isActive : document.activeElement === frame;
-}
+import { frameClicked, pageRequest, readPageTheme, type PageAnswer, type PageRequest } from "./dashboard-page-state.ts";
 
 /// Runs what a page asked for and hands back the JSON, as text.
 function run(id: string, request: Extract<PageRequest, { call: number }>): Promise<string> {
@@ -45,7 +33,7 @@ export function DashboardPage({ dashboard: { id, title, updated_at } }: { dashbo
   useEffect(() => {
     let left = false;
     const post = (answer: PageAnswer) => { if (!left) frame.current?.contentWindow?.postMessage(answer, "*"); };
-    const paint = () => { post({ kind: "thingy-theme", theme: theme() }); };
+    const paint = () => { post({ kind: "thingy-theme", theme: readPageTheme() }); };
 
     const onMessage = (event: MessageEvent<unknown>) => {
       if (!frame.current || event.source !== frame.current.contentWindow) return;
@@ -57,7 +45,7 @@ export function DashboardPage({ dashboard: { id, title, updated_at } }: { dashbo
           break;
         case "thingy-open":
           // Only right after a click in the page, so a script cannot open links by itself.
-          if (clicked(frame.current)) invoke("open_url", { url: request.url }).catch(() => {});
+          if (frameClicked(frame.current)) invoke("open_url", { url: request.url }).catch(() => {});
           break;
         case "thingy-data":
         case "thingy-json": {

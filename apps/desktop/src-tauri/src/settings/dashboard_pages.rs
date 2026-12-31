@@ -183,10 +183,6 @@ async fn answer<R: Runtime>(app: &AppHandle<R>, path: &str) -> Response<Vec<u8>>
     let Some((page, file)) = asked else {
         return refused(StatusCode::NOT_FOUND, "Not found");
     };
-    let dashboard = match page {
-        Page::Dashboard(id) => id,
-        Page::File(path) => return html_file(&path, &file).await,
-    };
 
     if file == BRIDGE {
         return match app.asset_resolver().get(BRIDGE_ASSET.to_owned()) {
@@ -194,6 +190,11 @@ async fn answer<R: Runtime>(app: &AppHandle<R>, path: &str) -> Response<Vec<u8>>
             None => refused(StatusCode::NOT_FOUND, "Not found"),
         };
     }
+
+    let dashboard = match page {
+        Page::Dashboard(id) => id,
+        Page::File(path) => return html_file(&path, &file).await,
+    };
 
     let Some(thingy) = app.try_state::<Arc<Thingy>>() else {
         return refused(StatusCode::SERVICE_UNAVAILABLE, "Not connected");

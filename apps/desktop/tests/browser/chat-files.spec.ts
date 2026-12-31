@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { utils, write } from "xlsx";
-import { openDesktop, pageErrors } from "./harness.ts";
+import { openDesktop, pageErrors, servePages } from "./harness.ts";
 
 const csp: string = JSON.parse(readFileSync(new URL("../../src-tauri/tauri.conf.json", import.meta.url), "utf8")).app.security.csp;
 const base64 = (value: string | Uint8Array) => Buffer.from(value).toString("base64");
@@ -22,9 +23,9 @@ function wav(): string {
   return out.toString("base64");
 }
 
-interface File { name: string; mime: string; data: string }
+interface File { name: string; mime: string; data: string; opens?: boolean }
 async function openChat(page: Page, files: File[], more: Record<string, unknown> = {}, { policy = csp, readShared = false }: { policy?: string | null; readShared?: boolean } = {}) {
-  const items = files.map((file, at) => ({ kind: "tool", name: "send_file", label: "Sending", success: true, route: null, shown: null, file: { id: `f${at}`, name: file.name, mime: file.mime, size: 900 }, images: [], products: null, cards: null, chart: null, agent: null, output: "", arguments: null }));
+  const items = files.map((file, at) => ({ kind: "tool", name: "send_file", label: "Sending", success: true, route: null, shown: null, file: { id: `f${at}`, name: file.name, mime: file.mime, size: 900, ...(file.opens ? { opens: true } : {}) }, images: [], products: null, cards: null, chart: null, agent: null, output: "", arguments: null }));
   const history = [{ role: "user", text: "Send it", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", read_shared: readShared, steps: [...items, { kind: "text", html: "<p>Here it is.</p>" }], replies: [], model: "" }];
   await openDesktop(page, {
     status: { link: "linked", signed_out: false, server: true, live: false, session: null }, list_sessions: [{ id: "chat-one", title: "Files", pinned: false, updated_at: Date.now() }],
@@ -138,5 +139,119 @@ test("a sound plays in the chat, and one that starts stops the other", async ({ 
   await expect(two.getByRole("button", { name: "Play two.wav" })).toBeVisible();
   await expect(two).toContainText("0:00 / 0:01");
   await expect(panel(page)).toHaveCount(0);
+});
+
+const ARTIFACT_HTML = `<!doctype html><html><head><script src="thingy.js"></script></head>
+<body><h1>Energy</h1><p id="ink"></p><a href="https://eia.gov/report">Source</a>
+<script>
+function showTheme() {
+  document.getElementById("ink").textContent = getComputedStyle(document.documentElement).getPropertyValue("--thingy-ink").trim();
+}
+window.addEventListener("thingy-theme", showTheme);
+</script></body></html>`;
+
+test("an interactive page shows without HTML file framing, gets Thingy's theme, and hands off from the quick bar to the main window panel", async ({ page }) => {
+  const mobileCsp: string = JSON.parse(readFileSync(new URL("../../../mobile/src-tauri/tauri.conf.json", import.meta.url), "utf8")).app.security.csp;
+  await page.route("http://thingyboard.localhost/**", async route => {
+    const script = new URL(route.request().url()).pathname.endsWith("/thingy.js");
+    await route.fulfill(script
+      ? { path: fileURLToPath(new URL("../../dist/dashboard-bridge.js", import.meta.url)), contentType: "text/javascript" }
+      : { body: ARTIFACT_HTML, contentType: "text/html" });
+  });
+
+  const fileName = "Energy production 1965-2024.html";
+  await openChat(page, [{ name: fileName, mime: "text/html", data: base64(ARTIFACT_HTML), opens: true }], {
+    open_file_page: "http://thingyboard.localhost/key/index.html",
+  }, { policy: mobileCsp });
+
+  const pageCard = page.locator(".dfile.dpage");
+  await expect(pageCard).toContainText("Energy production 1965-2024");
+  await expect(pageCard).toContainText("Interactive view");
+  await expect(pageCard).not.toContainText(".html");
+  await expect(pageCard).not.toContainText("HTML");
+  await expect(page.locator(".dfsave")).toHaveCount(0);
+
+  await pageCard.click();
+  await expect(pageCard).toContainText("Showing in side panel");
+  await expect(panel(page).locator(".cc-beside-head")).toContainText("Energy production 1965-2024");
+  await expect(panel(page).locator(".cc-beside-head")).not.toContainText(".html");
+  await expect(panel(page).locator(".cc-beside-head")).not.toContainText("HTML");
+
+  const frame = page.frameLocator("iframe.cc-beside-web.artifact");
+  await expect(frame.locator("#ink")).not.toHaveText("");
+  await frame.getByRole("link", { name: "Source" }).click();
+  await expect.poll(() => calls(page, "open_url")).toEqual([{ url: "https://eia.gov/report" }]);
+
+  // Opening the card in the quick bar hands the chat and page to the main window's right panel.
+  await panel(page).getByRole("button", { name: "Close" }).click();
+  const quickBar = await page.context().newPage();
+  await servePages(quickBar, mobileCsp);
+  const history = [{
+    role: "user", text: "Chart energy", at: 1, images: [], model: "", thinking: "",
+  }, {
+    role: "assistant", read_shared: false,
+    steps: [{
+      kind: "tool", name: "send_file", label: "Showing Energy production 1965-2024…", success: true,
+      route: null, shown: null,
+      file: { id: "f0", name: fileName, mime: "text/html", size: 900, opens: true },
+      images: [], products: null, cards: null, chart: null, agent: null, output: "", arguments: null,
+    }],
+    replies: [], model: "",
+  }];
+  await quickBar.addInitScript(initial => {
+    const callsList: { command: string; args: Record<string, unknown> }[] = [];
+    const handlers = new Map<string, Set<(event: { payload: unknown }) => void>>();
+    Object.defineProperty(window, "__barCalls", { value: () => callsList });
+    Object.defineProperty(window, "__barEmit", { value: (name: string, payload: unknown) => { for (const fn of handlers.get(name) ?? []) fn({ payload }); } });
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { value: { transformCallback: () => 1, unregisterCallback() {} } });
+    const listen = async (name: string, handler: (event: { payload: unknown }) => void) => {
+      let set = handlers.get(name);
+      if (!set) { set = new Set(); handlers.set(name, set); }
+      set.add(handler);
+      return () => { set?.delete(handler); };
+    };
+    Object.defineProperty(window, "__TAURI__", {
+      value: {
+        core: {
+          async invoke(command: string, args: Record<string, unknown> = {}) {
+            callsList.push({ command, args });
+            return structuredClone(initial[command] ?? null);
+          },
+          Channel: class { id = 0; onmessage(): void {} },
+        },
+        event: { async emit() {}, listen },
+        webviewWindow: { getCurrentWebviewWindow: () => ({ listen, async setTheme() {}, async theme() { return null; } }) },
+      },
+    });
+  }, {
+    status: { link: "linked", signed_out: false, server: true, live: false, session: "chat-one" },
+    list_sessions: [{ id: "chat-one", title: "Energy", pinned: false, updated_at: Date.now() }],
+    open_session: history,
+    session_agents: [],
+    session_files: [],
+    session_sources: [],
+    list_apps: [],
+  } as Record<string, unknown>);
+  await quickBar.goto("https://app.test/index.html");
+  await quickBar.evaluate(() => (window as unknown as { __barEmit(name: string, payload: unknown): void }).__barEmit("bar-shown", "open"));
+  const barCard = quickBar.locator(".dfile.dpage", { hasText: "Energy production 1965-2024" });
+  await expect(barCard).toBeVisible();
+  await barCard.click();
+
+  const barCalls = await quickBar.evaluate(() => (window as unknown as { __barCalls(): { command: string; args: Record<string, unknown> }[] }).__barCalls());
+  const handoff = barCalls.find(call => call.command === "center_open");
+  expect(handoff?.args).toEqual({
+    target: {
+      chat: {
+        session: "chat-one",
+        panel: { id: "f0", name: fileName, mime: "text/html", size: 900, opens: true, held: false },
+      },
+    },
+  });
+  expect(barCalls.filter(call => call.command === "open_file")).toEqual([]);
+  await quickBar.close();
+
+  await page.evaluate(target => window.__navigation.open(target as never), (handoff!.args as { target: unknown }).target);
+  await expect(panel(page).locator(".cc-beside-head")).toContainText("Energy production 1965-2024");
 });
 

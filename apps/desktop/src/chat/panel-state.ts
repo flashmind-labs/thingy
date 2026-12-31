@@ -68,6 +68,17 @@ export function previewOf(file: Pick<SentFile, "name" | "mime" | "size">): FileP
   return text && file.size <= MAX_TEXT_BYTES ? "text" : null;
 }
 
+/// Whether `file` is an interactive page Thingy built, rather than an attached or emailed HTML file.
+export function isInteractivePage(file: Pick<SentFile, "name" | "mime" | "size" | "opens">, held: boolean): boolean {
+  return !held && file.opens === true && previewOf(file) === "page";
+}
+
+/// The clean display title of an HTML page, stripped of its `.html` or `.htm` extension.
+export function pageTitle(name: string): string {
+  const clean = name.replace(/\.(html?)$/i, "").trim();
+  return clean || name;
+}
+
 /// Files a browser would open, by extension.
 const WEB_EXTENSIONS = new Set(["html", "htm", "xhtml", "xht", "shtml", "mhtml", "mht", "svg", "svgz"]);
 

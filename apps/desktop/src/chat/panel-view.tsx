@@ -3,9 +3,11 @@ import { flushSync } from "react-dom";
 import { Icon } from "../ui/icons.tsx";
 import { pushLayer } from "../ui/escape.ts";
 import { MOBILE, WINDOWS } from "../ui/platform.ts";
+import { skinChanged } from "../ui/skin.ts";
 import { invoke } from "../ui/tauri.ts";
 import { copyPic, copyUrl, fileKind, fileSize, GONE, savePic, saveSentFile, saveUrl, type SentFile, type ViewerPic } from "./media.ts";
-import { CANNOT_SHOW, extensionOf, HELD_FILE, swipeCloses, type FilePreview, type PanelContent } from "./panel-state.ts";
+import { CANNOT_SHOW, extensionOf, HELD_FILE, isInteractivePage, pageTitle, swipeCloses, type FilePreview, type PanelContent } from "./panel-state.ts";
+import { frameClicked, pageRequest, readPageTheme, type PageAnswer } from "../lists/dashboard-page-state.ts";
 import { heldPage } from "../share/held-page.ts";
 import { drawnHtml, loadHeldPicture } from "../share/other-text.ts";
 import { BrowserPage } from "./browser-view.tsx";
@@ -127,10 +129,12 @@ function FilePage({ file, preview, quiet, held, close }: { file: SentFile; previ
     setRefused(null);
     invoke("open_file", { id: file.id, name: file.name, mime: file.mime || null }).catch(error => setRefused(`Could not open it in another app. ${error}`));
   };
-  const about = [fileKind(file), fileSize(file.size)].filter(Boolean).join(", ");
+  const artifact = isInteractivePage(file, held);
+  const title = artifact ? pageTitle(file.name) : file.name;
+  const about = artifact ? "" : [fileKind(file), fileSize(file.size)].filter(Boolean).join(", ");
 
   return <>
-    <Head title={file.name} about={about} close={close} quiet={quiet}>
+    <Head title={title} about={about} close={close} quiet={quiet}>
       {loaded.kind === "ready" && annotateSource && <Act label="Annotate" pressed={annotating} run={() => setAnnotating(on => !on)}><AnnotateIcon /></Act>}
       {!held && <Act label="Open in another app" run={openOutside}><OutIcon /></Act>}
       <Act label="Save to Downloads" run={() => void saveSentFile(file)}><Icon name="save" /></Act>
@@ -193,6 +197,7 @@ type PageSource = { kind: "asking" } | { kind: "own"; src: string } | { kind: "s
 /// a frame cannot be kept apart (`open_file_page` answers null) its scripts stay off.
 function WebPage({ file, bytes }: { file: SentFile; bytes: Uint8Array<ArrayBuffer> }) {
   const [source, setSource] = useState<PageSource>({ kind: "asking" });
+  const frame = useRef<HTMLIFrameElement | null>(null);
   useEffect(() => {
     let active = true;
     const still = () => { if (active) setSource({ kind: "still", html: new TextDecoder().decode(bytes) }); };
@@ -203,12 +208,46 @@ function WebPage({ file, bytes }: { file: SentFile; bytes: Uint8Array<ArrayBuffe
     return () => { active = false; };
   }, [file.id, bytes]);
 
+  useEffect(() => {
+    if (source.kind !== "own") return;
+    let left = false;
+    const post = (answer: PageAnswer) => { if (!left) frame.current?.contentWindow?.postMessage(answer, "*"); };
+    const paint = () => { post({ kind: "thingy-theme", theme: readPageTheme() }); };
+    const onMessage = (event: MessageEvent<unknown>) => {
+      if (!frame.current || event.source !== frame.current.contentWindow) return;
+      const request = pageRequest(event.data);
+      switch (request?.kind) {
+        case "thingy-ready":
+          paint();
+          break;
+        case "thingy-open":
+          if (frameClicked(frame.current)) invoke("open_url", { url: request.url }).catch(() => {});
+          break;
+        case "thingy-data":
+        case "thingy-json":
+          post({ kind: "thingy-answer", call: request.call, ok: false, error: "This view has no declared live queries." });
+          break;
+        case undefined:
+          break;
+      }
+    };
+    window.addEventListener("message", onMessage);
+    skinChanged.add(paint);
+    return () => {
+      left = true;
+      window.removeEventListener("message", onMessage);
+      skinChanged.delete(paint);
+    };
+  }, [source]);
+
+  const title = file.opens ? pageTitle(file.name) : file.name;
+  const frameClass = `cc-beside-web${file.opens ? " artifact" : ""}`;
   switch (source.kind) {
     case "asking": return <Note>Opening the file...</Note>;
-    case "own": return <iframe className="cc-beside-web" title={file.name} src={source.src} sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" />;
+    case "own": return <iframe ref={frame} className={frameClass} title={title} src={source.src} sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" />;
     case "still": return <>
       {/<script/i.test(source.html) && <div className="cc-beside-hint">This page's scripts are off here. Open it in another app to use all of it.</div>}
-      <iframe className="cc-beside-web" title={file.name} srcDoc={source.html} sandbox="" referrerPolicy="no-referrer" />
+      <iframe className={frameClass} title={title} srcDoc={source.html} sandbox="" referrerPolicy="no-referrer" />
     </>;
   }
 }

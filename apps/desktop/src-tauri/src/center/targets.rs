@@ -47,13 +47,14 @@ impl CurrentTargets {
 
     pub(crate) fn set(&self, label: &str, target: Option<CenterTarget>) {
         match target {
-            Some(target) if target.is_restorable() => {
-                self.map().insert(label.to_owned(), target);
+            Some(target) => {
+                if let Some(restorable) = target.restorable() {
+                    self.map().insert(label.to_owned(), restorable);
+                }
             }
             None => {
                 self.map().remove(label);
             }
-            Some(_) => {}
         }
     }
 

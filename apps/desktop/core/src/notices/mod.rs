@@ -94,6 +94,7 @@ pub fn click_target(notice: &Notice) -> CenterTarget {
         return CenterTarget::Chat {
             session: Some(session),
             bot_id: None,
+            panel: None,
         };
     }
     // An app that lost its login: Apps is where it signs in again.

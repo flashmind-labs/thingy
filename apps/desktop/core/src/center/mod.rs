@@ -6,8 +6,21 @@ pub mod view_cache;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// A file in a chat to open immediately in the window's side panel.
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct CenterPanelFile {
+    pub id: String,
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opens: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
+}
+
 /// A view of the window that the bar, the tray or another window can hand
-/// over to. `Chat { session: None, bot_id: None }` is a new chat.
+/// over to. `Chat { session: None, bot_id: None, panel: None }` is a new chat.
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum CenterTarget {
@@ -15,6 +28,8 @@ pub enum CenterTarget {
         session: Option<Uuid>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bot_id: Option<Uuid>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        panel: Option<CenterPanelFile>,
     },
     Dashboard {
         id: Uuid,
@@ -46,14 +61,27 @@ impl CenterTarget {
         Self::Chat {
             session: None,
             bot_id: None,
+            panel: None,
+        }
+    }
+
+    /// The view worth restoring on the next launch, stripped of one-shot side-panel handoffs.
+    pub fn restorable(&self) -> Option<Self> {
+        match self {
+            Self::Settings | Self::Notice { .. } | Self::Ask { .. } | Self::Report => None,
+            Self::Chat {
+                session, bot_id, ..
+            } => Some(Self::Chat {
+                session: *session,
+                bot_id: *bot_id,
+                panel: None,
+            }),
+            other => Some(other.clone()),
         }
     }
 
     /// Whether this target represents a page worth restoring on the next launch.
     pub fn is_restorable(&self) -> bool {
-        !matches!(
-            self,
-            Self::Settings | Self::Notice { .. } | Self::Ask { .. } | Self::Report
-        )
+        self.restorable().is_some()
     }
 }

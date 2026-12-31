@@ -29,7 +29,8 @@ import { MemoryTags, Sources, type Source } from "./sources-view.tsx";
 import { AgentsCard, useArrival, WorkStepRow, WorkStepsRow } from "./step-rows.tsx";
 import { ChartView } from "./chart-view.tsx";
 import { AudioPlayer, VideoPlayer } from "./player.tsx";
-import { playableAs } from "./panel-state.ts";
+import { panelKind } from "./panel.ts";
+import { isInteractivePage, pageTitle, playableAs } from "./panel-state.ts";
 import { fileKind, fileSize, GONE, GONE_PIC, loadPic, openFile, openViewer, pictures, savePic, saveSentFile, type PicRef, type ProductCard, type SentFile, type SentImage, type ViewerPic } from "./media.ts";
 import { findIterationByKey, parseDisplayedImageEdit, userPictureKey, type DisplayedEditItem } from "./image-edits-state.ts";
 import { cleanMediaDirectiveHtml } from "./model-state.ts";
@@ -761,8 +762,34 @@ function SentFileCard({ file }: { file: SentFile }) {
   switch (playableAs(file)) {
     case "audio": return <AudioPlayer file={file} held={held} />;
     case "video": return <VideoPlayer file={file} held={held} />;
-    case null: return <DocumentCard file={file} held={held} />;
+    case null: return isInteractivePage(file, held) ? <InteractivePageCard file={file} /> : <DocumentCard file={file} held={held} />;
   }
+}
+function InteractivePageIcon() {
+  return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3" y="4" width="18" height="16" rx="3" />
+    <path d="M15 4v16" opacity=".45" />
+    <path d="M6.5 14.5l2.4-2.8 2.1 1.7 2.2-3.4" />
+  </svg>;
+}
+function InteractivePageCard({ file }: { file: SentFile }) {
+  const busy = useRef(false);
+  const active = useStore(panelKind, state => state.fileId === file.id);
+  const [status, setStatus] = useState<{ kind: "idle" } | { kind: "busy" } | { kind: "error"; message: string }>({ kind: "idle" });
+  const title = pageTitle(file.name);
+  const gone = status.kind === "error" && status.message === GONE;
+  const sub = status.kind === "busy" ? "Opening…" : status.kind === "error" ? status.message : active ? "Showing in side panel" : "Interactive view";
+  const open = () => {
+    if (busy.current || gone) return;
+    busy.current = true;
+    setStatus({ kind: "busy" });
+    void openFile(file, false).then(() => setStatus({ kind: "idle" }), e => setStatus({ kind: "error", message: e instanceof Error ? e.message : String(e) })).finally(() => { busy.current = false; });
+  };
+  return <button type="button" className={`dfile dpage${active ? " active" : ""}${gone ? " gone" : ""}`} aria-pressed={active} onClick={open}>
+    <span className="ic"><InteractivePageIcon /></span>
+    <span className="dcol"><span className="nm">{title}</span><span className="sz">{sub}</span></span>
+    {!gone && <span className="go">{status.kind === "busy" ? <span className="dspin" /> : <span className="dpill">{active ? "Open" : "View"}</span>}</span>}
+  </button>;
 }
 function DocumentCard({ file, held }: { file: SentFile; held: boolean }) {
   const busy = useRef(false);

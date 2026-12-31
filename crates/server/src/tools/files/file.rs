@@ -336,7 +336,14 @@ impl Tool for SendFileTool {
                 }
             }
             None => match shown_name(args) {
-                Some(name) => format!("Sending {name}…"),
+                Some(name) => match source(args)
+                    .ok()
+                    .filter(|&src| self.writes_page(src))
+                    .and_then(|_| page_title(&name))
+                {
+                    Some(title) => format!("Showing {title}…"),
+                    None => format!("Sending {name}…"),
+                },
                 None => "Sending a file…".into(),
             },
         }
@@ -391,10 +398,9 @@ impl SendFileTool {
             Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
         };
 
-        // Only a page the model wrote opens by itself: one from an email or the web waits for a click.
-        let opens = self.opens_pages
-            && matches!(source, Source::Here(Here::Text(_)))
-            && attachment.mime == "text/html";
+        // Only a page the model built opens by itself: one from an email, the web or the user's
+        // Mac waits for a click.
+        let opens = self.writes_page(source) && attachment.mime == "text/html";
         let file_id = self
             .user
             .save_file(
@@ -599,6 +605,18 @@ impl SendFileTool {
         Ok(loaded)
     }
 
+    /// Whether `source` is written or built on the server in a turn whose pages open beside the chat.
+    fn writes_page(&self, source: Source<'_>) -> bool {
+        self.opens_pages
+            && match source {
+                Source::Here(Here::Text(_)) => true,
+                Source::Device { device, .. } => {
+                    matches!(self.devices.resolve(device, Need::Read), Ok(Target::Server))
+                }
+                _ => false,
+            }
+    }
+
     /// `path` on the server: as given when absolute, else inside the workspace.
     fn on_server(&self, path: &Path) -> PathBuf {
         match path.is_absolute() {
@@ -621,4 +639,12 @@ fn shown_name(args: &Value) -> Option<String> {
         .or_else(|| text(given, "url").map(|url| url.split(['?', '#']).next().unwrap_or(url)))?;
     let name = clean_name(named);
     (name != "file").then_some(name)
+}
+
+/// The title of an HTML page without its `.html` or `.htm` extension.
+fn page_title(name: &str) -> Option<&str> {
+    let (stem, ext) = name.rsplit_once('.')?;
+    let stem = stem.trim();
+    (!stem.is_empty() && (ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm")))
+        .then_some(stem)
 }

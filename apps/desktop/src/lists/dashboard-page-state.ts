@@ -44,3 +44,16 @@ export function pageRequest(message: unknown): PageRequest | null {
       return null;
   }
 }
+
+/// Reads Thingy's live theme tokens from the document root for a sandboxed page frame.
+export function readPageTheme(): PageTheme {
+  const style = getComputedStyle(document.documentElement);
+  const tokens = Object.fromEntries(THEME_TOKENS.map(name => [name, style.getPropertyValue(`--${name}`).trim()]));
+  return { dark: style.colorScheme === "dark", tokens };
+}
+
+/// Whether the user just clicked in `frame`. A webview before Safari 16.4 only tells that the
+/// frame has the focus.
+export function frameClicked(frame: HTMLIFrameElement): boolean {
+  return "userActivation" in navigator ? navigator.userActivation.isActive : document.activeElement === frame;
+}

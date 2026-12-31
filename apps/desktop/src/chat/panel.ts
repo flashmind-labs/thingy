@@ -16,8 +16,9 @@ const SLIDE_MS = 200;
 /// What kind of thing the panel shows, for the buttons that open it.
 export const panelKind = createStore<{
   kind: PanelContent["kind"] | null;
+  fileId: string | null;
   attachedUrl: string | null;
-}>(() => ({ kind: null, attachedUrl: null }));
+}>(() => ({ kind: null, fileId: null, attachedUrl: null }));
 
 const overlays = createDocumentScope<"panel">();
 /// What shows, until it has slid out.
@@ -47,10 +48,11 @@ export function openPanel(content: PanelContent): boolean {
   }
 
   shown = content;
+  const fileId = content.kind === "file" ? content.file.id : null;
   const attachedUrl = content.kind === "pictures"
     ? (content.attachedUrl ?? (content.attachedAt !== undefined ? content.pictures[content.at]?.url ?? null : null))
     : null;
-  panelKind.setState({ kind: content.kind, attachedUrl });
+  panelKind.setState({ kind: content.kind, fileId, attachedUrl });
   leaveLayer ??= pushLayer(() => closePanel());
   draw(host);
   return true;
@@ -82,7 +84,7 @@ export function closePanel() {
   leaveLayer = null;
   if (focused && focusBack?.isConnected) focusBack.focus({ preventScroll: true });
   focusBack = null;
-  panelKind.setState({ kind: null, attachedUrl: null });
+  panelKind.setState({ kind: null, fileId: null, attachedUrl: null });
 
   const closing = leaving = { off: false };
   draw(host);

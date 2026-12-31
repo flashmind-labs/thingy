@@ -2,8 +2,8 @@ import { createElement } from "react";
 import { createDocumentScope } from "../ui/document-root.tsx";
 import { Viewer, ViewerNotice } from "./viewer-view.tsx";
 import { IMAGE_TYPES } from "./compose-text.ts";
-import { focusAsk } from "./chat.ts";
-import { $, bar } from "../bar/core.ts";
+import { focusAsk, toWindow } from "./chat.ts";
+import { $, bar, PANE, S } from "../bar/core.ts";
 import { openPanel, openPanelElement } from "./panel.ts";
 import { HELD_FILE, heldPreviewOf, previewOf } from "./panel-state.ts";
 import { isHeldFile } from "../share/held-files.ts";
@@ -21,6 +21,7 @@ export interface SentFile {
   name: string;
   mime: string;
   size: number;
+  opens?: boolean;
 }
 
 /// A picture Thingy sent with `send_image` or `image_gen` (`SentImage`): an
@@ -171,20 +172,36 @@ export function viewerKeys(e: KeyboardEvent, cmd: boolean) {
   else if (cmd && key === "q") invoke("quit");
 }
 
-/// Opens a file from the chat: in the window's side panel when that can show it, else in its own app.
+/// Opens `file` directly in this window's side panel; false where there is no side panel.
+export function openPanelFile(file: SentFile, held: boolean): boolean {
+  const picture = picMime(file);
+  if (picture !== null) return openPanel({ kind: "pictures", pictures: [{ file: { ...file, mime: picture } }], at: 0 });
+  if (held) return openPanel({ kind: "file", file, preview: heldPreviewOf(file), quiet: false, held: true });
+  const preview = previewOf(file);
+  return preview !== null && openPanel({ kind: "file", file, preview, quiet: false, held: false });
+}
+
+/// Opens a file from the chat: in the window's side panel when that can show it, else in the main
+/// window's side panel when a page or held file is clicked in the quick bar, else in its own app.
 /// A `held` file never goes to another app or to the system, whatever it is: they could load what it names.
 export async function openFile(file: SentFile, held: boolean): Promise<void> {
-  const picture = picMime(file);
-  if (picture !== null && openPanel({ kind: "pictures", pictures: [{ file: { ...file, mime: picture } }], at: 0 })) return;
+  if (openPanelFile(file, held)) return;
+  const toMainPanel = () => !PANE && S.link === "linked" && S.session !== null
+    ? toWindow({ chat: { session: S.session, panel: { id: file.id, name: file.name, mime: file.mime, size: file.size, opens: file.opens === true, held } } })
+    : null;
 
   if (held) {
     const preview = heldPreviewOf(file);
-    if (openPanel({ kind: "file", file, preview, quiet: false, held })) return;
+    const handoff = preview !== null ? toMainPanel() : null;
+    if (handoff) { await handoff; return; }
     throw new Error(preview === null ? HELD_FILE : "Open this chat in the window to see it.");
   }
 
-  const preview = previewOf(file);
-  if (preview !== null && openPanel({ kind: "file", file, preview, quiet: false, held })) return;
+  if (previewOf(file) === "page") {
+    const handoff = toMainPanel();
+    if (handoff) { await handoff; return; }
+  }
+
   await invoke("open_file", { id: file.id, name: file.name, mime: file.mime || null });
 }
 

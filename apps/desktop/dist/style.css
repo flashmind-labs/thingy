@@ -403,6 +403,13 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dfile .nm { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .dfile .sz { font-size: 12px; color: var(--muted) }
 .dfile.gone { opacity: .6; cursor: default }
+.dfile.dpage { gap: 12px; width: 360px; max-width: 100%; padding: 10px 12px 10px 10px; background: linear-gradient(180deg, color-mix(in srgb, var(--elev) 88%, var(--accent) 12%), var(--elev)); border-color: color-mix(in srgb, var(--border) 78%, var(--accent) 22%); transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease }
+.dfile.dpage:hover { border-color: color-mix(in srgb, var(--border-hi) 55%, var(--accent) 45%); box-shadow: 0 4px 16px color-mix(in srgb, var(--shade, #000) 18%, transparent) }
+.dfile.dpage.active { border-color: color-mix(in srgb, var(--accent) 62%, var(--border)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent) }
+.dfile.dpage .ic { width: 36px; height: 36px; border-radius: 9px; background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent) }
+.dfile.dpage.active .sz { color: var(--accent) }
+.dfile.dpage .dpill { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 999px; background: color-mix(in srgb, var(--fg) 7%, transparent); color: var(--fg); font-size: 11.5px; font-weight: 600; letter-spacing: .01em }
+.dfile.dpage.active .dpill { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent) }
 /* Sound and video, played in the chat. */
 .dplayer { display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 340px; max-width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev); -webkit-user-select: none; user-select: none }
 .dplayer .go { flex: none; display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: var(--action); color: var(--on-action); cursor: pointer }

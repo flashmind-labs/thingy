@@ -124,6 +124,10 @@ impl LlmProvider for Scripted {
                 "send_file".to_owned(),
                 json!({"source": {"text": "<!doctype html><h1>Trip</h1>"}, "name": "Trip plan.html"}),
             )),
+            (true, "pagefile") => Some((
+                "send_file".to_owned(),
+                json!({"source": {"path": rest.trim()}}),
+            )),
             (true, "hang") => Some((
                 "memory".to_owned(),
                 json!({"action": "store", "content": "x"}),
@@ -407,21 +411,30 @@ async fn a_run_on_outside_text_sees_only_its_note() {
 #[tokio::test]
 async fn a_page_the_model_writes_opens_by_itself_but_not_on_outside_text() {
     let h = Harness::new().await;
+    let built = std::env::temp_dir().join(format!("thingy-chart-{}.html", Uuid::new_v4()));
+    std::fs::write(&built, "<!doctype html><h1>Energy</h1>").unwrap();
+    let built_prompt = format!("pagefile:{}", built.display());
 
-    for (untrusted, opens) in [(false, 1), (true, 0)] {
-        let chat = Uuid::new_v4();
-        let asked = format!("say:after {untrusted}");
-        h.run(Message {
-            untrusted,
-            ..typed(chat, "page:trip")
-        })
-        .await;
-        h.run(typed(chat, &asked)).await;
+    for prompt in ["page:trip", built_prompt.as_str()] {
+        for (untrusted, opens) in [(false, 1), (true, 0)] {
+            let chat = Uuid::new_v4();
+            let asked = format!("say:after {prompt} {untrusted}");
+            h.run(Message {
+                untrusted,
+                ..typed(chat, prompt)
+            })
+            .await;
+            h.run(typed(chat, &asked)).await;
 
-        let seen = h.model.turn(&asked).text;
-        assert_eq!(times(&seen, "\"mime\":\"text/html\""), 1, "{seen}");
-        assert_eq!(times(&seen, "\"opens\":true"), opens, "{seen}");
+            let seen = h.model.turn(&asked).text;
+            if !untrusted || prompt == "page:trip" {
+                assert_eq!(times(&seen, "\"mime\":\"text/html\""), 1, "{seen}");
+            }
+            assert_eq!(times(&seen, "\"opens\":true"), opens, "{seen}");
+        }
     }
+
+    let _ = std::fs::remove_file(built);
 }
 
 #[tokio::test]
