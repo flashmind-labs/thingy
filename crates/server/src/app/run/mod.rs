@@ -14,8 +14,8 @@ mod steer;
 mod turn;
 
 use crate::agent::provider::{
-    CHATGPT_NOT_CONNECTED, MEMBER_NEEDS_CHATGPT, OPENROUTER_CHAT_OFF, OPENROUTER_NOT_CONNECTED,
-    OPENROUTER_NOT_SHARED,
+    CHATGPT_NOT_CONNECTED, GROK_REFUSALS, MEMBER_NEEDS_CHATGPT, OPENROUTER_CHAT_OFF,
+    OPENROUTER_NOT_CONNECTED, OPENROUTER_NOT_SHARED, Plan,
 };
 use crate::agent::{direct::DirectService, venice};
 use crate::apps::permissions;
@@ -199,6 +199,8 @@ fn provider_off(error: &str) -> Option<&'static str> {
             service.turned_off(),
         ]
     }))
+    .chain(GROK_REFUSALS)
+    .chain([Plan::Grok.not_connected()])
     .find(|refusal| error.contains(refusal))
 }
 
@@ -218,6 +220,10 @@ pub(super) fn failure_message(error: &str) -> &'static str {
 
     if lower.contains("chatgpt sign-in expired") {
         return "ChatGPT sign-in expired. Reconnect ChatGPT in Settings, Models.";
+    }
+
+    if lower.contains("grok sign-in expired") {
+        return "Grok sign-in expired. Reconnect Grok in Settings, Models.";
     }
 
     match provider_status(error) {

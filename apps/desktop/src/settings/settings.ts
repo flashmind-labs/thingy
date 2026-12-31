@@ -390,6 +390,7 @@ function mobileSubtitle(page: SettingsPage): string {
     case "models": {
       const providers: string[] = [];
       if (SET.providerAuth?.chatgpt_connected) providers.push("ChatGPT");
+      if (SET.providerAuth?.grok_connected) providers.push("Grok");
       if (SET.providerAuth?.openrouter_connected) providers.push("OpenRouter");
       const direct = SET.providerAuth ? directChats(SET.providerAuth) : [];
       providers.push(...DIRECT_CHAT_SERVICES.filter(({ service }) => direct.includes(service)).map(({ name }) => name));

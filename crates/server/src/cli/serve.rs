@@ -105,7 +105,9 @@ pub async fn run(config_path: &Path) -> Result<()> {
             }
         };
 
-    if openrouter_key.is_none() && chatgpt_auth.is_none() {
+    let grok_saved = store.grok_auth_sealed(&Seat::Admin).await?.is_some();
+
+    if openrouter_key.is_none() && chatgpt_auth.is_none() && !grok_saved {
         if io::stdin().is_terminal() {
             match login::startup_provider_setup(&store, &credential_key).await {
                 Ok(login::StartupChoice::ChatGpt(auth)) => chatgpt_auth = Some(auth),
@@ -290,8 +292,8 @@ pub async fn run(config_path: &Path) -> Result<()> {
     let notices = app.notifications.subscribe();
     app.load_owner_models().await?;
     app.load_voice_models().await?;
-    app.refresh_admin_chatgpt_model().await;
-    app.load_member_chatgpt().await?;
+    app.refresh_admin_plan_model().await;
+    app.load_saved_plans().await?;
     app.load_public_url().await?;
     app.load_kitesurf_browser().await?;
     app.start_cloudflare().await;

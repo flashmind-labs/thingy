@@ -1,7 +1,7 @@
 // Per-chat model overrides and pure view-model helpers for the Beep-style
 // combined model and thinking picker in the composer.
 
-import { formatContext, formatInputCost, formatMediaPrice, DIRECT_CHAT_SERVICES, directChats, directServiceOf, isChatGptModel, pricePair, providerMediaAllowed, seconds, SHOWN, takesThinking, typedModel, vendorOf, type DirectChatService, type ListedMediaModel, type ListedModel, type MediaModelPrice, type ProviderAuthStatus, type ServerKeysStatus } from "../settings/models-state.ts";
+import { formatContext, formatInputCost, formatMediaPrice, DIRECT_CHAT_SERVICES, directChats, directServiceOf, isChatGptModel, isGrokModel, planOf, pricePair, providerMediaAllowed, seconds, SHOWN, takesThinking, typedModel, vendorOf, type DirectChatService, type ListedMediaModel, type ListedModel, type MediaModelPrice, type ProviderAuthStatus, type ServerKeysStatus } from "../settings/models-state.ts";
 import { pickLabel, THINKING_PICKS, type ThinkingLevel } from "./thinking-state.ts";
 
 export const MAX_KLING_REFERENCES = 10;
@@ -78,7 +78,7 @@ export interface MediaReference {
 }
 
 /// Model provider or media mode shown in the model picker's left rail.
-export type ModelPickerProvider = "chat_gpt" | "open_router" | DirectChatService | "images" | "video";
+export type ModelPickerProvider = "chat_gpt" | "grok" | "open_router" | DirectChatService | "images" | "video";
 
 /// One entry in the model picker's left provider rail.
 export interface ProviderRailItem {
@@ -210,8 +210,9 @@ export function availableVideoModels(
 }
 
 /// Which provider serves `id`.
-export function providerOfModel(id: string): "chat_gpt" | "open_router" | DirectChatService {
+export function providerOfModel(id: string): "chat_gpt" | "grok" | "open_router" | DirectChatService {
   if (isChatGptModel(id)) return "chat_gpt";
+  if (isGrokModel(id)) return "grok";
   return directServiceOf(id)?.service ?? "open_router";
 }
 
@@ -225,6 +226,7 @@ export function providerRailItems(
   mediaModels: readonly ListedMediaModel[] = [],
 ): readonly ProviderRailItem[] {
   const hasChatGpt = providerAuth ? providerAuth.chatgpt_connected : models.some(model => isChatGptModel(model.id));
+  const hasGrok = providerAuth ? providerAuth.grok_connected === true : models.some(model => isGrokModel(model.id));
   const hasOpenRouter = providerAuth ? providerAuth.openrouter_connected && providerAuth.openrouter_chat !== false : models.some(model => providerOfModel(model.id) === "open_router");
   const connected = providerAuth ? directChats(providerAuth) : models.map(model => directServiceOf(model.id)?.service);
   const direct = DIRECT_CHAT_SERVICES.filter(({ service }) => connected.includes(service));
@@ -233,6 +235,7 @@ export function providerRailItems(
   const showMedia = allowMedia && (providerAuth !== null || serverKeys !== null);
   return [
     { id: "chat_gpt", label: "ChatGPT", enabled: hasChatGpt, section: "chat" },
+    ...(hasGrok ? [{ id: "grok" as const, label: "Grok", enabled: true, section: "chat" as const }] : []),
     { id: "open_router", label: "OpenRouter", enabled: hasOpenRouter, section: "chat" },
     ...direct.map(({ service, name }) => ({ id: service, label: name, enabled: true, section: "chat" as const })),
     ...(hasImages || showMedia ? [{ id: "images" as const, label: "Images", enabled: hasImages, section: "media" as const }] : []),
@@ -435,22 +438,22 @@ function shortNameGroups(models: readonly ListedModel[]): ReadonlyMap<string, re
   return groups;
 }
 
-/// Disambiguation note for `model`: when unsearched, headings already separate
-/// ChatGPT plan from OpenRouter, so only same-source name collisions show a vendor;
-/// when searching (no headings), cross-source collisions label "ChatGPT plan" vs "OpenRouter".
+/// Disambiguation note for `model`: when unsearched, headings already separate a
+/// plan's models from OpenRouter's, so only same-source name collisions show a vendor;
+/// when searching (no headings), cross-source collisions label the plan vs "OpenRouter".
 function duplicateNote(model: ListedModel, peers: readonly ListedModel[], searching: boolean): string {
-  const mineIsChatGpt = isChatGptModel(model.id);
-  const relevant = searching ? peers : peers.filter(peer => isChatGptModel(peer.id) === mineIsChatGpt);
+  const mine = planOf(model.id);
+  const relevant = searching ? peers : peers.filter(peer => planOf(peer.id) === mine);
   if (relevant.length <= 1) return "";
   const direct = directServiceOf(model.id);
   if (direct) return direct.name;
 
-  const hasChatGpt = relevant.some(peer => isChatGptModel(peer.id));
-  const hasOpenRouter = relevant.some(peer => !isChatGptModel(peer.id));
+  const hasPlan = relevant.some(peer => planOf(peer.id) !== null);
+  const hasOpenRouter = relevant.some(peer => planOf(peer.id) === null);
 
-  if (hasChatGpt && hasOpenRouter) {
-    if (mineIsChatGpt) return "ChatGPT plan";
-    const openRouterVendors = new Set(relevant.filter(peer => !isChatGptModel(peer.id)).map(vendorLabel));
+  if (hasPlan && hasOpenRouter) {
+    if (mine) return `${mine} plan`;
+    const openRouterVendors = new Set(relevant.filter(peer => planOf(peer.id) === null).map(vendorLabel));
     return openRouterVendors.size > 1 ? `${vendorLabel(model)} · OpenRouter` : "OpenRouter";
   }
 
@@ -653,18 +656,21 @@ export function chatModelHeading(
   index: number,
   query: string,
   provider?: ModelPickerProvider,
-): "ChatGPT plan" | "Recommended" | "All models" | "Images" | "Video" | null {
+): "ChatGPT plan" | "Grok plan" | "Recommended" | "All models" | "Images" | "Video" | null {
   const row = rows[index];
   if (query.trim()) return null;
   if (row?.kind === "image") return rows[index - 1]?.kind === "image" ? null : "Images";
   if (row?.kind === "video") return rows[index - 1]?.kind === "video" ? null : "Video";
   if (row?.kind !== "listed") return null;
   if (provider && provider !== "open_router") return null;
-  const group = isChatGptModel(row.model.id) ? "ChatGPT plan" : row.model.suggested ? "Recommended" : "All models";
+  const groupOf = (model: ListedModel) => {
+    const plan = planOf(model.id);
+    if (plan) return `${plan} plan` as const;
+    return model.suggested ? "Recommended" : "All models";
+  };
+  const group = groupOf(row.model);
   const before = rows[index - 1];
-  const prev = before?.kind === "listed"
-    ? (isChatGptModel(before.model.id) ? "ChatGPT plan" : before.model.suggested ? "Recommended" : "All models")
-    : null;
+  const prev = before?.kind === "listed" ? groupOf(before.model) : null;
   return prev === group ? null : group;
 }
 
@@ -676,7 +682,7 @@ export function chatModelTooltip(row: ChatModelRow): string {
     case "image": return `Generate image with ${row.label} (${row.id})`;
     case "video": return `Generate video with ${row.label} (${row.id})`;
     case "typed":
-      if (isChatGptModel(row.id)) return `Use ChatGPT model ${row.id}`;
+      if (planOf(row.id)) return `Use ${planOf(row.id)} model ${row.id}`;
       return directServiceOf(row.id) ? `Use ${directServiceOf(row.id)?.name} model ${row.id}` : `Use custom OpenRouter id ${row.id}`;
     case "listed": {
       const details = [

@@ -1,8 +1,9 @@
-//! Multi-provider LLM router dispatching ChatGPT plan models (`openai:<slug>`)
-//! and OpenRouter models (`openrouter:<vendor>/<model>`), with live hot-swap
-//! when either provider is connected or disconnected via OAuth.
+//! Multi-provider LLM router dispatching ChatGPT plan models (`openai:<slug>`), Grok
+//! subscription models (`grok:<model>`) and OpenRouter models
+//! (`openrouter:<vendor>/<model>`), with live hot-swap when one is connected or
+//! disconnected via OAuth.
 
-use crate::agent::auth::chatgpt::ChatGptTokens;
+use crate::agent::auth::{chatgpt::ChatGptTokens, grok, grok::GrokTokens};
 use crate::agent::direct::DirectService;
 use crate::agent::metering::billed_user;
 use crate::protocol::SharedUse;
@@ -10,11 +11,12 @@ use crate::store::{Access, Seat};
 use anyhow::anyhow;
 use async_trait::async_trait;
 use flashmind::llm::responses::ResponsesProvider;
+use flashmind::types::llm::ImageModelCapabilities;
 use flashmind::types::{
     CompletionRequest, CompletionStream, LlmProvider, Model, ModelCapabilities, ModelInfo,
-    Provider, ReasoningLevel, SttRequest, TtsRequest, Voice,
+    ModelPricing, Provider, ReasoningLevel, SttRequest, TtsRequest, Voice,
 };
-use futures::{future::join_all, stream};
+use futures::{StreamExt, future::join_all, stream};
 use std::collections::{HashMap, HashSet};
 use std::sync::{
     Arc, RwLock,
@@ -23,7 +25,7 @@ use std::sync::{
 use std::time::Duration;
 use tokio::time::timeout;
 
-const CHATGPT_MODELS_TIMEOUT: Duration = Duration::from_secs(15);
+const PLAN_MODELS_TIMEOUT: Duration = Duration::from_secs(15);
 /// Startup and the model pickers wait for a service's list no longer than this.
 const DIRECT_MODELS_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -43,12 +45,67 @@ pub(crate) const OPENROUTER_NOT_SHARED: &str =
 /// A call that names nobody cannot run: it would spend someone's plan without asking whose.
 const NO_CALLER: &str = "This model call names no account, so it was not made.";
 
+const GROK_PLAN_REFUSED: &str =
+    "xAI does not let this Grok subscription be used here. Pick another model in the chat.";
+const GROK_LIMIT_REACHED: &str =
+    "Your Grok plan usage limit was reached. Try again later or pick another model.";
+
 /// Model id prefix used for ChatGPT plan models in picker and settings.
 pub const CHATGPT_MODEL_PREFIX: &str = "openai:";
+/// Model id prefix of Grok subscription models.
+pub const GROK_MODEL_PREFIX: &str = "grok:";
+const GROK_PROVIDER: &str = "grok";
+
+/// A person's own plan, which their chats run on with their own sign-in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Plan {
+    ChatGpt,
+    Grok,
+}
+
+impl Plan {
+    pub(crate) fn of(model: &Model) -> Option<Self> {
+        match &model.provider {
+            Provider::OpenAi => Some(Self::ChatGpt),
+            Provider::Custom(name) if name == GROK_PROVIDER => Some(Self::Grok),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::ChatGpt => "ChatGPT",
+            Self::Grok => "Grok",
+        }
+    }
+
+    pub(crate) fn model_prefix(self) -> &'static str {
+        match self {
+            Self::ChatGpt => CHATGPT_MODEL_PREFIX,
+            Self::Grok => GROK_MODEL_PREFIX,
+        }
+    }
+
+    pub(crate) fn not_connected(self) -> &'static str {
+        match self {
+            Self::ChatGpt => CHATGPT_NOT_CONNECTED,
+            Self::Grok => "Grok is not connected. Connect Grok in Settings > Models.",
+        }
+    }
+}
+
+/// What a failed Grok call tells the user, when it is the plan that refused it.
+pub(crate) const GROK_REFUSALS: [&str; 2] = [GROK_PLAN_REFUSED, GROK_LIMIT_REACHED];
 
 #[derive(Clone)]
 struct ChatGptSlot {
     tokens: Arc<ChatGptTokens>,
+    provider: Arc<ResponsesProvider>,
+}
+
+#[derive(Clone)]
+struct GrokSlot {
+    tokens: Arc<GrokTokens>,
     provider: Arc<ResponsesProvider>,
 }
 
@@ -66,6 +123,10 @@ pub struct MultiProvider {
     direct_off: RwLock<HashSet<DirectService>>,
     /// Each person's ChatGPT sign-in; nobody's calls run on another's.
     chatgpt: RwLock<HashMap<Seat, ChatGptSlot>>,
+    /// Each person's Grok sign-in, likewise.
+    grok: RwLock<HashMap<Seat, GrokSlot>>,
+    /// The context windows of the Grok models listed so far.
+    grok_windows: RwLock<HashMap<String, u32>>,
 }
 
 impl ChatGptSlot {
@@ -99,6 +160,8 @@ impl MultiProvider {
             direct: RwLock::default(),
             direct_off: RwLock::default(),
             chatgpt: RwLock::new(chatgpt),
+            grok: RwLock::default(),
+            grok_windows: RwLock::default(),
         }
     }
 
@@ -113,6 +176,40 @@ impl MultiProvider {
             Some(tokens) => slots.insert(seat.clone(), ChatGptSlot::new(tokens)),
             None => slots.remove(seat),
         };
+    }
+
+    /// Puts `seat`'s chats on their Grok plan at `url`, or takes them off it.
+    pub fn set_grok(&self, seat: &Seat, tokens: Option<Arc<GrokTokens>>, url: &str) {
+        let mut slots = crate::write(&self.grok);
+
+        match tokens {
+            Some(tokens) => {
+                let provider =
+                    ResponsesProvider::new(tokens.clone()).with_endpoint(url, grok::cli_headers());
+                let provider = Arc::new(provider);
+                slots.insert(seat.clone(), GrokSlot { tokens, provider })
+            }
+            None => slots.remove(seat),
+        };
+    }
+
+    pub fn grok_tokens(&self, seat: &Seat) -> Option<Arc<GrokTokens>> {
+        self.grok(seat).map(|slot| slot.tokens)
+    }
+
+    fn grok(&self, seat: &Seat) -> Option<GrokSlot> {
+        crate::read(&self.grok).get(seat).cloned()
+    }
+
+    pub fn has_plan(&self, plan: Plan, seat: &Seat) -> bool {
+        match plan {
+            Plan::ChatGpt => self.has_chatgpt(seat),
+            Plan::Grok => crate::read(&self.grok).contains_key(seat),
+        }
+    }
+
+    pub fn has_any_plan(&self, seat: &Seat) -> bool {
+        self.has_plan(Plan::ChatGpt, seat) || self.has_plan(Plan::Grok, seat)
     }
 
     pub fn set_direct(&self, service: DirectService, provider: Option<Arc<dyn LlmProvider>>) {
@@ -249,9 +346,61 @@ impl MultiProvider {
         Box::pin(stream::once(async move { Err(anyhow!(why)) }))
     }
 
+    /// Lists Grok plan models with ids such as `grok:<model>`, keeping their windows.
+    async fn list_grok_models(&self, slot: &GrokSlot) -> Option<Vec<ModelInfo>> {
+        let models = match timeout(PLAN_MODELS_TIMEOUT, slot.tokens.models()).await {
+            Ok(Ok(models)) => models,
+            Ok(Err(error)) => {
+                log::warn!("fetching Grok models failed: {error:#}");
+                return None;
+            }
+            Err(_) => {
+                log::warn!("fetching Grok models timed out");
+                return None;
+            }
+        };
+        let listed = models.into_iter().map(|model| {
+            let capabilities = grok_capabilities(&model.id);
+
+            if let Some(window) = model.context_window {
+                crate::write(&self.grok_windows).insert(model.id.clone(), window);
+            }
+
+            let name = model.name.as_deref().unwrap_or(&model.id);
+            ModelInfo {
+                name: Some(format!("Grok: {}", readable_model_name(name))),
+                id: format!("{GROK_MODEL_PREFIX}{}", model.id),
+                created_at: None,
+                context_length: model.context_window,
+                max_completion_tokens: None,
+                categories: capabilities.categories(),
+                capabilities,
+                pricing: ModelPricing::default(),
+                image: ImageModelCapabilities::default(),
+            }
+        });
+        Some(listed.collect())
+    }
+
+    fn complete_grok(&self, seat: &Seat, mut request: CompletionRequest) -> CompletionStream {
+        let Some(slot) = self.grok(seat) else {
+            let why = Plan::Grok.not_connected();
+            return Box::pin(stream::once(async move { Err(anyhow!(why)) }));
+        };
+
+        // The plan's models think from low to extra high.
+        request.reasoning = match request.reasoning {
+            ReasoningLevel::Minimal => ReasoningLevel::Low,
+            ReasoningLevel::Max => ReasoningLevel::XHigh,
+            level => level,
+        };
+        let events = slot.provider.complete(request);
+        Box::pin(events.map(|event| event.map_err(grok_failure)))
+    }
+
     /// Lists ChatGPT plan models with `openai:`-prefixed IDs and readable names.
     async fn list_chatgpt_models(&self, slot: &ChatGptSlot) -> Option<Vec<ModelInfo>> {
-        let listing = timeout(CHATGPT_MODELS_TIMEOUT, slot.provider.list_models());
+        let listing = timeout(PLAN_MODELS_TIMEOUT, slot.provider.list_models());
         let Some(mut models) = listing.await.ok().flatten() else {
             log::warn!("fetching ChatGPT models failed");
             return None;
@@ -265,6 +414,30 @@ impl MultiProvider {
         }
 
         Some(models)
+    }
+}
+
+/// What the Grok plan's model `name` can do; its list does not say.
+fn grok_capabilities(name: &str) -> ModelCapabilities {
+    ModelCapabilities {
+        tool_calling: true,
+        // In December 2026 grok-4.5 named the wrong colour of a plain picture each time.
+        images: !name.starts_with("grok-4.5"),
+        reasoning: true,
+        ..Default::default()
+    }
+}
+
+/// Says in the user's words that the plan refused a call; the rest stays as it was.
+fn grok_failure(error: anyhow::Error) -> anyhow::Error {
+    let said = format!("{error:#}");
+
+    if said.contains("API error 403") {
+        error.context(GROK_PLAN_REFUSED)
+    } else if said.contains("API error 429") {
+        error.context(GROK_LIMIT_REACHED)
+    } else {
+        error
     }
 }
 
@@ -428,6 +601,13 @@ impl LlmProvider for MultiProvider {
                 .is_some_and(|provider| provider.supports_native_context(request));
         }
 
+        if Plan::of(&request.model) == Some(Plan::Grok) {
+            return self
+                .seat_of(request)
+                .and_then(|seat| self.grok(&seat))
+                .is_some_and(|slot| slot.provider.supports_native_context(request));
+        }
+
         match request.model.provider {
             Provider::OpenAi => self
                 .seat_of(request)
@@ -444,6 +624,28 @@ impl LlmProvider for MultiProvider {
             return self.direct(service)?.context_window(model).await;
         }
 
+        if Plan::of(model) == Some(Plan::Grok) {
+            let known = crate::read(&self.grok_windows).get(model.name()).copied();
+
+            if known.is_some() {
+                return known;
+            }
+
+            // A plan may lack a model that another one has.
+            let slots: Vec<_> = crate::read(&self.grok).values().cloned().collect();
+
+            for slot in slots {
+                self.list_grok_models(&slot).await;
+                let window = crate::read(&self.grok_windows).get(model.name()).copied();
+
+                if window.is_some() {
+                    return window;
+                }
+            }
+
+            return None;
+        }
+
         match model.provider {
             Provider::OpenAi => {
                 // A plan may lack a model that another one has.
@@ -452,7 +654,7 @@ impl LlmProvider for MultiProvider {
                 for slot in slots {
                     let window = slot.provider.context_window(model);
 
-                    if let Ok(Some(window)) = timeout(CHATGPT_MODELS_TIMEOUT, window).await {
+                    if let Ok(Some(window)) = timeout(PLAN_MODELS_TIMEOUT, window).await {
                         return Some(window);
                     }
                 }
@@ -474,6 +676,10 @@ impl LlmProvider for MultiProvider {
             let mut capabilities = provider.capabilities(model).await;
             service.correct(model.name(), &mut capabilities);
             return capabilities;
+        }
+
+        if Plan::of(model) == Some(Plan::Grok) {
+            return grok_capabilities(model.name());
         }
 
         match model.provider {
@@ -498,15 +704,22 @@ impl LlmProvider for MultiProvider {
         let seat = billed_user().map_or(Seat::Admin, |user| self.access.seat(&user));
         let openrouter = self.openrouter_for_chat(&seat);
         let chatgpt = self.chatgpt(&seat);
+        let grok = self.grok(&seat);
         let direct = DirectService::ALL.into_iter().filter_map(|service| {
             let provider = self.direct_for_chat(service, &seat)?;
             Some(self.list_direct_models(service, provider))
         });
 
-        let (chatgpt, direct, openrouter) = tokio::join!(
+        let (chatgpt, grok, direct, openrouter) = tokio::join!(
             async {
                 match chatgpt {
                     Some(slot) => self.list_chatgpt_models(&slot).await,
+                    None => None,
+                }
+            },
+            async {
+                match grok {
+                    Some(slot) => self.list_grok_models(&slot).await,
                     None => None,
                 }
             },
@@ -519,7 +732,8 @@ impl LlmProvider for MultiProvider {
             }
         );
 
-        std::iter::once(chatgpt)
+        [chatgpt, grok]
+            .into_iter()
             .chain(direct)
             .chain([openrouter])
             .flatten()
@@ -539,6 +753,10 @@ impl LlmProvider for MultiProvider {
             return self.complete_direct(service, &seat, request);
         }
 
+        if Plan::of(&request.model) == Some(Plan::Grok) {
+            return self.complete_grok(&seat, request);
+        }
+
         match request.model.provider {
             Provider::OpenAi => match self.chatgpt(&seat) {
                 Some(slot) => {
@@ -554,7 +772,7 @@ impl LlmProvider for MultiProvider {
             _ => match self.openrouter_for_chat(&seat) {
                 Some(provider) => provider.complete(request),
                 None if seat != Seat::Admin => {
-                    let why = match self.has_chatgpt(&seat) {
+                    let why = match self.has_any_plan(&seat) {
                         true => OPENROUTER_NOT_SHARED,
                         false => MEMBER_NEEDS_CHATGPT,
                     };

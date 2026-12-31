@@ -3,6 +3,7 @@
 use async_trait::async_trait;
 use axum::{
     Json, Router,
+    http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
 use flashmind::types::{
@@ -19,7 +20,10 @@ use std::{
 use thingy_server::{
     account::credentials::CredentialKey,
     agent::{
-        auth::chatgpt::{ChatGptTokens, StoredChatGptAuth},
+        auth::{
+            chatgpt::{ChatGptTokens, StoredChatGptAuth},
+            grok,
+        },
         cache_session::SharedCacheSessions,
         decision::DecisionTool,
         direct::DirectService,
@@ -34,14 +38,15 @@ use thingy_server::{
     memory::memories::embeddings::EmbedderConfig,
     protocol::{
         AddMcpServerWith, ApiError, CancelMemberInvite, Chat, ChatPick, CompactionSettings,
-        DeleteMemberData, DeleteSession, GetChatDraft, GetChatPick, GetCredits,
-        GetFirecrawlIntegration, GetOwnerModels, GetProviderAuth, GetServerKeys, GetServerPeople,
-        InviteDevice, InviteMember, JoinAccount, ListOwnerModelChoices, ListSessions, McpAuth,
-        McpPlace, McpTransport, MediaModelKind, MeetingHeard, ModelProviderAuth, ModelUse,
-        OpenRouterAuthSource, PeekInvite, RemoveMember, RunEvent, Say, SecretText, ServerPeople,
-        ServerServiceKey, SetChatDraft, SetChatPick, SetCompactionSettings, SetDirectChat,
-        SetOwnerModel, SetProviderMedia, SetPublicUrl, SetServerKey, SetSharedUse, SharedUse,
-        StartProviderAuth, TranscribeMeeting, client::Client,
+        DeleteMemberData, DeleteSession, DisconnectProviderAuth, FinishProviderAuth, GetChatDraft,
+        GetChatPick, GetCredits, GetFirecrawlIntegration, GetOwnerModels, GetProviderAuth,
+        GetServerKeys, GetServerPeople, InviteDevice, InviteMember, JoinAccount,
+        ListOwnerModelChoices, ListSessions, McpAuth, McpPlace, McpTransport, MediaModelKind,
+        MeetingHeard, ModelProviderAuth, ModelUse, OpenRouterAuthSource, PeekInvite, RemoveMember,
+        RunEvent, Say, SecretText, ServerPeople, ServerServiceKey, SetChatDraft, SetChatPick,
+        SetCompactionSettings, SetDirectChat, SetOwnerModel, SetProviderMedia, SetPublicUrl,
+        SetServerKey, SetSharedUse, SharedUse, StartProviderAuth, TranscribeMeeting,
+        client::Client,
     },
     push::Pulse,
     store::{NewKey, Seat, TestDb},
@@ -204,16 +209,18 @@ impl LlmProvider for OpenRouter {
 }
 
 /// The APIs of the services chat runs on without OpenRouter: Venice with one model it
-/// keeps private and one it passes on, Mistral and Z.ai.
+/// keeps private and one it passes on, Mistral and Z.ai. And xAI's, for Grok subscriptions.
 #[derive(Clone, Default)]
 struct Services {
     /// The completions asked of them.
     asked: Arc<Mutex<Vec<serde_json::Value>>>,
+    /// The sign-in each Grok completion came with: its token and the CLI's marker.
+    grok_asked: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 impl Services {
     /// Serves them on this machine and gives each one's base address.
-    async fn serve(&self) -> [(DirectService, String); 3] {
+    async fn serve(&self) -> ([(DirectService, String); 3], grok::Endpoints) {
         let venice = |id: &str, privacy: &str| {
             serde_json::json!({
                 "id": id,
@@ -249,7 +256,62 @@ impl Services {
         });
         let listing =
             |models: serde_json::Value| get(move || std::future::ready(Json(models.clone())));
+        // Approved by the second time it is asked about.
+        let polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let grok_token = post(move || {
+            let approved = polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) > 0;
+            std::future::ready(match approved {
+                true => (
+                    StatusCode::OK,
+                    Json(serde_json::json!({
+                        "access_token": "grok-access",
+                        "refresh_token": "grok-refresh",
+                        "expires_in": 21600,
+                    })),
+                ),
+                false => (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": "authorization_pending" })),
+                ),
+            })
+        });
+        let grok_asked = self.grok_asked.clone();
+        let grok_complete = post(move |headers: HeaderMap| {
+            let header = |name: &str| headers[name].to_str().unwrap().to_owned();
+            grok_asked
+                .lock()
+                .unwrap()
+                .push((header("authorization"), header("x-xai-token-auth")));
+            std::future::ready((
+                [("content-type", "text/event-stream")],
+                concat!(
+                    "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hello.\"}\n\n",
+                    "data: {\"type\":\"response.completed\",\"response\":{\"output\":[]}}\n\n",
+                ),
+            ))
+        });
+        let code = serde_json::json!({
+            "device_code": "device",
+            "user_code": "ABCD-1234",
+            "verification_uri_complete": "https://accounts.example/device?user_code=ABCD-1234",
+        });
+        let grok_models = serde_json::json!({ "data": [
+            { "id": "grok-test", "name": "Grok Test", "context_window": 256000 }
+        ]});
+
         let router = Router::new()
+            .route(
+                "/grok/device",
+                post(move || std::future::ready(Json(code.clone()))),
+            )
+            .route("/grok/token", grok_token)
+            .route(
+                "/grok/userinfo",
+                get(|| std::future::ready(Json(serde_json::json!({ "email": "sam@example.com" })))),
+            )
+            .route("/grok/revoke", post(|| std::future::ready(StatusCode::OK)))
+            .route("/grok/v1/models", listing(grok_models))
+            .route("/grok/v1/responses", grok_complete)
             .route("/api/v1/models", listing(venice))
             .route("/api/v1/chat/completions", complete.clone())
             .route("/v1/models", listing(mistral))
@@ -262,11 +324,20 @@ impl Services {
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, router).await });
 
-        [
+        let grok = grok::Endpoints {
+            device: format!("http://{address}/grok/device"),
+            token: format!("http://{address}/grok/token"),
+            revoke: format!("http://{address}/grok/revoke"),
+            userinfo: format!("http://{address}/grok/userinfo"),
+            inference: format!("http://{address}/grok/v1"),
+        };
+        let direct = [
             (DirectService::Venice, format!("http://{address}/api/v1")),
             (DirectService::Mistral, format!("http://{address}")),
             (DirectService::Zai, format!("http://{address}/api/paas/v4")),
-        ]
+        ];
+
+        (direct, grok)
     }
 }
 
@@ -309,7 +380,10 @@ impl Server {
             None,
         );
 
-        for (service, url) in services.serve().await {
+        let (direct, grok) = services.serve().await;
+        runtime = runtime.with_grok_endpoints(grok);
+
+        for (service, url) in direct {
             runtime = runtime.with_chat_url(service, url);
         }
 
@@ -1332,4 +1406,60 @@ async fn owner_toggles_provider_image_and_video_access_while_members_cannot() {
         .await
         .unwrap();
     assert_eq!(status.openrouter_images, Some(true));
+}
+
+#[tokio::test]
+async fn a_member_chats_on_their_own_grok_subscription() {
+    let server = Server::new().await;
+    let sam = server.join("Sam").await;
+
+    let start = StartProviderAuth {
+        provider: ModelProviderAuth::Grok,
+        redirect_uri: String::new(),
+    };
+    let started = sam.client.call(&start).await.unwrap();
+    assert_eq!(started.user_code.as_deref(), Some("ABCD-1234"));
+
+    // Not approved yet, then approved.
+    let finish = FinishProviderAuth {
+        provider: ModelProviderAuth::Grok,
+        code: String::new(),
+        state: started.state,
+        client_id: None,
+    };
+    let waiting = sam.client.call(&finish).await.unwrap();
+    assert_eq!(waiting.grok_connected, Some(false));
+    let connected = sam.client.call(&finish).await.unwrap();
+    assert_eq!(connected.grok_connected, Some(true));
+    assert_eq!(connected.grok_email.as_deref(), Some("sam@example.com"));
+    let admin = server.admin.call(&GetProviderAuth {}).await.unwrap();
+    assert_eq!(
+        admin.grok_connected,
+        Some(false),
+        "a sign-in is its owner's"
+    );
+
+    // Their unpicked chat runs on it, with their token and the CLI's headers.
+    assert_eq!(chat(&sam.client).await, None);
+    let asked = server.services.grok_asked.lock().unwrap().clone();
+    assert!(!asked.is_empty());
+    assert!(
+        asked
+            .iter()
+            .all(|(token, marker)| token == "Bearer grok-access" && marker == "xai-grok-cli"),
+        "{asked:?}"
+    );
+
+    // The saved sign-in opens again, as after a restart.
+    let seat = Seat::Member(sam.id.clone());
+    server.multi.set_grok(&seat, None, "");
+    server.app.load_saved_plans().await.unwrap();
+    assert_eq!(chat(&sam.client).await, None);
+
+    let disconnect = DisconnectProviderAuth {
+        provider: ModelProviderAuth::Grok,
+    };
+    let auth = sam.client.call(&disconnect).await.unwrap();
+    assert_eq!(auth.grok_connected, Some(false));
+    assert!(chat(&sam.client).await.is_some());
 }

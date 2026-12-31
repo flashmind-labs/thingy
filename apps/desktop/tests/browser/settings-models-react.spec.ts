@@ -74,6 +74,8 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
     direct_chat_off: [],
     images_off: [],
     video_off: [],
+    grok_connected: false,
+    grok_email: null,
   };
   const disconnectedAuth = { ...providerAuth, needs_setup: true, openrouter_connected: false, openrouter_source: "none", embeddings_enabled: false };
   const serverKeys = {
@@ -112,6 +114,7 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
     owner_model_choices: choices,
     provider_auth: providerAuth,
     disconnect_provider_auth: disconnectedAuth,
+    connect_provider_auth: { ...disconnectedAuth, grok_connected: true, grok_email: "sam@example.com" },
     set_direct_chat: { ...providerAuth, direct_chat_off: ["venice"] },
     set_provider_media: { ...providerAuth, direct_chat_off: ["venice"], images_off: ["venice"] },
     server_keys: serverKeys,
@@ -123,7 +126,7 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
   await expect(sheet.getByRole("group", { name: "Chat", exact: true })).toBeVisible();
   await expect(sheet.getByRole("group", { name: "Event triage", exact: true })).toBeVisible();
   await expect(sheet.getByRole("group", { name: "Routines", exact: true })).toHaveCount(0);
-  for (const [name, logo] of [["ChatGPT plan", "openai"], ["OpenRouter", "openrouter"], ["Firecrawl", "firecrawl"]] as const) {
+  for (const [name, logo] of [["ChatGPT plan", "openai"], ["Grok subscription", "xai"], ["OpenRouter", "openrouter"], ["Firecrawl", "firecrawl"]] as const) {
     await expect(sheet.getByRole("group", { name, exact: true }).locator(".dvendor svg")).toBeVisible();
     await expect(sheet.getByRole("group", { name, exact: true }).locator(".dvendor")).toHaveAttribute("data-logo", logo);
   }
@@ -142,6 +145,11 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
     window.__navigation.calls().filter(c => c.command === "disconnect_provider_auth").map(c => c.args),
   )).toEqual([{ provider: "open_router" }]);
   await expect(orRow.getByRole("button", { name: "Connect with OpenRouter" })).toBeVisible();
+
+  // A Grok subscription is connected like the ChatGPT plan.
+  const grok = sheet.getByRole("group", { name: "Grok subscription", exact: true });
+  await grok.getByRole("button", { name: "Continue with Grok" }).click();
+  await expect(grok).toContainText("Using Grok subscription (sam@example.com)");
 
   // Venice sits with the model providers, on the key its pictures and videos use.
   const venice = sheet.getByRole("group", { name: "Venice", exact: true });

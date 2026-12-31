@@ -12,6 +12,7 @@ use crate::{
         direct::DirectService,
         metering::billed_to,
         models::per_million,
+        provider::{CHATGPT_MODEL_PREFIX, GROK_MODEL_PREFIX, Plan},
     },
     cached::Cached,
     lock,
@@ -311,7 +312,7 @@ async fn fetch_decision_models() -> Option<Vec<ModelChoiceInfo>> {
 /// `:batch` variants, which answer late. The suggested ones first, fastest first, then
 /// the rest by name.
 pub(crate) fn model_choices(listed: &[ModelInfo]) -> Vec<ModelChoiceInfo> {
-    let chatgpt = |id: &str| id.starts_with("openai:");
+    let plan = |id: &str| id.starts_with(CHATGPT_MODEL_PREFIX) || id.starts_with(GROK_MODEL_PREFIX);
     let mut choices: Vec<ModelChoiceInfo> = listed
         .iter()
         .filter(|info| {
@@ -327,17 +328,17 @@ pub(crate) fn model_choices(listed: &[ModelInfo]) -> Vec<ModelChoiceInfo> {
             output_price: per_million(info.pricing.completion),
             images: info.capabilities.images,
             audio: info.capabilities.audio,
-            suggested: recommended(&info.id).is_some() || chatgpt(&info.id),
+            suggested: recommended(&info.id).is_some() || plan(&info.id),
             first_token_ms: recommended(&info.id)
                 .map(|(_, recommended)| recommended.first_token_ms),
             reasoning: Some(info.capabilities.reasoning),
         })
         .collect();
 
-    // ChatGPT's own models come first, in the order it lists them.
+    // A plan's own models come first, in the order it lists them.
     choices.sort_by_cached_key(|choice| {
         let rank = recommended(&choice.id).map(|(at, _)| at);
-        (!chatgpt(&choice.id)).then(|| ranked(rank, choice))
+        (!plan(&choice.id)).then(|| ranked(rank, choice))
     });
     choices
 }
@@ -365,8 +366,7 @@ pub(crate) fn probe_failure(model: &Model, error: &str) -> String {
         let said = provider_message(error).unwrap_or_default();
         let vendor = match DirectService::of(model) {
             Some(service) => service.name(),
-            None if model.provider == Provider::OpenAi => "ChatGPT",
-            None => "OpenRouter",
+            None => Plan::of(model).map_or("OpenRouter", Plan::name),
         };
         format!("{vendor} said \"{}\"", said.trim_end_matches('.'))
     };
@@ -424,9 +424,9 @@ pub(crate) fn display_model_id(model: &Model) -> String {
         return service.model_id(model.name());
     }
 
-    match model.provider {
-        Provider::OpenAi => format!("openai:{}", model.name()),
-        _ => model.name().to_owned(),
+    match Plan::of(model) {
+        Some(plan) => format!("{}{}", plan.model_prefix(), model.name()),
+        None => model.name().to_owned(),
     }
 }
 
@@ -437,15 +437,24 @@ pub(crate) fn display_model_id(model: &Model) -> String {
 pub(crate) fn openrouter_model(id: &str) -> Result<Model, ApiError> {
     let id = id.trim();
 
-    if let Some(slug) = id.strip_prefix("openai:") {
+    let plan = [Plan::ChatGpt, Plan::Grok]
+        .into_iter()
+        .find_map(|plan| Some((plan, id.strip_prefix(plan.model_prefix())?)));
+
+    if let Some((plan, slug)) = plan {
+        let example = match plan {
+            Plan::ChatGpt => ", such as openai:gpt-6.2-sol",
+            Plan::Grok => ", such as grok:grok-4.7",
+        };
         if slug.is_empty() || slug.len() > 200 || slug.contains(char::is_whitespace) {
             return Err(ApiError::bad_request(format!(
-                "\"{id}\" is not a valid ChatGPT model id, such as openai:gpt-6.2-sol"
+                "\"{id}\" is not a valid {} model id{example}",
+                plan.name()
             )));
         }
 
-        return format!("openai:{slug}").parse().map_err(|_| {
-            ApiError::bad_request(format!("\"{id}\" is not a valid ChatGPT model id"))
+        return id.parse().map_err(|_| {
+            ApiError::bad_request(format!("\"{id}\" is not a valid {} model id", plan.name()))
         });
     }
 
@@ -639,11 +648,11 @@ impl App {
     /// defaults automatically fall back to the first available ChatGPT model.
     pub(crate) fn model_without_pick(&self, user: &str, kind: TurnKind) -> Model {
         let configured = self.config_model(kind);
-        if self.chatgpt_only(user)
-            && configured.provider != Provider::OpenAi
-            && let Some(chatgpt) = self.chatgpt_default_model(user)
+        if self.plan_only(user)
+            && (Plan::of(&configured).is_none() || !self.provider_supports(user, &configured))
+            && let Some(own) = self.plan_default_model(user)
         {
-            return chatgpt;
+            return own;
         }
         configured
     }
@@ -806,8 +815,8 @@ impl App {
                 } else {
                     service.not_connected()
                 }
-            } else if model.provider == Provider::OpenAi {
-                "ChatGPT is not connected. Connect ChatGPT in Settings > Models first."
+            } else if let Some(plan) = Plan::of(model) {
+                plan.not_connected()
             } else if user.is_member() {
                 "This server does not share OpenRouter. Pick a ChatGPT model."
             } else if kept_off {
@@ -833,9 +842,10 @@ impl App {
             return Ok(());
         }
 
-        if model.provider == Provider::OpenAi {
+        if let Some(plan) = Plan::of(model) {
             return Err(ApiError::bad_request(format!(
-                "Your ChatGPT account does not list model \"{}\".",
+                "Your {} account does not list model \"{}\".",
+                plan.name(),
                 model.name()
             )));
         }

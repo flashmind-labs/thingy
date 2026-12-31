@@ -1,10 +1,10 @@
 //! OpenAI Sign in with ChatGPT (SIWC) OAuth flow, JWKS ID-token verification,
 //! serialized refresh-token rotation, and revocation.
 
-use super::{Pkce, validate_loopback_redirect};
+use super::{Pkce, SharedRefresh, sealed_for, validate_loopback_redirect};
 use crate::{
     account::credentials::{CredentialKey, ServerAuthOwner},
-    lock, read,
+    read,
     store::{Seat, Store},
     write,
 };
@@ -12,19 +12,13 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use async_trait::async_trait;
 use chrono::Utc;
 use flashmind::llm::responses::AccessTokenSource;
-use futures::{
-    FutureExt,
-    future::{BoxFuture, Shared},
-};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
 use reqwest::Client;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
-use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
-use tokio::task::AbortHandle;
 use url::Url;
 
 pub const AUTHORIZE_URL: &str = "https://auth.openai.com/api/accounts/authorize";
@@ -503,19 +497,11 @@ pub async fn save_auth(
     let json = serde_json::to_string(&payload).context("serializing ChatGPT auth")?;
     let sealed = key.seal_server_auth(
         &ServerAuthOwner {
-            provider: &sealed_for(seat),
+            provider: &sealed_for(AUTH_PROVIDER_KEY, seat),
         },
         &SecretString::from(json),
     )?;
     store.set_chatgpt_auth_sealed(seat, Some(&sealed), by).await
-}
-
-/// What a sign-in is sealed for, so one saved for a person never opens for another.
-fn sealed_for(seat: &Seat) -> Cow<'static, str> {
-    match seat {
-        Seat::Admin => AUTH_PROVIDER_KEY.into(),
-        Seat::Member(user) => format!("{AUTH_PROVIDER_KEY}:{user}").into(),
-    }
 }
 
 /// Loads and unseals the ChatGPT auth stored for `seat`.
@@ -529,7 +515,7 @@ pub async fn load_auth(
     };
     let plain = key.open_server_auth(
         &ServerAuthOwner {
-            provider: &sealed_for(seat),
+            provider: &sealed_for(AUTH_PROVIDER_KEY, seat),
         },
         &sealed,
     )?;
@@ -556,34 +542,7 @@ pub async fn clear_auth(store: &Store, seat: &Seat, by: &str) -> Result<()> {
 /// Thread-safe, refresh-serialized ChatGPT bearer token source backed by Postgres.
 pub struct ChatGptTokens {
     session: Arc<Session>,
-    /// The refresh under way, which every caller shares: a refresh token works once.
-    refreshing: Mutex<Option<Refresh>>,
-}
-
-#[derive(Clone)]
-struct Refresh {
-    /// Says whether it still runs, also when nobody waited for it.
-    task: AbortHandle,
-    token: Shared<BoxFuture<'static, Result<SecretString, String>>>,
-}
-
-impl Refresh {
-    /// Starts one in a task of its own, so the new tokens are kept also when the caller is gone.
-    fn start(session: Arc<Session>) -> Self {
-        let refresh = tokio::spawn(session.refresh());
-        let task = refresh.abort_handle();
-        let token = async move {
-            match refresh.await {
-                Ok(token) => token.map_err(|error| error.to_string()),
-                Err(error) => Err(error.to_string()),
-            }
-        };
-
-        Self {
-            task,
-            token: token.boxed().shared(),
-        }
-    }
+    refreshing: SharedRefresh,
 }
 
 struct Session {
@@ -626,7 +585,7 @@ impl ChatGptTokens {
                 client,
                 endpoints,
             }),
-            refreshing: Mutex::default(),
+            refreshing: SharedRefresh::default(),
         }
     }
 
@@ -656,12 +615,7 @@ impl ChatGptTokens {
     /// Snapshot needed to revoke the refresh token on sign-out. Waits for a refresh under way,
     /// which replaces that token.
     pub async fn revocation_material(&self) -> (String, SecretString) {
-        let refreshing = lock(&self.refreshing).clone();
-
-        if let Some(refreshing) = refreshing {
-            // A failed one leaves the token as it was.
-            let _ = refreshing.token.await;
-        }
+        self.refreshing.settle().await;
 
         let auth = read(&self.session.auth);
         (auth.client_id.clone(), auth.refresh_token.clone())
@@ -680,27 +634,8 @@ pub struct ChatGptAccount {
 #[async_trait]
 impl AccessTokenSource for ChatGptTokens {
     async fn access_token(&self) -> Result<SecretString> {
-        if let Some(token) = self.fresh_token() {
-            return Ok(token);
-        }
-
-        let refreshing = {
-            let mut refreshing = lock(&self.refreshing);
-
-            match refreshing.as_ref().filter(|now| !now.task.is_finished()) {
-                Some(now) => now.clone(),
-                None => {
-                    // One that ended since the check above may have refreshed it.
-                    if let Some(token) = self.fresh_token() {
-                        return Ok(token);
-                    }
-
-                    let refresh = Refresh::start(self.session.clone());
-                    refreshing.insert(refresh).clone()
-                }
-            }
-        };
-        refreshing.token.await.map_err(anyhow::Error::msg)
+        let refresh = || self.session.clone().refresh();
+        self.refreshing.token(|| self.fresh_token(), refresh).await
     }
 }
 

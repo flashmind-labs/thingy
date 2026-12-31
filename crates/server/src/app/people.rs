@@ -194,7 +194,7 @@ impl App {
 
     async fn sharing_changed(&self, member: &Arc<User>, shared_use: SharedUse, shared: bool) {
         match shared_use {
-            SharedUse::ChatModels => self.refresh_chatgpt_default_model(member.id()).await,
+            SharedUse::ChatModels => self.refresh_plan_default_model(member.id()).await,
             // What was written while it was off gets its vectors now.
             SharedUse::MemorySearch if shared => {
                 let member = member.clone();
@@ -240,7 +240,7 @@ impl App {
 
         self.shares.let_go(&shares);
 
-        self.unload_chatgpt(id);
+        self.unload_plans(id);
         let member = crate::lock(&self.users).remove(id);
 
         if let Some(member) = member {

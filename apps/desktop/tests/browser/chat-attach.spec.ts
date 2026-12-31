@@ -368,6 +368,8 @@ test("self-contained image editor keeps New chat layout steady and supports mode
       embeddings_enabled: false,
       openrouter_chat: true,
       can_connect_chatgpt: true,
+      grok_connected: null,
+      grok_email: null,
     },
     server_keys: {
       can_change: true,
@@ -899,6 +901,8 @@ test("iterative image editing displays every generated picture card with hold-to
       embeddings_enabled: false,
       openrouter_chat: true,
       can_connect_chatgpt: true,
+      grok_connected: null,
+      grok_email: null,
     },
     server_keys: {
       can_change: true,

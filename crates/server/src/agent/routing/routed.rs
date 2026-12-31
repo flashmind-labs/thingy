@@ -7,11 +7,12 @@ use crate::{
         direct::DirectService,
         forward::forward_llm,
         metering::{billed_user, current_work, with_work},
+        provider::Plan,
     },
     store::Store,
 };
 use flashmind::types::{
-    CompletionRequest, CompletionStream, LlmProvider, ModelInfo, Provider, ProviderPreferences,
+    CompletionRequest, CompletionStream, LlmProvider, ModelInfo, ProviderPreferences,
 };
 use futures::StreamExt;
 use std::sync::Arc;
@@ -47,7 +48,7 @@ forward_llm!(Routed {
         let work = current_work();
 
         Box::pin(async_stream::stream! {
-            if request.model.provider == Provider::OpenAi || DirectService::of(&request.model).is_some() {
+            if Plan::of(&request.model).is_some() || DirectService::of(&request.model).is_some() {
                 request.provider_preferences = None;
             } else {
                 request.provider_preferences = resolve(

@@ -26,6 +26,7 @@ const SPEECH_VOICE: &str = "speech_voice";
 const CHATGPT_HOST_ID: &str = "chatgpt_host_id";
 /// The `server_settings` key for the sealed ChatGPT OAuth credentials JSON.
 const CHATGPT_AUTH: &str = "chatgpt_auth";
+const GROK_AUTH: &str = "grok_auth";
 /// The `server_settings` key for the sealed OpenRouter OAuth API key.
 const OPENROUTER_KEY: &str = "openrouter_key";
 /// The `server_settings` key of what publishing on Cloudflare made, sealed.
@@ -336,6 +337,23 @@ impl Store {
     ) -> Result<()> {
         let encoded = sealed.map(|bytes| BASE64.encode(bytes));
         self.set_seat_setting(seat, CHATGPT_AUTH, encoded.as_deref(), by)
+            .await
+    }
+
+    /// The sealed Grok sign-in of `seat`, if stored.
+    pub async fn grok_auth_sealed(&self, seat: &Seat) -> Result<Option<Vec<u8>>> {
+        sealed_bytes(GROK_AUTH, self.seat_setting(seat, GROK_AUTH).await?)
+    }
+
+    /// Stores or clears the sealed Grok sign-in of `seat`.
+    pub async fn set_grok_auth_sealed(
+        &self,
+        seat: &Seat,
+        sealed: Option<&[u8]>,
+        by: &str,
+    ) -> Result<()> {
+        let encoded = sealed.map(|bytes| BASE64.encode(bytes));
+        self.set_seat_setting(seat, GROK_AUTH, encoded.as_deref(), by)
             .await
     }
 

@@ -47,8 +47,10 @@ export function ProviderAccounts(p: {
   const [expanded, setExpanded] = useState<ModelProviderAuth | null>(null);
   const chatgptLabel = [s.chatgpt_email, s.chatgpt_plan ? `${s.chatgpt_plan} plan` : null].filter(Boolean).join(" · ");
 
-  // Without ChatGPT nothing could answer with OpenRouter off.
-  const needsChatGpt = !s.chatgpt_connected && s.openrouter_chat === true;
+  // A server from before Grok says nothing of it.
+  const hasGrok = typeof s.grok_connected === "boolean";
+  // Without a plan of one's own nothing could answer with OpenRouter off.
+  const needsChatGpt = !s.chatgpt_connected && !s.grok_connected && s.openrouter_chat === true;
   const openRouterSwitches = s.can_change && s.openrouter_connected ? <>
     {s.openrouter_chat !== null && (
       <ModalitySwitch provider="OpenRouter" modality="chat" label="Allow for chat" id="openrouter-chat" allowed={s.openrouter_chat}
@@ -87,6 +89,12 @@ export function ProviderAccounts(p: {
     {p.error && <div className="derr djob-note" role="alert">{p.error}</div>}
   </>;
 
+  const grokLine = s.grok_connected ? `Using Grok subscription${s.grok_email ? ` (${s.grok_email})` : ""}` : "Not connected";
+  const grokAbout = "Use models included in your Grok subscription";
+  const grokButton = (quiet: string) => s.grok_connected
+    ? <button type="button" className="dbtn quiet small" id="grok-disconnect" disabled={p.busy !== null} onClick={() => p.disconnect("grok")}>{p.busy === "grok" ? "Disconnecting…" : "Disconnect"}</button>
+    : <button type="button" className={`dbtn small ${quiet}`} id="grok-connect" disabled={p.busy !== null} onClick={() => p.connect("grok")}>{p.busy === "grok" ? "Waiting for browser…" : "Continue with Grok"}</button>;
+
   if (MOBILE) {
     const toggle = (id: ModelProviderAuth) => setExpanded(cur => cur === id ? null : id);
     return <>
@@ -114,6 +122,23 @@ export function ProviderAccounts(p: {
             </div>}
           </div>}
         </div>
+
+        {hasGrok && <div className="dprovider-m" role="group" aria-label="Grok subscription">
+          <button type="button" className="dprovider-mhead" aria-expanded={expanded === "grok"} onClick={() => toggle("grok")}>
+            <Logo logo="xai" />
+            <span className="dprovider-mname">Grok</span>
+            <span className={`dprovider-mpill${s.grok_connected ? " on" : ""}`}>
+              <span className="dprovider-mdot" />
+              {s.grok_connected ? (s.grok_email ?? "Connected") : "Not connected"}
+            </span>
+            <svg className={`dprovider-mchev${expanded === "grok" ? " open" : ""}`} width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6" /></svg>
+          </button>
+          {expanded === "grok" && <div className="dprovider-mbody">
+            <div className="djob-about">{grokAbout}</div>
+            {s.grok_connected && <div className="djob-h">{grokLine}</div>}
+            {canConnect(s, "grok") && <div className="dprovider-macts">{grokButton("pri")}</div>}
+          </div>}
+        </div>}
 
         <div className="dprovider-m" role="group" aria-label="OpenRouter">
           <button type="button" className="dprovider-mhead" aria-expanded={expanded === "open_router"} onClick={() => toggle("open_router")}>
@@ -164,6 +189,16 @@ export function ProviderAccounts(p: {
             : <button type="button" className="dbtn small" id="chatgpt-connect" disabled={p.busy !== null} onClick={() => p.connect("chat_gpt")}>{p.busy === "chat_gpt" ? "Waiting for browser…" : "Continue with ChatGPT"}</button>}
         </div>}
       </div>
+
+      {hasGrok && <div className="dprovider" role="group" aria-label="Grok subscription">
+        <Logo logo="xai" />
+        <div className="djob-text">
+          <div className="djob-k">Grok</div>
+          <div className="djob-about">{grokAbout}</div>
+          <div className="djob-h">{grokLine}</div>
+        </div>
+        {canConnect(s, "grok") && <div className="dprovider-actions">{grokButton("")}</div>}
+      </div>}
 
       <div className="dprovider" role="group" aria-label="OpenRouter">
         <Logo logo="openrouter" />

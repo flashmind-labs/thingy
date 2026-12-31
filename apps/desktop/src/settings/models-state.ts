@@ -111,7 +111,7 @@ export function jobModelsKey(models: OwnerModels): string {
 }
 
 /// Which OAuth model provider to connect or disconnect (ModelProviderAuth).
-export type ModelProviderAuth = "chat_gpt" | "open_router";
+export type ModelProviderAuth = "chat_gpt" | "grok" | "open_router";
 
 /// Where the server's OpenRouter API key came from (OpenRouterAuthSource).
 export type OpenRouterAuthSource = "none" | "oauth" | "config" | "unknown";
@@ -145,6 +145,10 @@ export interface ProviderAuthStatus {
   /// Whether the user may connect their own ChatGPT; false from an older server, where only
   /// `can_change` says it.
   can_connect_chatgpt: boolean;
+  /// Whether the user's Grok subscription is connected; null from an older server, which
+  /// has none.
+  grok_connected: boolean | null;
+  grok_email: string | null;
 }
 
 /// The services chat runs on with the server's own key, without OpenRouter. Their model
@@ -166,9 +170,9 @@ export function directChats(status: ProviderAuthStatus): readonly DirectChatServ
   return status.direct_chat ?? [];
 }
 
-/// Everyone connects their own ChatGPT; OpenRouter is the server's.
+/// Everyone connects their own plans; OpenRouter is the server's.
 export const canConnect = (status: ProviderAuthStatus, provider: ModelProviderAuth) =>
-  status.can_change || (provider === "chat_gpt" && status.can_connect_chatgpt);
+  status.can_change || (provider !== "open_router" && status.can_connect_chatgpt);
 
 /// Optional server API key managed from Settings > Thingy server (ServerServiceKey).
 export type ServerServiceKey = "firecrawl" | "eleven_labs" | "mistral" | "open_ai" | "google" | "fal" | "venice" | "kling" | "zai" | "meshy";
@@ -303,6 +307,17 @@ export function isChatGptModel(id: string): boolean {
   return id.startsWith("openai:");
 }
 
+/// Whether `id` is a Grok subscription model (`grok:<model>`).
+export function isGrokModel(id: string): boolean {
+  return id.startsWith("grok:");
+}
+
+/// Which of the user's own plans serves `id`, if one does.
+export function planOf(id: string): "ChatGPT" | "Grok" | null {
+  if (isChatGptModel(id)) return "ChatGPT";
+  return isGrokModel(id) ? "Grok" : null;
+}
+
 /// Whether `id` is a decision model on the server's own Google key (`google:<model>`).
 export function isGoogleKeyModel(id: string): boolean {
   return id.startsWith("google:");
@@ -311,7 +326,8 @@ export function isGoogleKeyModel(id: string): boolean {
 /// Who serves `id`: the connected ChatGPT plan for `openai:` ids, the server's Google
 /// key for `google:` ones, a direct service for its own, else OpenRouter.
 export function providerLabel(id: string): string {
-  if (isChatGptModel(id)) return "ChatGPT";
+  const plan = planOf(id);
+  if (plan) return plan;
   if (isGoogleKeyModel(id)) return "Google";
   return directServiceOf(id)?.name ?? "OpenRouter";
 }
@@ -328,6 +344,7 @@ export function typedModel(text: string, allowDecision = false): TypedModel {
     if (!slug || /\s/.test(slug)) return { ok: false, error: `"${raw}" is not a valid ChatGPT model id, such as openai:gpt-6.2-sol.` };
     return { ok: true, id: raw };
   }
+  if (!allowDecision && isGrokModel(raw) && /^grok:[^\s,]+$/.test(raw)) return { ok: true, id: raw };
   if (!allowDecision && directServiceOf(raw) && /^[a-z]+:[^\s,]+$/.test(raw)) return { ok: true, id: raw };
   if (allowDecision && /^google:[^\s/]+$/.test(raw)) return { ok: true, id: raw };
   const id = raw.replace(/^openrouter:/, "");
@@ -532,7 +549,7 @@ export function pricePair(model: ListedModel): string {
 }
 
 /// A group of a picker's models.
-export type ModelGroup = "ChatGPT plan" | "Google key" | "Recommended" | "All models";
+export type ModelGroup = "ChatGPT plan" | "Grok plan" | "Google key" | "Recommended" | "All models";
 
 /// The heading over `options[index]` when the list is not searched: "ChatGPT plan"
 /// over ChatGPT models, "Google key" over those on the server's own, "Recommended" over the first recommended OpenRouter model,
@@ -541,7 +558,8 @@ export function groupHeading(options: readonly PickerOption[], index: number, qu
   const option = options[index];
   if (query.trim() || option?.kind !== "listed") return null;
   const groupOf = (m: ListedModel): ModelGroup => {
-    if (isChatGptModel(m.id)) return "ChatGPT plan";
+    const plan = planOf(m.id);
+    if (plan) return `${plan} plan`;
     if (isGoogleKeyModel(m.id)) return "Google key";
     return m.suggested ? "Recommended" : "All models";
   };
@@ -559,6 +577,7 @@ export function vendorOf(id: string): string {
   const direct = directServiceOf(rest);
   if (direct) return direct.service;
   if (isChatGptModel(rest)) return "openai";
+  if (isGrokModel(rest)) return "xai";
   if (isGoogleKeyModel(rest)) return "google";
   return rest.replace(/^~/, "").split("/")[0] ?? rest;
 }
@@ -628,7 +647,7 @@ export function jobThinking(models: OwnerModels, use: ModelUse): JobThinking {
 export function takesThinking(model: ListedModel, level: ThinkingLevel): boolean {
   if (level === "off") return true;
   if (model.reasoning === false) return false;
-  return level !== "minimal" || !isChatGptModel(model.id);
+  return level !== "minimal" || planOf(model.id) === null;
 }
 
 /// The label of `use`'s thinking button: the picked level, or the one it runs at with none.

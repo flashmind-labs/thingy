@@ -140,7 +140,7 @@ sample_values! {
         UsageSubject::Rest { count: 3 }
     ]
     AgentAction => [AgentAction::MemoryAdded, AgentAction::ChatTitled, AgentAction::Unknown]
-    ModelProviderAuth => [ModelProviderAuth::ChatGpt, ModelProviderAuth::OpenRouter, ModelProviderAuth::Unknown]
+    ModelProviderAuth => [ModelProviderAuth::ChatGpt, ModelProviderAuth::OpenRouter, ModelProviderAuth::Grok, ModelProviderAuth::Unknown]
     OpenRouterAuthSource => [OpenRouterAuthSource::None, OpenRouterAuthSource::Oauth, OpenRouterAuthSource::Config, OpenRouterAuthSource::Unknown]
     SharedUse => [SharedUse::WebSearch, SharedUse::Decisions, SharedUse::ChatModels, SharedUse::Unknown]
     ServerServiceKey => [ServerServiceKey::Firecrawl, ServerServiceKey::ElevenLabs, ServerServiceKey::Mistral, ServerServiceKey::OpenAi, ServerServiceKey::Fal, ServerServiceKey::Meshy, ServerServiceKey::Unknown]

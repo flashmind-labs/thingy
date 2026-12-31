@@ -1,18 +1,98 @@
-//! OAuth flows and credential storage for server-wide model providers:
-//! ChatGPT plan usage (OpenAI Sign in with ChatGPT) and OpenRouter PKCE.
+//! OAuth flows and credential storage for model providers: ChatGPT plan usage (OpenAI Sign
+//! in with ChatGPT), Grok subscriptions (device code) and OpenRouter PKCE.
 
 pub mod chatgpt;
+pub mod grok;
 pub mod loopback;
 pub mod openrouter;
 
 use crate::store::Seat;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chacha20poly1305::aead::Generate;
+use futures::{
+    FutureExt,
+    future::{BoxFuture, Shared},
+};
 use secrecy::{ExposeSecret, SecretString};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use tokio::task::AbortHandle;
+
+/// The refresh under way, which every caller shares: a refresh token works once.
+#[derive(Default)]
+pub(crate) struct SharedRefresh(Mutex<Option<Refresh>>);
+
+#[derive(Clone)]
+struct Refresh {
+    /// Says whether it still runs, also when nobody waited for it.
+    task: AbortHandle,
+    token: Shared<BoxFuture<'static, Result<SecretString, String>>>,
+}
+
+impl SharedRefresh {
+    /// The `fresh` token, else the one of the refresh under way, else of a new one that
+    /// `refresh` starts. It runs in a task of its own, so the new tokens are kept also
+    /// when the caller is gone.
+    pub(crate) async fn token<Refreshed>(
+        &self,
+        fresh: impl Fn() -> Option<SecretString>,
+        refresh: impl FnOnce() -> Refreshed,
+    ) -> anyhow::Result<SecretString>
+    where
+        Refreshed: Future<Output = anyhow::Result<SecretString>> + Send + 'static,
+    {
+        if let Some(token) = fresh() {
+            return Ok(token);
+        }
+
+        let token = {
+            let mut running = crate::lock(&self.0);
+
+            match running.as_ref().filter(|now| !now.task.is_finished()) {
+                Some(now) => now.token.clone(),
+                None => {
+                    // One that ended since the check above may have refreshed it.
+                    if let Some(token) = fresh() {
+                        return Ok(token);
+                    }
+
+                    let task = tokio::spawn(refresh());
+                    let abort = task.abort_handle();
+                    let token = async move {
+                        match task.await {
+                            Ok(token) => token.map_err(|error| error.to_string()),
+                            Err(error) => Err(error.to_string()),
+                        }
+                    };
+                    let token = token.boxed().shared();
+                    running.insert(Refresh { task: abort, token }).token.clone()
+                }
+            }
+        };
+        token.await.map_err(anyhow::Error::msg)
+    }
+
+    /// Waits for a refresh under way, which replaces the refresh token.
+    pub(crate) async fn settle(&self) {
+        let running = crate::lock(&self.0).clone();
+
+        if let Some(running) = running {
+            // A failed one leaves the token as it was.
+            let _ = running.token.await;
+        }
+    }
+}
+
+/// What a sign-in is sealed for, so one saved for a person never opens for another.
+pub(crate) fn sealed_for(provider: &'static str, seat: &Seat) -> Cow<'static, str> {
+    match seat {
+        Seat::Admin => provider.into(),
+        Seat::Member(user) => format!("{provider}:{user}").into(),
+    }
+}
 
 /// How long a desktop OAuth attempt waits for its callback before expiring.
 const PENDING_TTL: Duration = Duration::from_secs(10 * 60);
@@ -67,12 +147,20 @@ pub(crate) enum PendingFlow {
         created_at: Instant,
         verifier: SecretString,
     },
+    Grok {
+        /// Who started it, and the only one who may finish it.
+        seat: Seat,
+        created_at: Instant,
+        device_code: SecretString,
+    },
 }
 
 impl PendingFlow {
     fn created_at(&self) -> Instant {
         match self {
-            Self::ChatGpt { created_at, .. } | Self::OpenRouter { created_at, .. } => *created_at,
+            Self::ChatGpt { created_at, .. }
+            | Self::OpenRouter { created_at, .. }
+            | Self::Grok { created_at, .. } => *created_at,
         }
     }
 }
@@ -99,6 +187,23 @@ impl PendingFlows {
         }
 
         guard.insert(state, flow);
+    }
+
+    /// The device code of the Grok sign-in `seat` started, which stays until [`Self::take`]:
+    /// it is asked about until the person approves it.
+    pub(crate) fn grok_device_code(&self, state: &str, seat: &Seat) -> Option<SecretString> {
+        let mut guard = crate::lock(&self.flows);
+        let now = Instant::now();
+        guard.retain(|_, pending| now.duration_since(pending.created_at()) < PENDING_TTL);
+
+        match guard.get(state) {
+            Some(PendingFlow::Grok {
+                seat: owner,
+                device_code,
+                ..
+            }) if owner == seat => Some(device_code.clone()),
+            _ => None,
+        }
     }
 
     pub(crate) fn take(&self, state: &str) -> Option<PendingFlow> {

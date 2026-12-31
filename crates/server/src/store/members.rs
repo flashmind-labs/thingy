@@ -159,6 +159,7 @@ impl Store {
             "SELECT m.user_id, m.name, m.joined_at, m.removed_at,
                     COALESCE((SELECT SUM(c.cost) FROM model_calls c
                               WHERE c.user_id = m.user_id AND c.model NOT LIKE 'openai:%'
+                                AND c.model NOT LIKE 'grok:%'
                                 AND c.created_at > now() - interval '30 days'), 0)::float8 AS cost_usd
              FROM server_members m ORDER BY m.joined_at, m.user_id",
         )

@@ -7,6 +7,7 @@ use crate::{
     account::user::User,
     agent::{
         direct::DirectService,
+        provider::Plan,
         routing::{self, endpoints},
     },
     protocol::{
@@ -98,8 +99,7 @@ impl App {
         let mut routed: Vec<RoutedModel> = uses
             .into_iter()
             .filter(|(_, _, model, _)| {
-                model.provider != flashmind::types::Provider::OpenAi
-                    && DirectService::of(model).is_none()
+                Plan::of(model).is_none() && DirectService::of(model).is_none()
             })
             .map(|(purpose, label, model, tools)| RoutedModel {
                 purpose,

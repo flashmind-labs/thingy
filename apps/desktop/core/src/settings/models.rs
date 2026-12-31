@@ -26,6 +26,8 @@ use uuid::Uuid;
 const VOICE_SAMPLE: &str = "Hi, I'm Thingy. This is how I sound.";
 const OAUTH_CALLBACK_PATH: &str = "/auth/callback";
 const OAUTH_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// How often a sign-in with a code is asked about, as often as xAI allows.
+const DEVICE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 impl Thingy {
     /// The assistant's models; `None` from a server too old to say.
@@ -166,6 +168,11 @@ impl Thingy {
 
         open_url(&start.auth_url)?;
 
+        // A sign-in with a code has no redirect: ask until it was approved in the browser.
+        if start.user_code.is_some() {
+            return self.await_provider_approval(provider, start.state).await;
+        }
+
         let callback = tokio::time::timeout(
             OAUTH_TIMEOUT,
             wait_loopback_callback(listener, &start.state),
@@ -189,7 +196,41 @@ impl Thingy {
         )
     }
 
-    /// Disconnects a ChatGPT or OpenRouter OAuth provider on the server.
+    async fn await_provider_approval(
+        &self,
+        provider: ModelProviderAuth,
+        state: String,
+    ) -> Result<ProviderAuthStatus> {
+        let approved = async {
+            loop {
+                tokio::time::sleep(DEVICE_POLL_INTERVAL).await;
+                let status = owners(
+                    self.call(FinishProviderAuth {
+                        provider,
+                        code: String::new(),
+                        state: state.clone(),
+                        client_id: None,
+                    })
+                    .await,
+                    "connect model providers",
+                )?;
+
+                if status.grok_connected == Some(true) {
+                    return Ok(status);
+                }
+            }
+        };
+
+        tokio::time::timeout(OAUTH_TIMEOUT, approved)
+            .await
+            .map_err(|_| {
+                DesktopError::BadRequest(
+                    "Sign-in timed out waiting for approval in the browser. Try again.".to_owned(),
+                )
+            })?
+    }
+
+    /// Disconnects a ChatGPT, Grok or OpenRouter sign-in on the server.
     pub async fn disconnect_provider_auth(
         &self,
         provider: ModelProviderAuth,

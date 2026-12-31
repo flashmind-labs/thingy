@@ -949,6 +949,8 @@ wire_structs! {
 pub enum ModelProviderAuth {
     ChatGpt,
     OpenRouter,
+    /// A person's own Grok subscription.
+    Grok,
     #[serde(other)]
     Unknown,
 }
@@ -977,11 +979,11 @@ pub enum OpenRouterAuthSource {
 }
 
 wire_structs! {
-    /// Connected status of the server's ChatGPT and OpenRouter providers.
+    /// Connected status of the caller's own plans and the server's OpenRouter.
     pub struct ProviderAuthStatus {
         /// Only the server's owner may connect or disconnect providers.
         pub can_change: bool,
-        /// Neither ChatGPT nor OpenRouter is connected yet.
+        /// Neither a plan of the caller's own nor OpenRouter is connected yet.
         pub needs_setup: bool,
         /// Whether ChatGPT plan usage is connected via OAuth.
         pub chatgpt_connected: bool,
@@ -1028,12 +1030,23 @@ wire_structs! {
         /// `can_change` is about the server's OpenRouter.
         #[serde(default)]
         pub can_connect_chatgpt: bool,
+        /// Whether the caller's Grok subscription is connected. `None` from a server from
+        /// before Grok.
+        #[serde(default)]
+        pub grok_connected: Option<bool>,
+        /// Signed-in Grok account email, when available.
+        #[serde(default)]
+        pub grok_email: Option<String>,
     }
 
     /// The browser authorization URL and state for a desktop OAuth flow.
     pub struct ProviderAuthStart {
         pub auth_url: String,
         pub state: String,
+        /// The code to check on the sign-in page, for a sign-in with no redirect back to
+        /// the app: it then asks to finish until the status says it is connected.
+        #[serde(default)]
+        pub user_code: Option<String>,
     }
 
     /// A domain on the signed-in Cloudflare account.

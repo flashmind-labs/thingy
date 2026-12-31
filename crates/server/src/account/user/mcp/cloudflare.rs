@@ -32,7 +32,11 @@ impl User {
             .await
             .map_err(internal("start the Cloudflare sign-in"))?;
         let state = state_of(&auth_url).ok_or(ApiError::Internal {})?;
-        Ok(ProviderAuthStart { auth_url, state })
+        Ok(ProviderAuthStart {
+            auth_url,
+            state,
+            user_code: None,
+        })
     }
 
     /// Exchanges the redirect's code and connects.

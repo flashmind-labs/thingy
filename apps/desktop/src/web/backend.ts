@@ -174,10 +174,27 @@ async function connectProviderInBrowser(provider: string): Promise<unknown> {
     ? "http://127.0.0.1:1455/auth/callback"
     : `${window.location.origin}/auth/callback`;
 
-  const started = await client.call<{ auth_url: string; state: string }>("StartProviderAuth", {
+  const started = await client.call<{ auth_url: string; state: string; user_code: string | null }>("StartProviderAuth", {
     provider,
     redirect_uri: redirectUri,
   });
+
+  // A sign-in with a code has no redirect: ask until it was approved in the opened tab.
+  if (started.user_code) {
+    window.open(started.auth_url, "_blank", "noopener,noreferrer");
+    const deadline = Date.now() + 10 * 60_000;
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 5000));
+      const status = await client.call<{ grok_connected: boolean | null }>("FinishProviderAuth", {
+        provider,
+        code: "",
+        state: started.state,
+        client_id: null,
+      });
+      if (status.grok_connected) return status;
+    }
+    throw new Error("Sign-in timed out waiting for approval. Try again.");
+  }
 
   if (needsPasteFallback) {
     window.open(started.auth_url, "_blank", "noopener,noreferrer");
