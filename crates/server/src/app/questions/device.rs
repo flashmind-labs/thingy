@@ -53,9 +53,25 @@ impl App {
         ask(&self.device_queries, &live, query, timeout_secs).await
     }
 
+    /// Marks chat `session_id` unread before a card there asks `user`. A failure
+    /// is logged and the card still asks.
+    pub(super) async fn surface_question(&self, user: &str, chat: &str) {
+        let Some(user) = self.user(user) else {
+            return;
+        };
+        let Ok(chat) = Uuid::parse_str(chat) else {
+            return;
+        };
+
+        if let Err(error) = user.surface_session(chat).await {
+            log::warn!("unable to mark a waiting chat unread: {error:#}; chat={chat}");
+        }
+    }
+
     /// Shows the call the run stopped on as a card and notification; the answer starts a new run.
-    pub(crate) fn park(&self, user: &User, run: &Run, live: &LiveRun, parked: Parked) {
+    pub(crate) async fn park(&self, user: &User, run: &Run, live: &LiveRun, parked: Parked) {
         let Parked { card, approval, .. } = parked;
+        self.surface_question(user.id(), &run.session_id).await;
         live.push(RunEvent::DeviceQuery {
             query_id: card.clone(),
             query: DeviceQuery::Approve {

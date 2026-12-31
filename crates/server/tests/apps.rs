@@ -4537,6 +4537,12 @@ async fn the_agent_has_the_user_sign_in_to_its_browser() {
     };
     assert_eq!(question, "Sign in to Example in Thingy's browser.");
     assert!(offers("browser_sign_in"));
+    // The chat that waits on the user is unread while its card shows.
+    let listed = c.call(&ListSessions {}).await.unwrap();
+    assert!(
+        listed.iter().any(|s| s.id == chat.to_string() && s.unread),
+        "{listed:?}"
+    );
 
     // The user has the browser with no step of theirs, and hands it back when done.
     while watching.next().await.unwrap().expect("still watching")

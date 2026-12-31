@@ -1403,12 +1403,14 @@ impl AgentAsker {
             map: &turn.app.agents.asks,
             key: query_id.clone(),
         };
-        turn.app.park(
-            &turn.user,
-            &turn.run,
-            &turn.live,
-            Parked::new(query_id, approval),
-        );
+        turn.app
+            .park(
+                &turn.user,
+                &turn.run,
+                &turn.live,
+                Parked::new(query_id, approval),
+            )
+            .await;
 
         tokio::select! {
             answered = answered => answered.ok(),

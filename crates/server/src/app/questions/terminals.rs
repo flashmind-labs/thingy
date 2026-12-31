@@ -254,6 +254,8 @@ impl App {
 
         let body = secret_notice_body(prompt, &started.command);
 
+        self.surface_question(&owner.user, &owner.chat.to_string())
+            .await;
         live.push(RunEvent::DeviceQuery {
             query_id: query_id.clone(),
             query: DeviceQuery::Secret {

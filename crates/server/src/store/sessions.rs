@@ -17,6 +17,29 @@ use std::{
 };
 use uuid::Uuid;
 
+/// `Store::surface_session` inside `tx`; returns what the change bumped.
+pub(super) async fn surface_chat(
+    tx: &mut PgConnection,
+    chat: Uuid,
+    user: &str,
+) -> Result<Vec<Bumped>> {
+    let marked = sqlx::query(
+        "UPDATE chat_members SET unread = TRUE, archived = FALSE
+         WHERE chat_id = $1 AND user_id = $2 AND (NOT unread OR archived)",
+    )
+    .bind(chat)
+    .bind(user)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+
+    if marked == 0 {
+        return Ok(Vec::new());
+    }
+
+    log_chat(tx, chat, UpdateOp::Chat, Readers::User(user)).await
+}
+
 /// Which turns `Store::delete_turn` removes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnsToDelete {
@@ -996,6 +1019,15 @@ impl Store {
     /// Marks `chat` unread; `false` when the user has no such chat.
     pub(crate) async fn unread_session(&self, user: &UserKey, chat: Uuid) -> Result<bool> {
         self.mark_session(user, chat, true).await
+    }
+
+    /// Marks `chat` unread and unarchives it, as something in it waits for the user.
+    pub(crate) async fn surface_session(&self, user: &UserKey, chat: Uuid) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let bumped = surface_chat(&mut tx, chat, user.as_ref()).await?;
+        tx.commit().await?;
+        self.announce(&bumped);
+        Ok(())
     }
 
     async fn mark_session(&self, user: &UserKey, chat: Uuid, unread: bool) -> Result<bool> {

@@ -2339,7 +2339,7 @@ impl App {
         );
         // Asked only once the turn is saved, so the answer finds the open call.
         if let Some(parked) = parked {
-            self.park(user, run, live, parked);
+            self.park(user, run, live, parked).await;
         }
 
         live.push(RunEvent::RunFinished {

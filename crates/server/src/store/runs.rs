@@ -12,6 +12,7 @@ use super::{
         latest_turn, patch_turn,
     },
     pg_text,
+    sessions::surface_chat,
     updates::{Bumped, Readers, UpdateOp, log_chat, log_messages},
 };
 use crate::{
@@ -633,20 +634,7 @@ impl Store {
             .is_some_and(|turn| turn.bump && !turn.steps.is_empty());
 
         if replied && status != RunStatus::Cancelled {
-            let marked = sqlx::query(
-                "UPDATE chat_members SET unread = TRUE, archived = FALSE
-                 WHERE chat_id = $1 AND user_id = $2 AND (NOT unread OR archived)",
-            )
-            .bind(chat)
-            .bind(user.as_ref())
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
-
-            if marked > 0 {
-                let readers = Readers::User(user.as_ref());
-                bumped.extend(log_chat(&mut tx, chat, UpdateOp::Chat, readers).await?);
-            }
+            bumped.extend(surface_chat(&mut tx, chat, user.as_ref()).await?);
         }
 
         if let Some(prompt) = prompt {

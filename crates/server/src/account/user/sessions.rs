@@ -216,6 +216,13 @@ impl User {
         Ok(found)
     }
 
+    /// Marks a chat unread and unarchives it, as something in it waits for the user.
+    pub(crate) async fn surface_session(&self, session_id: Uuid) -> Result<()> {
+        self.store.surface_session(&self.key, session_id).await?;
+        self.changed("");
+        Ok(())
+    }
+
     /// Restores the chat of run `run_id` if it was archived.
     pub async fn restore_run_chat(&self, run_id: &str) -> Result<()> {
         self.store.restore_run_chat(&self.key, run_id).await?;

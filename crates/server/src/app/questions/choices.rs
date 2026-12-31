@@ -85,6 +85,7 @@ impl App {
             key: &query_id,
         };
 
+        self.surface_question(user, session_id).await;
         live.push(RunEvent::DeviceQuery {
             query_id: query_id.clone(),
             query: DeviceQuery::Choice { ask },
