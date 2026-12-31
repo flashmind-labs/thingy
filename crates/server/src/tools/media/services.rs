@@ -114,7 +114,13 @@ impl Service {
 
         match making {
             Making::Speech => only_speaks || matches!(self, Self::OpenRouter | Self::OpenAi),
-            _ => !only_speaks,
+            Making::Picture => !only_speaks,
+            // Z.ai only draws new pictures.
+            Making::Edit => !only_speaks && !matches!(self, Self::Zai),
+            // Neither OpenAI nor Z.ai has a video request to send.
+            Making::Video | Making::VideoFromPicture | Making::VideoFromPictures => {
+                !only_speaks && !matches!(self, Self::OpenAi | Self::Zai)
+            }
         }
     }
 

@@ -1331,3 +1331,30 @@ async fn kling_lists_video_models_and_waits_for_approval() {
     assert_eq!(field(&card, "Sends"), Some("2 pictures from this chat"));
     h.answer_card(chat, &query, DENY).await;
 }
+
+#[tokio::test]
+async fn openai_and_zai_keys_offer_pictures_but_no_video() {
+    let h = Harness::new().await;
+    for service in [ServerServiceKey::OpenAi, ServerServiceKey::Zai] {
+        h.client()
+            .call(&SetServerKey {
+                service,
+                api_key: Some(SecretText::new("example-service-token")),
+            })
+            .await
+            .unwrap();
+    }
+
+    h.model.script(&[], Then::Reply);
+    h.say(Uuid::new_v4(), "hello").await;
+
+    let requests = h.model.requests();
+    let chat_tools = requests
+        .iter()
+        .map(|request| &request.tools)
+        .find(|tools| tools.iter().any(|tool| tool.name == "chat_search"))
+        .expect("the chat's request");
+    let offered = |name: &str| chat_tools.iter().any(|tool| tool.name == name);
+    assert!(offered("image_gen"));
+    assert!(!offered("video_gen"));
+}
