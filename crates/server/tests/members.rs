@@ -113,7 +113,7 @@ impl LlmProvider for OpenRouter {
             message.role == Role::User && message.content == "Edit with a mask and markup"
         });
         let asked = request.messages.iter().rev().find_map(|message| {
-            let path = message.content.strip_prefix("read ")?;
+            let path = message.content.lines().last()?.strip_prefix("read ")?;
             (message.role == Role::User).then(|| path.to_owned())
         });
         let answer = request.messages.iter().rfind(|m| m.role == Role::Tool);
