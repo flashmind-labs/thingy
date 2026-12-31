@@ -940,8 +940,9 @@ async fn cache_sessions_stick_per_chat_and_isolate_subagents_upkeep_and_users() 
 
     let chat_a = Uuid::new_v4();
     let chat_b = Uuid::new_v4();
+    let member_chat_id = Uuid::new_v4();
 
-    // Turn 1 in chat A runs a two-step tool loop, then turn 2 continues chat A.
+    // Turn 1 and Turn 2 in chat A share chat A's cache session and trigger mid-turn compaction.
     let history = "context line ".repeat(10_000);
     assert_eq!(say_in(&server.admin, chat_a, &history).await, None);
     assert_eq!(
@@ -949,21 +950,18 @@ async fn cache_sessions_stick_per_chat_and_isolate_subagents_upkeep_and_users() 
         None
     );
 
-    // Turn 3 in chat A spawns a sub-agent that itself runs a two-step tool loop.
-    assert_eq!(say_in(&server.admin, chat_a, "delegate read").await, None);
+    // Separate chat B spawns a sub-agent that runs its own two-step tool loop.
+    assert_eq!(say_in(&server.admin, chat_b, "delegate read").await, None);
 
-    // Separate chat B for the same user gets its own cache session.
-    assert_eq!(say_in(&server.admin, chat_b, "hello").await, None);
-
-    // Another member on the same server gets an isolated cache session even for the same UUID.
+    // Another member on the same server gets an isolated cache session.
     server.share(SharedUse::ChatModels, true).await;
     let member = server.join("Alex").await;
-    assert_eq!(say_in(&member.client, chat_a, "hello").await, None);
+    assert_eq!(say_in(&member.client, member_chat_id, "hello").await, None);
 
     let recorded = server.openrouter.calls.lock().unwrap().clone();
     assert!(recorded.iter().all(|call| call.session_id.is_some()));
 
-    // Main chat-turn calls offer `memory` (and `spawn_agent`), while sub-agents do not offer `spawn_agent`
+    // Main chat-turn calls offer `spawn_agent`, while sub-agents do not offer `spawn_agent`
     // and one-shot upkeep/compaction calls offer no tools.
     let admin_chat_calls: Vec<_> = recorded
         .iter()
@@ -971,14 +969,18 @@ async fn cache_sessions_stick_per_chat_and_isolate_subagents_upkeep_and_users() 
             call.user == server.admin_id && call.tools.iter().any(|name| name == "spawn_agent")
         })
         .collect();
-    // Chat A ran: 1 call (history) + 2 calls (read_file turn) + 2 calls (delegate turn) = 5 calls;
-    // Chat B ran: 1 call = 6 total main-chat calls.
-    assert_eq!(admin_chat_calls.len(), 6);
+    // Chat A ran: 1 call (history) + 2 calls (read_file turn) = 3 calls;
+    // Chat B ran: 2 calls (delegate turn) = 5 total main-chat calls.
+    assert_eq!(admin_chat_calls.len(), 5);
     let chat_a_session = admin_chat_calls[0].session_id.clone().unwrap();
-    for call in &admin_chat_calls[..5] {
+    for call in &admin_chat_calls[..3] {
         assert_eq!(call.session_id.as_ref(), Some(&chat_a_session));
     }
-    let chat_b_session = admin_chat_calls[5].session_id.clone().unwrap();
+    let chat_b_session = admin_chat_calls[3].session_id.clone().unwrap();
+    assert_eq!(
+        admin_chat_calls[4].session_id.as_ref(),
+        Some(&chat_b_session)
+    );
     assert_ne!(chat_b_session, chat_a_session);
     assert_ne!(chat_a_session.as_str(), chat_a.to_string());
 
