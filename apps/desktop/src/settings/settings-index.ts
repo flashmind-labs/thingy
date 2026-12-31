@@ -74,7 +74,6 @@ export const SETTINGS: readonly SettingEntry[] = [
   row("models", "ChatGPT plan", ["openai account", "codex", "subscription"], ["ChatGPT plan", "Model providers"]),
   row("models", "OpenRouter", ["provider"], ["OpenRouter", "Model providers"]),
   row("models", "Use OpenRouter for chat", [], ["Use OpenRouter for chat", "OpenRouter"]),
-  ...[...SERVER_KEY_META, ...MEDIA_KEY_META].map(key => row("models", `${key.name} API key`, [key.about, `add ${key.name} API key`, "service api keys"], [key.name, "Service API keys"])),
   row("models", "Your own Firecrawl key", ["your own keys", "add your own API key"], ["Your own keys", "Firecrawl"]),
   ...MODEL_USES.map(job => row("models", `${job.title} model`, [`model for ${job.title}`, ...job.about ? [job.about] : []], [job.title, JOBS])),
   row("models", "Memory search", ["embedding model"], ["Memory search", JOBS]),
@@ -106,6 +105,7 @@ export const SETTINGS: readonly SettingEntry[] = [
   row("devices", "Your assistant", ["server address", "change server"]),
   row("devices", "This app's key", ["identity"]),
   row("devices", "Devices", ["phones", "computers", "remove device"]),
+  ...[...SERVER_KEY_META, ...MEDIA_KEY_META].map(key => row("devices", `${key.name} API key`, [key.about, `add ${key.name} API key`, "service api keys", "shared api keys"], [key.name, "Shared API keys"])),
   row("devices", "Sign out", ["log out", "sign in", "log in"], ["Sign out…", "Sign in"]),
   row("devices", "Unlink this computer", ["unlink this mac", "disconnect"], ["Unlink this computer", "Devices"]),
 ];

@@ -105,6 +105,7 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
     provider_auth: providerAuth,
     disconnect_provider_auth: disconnectedAuth,
     server_keys: serverKeys,
+    firecrawl_integration: { user_key: true, server_key: true, last4: "test" },
     set_server_key: savedKeys,
   });
   const sheet = await openSettings(page);
@@ -112,7 +113,7 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
   await expect(sheet.getByRole("group", { name: "Chat", exact: true })).toBeVisible();
   await expect(sheet.getByRole("group", { name: "Event triage", exact: true })).toBeVisible();
   await expect(sheet.getByRole("group", { name: "Routines", exact: true })).toHaveCount(0);
-  for (const [name, logo] of [["ChatGPT plan", "openai"], ["OpenRouter", "openrouter"], ["Firecrawl", "firecrawl"], ["Google AI", "gemini"], ["Kling", "kling"]] as const) {
+  for (const [name, logo] of [["ChatGPT plan", "openai"], ["OpenRouter", "openrouter"], ["Firecrawl", "firecrawl"]] as const) {
     await expect(sheet.getByRole("group", { name, exact: true }).locator(".dvendor svg")).toBeVisible();
     await expect(sheet.getByRole("group", { name, exact: true }).locator(".dvendor")).toHaveAttribute("data-logo", logo);
   }
@@ -126,7 +127,19 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
   )).toEqual([{ provider: "open_router" }]);
   await expect(orRow.getByRole("button", { name: "Connect with OpenRouter" })).toBeVisible();
 
-  // Service API keys section lets the owner add ElevenLabs key live.
+  await expect(sheet).toContainText("Your key ••••test");
+  await expect(sheet).not.toContainText("Shared API keys");
+  await sheet.getByRole("button", { name: "Thingy server", exact: true }).click();
+  await expect(sheet).toContainText("Shared API keys");
+  await expect(sheet).toContainText("Your chats use your personal key in Models");
+  if (shots) {
+    await sheet.getByRole("group", { name: "Firecrawl", exact: true }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${shots}/shared-keys-desktop.png` });
+  }
+  for (const [name, logo] of [["Firecrawl", "firecrawl"], ["Google AI", "gemini"], ["Kling", "kling"]] as const) {
+    await expect(sheet.getByRole("group", { name, exact: true }).locator(".dvendor svg")).toBeVisible();
+    await expect(sheet.getByRole("group", { name, exact: true }).locator(".dvendor")).toHaveAttribute("data-logo", logo);
+  }
   const elRow = sheet.locator(".dprovider", { hasText: "ElevenLabs" });
   await elRow.getByRole("button", { name: "Add key" }).click();
   await elRow.getByLabel("ElevenLabs API key").fill("xi-secret-test");
@@ -177,13 +190,21 @@ test.describe("mobile", () => {
     });
     await page.locator(".cc-menu-btn").click();
     const sheet = await openSettings(page);
+    await sheet.locator('[data-goto="devices"]').click();
+    const firecrawlHead = sheet.getByRole("group", { name: "Firecrawl" }).locator(".dprovider-mhead");
+    await expect(firecrawlHead).toBeVisible();
+    expect((await firecrawlHead.boundingBox())?.height).toBeLessThanOrEqual(42);
+    if (shots) {
+      await firecrawlHead.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${shots}/shared-keys-phone.png` });
+    }
+
+    await sheet.getByRole("button", { name: "Back to Settings" }).click();
     await sheet.locator('.dset-mrow[data-goto="models"]').click();
 
     const chatgptHead = sheet.getByRole("group", { name: "ChatGPT plan" }).locator(".dprovider-mhead");
-    const firecrawlHead = sheet.getByRole("group", { name: "Firecrawl" }).locator(".dprovider-mhead");
     const toggle = sheet.locator(".dproviders > .dtoggle");
     await expect(chatgptHead).toBeVisible();
-    await expect(firecrawlHead).toBeVisible();
     await expect(toggle).toBeVisible();
 
     const metrics = await page.evaluate(() => {

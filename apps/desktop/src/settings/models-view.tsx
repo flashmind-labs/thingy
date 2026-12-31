@@ -71,14 +71,6 @@ interface ModelsViewProps {
   disconnectProvider(provider: ModelProviderAuth): void;
   /// Lets chat models run on OpenRouter, or keeps them off it.
   allowOpenRouterChat(allowed: boolean): void;
-  /// Configurable server API keys (Firecrawl, ElevenLabs, Mistral, OpenAI, Google); null from an older server.
-  serverKeys: ServerKeysStatus | null;
-  /// Which server key save/remove call is in flight, if any.
-  serverKeyBusy: ServerServiceKey | null;
-  /// Last server key error, if any.
-  serverKeyError: string | null;
-  /// Saves or removes a server API key (null removes).
-  setServerKey(service: ServerServiceKey, apiKey: string | null): Promise<boolean>;
   /// Whose Firecrawl key the user's chats use; null from an older server.
   firecrawl: FirecrawlIntegration | null;
   firecrawlBusy: boolean;
@@ -96,7 +88,6 @@ export function ModelsView(p: ModelsViewProps) {
     <div className="dmuted dmodels-intro">Connect ChatGPT or OpenRouter, choose which model does each job, and control routing.</div>
     {!p.models.can_change && <div className="dmuted">Only the assistant's owner can change its models or providers.</div>}
     {p.providerAuth && <ProviderAccounts openUsage={url => void invoke("open_url", { url })} status={p.providerAuth} busy={p.providerAuthBusy} error={p.providerAuthError} connect={p.connectProvider} disconnect={p.disconnectProvider} allowChat={p.allowOpenRouterChat} />}
-    {p.serverKeys && (p.serverKeys.can_change || p.serverKeys.keys.length > 0) && <ServiceKeys status={p.serverKeys} busy={p.serverKeyBusy} error={p.serverKeyError} save={p.setServerKey} />}
     {p.firecrawl && <OwnFirecrawlKey info={p.firecrawl} busy={p.firecrawlBusy} error={p.firecrawlError} save={p.setFirecrawl} />}
     <h3 className="dsec-title">What each job uses</h3>
     <div className="djobs-box"><div className="djobs">
@@ -132,7 +123,8 @@ export function ModelsView(p: ModelsViewProps) {
 /// Connected model providers: ChatGPT plan usage (SIWC) and OpenRouter OAuth PKCE.
 
 /// Configurable server-wide API keys: search, voice, memory and media.
-function ServiceKeys(p: {
+export function ServiceKeys(p: {
+  personalFirecrawl: boolean;
   status: ServerKeysStatus;
   busy: ServerServiceKey | null;
   error: string | null;
@@ -141,7 +133,8 @@ function ServiceKeys(p: {
   const byService = new Map(p.status.keys.map(entry => [entry.service, entry]));
 
   return <>
-    <h3 className="dsec-title">Service API keys</h3>
+    <h3 className="dsec-title">Shared API keys</h3>
+    <div className="dmuted">These keys connect the server to paid services. Usage is billed to the account that owns each key.</div>
     <div className="dproviders">
       {[...SERVER_KEY_META, ...MEDIA_KEY_META.filter(meta => byService.has(meta.service))].map(meta => {
         const entry = byService.get(meta.service);
@@ -151,7 +144,8 @@ function ServiceKeys(p: {
           ? `${entry?.source === "config" ? "Connected via server config" : "Saved on server"}${suffix}`
           : "Not configured";
 
-        return <KeyRow key={meta.service} id={`key-${meta.service}`} name={meta.name} logo={meta.logo} label={`${meta.name} API key`} about={meta.about} line={line}
+        return <KeyRow key={meta.service} id={`key-${meta.service}`} name={meta.name} logo={meta.logo} label={`${meta.name} API key`} about={meta.about}
+          line={meta.service === "firecrawl" && p.personalFirecrawl ? `${line} · Your chats use your personal key in Models` : line}
           placeholder={meta.placeholder} guide={meta.guide} configured={configured} canChange={p.status.can_change}
           busy={p.busy === meta.service} locked={p.busy !== null} save={apiKey => p.save(meta.service, apiKey)} />;
       })}

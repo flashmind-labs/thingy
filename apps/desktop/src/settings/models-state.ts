@@ -138,7 +138,7 @@ export interface ProviderAuthStatus {
 export const canConnect = (status: ProviderAuthStatus, provider: ModelProviderAuth) =>
   status.can_change || (provider === "chat_gpt" && status.can_connect_chatgpt);
 
-/// Optional server API key managed from Settings > Models (ServerServiceKey).
+/// Optional server API key managed from Settings > Thingy server (ServerServiceKey).
 export type ServerServiceKey = "firecrawl" | "eleven_labs" | "mistral" | "open_ai" | "google" | "fal" | "venice" | "kling" | "zai" | "meshy";
 
 /// Where an active server API key came from (ServerKeySource).

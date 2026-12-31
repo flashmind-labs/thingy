@@ -10,7 +10,7 @@ import type { VoiceSaving } from "./voice-models-view.tsx";
 import { ComputerView, GeneralView, VoiceView } from "./general-view.tsx";
 import { parseRecallSensitivity, RECALL_SENSITIVITY_EVENT, type RecallSensitivity } from "../chat/memory-preview.tsx";
 import { AppearanceView } from "./local-view.tsx";
-import { ModelsView, type ModelNote, type ModelTesting } from "./models-view.tsx";
+import { ModelsView, ServiceKeys, type ModelNote, type ModelTesting } from "./models-view.tsx";
 import { settingOf, type FirecrawlIntegration, type JobThinking, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModelChoices, type OwnerModels, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
 import type { LanguageCode, SpeakingLanguages } from "./speaking-state.ts";
 import { downloadsLater, type PhoneDictation, type PhoneDictationSaving, type SpeechLanguage } from "./phone-dictation-state.ts";
@@ -773,6 +773,11 @@ function localView(kind: LocalView): ReactNode {
       refresh: () => void renderSettings(), invite: () => setAway("invite", renderInvitePhone),
       away: () => { if (SET.root) windowHooks?.settingsAway(null); show(null); },
       change: connectChange(),
+      children: SET.serverKeys && (SET.serverKeys.can_change || SET.serverKeys.keys.length > 0)
+        ? createElement(ServiceKeys, {
+          status: SET.serverKeys, busy: serverKeyBusy, error: serverKeyError, save: saveServerKey,
+          personalFirecrawl: SET.firecrawl?.user_key ?? false,
+        }) : null,
     }) : null;
     case "models": return SET.models ? createElement(ModelsView, {
       models: SET.models, choices: SET.modelChoices, decisionChoices: SET.decisionChoices, busy: modelsBusy, error: modelsError, testing: modelTesting,
@@ -788,8 +793,6 @@ function localView(kind: LocalView): ReactNode {
       connectProvider: (provider: ModelProviderAuth) => void runProviderAuth("connect_provider_auth", provider),
       disconnectProvider: (provider: ModelProviderAuth) => void runProviderAuth("disconnect_provider_auth", provider),
       allowOpenRouterChat: (allowed: boolean) => void changeProviders("open_router", "set_openrouter_chat", { allowed }),
-      serverKeys: SET.serverKeys, serverKeyBusy, serverKeyError,
-      setServerKey: (service: ServerServiceKey, apiKey: string | null) => saveServerKey(service, apiKey),
       firecrawl: SET.firecrawl, firecrawlBusy, firecrawlError, setFirecrawl: saveFirecrawl,
     }) : null;
     case "apps": return createElement(AppsOverview, { apps: A.apps, servers: A.servers, open: () => setAway("apps", renderApps) });
