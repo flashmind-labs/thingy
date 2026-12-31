@@ -10,7 +10,11 @@ import { closeViewer, drawViewer, fileKind, fileSize, GONE_PIC, loadPic, V, view
 import { useDialogRef } from "../ui/parts.ts";
 import { EMPTY_HIGHLIGHTS, type HighlightHistory } from "./image-edits-state.ts";
 import type { ModelCanvasConstraint } from "./image-edits-state.ts";
-import { ImageEditBar, ImageHighlightOverlay, IterationsStrip, nextVersionBadge, useLiveIterations, type EditFlightState } from "./image-edit-view.tsx";
+import {
+  CompareSplitIcon, ImageEditBar, ImageHighlightOverlay, IterationsStrip,
+  nextVersionBadge, useLiveIterations, type EditFlightState,
+} from "./image-edit-view.tsx";
+import { ImagePeekLayer, ImageWipeCurtain, useHoldToPeek } from "./image-wipe-curtain.tsx";
 
 export function ViewerImage({ picture }: { picture: ViewerPic }) {
   const file = picture.file;
@@ -63,8 +67,12 @@ export function Viewer({
   }, [at, live.activeIteration?.key]);
   useLayoutEffect(() => { if (!editing) close.current?.focus(); }, [at]);
 
-  const shownPic = comparing && live.compareIteration ? live.compareIteration.viewerPic : picture;
+  const compareTarget = live.compareIteration;
+  const peeking = useHoldToPeek(flight === null && compareTarget !== null);
+  const wipeActive = !editing && comparing && compareTarget !== null;
+  const peekOnly = !wipeActive && peeking && compareTarget !== null;
   const name = pictureName(picture);
+  const activeBadge = live.activeIteration?.badge ?? name;
   const versionPart = live.activeIteration && hasIterations
     ? `${live.activeIteration.badge} (${at + 1} of ${pictures.length})`
     : (many ? `${at + 1} of ${pictures.length}` : "");
@@ -75,7 +83,8 @@ export function Viewer({
   return <div ref={dialog} className="dover dviewer" id="viewer" role="dialog" aria-modal="true" aria-label={name} onKeyDown={event => {
     event.stopPropagation();
     if (event.key === "Tab") {
-      const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")], index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      const buttons = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), [role="slider"]')];
+      const index = buttons.indexOf(document.activeElement as HTMLElement);
       event.preventDefault(); buttons[(index + (event.shiftKey ? -1 : 1) + buttons.length) % buttons.length]?.focus();
     } else if (!editing) {
       if (event.key === "ArrowLeft" && at > 0) { event.preventDefault(); live.selectIndex(at - 1); }
@@ -85,6 +94,22 @@ export function Viewer({
   }}>
     <div className="vt">
       <span className="tt"><b>{name}</b><small>{about}</small></span>
+      {compareTarget && <button
+        type="button"
+        className="cc-beside-act"
+        data-v="wipe"
+        aria-label="Before and after wipe"
+        title={comparing
+          ? `Exit before/after wipe (${compareTarget.badge})`
+          : `Before/after wipe with ${compareTarget.badge} (hold \\ to peek)`}
+        aria-pressed={comparing}
+        disabled={flight !== null}
+        onClick={() => {
+          const next = !comparing;
+          if (next) setEditing(false);
+          setComparing(next);
+        }}
+      ><CompareSplitIcon /></button>}
       <button type="button" className="cc-beside-act" data-v="edit" aria-label="Edit picture" title="Edit picture" aria-pressed={editing} onClick={() => { setComparing(false); setEditing(on => !on); }}><Icon name="highlight" size={14} /></button>
       {keeps ? <>
         <button type="button" className="cc-beside-act" data-v="copy" aria-label="Copy picture" title="Copy (⌘C)" onClick={() => viewerAct("copy")} dangerouslySetInnerHTML={{ __html: COPY_ICON }} />
@@ -92,12 +117,28 @@ export function Viewer({
       </> : !picture.url.startsWith("data:") && <button type="button" className="cc-beside-act" data-v="open" aria-label="Open in browser" title="Open in browser" onClick={() => viewerAct("open")}><Icon name="globe" size={14} /></button>}
       <button ref={close} type="button" className="cc-beside-act" data-v="close" aria-label="Close" title="Close (Esc)" onClick={() => viewerAct("close")} dangerouslySetInnerHTML={{ __html: ICON.x }} />
     </div>
-    <div ref={stage} className="vi">
+    <div ref={stage} className={`vi${wipeActive || peekOnly ? " wipe" : ""}`}>
       {many && !editing && <button className="nav prev" data-v="prev" aria-label="Previous" disabled={at === 0} onClick={() => live.selectIndex(at - 1)} dangerouslySetInnerHTML={{ __html: ICON.chev }} />}
-      <ViewerImage key={comparing && live.compareIteration ? `cmp:${live.compareIteration.key}` : `${at}:${live.activeIteration?.key ?? ""}`} picture={shownPic} />
-      {comparing && live.compareIteration && <span className="cc-cmp-pill" role="status">{`Comparing: ${live.compareIteration.badge}`}</span>}
+      <div className="cc-wipe-slot">
+        {wipeActive && compareTarget ? <ImageWipeCurtain
+          beforePic={compareTarget.viewerPic}
+          afterPic={picture}
+          beforeKey={`before:${compareTarget.key}`}
+          afterKey={`after:${at}:${live.activeIteration?.key ?? ""}`}
+          beforeBadge={compareTarget.badge}
+          afterBadge={activeBadge}
+          peeking={peeking}
+        /> : <>
+          <ViewerImage key={`${at}:${live.activeIteration?.key ?? ""}`} picture={picture} />
+          {peekOnly && compareTarget && <ImagePeekLayer
+            beforePic={compareTarget.viewerPic}
+            beforeKey={`peek:${compareTarget.key}`}
+            beforeBadge={compareTarget.badge}
+          />}
+        </>}
+      </div>
       {many && !editing && <button className="nav" data-v="next" aria-label="Next" disabled={at === pictures.length - 1} onClick={() => live.selectIndex(at + 1)} dangerouslySetInnerHTML={{ __html: ICON.chev }} />}
-      {editing && <ImageHighlightOverlay container={stage} history={highlights} setHistory={setHighlights} onFocusRegion={setFocusedRegionId} modelConstraint={modelConstraint} flight={flight} onClose={() => setEditing(false)} />}
+      {editing && !peekOnly && <ImageHighlightOverlay container={stage} history={highlights} setHistory={setHighlights} onFocusRegion={setFocusedRegionId} modelConstraint={modelConstraint} flight={flight} onClose={() => setEditing(false)} />}
     </div>
     {editing && <ImageEditBar
       container={stage}

@@ -1339,6 +1339,63 @@ test("generated image card expands into Image Studio with in-progress spotlight,
   await expect(studio.locator(".cc-iters-usage")).toHaveText("2,400 tok · $0.042");
   await expect(studio.getByRole("tab")).toHaveCount(2);
   await expect(studio.locator(".cc-iters-cmp")).toHaveAttribute("aria-label", "Compare with v1");
+
+  // Typing `\` in the prompt field inserts text normally without triggering hold-to-peek.
+  const promptInput = studio.getByLabel("Describe image modification");
+  await promptInput.focus();
+  await page.keyboard.type("\\");
+  await expect(promptInput).toHaveValue("\\");
+  await expect(studio.locator(".cc-wipe-peek")).toHaveCount(0);
+  await promptInput.fill("");
+  await promptInput.evaluate((el: HTMLElement) => el.blur());
+
+  // Holding `\` outside inputs peeks at full Before (v1), and releasing restores v2.
+  await page.keyboard.down("\\");
+  await expect(studio.locator(".cc-wipe-peek .cc-wipe-pill.before")).toHaveText("Before · v1");
+  await expect(studio.locator(".cc-wipe-peek img")).toHaveAttribute("src", uriGen1);
+  await page.keyboard.up("\\");
+  await expect(studio.locator(".cc-wipe-peek")).toHaveCount(0);
+
+  // Header wipe toggle syncs with IterationsStrip, renders Before/After layers + pills, supports drag + keyboard + synced 200%+ zoom.
+  const wipeToggle = studio.locator('[data-studio="wipe-toggle"]');
+  await wipeToggle.click();
+  await expect(wipeToggle).toHaveAttribute("aria-pressed", "true");
+  await expect(studio.locator(".cc-iters-cmp")).toHaveAttribute("aria-pressed", "true");
+  await expect(studio.locator(".cc-studio-stage.wipe")).toBeVisible();
+  await expect(studio.locator(".cc-wipe-pill.before")).toHaveText("Before · v1");
+  await expect(studio.locator(".cc-wipe-pill.after")).toHaveText("After · v2");
+
+  const wipeSlider = studio.getByRole("slider");
+  await expect(wipeSlider).toHaveAttribute("aria-valuenow", "50");
+  const wipeStageBox = await studio.locator(".cc-wipe-stage").boundingBox();
+  const sliderBox = await wipeSlider.boundingBox();
+  if (!wipeStageBox || !sliderBox) throw new Error("Missing wipe stage or slider box");
+
+  await page.mouse.move(sliderBox.x + sliderBox.width / 2, sliderBox.y + sliderBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(wipeStageBox.x + wipeStageBox.width * 0.25, sliderBox.y + sliderBox.height / 2);
+  await page.mouse.up();
+  await expect(wipeSlider).toHaveAttribute("aria-valuenow", "25");
+
+  await page.keyboard.press("ArrowRight");
+  await expect(wipeSlider).toHaveAttribute("aria-valuenow", "30");
+  await expect(studio.getByRole("tab", { name: /^v2\b/ })).toHaveAttribute("aria-selected", "true");
+
+  // Cmd+scroll zooms both Before and After layers in lockstep to 200%+.
+  await studio.locator(".cc-wipe-stage").dispatchEvent("wheel", {
+    deltaY: -180,
+    metaKey: true,
+    clientX: wipeStageBox.x + wipeStageBox.width * 0.5,
+    clientY: wipeStageBox.y + wipeStageBox.height * 0.5,
+  });
+  await expect(studio.locator(".cc-iedit-zoom")).toContainText("225%");
+  const transforms = await studio.locator(".cc-wipe-layer img").evaluateAll(
+    imgs => imgs.map(img => (img as HTMLElement).style.transform),
+  );
+  expect(transforms).toHaveLength(2);
+  expect(transforms[0].length).toBeGreaterThan(0);
+  expect(transforms[0]).toBe(transforms[1]);
+
   expect(errors).toEqual([]);
 });
 

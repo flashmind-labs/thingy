@@ -57,6 +57,7 @@ import { closePanel, openPanel, panelKind } from "./panel.ts";
 import { setAsk } from "./queue.ts";
 import { peekTranscriptStore, type TurnView } from "./transcript.ts";
 import { turnState } from "./turn-state.ts";
+import { ImagePeekLayer, ImageWipeCurtain, useHoldToPeek } from "./image-wipe-curtain.tsx";
 import { pictureName, ViewerImage } from "./viewer-view.tsx";
 
 const EMPTY_TURNS: readonly TurnView[] = [];
@@ -600,7 +601,8 @@ function paintMark(
 
 function stageImageElement(container: HTMLElement | null): HTMLImageElement | null {
   if (!container) return null;
-  return container.querySelector<HTMLImageElement>(".cc-studio-stage img, .cc-beside-picture img, .vi img, img");
+  return container.querySelector<HTMLImageElement>('[data-wipe-role="after"] img')
+    ?? container.querySelector<HTMLImageElement>(".cc-studio-stage img, .cc-beside-picture img, .vi img, img");
 }
 
 /// Renders the colored-outline guide (`image 2`) without digits or UI handles on the pixels.
@@ -2363,7 +2365,7 @@ export function IterationsStrip({
           aria-label={`Compare with ${compareTarget.badge}`}
           aria-pressed={comparing}
           disabled={flight !== null}
-          title={comparing ? `Showing ${compareTarget.badge} (click to return)` : `Compare with ${compareTarget.badge}`}
+          title={comparing ? `Exit before/after wipe (${compareTarget.badge})` : `Compare with ${compareTarget.badge} (hold \\ to peek)`}
           onClick={() => setComparing(!comparing)}
         ><CompareSplitIcon /></button>}
       </span>
@@ -2541,6 +2543,10 @@ function ImageStudioView({
   const companionPic = studio.companion?.picture ?? null;
   const secondPic = companionPic ?? (sbsCompare && live.compareIteration ? live.compareIteration.viewerPic : null);
   const sideBySide = secondPic !== null;
+  const compareTarget = !sideBySide ? live.compareIteration : null;
+  const peeking = useHoldToPeek(!minimized && flight === null && compareTarget !== null);
+  const wipeActive = compareTarget !== null && comparing;
+  const peekOnly = compareTarget !== null && !comparing && peeking;
 
   useEffect(() => {
     setComparing(false);
@@ -2559,10 +2565,14 @@ function ImageStudioView({
   useEffect(() => {
     if (minimized) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (flightRef.current || pictures.length <= 1) return;
+      if (event.defaultPrevented || flightRef.current || pictures.length <= 1) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target;
-      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && target.isContentEditable)) {
+      if (
+        target instanceof HTMLInputElement
+        || target instanceof HTMLTextAreaElement
+        || (target instanceof HTMLElement && (target.isContentEditable || target.getAttribute("role") === "slider"))
+      ) {
         return;
       }
       if (event.key === "ArrowLeft" && at > 0) {
@@ -2634,7 +2644,6 @@ function ImageStudioView({
     };
   }, []);
 
-  const shownPic = !sideBySide && comparing && live.compareIteration ? live.compareIteration.viewerPic : picture;
   const name = pictureName(picture);
   const versionPart = live.activeIteration && (live.group?.iterations.length ?? 0) > 1
     ? `${live.activeIteration.badge} (${at + 1} of ${pictures.length})`
@@ -2902,6 +2911,18 @@ function ImageStudioView({
           {about && <small>{about}</small>}
         </div>
         <div className="cc-studio-acts">
+          {compareTarget && <button
+            type="button"
+            className="cc-beside-act"
+            data-studio="wipe-toggle"
+            aria-label="Before and after wipe"
+            aria-pressed={comparing}
+            disabled={flight !== null}
+            title={comparing
+              ? `Exit before/after wipe (${compareTarget.badge})`
+              : `Before/after wipe with ${compareTarget.badge} (hold \\ to peek)`}
+            onClick={() => setComparing(on => !on)}
+          ><CompareSplitIcon /></button>}
           <button
             type="button"
             className="cc-beside-act"
@@ -2934,7 +2955,10 @@ function ImageStudioView({
         </div>
       </header>
 
-      <div className={`cc-studio-stage${sideBySide ? " sbs" : ""}`} data-zoom-sync={syncZoom ? "1" : "0"}>
+      <div
+        className={`cc-studio-stage${sideBySide ? " sbs" : ""}${wipeActive || peekOnly ? " wipe" : ""}`}
+        data-zoom-sync={wipeActive || peekOnly || syncZoom ? "1" : "0"}
+      >
         <div
           ref={primaryPaneRef}
           className="cc-studio-pane primary"
@@ -2942,14 +2966,28 @@ function ImageStudioView({
           onContextMenu={event => openPicContextMenu(event, picture, true)}
         >
           <div className="cc-studio-picture">
-            <ViewerImage
-              key={!sideBySide && comparing && live.compareIteration ? `cmp:${live.compareIteration.key}` : `${at}:${live.activeIteration?.key ?? picture.file?.id ?? picture.url}`}
-              picture={shownPic}
-            />
-            {!sideBySide && comparing && live.compareIteration && <span className="cc-cmp-pill" role="status">{`Comparing: ${live.compareIteration.badge}`}</span>}
+            {wipeActive && compareTarget ? <ImageWipeCurtain
+              beforePic={compareTarget.viewerPic}
+              afterPic={picture}
+              beforeKey={`before:${compareTarget.key}`}
+              afterKey={`after:${at}:${live.activeIteration?.key ?? picture.file?.id ?? picture.url}`}
+              beforeBadge={compareTarget.badge}
+              afterBadge={primaryLabel}
+              peeking={peeking}
+            /> : <>
+              <ViewerImage
+                key={`${at}:${live.activeIteration?.key ?? picture.file?.id ?? picture.url}`}
+                picture={picture}
+              />
+              {peekOnly && compareTarget && <ImagePeekLayer
+                beforePic={compareTarget.viewerPic}
+                beforeKey={`peek:${compareTarget.key}`}
+                beforeBadge={compareTarget.badge}
+              />}
+            </>}
           </div>
           {sideBySide && <span className="cc-studio-pane-tag" aria-hidden="true">{`Editing · ${primaryLabel}`}</span>}
-          {(sideBySide || !comparing) && <ImageHighlightOverlay
+          {!wipeActive && !peekOnly && <ImageHighlightOverlay
             container={primaryPaneRef}
             history={highlights}
             setHistory={setHighlights}
@@ -3087,7 +3125,10 @@ function ImageStudioView({
         retryOpenSeq={retryOpenSeq}
         onClearRetryTarget={() => setRetryTarget(null)}
         onModelConstraintChange={setModelConstraint}
-        onFlightChange={setFlight}
+        onFlightChange={next => {
+          if (next) setComparing(false);
+          setFlight(next);
+        }}
         onSent={({ sessionId, file }) => {
           setComparing(false);
           promoteImageStudioToFile(sessionId, file);

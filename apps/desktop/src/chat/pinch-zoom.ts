@@ -25,25 +25,31 @@ export function usePinchZoom() {
     const img = image.current;
     if (!img) return;
     const host = img.closest<HTMLElement>(".cc-studio-pane, .cc-studio-stage, .cc-beside-body, .vi, .ph-stage") ?? img.parentElement ?? img;
-    const stage = img.closest<HTMLElement>(".cc-studio-stage");
+    const stage = img.closest<HTMLElement>(".cc-studio-stage, .vi");
     const touches: Touches = new Map();
     let view: ImageView = { scale: 1, x: 0, y: 0, fit: true };
+    let syncedFocus: NormalizedImageFocus | null = null;
     let panDrag: { pointer: number; x: number; y: number } | null = null;
     let spaceHeld = false;
 
+    const isStageSyncActive = (target: HTMLElement | null): target is HTMLElement =>
+      target !== null
+      && (target.classList.contains("wipe") || (target.classList.contains("sbs") && target.dataset.zoomSync !== "0"));
+
     const broadcastSync = () => {
-      const sbs = host.closest<HTMLElement>(".cc-studio-stage.sbs");
-      if (!sbs || sbs.dataset.zoomSync === "0") return;
+      const syncRoot = host.closest<HTMLElement>(".cc-studio-stage, .vi");
+      if (!isStageSyncActive(syncRoot)) return;
       const boxW = img.clientWidth || img.getBoundingClientRect().width / Math.max(view.scale, 1);
       const boxH = img.clientHeight || img.getBoundingClientRect().height / Math.max(view.scale, 1);
       const focus = focusOfView(view, boxW, boxH, img.naturalWidth, img.naturalHeight);
-      sbs.dispatchEvent(new CustomEvent<ZoomSyncDetail>("thingy:zoom-sync", {
+      syncRoot.dispatchEvent(new CustomEvent<ZoomSyncDetail>("thingy:zoom-sync", {
         detail: { source: img, focus },
       }));
     };
 
     const show = (next: ImageView, emitSync = true) => {
       view = next.scale <= 1.005 ? { scale: 1, x: 0, y: 0, fit: true } : next;
+      if (emitSync) syncedFocus = null;
       img.style.transform = view.fit ? "" : `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
       const pct = view.fit ? "100" : String(Math.round(view.scale * 100));
       if (img.dataset.zoomPct !== pct) img.dataset.zoomPct = pct;
@@ -54,24 +60,34 @@ export function usePinchZoom() {
 
     const reset = () => show({ scale: 1, x: 0, y: 0, fit: true });
 
-    const onStageSync = (raw: Event) => {
-      if (!stage?.classList.contains("sbs") || stage.dataset.zoomSync === "0") return;
-      const detail = (raw as CustomEvent<ZoomSyncDetail>).detail;
-      if (!detail || detail.source === img) return;
+    const applySyncedFocus = (focus: NormalizedImageFocus) => {
       const boxW = img.clientWidth || img.getBoundingClientRect().width / Math.max(view.scale, 1);
       const boxH = img.clientHeight || img.getBoundingClientRect().height / Math.max(view.scale, 1);
-      show(viewForFocus(detail.focus, boxW, boxH, img.naturalWidth, img.naturalHeight), false);
+      show(viewForFocus(focus, boxW, boxH, img.naturalWidth, img.naturalHeight), false);
+    };
+
+    const onStageSync = (raw: Event) => {
+      if (!isStageSyncActive(stage) || !(raw instanceof CustomEvent)) return;
+      const detail = raw.detail as ZoomSyncDetail | null;
+      if (!detail || detail.source === img) return;
+      syncedFocus = detail.focus;
+      applySyncedFocus(detail.focus);
+    };
+
+    const onImageLoad = () => {
+      if (syncedFocus) applySyncedFocus(syncedFocus);
     };
 
     const wheel = (event: WheelEvent) => {
+      if (event.defaultPrevented) return;
       if ((event.target as Element | null)?.closest(".cc-iedit-tools")) return;
       const dx = wheelDeltaPx(event.deltaX, event.deltaMode);
       const dy = wheelDeltaPx(event.deltaY, event.deltaMode);
 
       if (event.metaKey || event.ctrlKey) {
-        event.preventDefault();
         const rect = img.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) return;
+        event.preventDefault();
         const left = rect.left - view.x;
         const top = rect.top - view.y;
         const factor = Math.exp(-dy * 0.0045);
@@ -96,9 +112,9 @@ export function usePinchZoom() {
     };
 
     const hostDown = (event: PointerEvent) => {
-      if (view.fit) return;
+      if (view.fit || event.defaultPrevented) return;
       if (event.button === 1 || (event.button === 0 && spaceHeld)) {
-        if ((event.target as Element | null)?.closest(".cc-iedit-tools, button, input, textarea")) return;
+        if ((event.target as Element | null)?.closest('.cc-iedit-tools, .cc-wipe-curtain, [role="slider"], button, input, textarea')) return;
         event.preventDefault();
         event.stopPropagation();
         host.setPointerCapture(event.pointerId);
@@ -133,7 +149,7 @@ export function usePinchZoom() {
     const up = (event: PointerEvent) => { touches.delete(event.pointerId); };
 
     img.dataset.zoomPct = "100";
-    host.dataset.zoomPct = "100";
+    if (!host.dataset.zoomPct) host.dataset.zoomPct = "100";
     host.addEventListener("wheel", wheel, { passive: false });
     host.addEventListener("pointerdown", hostDown, true);
     host.addEventListener("pointermove", hostMove, true);
@@ -144,12 +160,15 @@ export function usePinchZoom() {
     stage?.addEventListener("thingy:zoom-sync", onStageSync);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
+    img.addEventListener("load", onImageLoad);
     img.addEventListener("thingy:zoom-reset", reset);
     img.addEventListener("thingy:zoom-broadcast", broadcastSync);
     img.addEventListener("pointerdown", down); img.addEventListener("pointermove", move);
     img.addEventListener("pointerup", up); img.addEventListener("pointercancel", up); img.addEventListener("dblclick", reset);
     return () => {
-      delete host.dataset.zoomPct;
+      const other = [...host.querySelectorAll("img")].find(el => el !== img);
+      if (other?.dataset.zoomPct) host.dataset.zoomPct = other.dataset.zoomPct;
+      else delete host.dataset.zoomPct;
       host.removeEventListener("wheel", wheel);
       host.removeEventListener("pointerdown", hostDown, true);
       host.removeEventListener("pointermove", hostMove, true);
@@ -160,6 +179,7 @@ export function usePinchZoom() {
       stage?.removeEventListener("thingy:zoom-sync", onStageSync);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
+      img.removeEventListener("load", onImageLoad);
       img.removeEventListener("thingy:zoom-reset", reset);
       img.removeEventListener("thingy:zoom-broadcast", broadcastSync);
       img.removeEventListener("pointerdown", down); img.removeEventListener("pointermove", move);
