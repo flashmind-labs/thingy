@@ -308,7 +308,10 @@ export interface ListedModel {
 }
 
 /// What one unit of a media model's price buys (MediaPriceUnit).
-export type MediaPriceUnit = "image" | "megapixel" | "second" | "unknown";
+export type MediaPriceUnit = "image" | "megapixel" | "second" | "million_tokens" | "unknown";
+
+/// Whether a listed media model produces images or videos (MediaModelKind).
+export type MediaModelKind = "image" | "video" | "unknown";
 
 /// Live price for one connected media model (`service:model`) (MediaModelPrice).
 export interface MediaModelPrice {
@@ -317,11 +320,25 @@ export interface MediaModelPrice {
   readonly unit: MediaPriceUnit;
 }
 
+/// One connected image or video model for the composer and Image Studio pickers (ListedMediaModel).
+export interface ListedMediaModel {
+  readonly id: string;
+  readonly label: string;
+  readonly service: string;
+  readonly kind: MediaModelKind;
+  readonly created?: number | null;
+  readonly from_text?: boolean;
+  readonly from_image_id?: string | null;
+  readonly max_images?: number;
+  readonly uses_first_frame?: boolean;
+}
+
 /// What ListOwnerModelChoices answers (OwnerModelChoices).
 export interface OwnerModelChoices {
   models: ListedModel[];
   decision_models?: ListedModel[];
   media_prices?: MediaModelPrice[];
+  media_models?: ListedMediaModel[];
 }
 
 /// The models whose id or name holds every word of `query`, in their order.
@@ -348,10 +365,16 @@ export function formatInputCost(price: number | null): string {
   return `${formatPrice(price)}/M`;
 }
 
-/// Media unit price for a compact picker row, such as "$0.03", "$0.012/MP", "$0.10/s" or "free".
+/// Media unit price for a compact picker row, such as "$0.03", "$0.012/MP", "$30/M", "$0.10/s" or "free".
 export function formatMediaPrice(price: MediaModelPrice | null): string {
   if (price === null || price.unit === "unknown" || !Number.isFinite(price.usd) || price.usd < 0) return "";
   if (price.usd === 0) return "free";
+  if (price.unit === "million_tokens") {
+    const tokensAmount = Number.isInteger(price.usd)
+      ? `$${price.usd}`
+      : formatPrice(price.usd);
+    return `${tokensAmount}/M`;
+  }
   const amount = price.usd < 0.01
     ? `$${Number(price.usd.toPrecision(2))}`
     : price.usd < 0.1

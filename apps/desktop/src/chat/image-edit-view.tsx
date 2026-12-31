@@ -6,7 +6,7 @@ import {
 } from "react";
 import { useStore } from "zustand";
 import { changeListeners, current, S, type View } from "../bar/core.ts";
-import type { ProviderAuthStatus, ServerKeysStatus } from "../settings/models-state.ts";
+import type { OwnerModelChoices, ProviderAuthStatus, ServerKeysStatus } from "../settings/models-state.ts";
 import { pushLayer } from "../ui/escape.ts";
 import { Icon } from "../ui/icons.tsx";
 import { openMenu, type MenuItem } from "../ui/menu.ts";
@@ -37,7 +37,7 @@ import {
   undoHighlight, updateBrushNote, updateColorRegion, userPictureKey,
   type ChatPictureEntry, type ColorRegion, type EditImageReplyInfo, type EditMarkTool,
   type EditScope, type HighlightHistory, type HighlightMark, type HighlightPoint,
-  type HighlightSnapshot, type ImageEditFailureInfo, type ImageEditModelOption,
+  type HighlightSnapshot, type ImageEditFailureInfo,
   type ImageIteration, type ImageStudioSession, type IterationAnalysis,
   type IterationGroup, type RegionColor, type ResizeDir, type StudioCompanion,
 } from "./image-edits-state.ts";
@@ -92,48 +92,64 @@ function rememberModel(model: string | null) {
   try { localStorage.setItem(RECENT_MODELS, JSON.stringify(ids)); } catch { /* Storage is optional. */ }
 }
 
-let fetchingModels: Promise<readonly ImageEditModelOption[]> | null = null;
+let fetchingModels: Promise<void> | null = null;
 
-function loadConnectedEditModels(): Promise<readonly ImageEditModelOption[]> {
+function ensureEditCatalogLoaded(): Promise<void> {
+  ensureChatModelsLoaded();
+  const state = chatModels.getState();
+  if (state.providerAuth !== null || state.serverKeys !== null || state.mediaModels.length > 0) {
+    return Promise.resolve();
+  }
   if (fetchingModels) return fetchingModels;
 
   fetchingModels = Promise.all([
     invoke<ProviderAuthStatus | null>("provider_auth").catch(() => null),
     invoke<ServerKeysStatus | null>("server_keys").catch(() => null),
-  ]).then(([auth, keys]) => {
-    const openrouter = auth ? auth.openrouter_connected : null;
-    const configured = keys
-      ? new Set<string>(keys.keys.filter(entry => entry.configured).map(entry => entry.service))
-      : null;
-    const list = availableEditModels(openrouter, configured);
-    const recent = recentModels();
-    const rank = (id: string) => {
-      const index = recent.indexOf(id);
-      return index < 0 ? recent.length : index;
-    };
+    invoke<OwnerModelChoices | null>("owner_model_choices").catch(() => null),
+  ]).then(([auth, keys, listed]) => {
     fetchingModels = null;
-    return [...list].sort((a, b) => rank(a.id) - rank(b.id));
+    chatModels.setState(prev => ({
+      providerAuth: auth ?? prev.providerAuth,
+      serverKeys: keys ?? prev.serverKeys,
+      choices: listed ? listed.models : prev.choices,
+      mediaPrices: listed ? (listed.media_prices ?? []) : prev.mediaPrices,
+      mediaModels: listed ? (listed.media_models ?? []) : prev.mediaModels,
+    }));
   });
 
   return fetchingModels;
 }
 
 export function useImageEditModels() {
-  const [models, setModels] = useState<readonly ImageEditModelOption[]>(
-    [],
-  );
+  const providerAuth = useStore(chatModels, state => state.providerAuth);
+  const serverKeys = useStore(chatModels, state => state.serverKeys);
+  const mediaModels = useStore(chatModels, state => state.mediaModels);
+  const [probed, setProbed] = useState(() => (
+    providerAuth !== null || serverKeys !== null || mediaModels.length > 0
+  ));
 
   useEffect(() => {
     let active = true;
-    void loadConnectedEditModels().then(list => {
-      if (active) setModels(list);
+    void ensureEditCatalogLoaded().then(() => {
+      if (active) setProbed(true);
     });
     return () => { active = false; };
   }, []);
 
+  const models = useMemo(() => {
+    if (!probed && providerAuth === null && serverKeys === null && mediaModels.length === 0) {
+      return [];
+    }
+    const openrouter = providerAuth ? providerAuth.openrouter_connected : null;
+    const configured = serverKeys
+      ? new Set<string>(serverKeys.keys.filter(entry => entry.configured).map(entry => entry.service))
+      : null;
+    return availableEditModels(openrouter, configured, mediaModels);
+  }, [probed, providerAuth, serverKeys, mediaModels]);
+
   const recent = useMemo(() => {
-    const first = models[0]?.id;
-    return first && recentModels().includes(first) ? first : null;
+    const saved = recentModels();
+    return saved.find(id => models.some(item => item.id === id)) ?? null;
   }, [models]);
   return { models, recent };
 }
@@ -2062,6 +2078,7 @@ function ImageStudioView({
 
   const [comparing, setComparing] = useState(false);
   const [sbsCompare, setSbsCompare] = useState(false);
+  const [syncZoom, setSyncZoom] = useState(true);
   const [dropHover, setDropHover] = useState<StudioDropHover | null>(null);
   const [secondaryZoomPct, setSecondaryZoomPct] = useState(100);
   const [highlights, setHighlights] = useState<HighlightHistory>(EMPTY_HIGHLIGHTS);
@@ -2121,14 +2138,25 @@ function ImageStudioView({
       setSecondaryZoomPct(100);
       return;
     }
-    const syncZoom = () => {
+    const readSecondaryZoom = () => {
       const pct = Number(host.dataset.zoomPct || "100");
       setSecondaryZoomPct(Number.isFinite(pct) && pct > 0 ? pct : 100);
     };
-    syncZoom();
-    host.addEventListener("thingy:zoom", syncZoom);
-    return () => host.removeEventListener("thingy:zoom", syncZoom);
+    readSecondaryZoom();
+    host.addEventListener("thingy:zoom", readSecondaryZoom);
+    return () => host.removeEventListener("thingy:zoom", readSecondaryZoom);
   }, [sideBySide, secondPic]);
+
+  useEffect(() => {
+    if (!sideBySide || !syncZoom) return;
+    const primary = primaryPaneRef.current;
+    const secondary = secondaryPaneRef.current;
+    if (!primary || !secondary) return;
+    const broadcast = () => primary.dispatchEvent(new Event("thingy:zoom-broadcast"));
+    broadcast();
+    secondary.addEventListener("load", broadcast, true);
+    return () => secondary.removeEventListener("load", broadcast, true);
+  }, [sideBySide, syncZoom, secondPic]);
 
   useEffect(() => {
     const nextKey = live.activeIteration?.key ?? null;
@@ -2435,7 +2463,7 @@ function ImageStudioView({
         </div>
       </header>
 
-      <div className={`cc-studio-stage${sideBySide ? " sbs" : ""}`}>
+      <div className={`cc-studio-stage${sideBySide ? " sbs" : ""}`} data-zoom-sync={syncZoom ? "1" : "0"}>
         <div
           ref={primaryPaneRef}
           className="cc-studio-pane primary"
@@ -2486,6 +2514,15 @@ function ImageStudioView({
           <div className="cc-studio-pane-bar">
             <span className="cc-studio-pane-name" title={secondaryLabel}>{secondaryLabel}</span>
             <div className="cc-studio-pane-acts">
+              <button
+                type="button"
+                className="cc-studio-icon-btn"
+                data-studio="sync-zoom"
+                aria-label="Sync zoom and focus"
+                aria-pressed={syncZoom}
+                title={syncZoom ? "Zoom and focus synced across both images" : "Sync zoom and focus across both images"}
+                onClick={() => setSyncZoom(on => !on)}
+              ><LinkZoomIcon linked={syncZoom} /></button>
               {companionPic && <button
                 type="button"
                 className="cc-studio-icon-btn"
@@ -2680,6 +2717,14 @@ function StopSquareIcon() {
 function ResetZoomIcon() {
   return <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+  </svg>;
+}
+
+function LinkZoomIcon({ linked }: { linked: boolean }) {
+  return <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M10 13a5 5 0 0 0 7.54.54l2.5-2.5a5 5 0 0 0-7.07-7.07l-1.5 1.5" />
+    <path d="M14 11a5 5 0 0 0-7.54-.54l-2.5 2.5a5 5 0 0 0 7.07 7.07l1.5-1.5" />
+    {!linked && <path d="M4 4l16 16" />}
   </svg>;
 }
 

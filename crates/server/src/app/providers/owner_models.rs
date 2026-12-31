@@ -16,11 +16,11 @@ use crate::{
     cached::Cached,
     lock,
     protocol::{
-        ApiError, JobModel, MediaModelPrice, ModelChoiceInfo, ModelSetting, ModelTest, ModelUse,
-        OwnerModelChoices, OwnerModels, SharedUse,
+        ApiError, JobModel, ModelChoiceInfo, ModelSetting, ModelTest, ModelUse, OwnerModelChoices,
+        OwnerModels, SharedUse,
     },
     store::Seat,
-    tools::media::Services,
+    tools::media::{MediaCatalog, Services},
 };
 use anyhow::Result;
 use flashmind::types::{
@@ -147,7 +147,7 @@ type Listing = Cached<Arc<[ModelInfo]>>;
 pub(crate) struct Catalog {
     listed: Mutex<HashMap<Seat, Arc<Listing>>>,
     decisions: Cached<Arc<[ModelChoiceInfo]>>,
-    media_prices: Cached<Arc<[MediaModelPrice]>>,
+    media: Cached<MediaCatalog>,
 }
 
 #[derive(serde::Deserialize)]
@@ -244,7 +244,7 @@ impl Catalog {
         // A list still being read goes to the entry dropped here.
         lock(&self.listed).clear();
         self.decisions.clear();
-        self.media_prices.clear();
+        self.media.clear();
     }
 
     /// Every model `user` can run on, from the cache unless it is older than `CATALOG_FOR`
@@ -273,14 +273,10 @@ impl Catalog {
         self.decisions.get(lasts(fresh), read).await
     }
 
-    /// Connected OpenRouter, fal and Venice media model prices, cached for `CATALOG_FOR`.
-    pub(crate) async fn media_prices(
-        &self,
-        services: Services,
-        fresh: bool,
-    ) -> Option<Arc<[MediaModelPrice]>> {
-        let read = async move { services.media_prices().await.map(Into::into) };
-        self.media_prices.get(lasts(fresh), read).await
+    /// Connected media models and per-unit prices, cached for `CATALOG_FOR`.
+    pub(crate) async fn media(&self, services: Services, fresh: bool) -> Option<MediaCatalog> {
+        let read = async move { services.media_catalog().await };
+        self.media.get(lasts(fresh), read).await
     }
 }
 
@@ -693,7 +689,7 @@ impl App {
 
     /// The models `user` may pick; none when the provider lists nothing.
     pub async fn owner_model_choices(&self, user: &User) -> OwnerModelChoices {
-        let (listed, decisions, media_prices) = tokio::join!(
+        let (listed, decisions, media) = tokio::join!(
             self.catalog.models(self, user.id(), false),
             async {
                 let decision = self.decision().filter(|_| !user.is_member())?;
@@ -713,13 +709,12 @@ impl App {
             },
             async {
                 if user.is_member() || !user.may_use(SharedUse::Media) {
-                    return Vec::new();
+                    return MediaCatalog::default();
                 }
 
                 self.catalog
-                    .media_prices(self.media_services(user), false)
+                    .media(self.media_services(user), false)
                     .await
-                    .map(|prices| prices.iter().cloned().collect())
                     .unwrap_or_default()
             }
         );
@@ -727,7 +722,8 @@ impl App {
         OwnerModelChoices {
             models: listed.as_deref().map(model_choices).unwrap_or_default(),
             decision_models: decisions.unwrap_or_default(),
-            media_prices,
+            media_prices: media.prices.iter().cloned().collect(),
+            media_models: media.models.iter().cloned().collect(),
         }
     }
 

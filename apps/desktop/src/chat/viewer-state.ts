@@ -37,3 +37,78 @@ export function pinchStep(touches: Touches, id: number, x: number, y: number) {
   const from = mid(before), to = mid(after), start = gap(before);
   return { factor: start > 0 ? gap(after) / start : 1, x: to.x, y: to.y, dx: to.x - from.x, dy: to.y - from.y };
 }
+
+/// Resolution-independent zoom and center focus point `(focusU, focusV)` inside
+/// a fitted `object-fit: contain` picture, so two side-by-side images stay locked
+/// on the exact same relative spot and magnification.
+export interface NormalizedImageFocus {
+  readonly scale: number;
+  readonly focusU: number;
+  readonly focusV: number;
+  readonly fit: boolean;
+}
+
+function containBox(
+  boxWidth: number,
+  boxHeight: number,
+  naturalWidth: number,
+  naturalHeight: number,
+): { left: number; top: number; width: number; height: number } {
+  if (boxWidth <= 0 || boxHeight <= 0 || naturalWidth <= 0 || naturalHeight <= 0) {
+    return { left: 0, top: 0, width: Math.max(1, boxWidth), height: Math.max(1, boxHeight) };
+  }
+  const scale = Math.min(boxWidth / naturalWidth, boxHeight / naturalHeight);
+  const width = naturalWidth * scale;
+  const height = naturalHeight * scale;
+  return {
+    left: (boxWidth - width) / 2,
+    top: (boxHeight - height) / 2,
+    width: Math.max(1, width),
+    height: Math.max(1, height),
+  };
+}
+
+/// Reads the normalized `(focusU, focusV)` point of the picture currently shown
+/// at the center of `(boxWidth, boxHeight)`.
+export function focusOfView(
+  view: ImageView,
+  boxWidth: number,
+  boxHeight: number,
+  naturalWidth: number,
+  naturalHeight: number,
+): NormalizedImageFocus {
+  if (view.fit || view.scale <= 1.005 || boxWidth <= 0 || boxHeight <= 0) {
+    return { scale: 1, focusU: 0.5, focusV: 0.5, fit: true };
+  }
+  const fit = containBox(boxWidth, boxHeight, naturalWidth, naturalHeight);
+  const unscaledCenterX = (boxWidth / 2 - view.x) / view.scale;
+  const unscaledCenterY = (boxHeight / 2 - view.y) / view.scale;
+  return {
+    scale: view.scale,
+    focusU: (unscaledCenterX - fit.left) / fit.width,
+    focusV: (unscaledCenterY - fit.top) / fit.height,
+    fit: false,
+  };
+}
+
+/// Computes the `ImageView` that places `(focus.focusU, focus.focusV)` at the
+/// center of `(boxWidth, boxHeight)` at `focus.scale`.
+export function viewForFocus(
+  focus: NormalizedImageFocus,
+  boxWidth: number,
+  boxHeight: number,
+  naturalWidth: number,
+  naturalHeight: number,
+): ImageView {
+  if (focus.fit || focus.scale <= 1.005 || boxWidth <= 0 || boxHeight <= 0) {
+    return { scale: 1, x: 0, y: 0, fit: true };
+  }
+  const scale = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, focus.scale));
+  const fit = containBox(boxWidth, boxHeight, naturalWidth, naturalHeight);
+  return {
+    scale,
+    x: boxWidth / 2 - scale * (fit.left + focus.focusU * fit.width),
+    y: boxHeight / 2 - scale * (fit.top + focus.focusV * fit.height),
+    fit: false,
+  };
+}

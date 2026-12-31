@@ -137,8 +137,16 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
   const defaultListed = useMemo(() => all.find(model => model.id === (defaultId ?? "")) ?? bare(defaultId ?? ""), [all, defaultId]);
 
   const rail = useMemo(
-    () => providerRailItems(providerAuth, all, serverKeys, mediaPick, allowMedia),
-    [providerAuth, all, serverKeys, mediaPick, allowMedia],
+    () => {
+      const base = providerRailItems(providerAuth, all, serverKeys, mediaPick, allowMedia);
+      if (!allowMedia || (imageModels.length === 0 && videoModels.length === 0)) return base;
+      return base.map(item => {
+        if (item.id === "images" && imageModels.length > 0) return { ...item, enabled: true };
+        if (item.id === "video" && videoModels.length > 0) return { ...item, enabled: true };
+        return item;
+      });
+    },
+    [providerAuth, all, serverKeys, mediaPick, allowMedia, imageModels.length, videoModels.length],
   );
   const activeImage = images?.find(item => item.id === modelOverride);
   const activeProviderLabel = images ? service : rail.find(item => item.id === provider)?.label ?? "Model";

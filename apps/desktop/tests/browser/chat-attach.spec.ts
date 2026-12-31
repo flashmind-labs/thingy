@@ -1349,6 +1349,50 @@ test("inline chat overlay opens on click, Esc closes, right-click opens side pan
 
   await openDesktop(page, {
     ...responses,
+    provider_auth: {
+      can_change: true,
+      needs_setup: false,
+      chatgpt_connected: false,
+      chatgpt_email: null,
+      chatgpt_plan: null,
+      chatgpt_usage_url: "",
+      openrouter_connected: true,
+      openrouter_source: "oauth",
+      embeddings_enabled: false,
+      openrouter_chat: true,
+    },
+    owner_model_choices: {
+      models: [],
+      decision_models: [],
+      media_prices: [
+        { id: "openrouter:google/gemini-nano-banana-3", usd: 30, unit: "million_tokens" },
+        { id: "openrouter:sourceful/riverflow-v2.7-pro", usd: 0.13, unit: "image" },
+      ],
+      media_models: [
+        {
+          id: "openrouter:google/gemini-nano-banana-3",
+          label: "Nano Banana 3",
+          service: "OpenRouter",
+          kind: "image",
+          created: 1_796_000_000,
+          from_text: true,
+          from_image_id: "openrouter:google/gemini-nano-banana-3",
+          max_images: 14,
+          uses_first_frame: false,
+        },
+        {
+          id: "openrouter:sourceful/riverflow-v2.7-pro",
+          label: "Riverflow V2.7 Pro",
+          service: "OpenRouter",
+          kind: "image",
+          created: 1_798_000_000,
+          from_text: true,
+          from_image_id: "openrouter:sourceful/riverflow-v2.7-pro",
+          max_images: 10,
+          uses_first_frame: false,
+        },
+      ],
+    },
     list_sessions: [{ id: "chat-sbs", title: "Photos", pinned: false, updated_at: 10 }],
     open_session: [
       {
@@ -1532,7 +1576,41 @@ test("inline chat overlay opens on click, Esc closes, right-click opens side pan
   await studio.locator('[data-studio="swap-sbs"]').click();
   await expect(studio.locator(".cc-studio-head .cc-studio-title b")).toHaveText("left-subject.png");
 
-  // Independent Cmd+scroll zoom works on the right side-by-side pane without zooming the left pane.
+  // Live media_models populate Image Studio's picker newest release first, and token-billed models show "$30/M".
+  await studio.locator("#imageEditModel").click();
+  const pickerRows = page.getByRole("dialog", { name: "Image editing model" }).getByRole("option");
+  await expect(pickerRows.nth(0)).toContainText("Auto");
+  await expect(pickerRows.nth(1)).toContainText("Riverflow V2.7 Pro");
+  await expect(pickerRows.nth(1)).toContainText("$0.13");
+  await expect(pickerRows.nth(2)).toContainText("Nano Banana 3");
+  await expect(pickerRows.nth(2)).toContainText("$30/M");
+  await page.keyboard.press("Escape");
+
+  // Synced Cmd+scroll zoom and pan locks both side-by-side panes to the same zoom and focus by default.
+  await page.evaluate(() => {
+    const rightPane = document.querySelector<HTMLElement>('[data-studio-pane="secondary"]')!;
+    const box = rightPane.getBoundingClientRect();
+    rightPane.dispatchEvent(new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      metaKey: true,
+      deltaY: -160,
+      clientX: box.left + box.width * 0.35,
+      clientY: box.top + box.height * 0.4,
+    }));
+  });
+  await expect(studio.locator('[data-studio-pane="secondary"] .cc-iedit-zoom')).toBeVisible();
+  await expect(studio.locator('[data-studio-pane="primary"] .cc-iedit-zoom')).toBeVisible();
+  const syncedPct = await studio.locator('[data-studio-pane="secondary"] .cc-iedit-zoom span').textContent();
+  await expect(studio.locator('[data-studio-pane="primary"] .cc-iedit-zoom span')).toHaveText(syncedPct ?? "");
+
+  // Resetting zoom on one pane resets both panes when synced; unlinking allows independent zoom.
+  await studio.locator('[data-studio-pane="secondary"] .cc-iedit-zoom').click();
+  await expect(studio.locator('[data-studio-pane="secondary"] .cc-iedit-zoom')).toHaveCount(0);
+  await expect(studio.locator('[data-studio-pane="primary"] .cc-iedit-zoom')).toHaveCount(0);
+
+  await studio.locator('[data-studio="sync-zoom"]').click();
+  await expect(studio.locator('[data-studio="sync-zoom"]')).toHaveAttribute("aria-pressed", "false");
   await page.evaluate(() => {
     const rightPane = document.querySelector<HTMLElement>('[data-studio-pane="secondary"]')!;
     const box = rightPane.getBoundingClientRect();

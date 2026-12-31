@@ -750,17 +750,77 @@ async fn media_prices_merge_openrouter_fal_and_venice_rates() {
             "/videos/models",
             get(|| async {
                 Json(json!({
-                    "data": [{
-                        "id": "google/veo-3.1-fast",
-                        "name": "Google: Veo 3.1 Fast",
-                        "generate_audio": true,
-                        "supported_resolutions": ["720p", "1080p", "4K"],
-                        "pricing_skus": {
-                            "duration_seconds_with_audio_720p": "0.10",
-                            "duration_seconds_with_audio": "0.12",
-                            "duration_seconds_with_audio_4k": "0.30"
+                    "data": [
+                        {
+                            "id": "google/veo-3.1-fast",
+                            "name": "Google: Veo 3.1 Fast",
+                            "created": 1_795_000_000,
+                            "generate_audio": true,
+                            "supported_durations": [4, 8],
+                            "supported_frame_images": ["first_frame", "last_frame"],
+                            "supported_resolutions": ["720p", "1080p", "4K"],
+                            "pricing_skus": {
+                                "duration_seconds_with_audio_720p": "0.10",
+                                "duration_seconds_with_audio": "0.12",
+                                "duration_seconds_with_audio_4k": "0.30"
+                            }
+                        },
+                        {
+                            "id": "black-forest-labs/flux-video-upscale",
+                            "name": "Black Forest Labs: FLUX Video Upscale V2",
+                            "created": 1_799_000_000,
+                            "pricing_skus": {}
                         }
-                    }]
+                    ]
+                }))
+            }),
+        )
+        .route(
+            "/images/models",
+            get(|| async {
+                Json(json!({
+                    "data": [
+                        {
+                            "id": "qwen/qwen-image-3",
+                            "name": "Qwen: Qwen-Image-3",
+                            "created": 1_785_000_000,
+                            "supported_parameters": {
+                                "input_references": {"type": "range", "min": 0, "max": 3}
+                            }
+                        },
+                        {
+                            "id": "qwen/qwen-image-3-pro",
+                            "name": "Qwen: Qwen-Image-3 Pro",
+                            "created": 1_786_000_000,
+                            "supported_parameters": {
+                                "input_references": {"type": "range", "min": 0, "max": 3}
+                            }
+                        },
+                        {
+                            "id": "black-forest-labs/flux-3-1-image",
+                            "name": "Black Forest Labs: FLUX 3.1",
+                            "created": 1_796_000_000,
+                            "supported_parameters": {
+                                "input_references": {"type": "range", "min": 0, "max": 10}
+                            }
+                        },
+                        {
+                            "id": "google/gemini-nano-banana-3",
+                            "name": "Google: Nano Banana 3",
+                            "created": 1_797_000_000,
+                            "supported_parameters": {
+                                "input_references": {"type": "range", "min": 0, "max": 14}
+                            }
+                        },
+                        {
+                            "id": "recraft/remove-background",
+                            "name": "Recraft: Remove Background",
+                            "created": 1_796_500_000,
+                            "supported_parameters": {
+                                "input_references": {"type": "range", "min": 1, "max": 1}
+                            }
+                        }
+                    ]
                 }))
             }),
         )
@@ -781,6 +841,9 @@ async fn media_prices_merge_openrouter_fal_and_venice_rates() {
                         {"billable": "output_image", "unit": "image", "cost_usd": 0.01125, "variant": "low_1k"},
                         {"billable": "output_image", "unit": "image", "cost_usd": 0.0225, "variant": "high_1k"}
                     ]),
+                    "recraft/remove-background" => json!([
+                        {"billable": "output_image", "unit": "image", "cost_usd": 0.01}
+                    ]),
                     _ => json!([
                         {"billable": "output_image", "unit": "token", "cost_usd": 0.00003}
                     ]),
@@ -800,22 +863,26 @@ async fn media_prices_merge_openrouter_fal_and_venice_rates() {
 
     let openrouter =
         Arc::new(OpenRouterProvider::new("test-key".into()).with_base_url(url.parse().unwrap()));
-    let priced_model = |id: &str, pricing: ModelPricing| ModelInfo {
-        id: id.into(),
-        name: None,
-        context_length: None,
-        max_completion_tokens: None,
-        capabilities: ModelCapabilities::default(),
-        pricing,
-        categories: Vec::new(),
-        created_at: None,
-        image: Default::default(),
-    };
+    let priced_model =
+        |id: &str, categories: Vec<flashmind::types::ModelCategory>, pricing: ModelPricing| {
+            ModelInfo {
+                id: id.into(),
+                name: None,
+                context_length: None,
+                max_completion_tokens: None,
+                capabilities: ModelCapabilities::default(),
+                pricing,
+                categories,
+                created_at: None,
+                image: Default::default(),
+            }
+        };
     let fal = Arc::new(CatalogProvider {
         name: "fal",
         models: vec![
             priced_model(
                 "fal-ai/flux-2",
+                vec![flashmind::types::ModelCategory::ImageGeneration],
                 ModelPricing {
                     image: Some("0.012".parse().unwrap()),
                     image_unit: ImagePriceUnit::Megapixel,
@@ -824,6 +891,7 @@ async fn media_prices_merge_openrouter_fal_and_venice_rates() {
             ),
             priced_model(
                 "fal-ai/veo3.1/lite",
+                vec![flashmind::types::ModelCategory::VideoGeneration],
                 ModelPricing {
                     video_second: Some("0.05".parse().unwrap()),
                     ..ModelPricing::default()
@@ -835,6 +903,7 @@ async fn media_prices_merge_openrouter_fal_and_venice_rates() {
         name: "venice",
         models: vec![priced_model(
             "flux-3-1-image-fast",
+            vec![flashmind::types::ModelCategory::ImageGeneration],
             ModelPricing {
                 image: Some("0.01".parse().unwrap()),
                 image_unit: ImagePriceUnit::Image,
@@ -847,10 +916,36 @@ async fn media_prices_merge_openrouter_fal_and_venice_rates() {
         vec![(Service::Fal, fal), (Service::Venice, venice)],
         openrouter,
     );
-    let prices = services.media_prices().await.expect("media prices load");
+    let catalog = services.media_catalog().await.expect("media catalog loads");
+    let model_ids: Vec<&str> = catalog.models.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(
-        prices,
+        model_ids,
         vec![
+            "openrouter:google/gemini-nano-banana-3",
+            "openrouter:recraft/remove-background",
+            "openrouter:black-forest-labs/flux-3-1-image",
+            "openrouter:google/veo-3.1-fast",
+            "openrouter:qwen/qwen-image-3-pro",
+            "openrouter:qwen/qwen-image-3",
+            "fal:fal-ai/flux-2",
+            "fal:fal-ai/veo3.1/lite",
+            "venice:flux-3-1-image-fast",
+        ]
+    );
+    let remove_bg = catalog
+        .models
+        .iter()
+        .find(|m| m.id == "openrouter:recraft/remove-background")
+        .unwrap();
+    assert!(!remove_bg.from_text);
+    assert_eq!(
+        remove_bg.from_image_id.as_deref(),
+        Some("openrouter:recraft/remove-background")
+    );
+
+    assert_eq!(
+        catalog.prices.as_ref(),
+        &[
             MediaModelPrice {
                 id: "fal:fal-ai/flux-2".into(),
                 usd: 0.012,
@@ -867,6 +962,11 @@ async fn media_prices_merge_openrouter_fal_and_venice_rates() {
                 unit: MediaPriceUnit::Image,
             },
             MediaModelPrice {
+                id: "openrouter:google/gemini-nano-banana-3".into(),
+                usd: 30.0,
+                unit: MediaPriceUnit::MillionTokens,
+            },
+            MediaModelPrice {
                 id: "openrouter:google/veo-3.1-fast".into(),
                 usd: 0.1,
                 unit: MediaPriceUnit::Second,
@@ -879,6 +979,11 @@ async fn media_prices_merge_openrouter_fal_and_venice_rates() {
             MediaModelPrice {
                 id: "openrouter:qwen/qwen-image-3-pro".into(),
                 usd: 0.04,
+                unit: MediaPriceUnit::Image,
+            },
+            MediaModelPrice {
+                id: "openrouter:recraft/remove-background".into(),
+                usd: 0.01,
                 unit: MediaPriceUnit::Image,
             },
             MediaModelPrice {

@@ -2,7 +2,9 @@
 
 use super::providers::{GoogleMediaProvider, OpenAiMediaProvider, normalize_usd};
 use crate::{
-    protocol::{MediaModelPrice, MediaPriceUnit, ServerServiceKey},
+    protocol::{
+        ListedMediaModel, MediaModelKind, MediaModelPrice, MediaPriceUnit, ServerServiceKey,
+    },
     voice::GEORGE,
 };
 use anyhow::{Context, Result, ensure};
@@ -14,31 +16,38 @@ use flashmind::{
         image_edit::{ImageEditBackend, ImageEditProvider},
         openrouter::{ImageModelEndpoint, VideoPriceQuery, image_endpoint_pricing},
     },
-    types::{ImagePriceUnit, LlmProvider, Provider, ProviderRegistry, VideoGenRequest},
+    types::{
+        ImagePriceUnit, LlmProvider, ModelCategory, ModelInfo, Provider, ProviderRegistry,
+        VideoGenRequest,
+    },
 };
-use futures::future::join_all;
+use futures::{
+    future::join_all,
+    stream::{self, StreamExt},
+};
 use rust_decimal::{Decimal, prelude::ToPrimitive};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     str::FromStr,
     sync::Arc,
     time::Duration,
 };
 use tokio::time::timeout;
 
-/// Per-service timeout when reading live media model prices for the picker.
+/// Per-service timeout when reading live media model catalogs and prices for the picker.
 const MEDIA_PRICE_TIMEOUT: Duration = Duration::from_secs(8);
 
-/// Curated OpenRouter image models shown in the desktop composer and image editor.
-const OPENROUTER_IMAGE_MODELS: [&str; 5] = [
-    "black-forest-labs/flux-3-1-image",
-    "google/gemini-nano-banana-3",
-    "openai/gpt-image-2.5-flare",
-    "qwen/qwen-image-3",
-    "qwen/qwen-image-3-pro",
-];
+/// Bounded concurrent requests when reading per-model image endpoint pricing on OpenRouter.
+const OPENROUTER_ENDPOINT_CONCURRENCY: usize = 16;
+
+/// Live connected media models and prices for the composer and Image Studio pickers.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MediaCatalog {
+    pub(crate) models: Arc<[ListedMediaModel]>,
+    pub(crate) prices: Arc<[MediaModelPrice]>,
+}
 
 /// What a call makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -319,37 +328,34 @@ impl Services {
             .flatten()
     }
 
-    /// Live per-unit prices for connected OpenRouter, fal and Venice media models.
-    /// Returns `None` when priced services are configured and every upstream fetch failed.
-    pub(crate) async fn media_prices(&self) -> Option<Vec<MediaModelPrice>> {
+    /// Live models (newest release first) and per-unit prices for connected media services.
+    /// Returns `None` when media services are configured and every upstream fetch failed.
+    pub(crate) async fn media_catalog(&self) -> Option<MediaCatalog> {
         let openrouter = self.catalog.clone();
         let catalog_clients: Vec<(Service, Arc<dyn LlmProvider>)> = self
             .clients
             .iter()
-            .filter(|(service, _)| matches!(service, Service::Fal | Service::Venice))
+            .filter(|(service, _)| {
+                !matches!(service, Service::OpenRouter)
+                    && (service.makes(Making::Picture) || service.makes(Making::Video))
+            })
             .map(|(service, client)| (*service, client.clone()))
             .collect();
 
         if openrouter.is_none() && catalog_clients.is_empty() {
-            return Some(Vec::new());
+            return Some(MediaCatalog::default());
         }
 
         let openrouter_future = async {
             let Some(provider) = openrouter else {
-                return (false, Vec::new());
+                return (false, Vec::new(), Vec::new());
             };
             let video_future = timeout(MEDIA_PRICE_TIMEOUT, provider.list_video_models());
-            let image_futures = OPENROUTER_IMAGE_MODELS.map(|slug| {
-                let provider = provider.clone();
-                async move {
-                    let endpoints =
-                        timeout(MEDIA_PRICE_TIMEOUT, provider.image_model_endpoints(slug)).await;
-                    (slug, endpoints)
-                }
-            });
-            let (videos, images) = tokio::join!(video_future, join_all(image_futures));
+            let image_list_future = timeout(MEDIA_PRICE_TIMEOUT, provider.list_image_models());
+            let (videos, image_list) = tokio::join!(video_future, image_list_future);
             let mut succeeded = false;
-            let mut out = Vec::new();
+            let mut models_out = Vec::new();
+            let mut prices_out = Vec::new();
 
             match videos {
                 Ok(Ok(models)) => {
@@ -366,28 +372,108 @@ impl Services {
                                     })
                                 });
                         if let Some(usd) = decimal_usd(rate) {
-                            out.push(MediaModelPrice {
+                            prices_out.push(MediaModelPrice {
                                 id: format!("openrouter:{}", model.id),
                                 usd,
                                 unit: MediaPriceUnit::Second,
                             });
                         }
+
+                        if !model
+                            .supported_durations
+                            .as_ref()
+                            .is_some_and(|durations| !durations.is_empty())
+                        {
+                            continue;
+                        }
+
+                        let full_id = format!("openrouter:{}", model.id);
+                        let uses_first_frame = model
+                            .supported_frame_images
+                            .iter()
+                            .flatten()
+                            .any(|frame| frame == "first_frame");
+                        let from_text = model.id != "tbc/mischief-1";
+                        models_out.push(ListedMediaModel {
+                            label: short_catalog_label(model.name.as_deref(), &model.id),
+                            id: full_id.clone(),
+                            service: Service::OpenRouter.name().to_owned(),
+                            kind: MediaModelKind::Video,
+                            created: model.created,
+                            from_text,
+                            from_image_id: uses_first_frame.then_some(full_id),
+                            max_images: if uses_first_frame { 4 } else { 0 },
+                            uses_first_frame,
+                        });
                     }
                 }
                 Ok(Err(error)) => {
-                    log::warn!("media: unable to read OpenRouter video prices: {error:#}");
+                    log::warn!("media: unable to read OpenRouter video models: {error:#}");
                 }
                 Err(_) => {
-                    log::warn!("media: timed out reading OpenRouter video prices");
+                    log::warn!("media: timed out reading OpenRouter video models");
                 }
             }
 
-            for (slug, result) in images {
+            let mut image_slugs = Vec::new();
+            match image_list {
+                Ok(Ok(models)) => {
+                    succeeded = true;
+                    image_slugs.reserve(models.len());
+                    for model in models {
+                        let refs = model.supported_parameters.get("input_references");
+                        let min_refs = refs
+                            .and_then(|value| value.get("min"))
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0);
+                        let max_refs = refs
+                            .and_then(|value| value.get("max"))
+                            .and_then(Value::as_u64)
+                            .and_then(|value| u32::try_from(value).ok())
+                            .unwrap_or(0);
+                        let full_id = format!("openrouter:{}", model.id);
+                        image_slugs.push(model.id.clone());
+                        models_out.push(ListedMediaModel {
+                            label: short_catalog_label(model.name.as_deref(), &model.id),
+                            id: full_id.clone(),
+                            service: Service::OpenRouter.name().to_owned(),
+                            kind: MediaModelKind::Image,
+                            created: model.created,
+                            from_text: min_refs == 0,
+                            from_image_id: (max_refs > 0).then_some(full_id),
+                            max_images: max_refs,
+                            uses_first_frame: false,
+                        });
+                    }
+                }
+                Ok(Err(error)) => {
+                    log::warn!("media: unable to read OpenRouter image models: {error:#}");
+                }
+                Err(_) => {
+                    log::warn!("media: timed out reading OpenRouter image models");
+                }
+            }
+
+            let endpoint_results = stream::iter(image_slugs)
+                .map(|slug| {
+                    let provider = provider.clone();
+                    async move {
+                        let endpoints =
+                            timeout(MEDIA_PRICE_TIMEOUT, provider.image_model_endpoints(&slug))
+                                .await;
+                        (slug, endpoints)
+                    }
+                })
+                .buffer_unordered(OPENROUTER_ENDPOINT_CONCURRENCY)
+                .collect::<Vec<_>>()
+                .await;
+
+            for (slug, result) in endpoint_results {
                 match result {
                     Ok(Ok(endpoints)) => {
                         succeeded = true;
                         if let Some((usd, unit)) = openrouter_image_price(&endpoints) {
-                            out.push(MediaModelPrice {
+                            prices_out.push(MediaModelPrice {
                                 id: format!("openrouter:{slug}"),
                                 usd,
                                 unit,
@@ -405,7 +491,7 @@ impl Services {
                 }
             }
 
-            (succeeded, out)
+            (succeeded, models_out, prices_out)
         };
 
         let client_futures = catalog_clients
@@ -414,50 +500,64 @@ impl Services {
                 match timeout(MEDIA_PRICE_TIMEOUT, client.list_models()).await {
                     Ok(Some(models)) => {
                         let prefix = service.as_ref();
-                        let mut out = Vec::new();
+                        let listed = provider_media_models(service, &models);
+                        let mut prices_out = Vec::new();
                         for info in models {
                             if let Some(usd) = decimal_usd(info.pricing.video_second) {
-                                out.push(MediaModelPrice {
+                                prices_out.push(MediaModelPrice {
                                     id: format!("{prefix}:{}", info.id),
                                     usd,
                                     unit: MediaPriceUnit::Second,
                                 });
                             } else if let Some(usd) = decimal_usd(info.pricing.image) {
-                                out.push(MediaModelPrice {
+                                prices_out.push(MediaModelPrice {
                                     id: format!("{prefix}:{}", info.id),
                                     usd,
                                     unit: MediaPriceUnit::from(info.pricing.image_unit),
                                 });
                             }
                         }
-                        (true, out)
+                        (true, listed, prices_out)
                     }
-                    Ok(None) => (false, Vec::new()),
+                    Ok(None) => (false, Vec::new(), Vec::new()),
                     Err(_) => {
-                        log::warn!("media: timed out reading {} model prices", service.name());
-                        (false, Vec::new())
+                        log::warn!("media: timed out reading {} model catalog", service.name());
+                        (false, Vec::new(), Vec::new())
                     }
                 }
             });
 
-        let ((or_ok, mut prices), client_lists) =
+        let ((or_ok, mut models, mut prices), client_lists) =
             tokio::join!(openrouter_future, join_all(client_futures));
         let mut any_ok = or_ok;
-        for (ok, list) in client_lists {
+        for (ok, listed, priced) in client_lists {
             any_ok |= ok;
-            prices.extend(list);
+            models.extend(listed);
+            prices.extend(priced);
         }
 
         if !any_ok {
             return None;
         }
 
+        models.sort_by(|a, b| {
+            b.created
+                .unwrap_or(0)
+                .cmp(&a.created.unwrap_or(0))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        models.dedup_by(|a, b| a.id == b.id && a.kind == b.kind);
+
         prices.sort_by(|a, b| {
             a.id.cmp(&b.id)
                 .then_with(|| unit_order(a.unit).cmp(&unit_order(b.unit)))
         });
         prices.dedup_by(|a, b| a.id == b.id && a.unit == b.unit);
-        Some(prices)
+
+        Some(MediaCatalog {
+            models: models.into(),
+            prices: prices.into(),
+        })
     }
 
     /// Estimates USD cost for an image call when the provider stream did not include an invoice.
@@ -611,6 +711,121 @@ impl Services {
     }
 }
 
+fn short_catalog_label(name: Option<&str>, id: &str) -> String {
+    if let Some(raw) = name.map(str::trim).filter(|raw| !raw.is_empty()) {
+        if let Some((_, tail)) = raw.split_once(": ") {
+            let trimmed = tail.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_owned();
+            }
+        }
+        return raw.to_owned();
+    }
+
+    let tail = id.rsplit('/').next().unwrap_or(id);
+    tail.to_owned()
+}
+
+fn provider_media_models(service: Service, infos: &[ModelInfo]) -> Vec<ListedMediaModel> {
+    let prefix = service.as_ref();
+    let service_name = service.name();
+    let id_set: HashSet<&str> = infos.iter().map(|info| info.id.as_str()).collect();
+    let mut out = Vec::new();
+
+    for info in infos {
+        let lower = info.id.to_ascii_lowercase();
+        let created = info.created_at.map(|dt| dt.timestamp());
+        let full_id = format!("{prefix}:{}", info.id);
+        let label = short_catalog_label(info.name.as_deref(), &info.id);
+
+        let openai_image = service == Service::OpenAi
+            && (lower.starts_with("gpt-image-") || lower.starts_with("dall-e-"))
+            && !lower.contains("realtime")
+            && !lower.contains("audio");
+        let zai_image =
+            service == Service::Zai && (lower.contains("image") || lower.starts_with("cogview"));
+
+        let is_img_gen = ModelCategory::ImageGeneration.matches(info) || openai_image || zai_image;
+        let is_img_edit = (ModelCategory::ImageEditing.matches(info)
+            || (service == Service::OpenAi && lower.starts_with("gpt-image-")))
+            && service.makes(Making::Edit);
+
+        if is_img_gen || is_img_edit {
+            let edit_slash = format!("{}/edit", info.id);
+            let edit_dash = format!("{}-edit", info.id);
+            let from_image_id = if is_img_edit {
+                Some(full_id.clone())
+            } else if id_set.contains(edit_slash.as_str()) {
+                Some(format!("{prefix}:{edit_slash}"))
+            } else if id_set.contains(edit_dash.as_str()) {
+                Some(format!("{prefix}:{edit_dash}"))
+            } else {
+                None
+            };
+            let max_images = if from_image_id.is_some() {
+                info.image.max_edit_images.unwrap_or(4).max(1)
+            } else {
+                0
+            };
+            out.push(ListedMediaModel {
+                id: full_id.clone(),
+                label: label.clone(),
+                service: service_name.to_owned(),
+                kind: MediaModelKind::Image,
+                created,
+                from_text: is_img_gen,
+                from_image_id,
+                max_images,
+                uses_first_frame: false,
+            });
+        }
+
+        let is_vid_gen =
+            ModelCategory::VideoGeneration.matches(info) && service.makes(Making::Video);
+        let is_i2v =
+            ModelCategory::ImageToVideo.matches(info) && service.makes(Making::VideoFromPicture);
+        if is_vid_gen || is_i2v {
+            let i2v_only = lower.ends_with("/image-to-video") || lower.ends_with("-image-to-video");
+            let t2v_sibling = info
+                .id
+                .strip_suffix("-text-to-video")
+                .map(|stem| format!("{stem}-image-to-video"));
+            let slash_sibling = format!("{}/image-to-video", info.id);
+            let from_image_id = if is_i2v || i2v_only {
+                Some(full_id.clone())
+            } else if let Some(ref sibling) = t2v_sibling
+                && id_set.contains(sibling.as_str())
+            {
+                Some(format!("{prefix}:{sibling}"))
+            } else if id_set.contains(slash_sibling.as_str()) {
+                Some(format!("{prefix}:{slash_sibling}"))
+            } else {
+                None
+            };
+            let uses_first_frame = service != Service::Kling && from_image_id.is_some();
+            let max_images = match (service, from_image_id.is_some()) {
+                (_, false) => 0,
+                (Service::Kling, true) => 7,
+                (Service::Google | Service::OpenRouter, true) => 4,
+                (_, true) => 1,
+            };
+            out.push(ListedMediaModel {
+                id: full_id,
+                label,
+                service: service_name.to_owned(),
+                kind: MediaModelKind::Video,
+                created,
+                from_text: is_vid_gen && !i2v_only,
+                from_image_id,
+                max_images,
+                uses_first_frame,
+            });
+        }
+    }
+
+    out
+}
+
 fn decimal_usd(value: Option<Decimal>) -> Option<f64> {
     let usd = value?.to_f64()?;
     (usd.is_finite() && usd >= 0.0).then_some(usd)
@@ -620,8 +835,9 @@ fn unit_order(unit: MediaPriceUnit) -> u8 {
     match unit {
         MediaPriceUnit::Image => 0,
         MediaPriceUnit::Megapixel => 1,
-        MediaPriceUnit::Second => 2,
-        MediaPriceUnit::Unknown => 3,
+        MediaPriceUnit::MillionTokens => 2,
+        MediaPriceUnit::Second => 3,
+        MediaPriceUnit::Unknown => 4,
     }
 }
 
@@ -633,6 +849,11 @@ fn openrouter_image_price(endpoints: &[ImageModelEndpoint]) -> Option<(f64, Medi
 
     let endpoint = endpoints.first()?;
     let mut unit: Option<MediaPriceUnit> = None;
+    let mut mixed_1mp_sum = Decimal::ZERO;
+    let mut saw_image_base = false;
+    let mut saw_mp_base = false;
+    let mut mixed_only_base = true;
+    let mut token_rate: Option<Decimal> = None;
     let mut variants: Vec<(&str, Decimal)> = Vec::new();
 
     for entry in &endpoint.pricing {
@@ -648,29 +869,59 @@ fn openrouter_image_price(endpoints: &[ImageModelEndpoint]) -> Option<(f64, Medi
         let entry_unit = match entry.unit.as_str() {
             "image" => MediaPriceUnit::Image,
             "megapixel" => MediaPriceUnit::Megapixel,
+            "token" => MediaPriceUnit::MillionTokens,
             _ => return None,
         };
+        if entry.variant.is_none()
+            && matches!(
+                entry_unit,
+                MediaPriceUnit::Image | MediaPriceUnit::Megapixel
+            )
+        {
+            mixed_1mp_sum += entry.cost_usd;
+            saw_image_base |= entry_unit == MediaPriceUnit::Image;
+            saw_mp_base |= entry_unit == MediaPriceUnit::Megapixel;
+        } else {
+            mixed_only_base = false;
+        }
         if unit
             .replace(entry_unit)
             .is_some_and(|prev| prev != entry_unit)
         {
-            return None;
+            unit = Some(MediaPriceUnit::Unknown);
+        }
+        if entry_unit == MediaPriceUnit::MillionTokens && token_rate.is_none() {
+            token_rate = Some(entry.cost_usd);
         }
         if let Some(variant) = entry.variant.as_deref() {
             variants.push((variant, entry.cost_usd));
         }
     }
 
-    let unit = unit?;
-    for preferred in ["1k", "high_1k", "low_1k"] {
-        if let Some((_, cost)) = variants
-            .iter()
-            .find(|(variant, _)| variant.eq_ignore_ascii_case(preferred))
-            && let Some(usd) = decimal_usd(Some(*cost))
-        {
-            return Some((usd, unit));
+    match unit? {
+        MediaPriceUnit::MillionTokens => {
+            let per_million = token_rate? * Decimal::from(1_000_000u64);
+            decimal_usd(Some(per_million)).map(|usd| (usd, MediaPriceUnit::MillionTokens))
         }
+        MediaPriceUnit::Unknown => {
+            if mixed_only_base && saw_image_base && saw_mp_base {
+                return decimal_usd(Some(mixed_1mp_sum)).map(|usd| (usd, MediaPriceUnit::Image));
+            }
+            None
+        }
+        unit @ (MediaPriceUnit::Image | MediaPriceUnit::Megapixel) => {
+            for preferred in ["1k", "medium_1k", "high_1k", "low_1k"] {
+                if let Some((_, cost)) = variants
+                    .iter()
+                    .find(|(variant, _)| variant.eq_ignore_ascii_case(preferred))
+                    && let Some(usd) = decimal_usd(Some(*cost))
+                {
+                    return Some((usd, unit));
+                }
+            }
+            let min_cost = variants.iter().map(|(_, cost)| *cost).min()?;
+            decimal_usd(Some(min_cost)).map(|usd| (usd, unit))
+        }
+        MediaPriceUnit::Second => None,
     }
-
-    None
 }

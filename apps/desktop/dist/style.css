@@ -991,6 +991,7 @@ button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .cc-studio-pane-acts { flex: none; display: flex; align-items: center; gap: 2px }
 .cc-studio-icon-btn { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer }
 .cc-studio-icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--fg) }
+.cc-studio-icon-btn[aria-pressed="true"] { background: var(--selected, var(--hover)); color: var(--accent) }
 .cc-studio-icon-btn:disabled { opacity: .38; cursor: default }
 .cc-studio-nav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 9; width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--fg); display: grid; place-items: center; padding: 0; cursor: pointer; box-shadow: var(--shadow-card) }
 .cc-studio-nav:hover { border-color: var(--accent); color: var(--accent) }

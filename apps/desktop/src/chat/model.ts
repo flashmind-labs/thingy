@@ -6,7 +6,7 @@ import { createStore } from "zustand";
 import { changeListeners, PANE, S, type LinkState } from "../bar/core.ts";
 import { onShownChange } from "../ui/active.ts";
 import { invoke, listen } from "../ui/tauri.ts";
-import type { ListedModel, MediaModelPrice, ModelProviderAuth, OwnerModelChoices, OwnerModels, ProviderAuthStatus, ServerKeysStatus } from "../settings/models-state.ts";
+import type { ListedMediaModel, ListedModel, MediaModelPrice, ModelProviderAuth, OwnerModelChoices, OwnerModels, ProviderAuthStatus, ServerKeysStatus } from "../settings/models-state.ts";
 import { klingAvailable, type MediaPromptPick } from "./model-state.ts";
 import { adopt, choose, normalizeThinking, overrideOf, picksOf, savePicks, storedPicks, type Picks, type ThinkingLevel } from "./thinking-state.ts";
 
@@ -17,6 +17,7 @@ export interface ChatModelsState {
   owner: OwnerModels | null;
   choices: ListedModel[] | null;
   mediaPrices: readonly MediaModelPrice[];
+  mediaModels: readonly ListedMediaModel[];
   providerAuth: ProviderAuthStatus | null;
   serverKeys: ServerKeysStatus | null;
   mediaPick: MediaPromptPick | null;
@@ -28,6 +29,7 @@ export const chatModels = createStore<ChatModelsState>(() => ({
   owner: null,
   choices: null,
   mediaPrices: [],
+  mediaModels: [],
   providerAuth: null,
   serverKeys: null,
   mediaPick: null,
@@ -60,6 +62,7 @@ export function ensureChatModelsLoaded() {
       owner: owner ?? prev.owner,
       choices: listed ? listed.models : prev.choices,
       mediaPrices: listed ? (listed.media_prices ?? []) : prev.mediaPrices,
+      mediaModels: listed ? (listed.media_models ?? []) : prev.mediaModels,
       providerAuth: providerAuth ?? prev.providerAuth,
       serverKeys: serverKeys ?? prev.serverKeys,
     }));
@@ -83,10 +86,12 @@ export function syncOwnerModels(owner: OwnerModels | null) {
 export function syncModelChoices(
   choices: ListedModel[] | null,
   mediaPrices: readonly MediaModelPrice[] | null = null,
+  mediaModels: readonly ListedMediaModel[] | null = null,
 ) {
   chatModels.setState(prev => ({
     choices,
     mediaPrices: mediaPrices ?? prev.mediaPrices,
+    mediaModels: mediaModels ?? prev.mediaModels,
   }));
 }
 

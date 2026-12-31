@@ -14,8 +14,8 @@ export function ChatModelPicker({ allowVideo = false }: { allowVideo?: boolean }
   useEffect(() => { ensureChatModelsLoaded(); }, []);
   const defaultId = defaultChatModel(state.owner);
   const serverKeys = allowVideo ? state.serverKeys : null;
-  const imageModels = allowVideo ? availableImageModels(state.providerAuth, serverKeys) : [];
-  const videoModels = allowVideo ? availableVideoModels(state.providerAuth, serverKeys) : [];
+  const imageModels = allowVideo ? availableImageModels(state.providerAuth, serverKeys, state.mediaModels) : [];
+  const videoModels = allowVideo ? availableVideoModels(state.providerAuth, serverKeys, state.mediaModels) : [];
   const mediaPick = allowVideo ? state.mediaPick : null;
   const canMedia = allowVideo && (videoModels.length > 0 || imageModels.length > 0 || mediaPick !== null);
   if ((!state.owner || !defaultId) && !canMedia) return null;

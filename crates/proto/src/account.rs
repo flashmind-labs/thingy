@@ -541,7 +541,7 @@ ffi_structs! {
     }
 
     /// The OpenRouter models the owner may pick: those that write text and call tools,
-    /// plus decision models for `ModelUse::Decisions` and live prices for connected media models.
+    /// plus decision models for `ModelUse::Decisions` and live catalogs/prices for connected media models.
     pub struct OwnerModelChoices {
         /// The suggested ones first, fastest first, then the rest by name.
         pub models: Vec<ModelChoiceInfo>,
@@ -552,6 +552,36 @@ ffi_structs! {
         /// Live prices for connected image, edit and video models (`service:model`).
         #[serde(default)]
         pub media_prices: Vec<MediaModelPrice>,
+        /// Live connected image, edit and video models (`service:model`), newest release first.
+        #[serde(default)]
+        pub media_models: Vec<ListedMediaModel>,
+    }
+
+    /// One connected image or video model for the composer and Image Studio pickers.
+    pub struct ListedMediaModel {
+        /// Full `service:model` id, such as `openrouter:google/gemini-nano-banana-3`.
+        pub id: String,
+        /// Short display name, such as `Nano Banana 3`.
+        pub label: String,
+        /// Human-readable service name, such as `OpenRouter`, `Google AI` or `Venice`.
+        pub service: String,
+        /// Whether this entry generates images or videos.
+        pub kind: MediaModelKind,
+        /// Release timestamp in Unix seconds, when reported by the catalog.
+        #[serde(default)]
+        pub created: Option<i64>,
+        /// Whether this model can generate from a text prompt without an input image.
+        #[serde(default)]
+        pub from_text: bool,
+        /// Full `service:model` id to call when editing or animating an attached image, if supported.
+        #[serde(default)]
+        pub from_image_id: Option<String>,
+        /// Maximum reference/input images accepted (`0` when text-only).
+        #[serde(default)]
+        pub max_images: u32,
+        /// For video models, whether the first attached image is sent as `first_frame`.
+        #[serde(default)]
+        pub uses_first_frame: bool,
     }
 
     /// What a connected media model (`service:model`) charges per unit.
@@ -1183,6 +1213,28 @@ pub enum ServerServiceKey {
     Unknown,
 }
 
+/// Whether a listed media model produces images or videos.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::IntoStaticStr,
+    strum::EnumString,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum MediaModelKind {
+    Image,
+    Video,
+    #[serde(other)]
+    Unknown,
+}
+
 /// What one unit of a media model's price buys.
 #[derive(
     Debug,
@@ -1202,6 +1254,7 @@ pub enum MediaPriceUnit {
     Image,
     Megapixel,
     Second,
+    MillionTokens,
     #[serde(other)]
     Unknown,
 }

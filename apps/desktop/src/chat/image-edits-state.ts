@@ -2,9 +2,11 @@
 // connected edit model choices, and positive dual-image prompt formatting.
 import { getStroke } from "perfect-freehand";
 import { createStore } from "zustand";
+import type { ListedMediaModel } from "../settings/models-state.ts";
 import { MOBILE } from "../ui/platform.ts";
 import type { Rect } from "./annotate-state.ts";
 import type { PicFile, ViewerPic } from "./media.ts";
+import { mediaServiceKeyForId } from "./model-state.ts";
 
 // ---------- Wire lineage ----------
 
@@ -980,19 +982,52 @@ const CURATED_EDIT_MODELS: readonly {
   { serviceKey: "kling", id: "kling:kling-4.0", label: "Kling 4.0", service: "Kling" },
 ];
 
-/// Lists `service:model` choices backed by keys connected on the server, falling back
-/// to the full curated set when key status has not loaded yet.
+/// Lists `service:model` edit choices backed by keys connected on the server, newest
+/// release first, falling back to curated defaults only for services without live catalog rows.
 export function availableEditModels(
   openrouterConnected: boolean | null,
   configuredKeys: ReadonlySet<string> | null,
+  mediaModels: readonly ListedMediaModel[] = [],
 ): readonly ImageEditModelOption[] {
   const unknownStatus = openrouterConnected === null && configuredKeys === null;
-  const filtered = CURATED_EDIT_MODELS.filter(item => {
+  const serviceAllowed = (serviceKey: string): boolean => {
     if (unknownStatus) return true;
-    if (item.serviceKey === "openrouter") return openrouterConnected === true;
-    return configuredKeys?.has(item.serviceKey) === true;
-  });
-  return filtered.map(({ id, label, service }) => ({ id, label, service }));
+    if (serviceKey === "openrouter") return openrouterConnected === true;
+    return configuredKeys?.has(serviceKey) === true;
+  };
+
+  const liveServices = new Set<string>();
+  const byEditId = new Map<string, { option: ImageEditModelOption; created: number; directEdit: boolean }>();
+
+  for (const entry of mediaModels) {
+    if (entry.kind !== "image") continue;
+    const serviceKey = mediaServiceKeyForId(entry.id);
+    if (!serviceKey) continue;
+    liveServices.add(serviceKey);
+    const editId = entry.from_image_id ?? null;
+    if (!editId || !serviceAllowed(serviceKey)) continue;
+
+    const created = entry.created ?? 0;
+    const directEdit = entry.from_text === false || entry.id === editId;
+    const prev = byEditId.get(editId);
+    if (!prev || (directEdit && !prev.directEdit) || (directEdit === prev.directEdit && created > prev.created)) {
+      byEditId.set(editId, {
+        option: { id: editId, label: entry.label, service: entry.service },
+        created,
+        directEdit,
+      });
+    }
+  }
+
+  const live = [...byEditId.values()]
+    .sort((a, b) => b.created - a.created)
+    .map(entry => entry.option);
+
+  const fallbacks = CURATED_EDIT_MODELS
+    .filter(item => !liveServices.has(item.serviceKey) && serviceAllowed(item.serviceKey))
+    .map(({ id, label, service }) => ({ id, label, service }));
+
+  return [...live, ...fallbacks];
 }
 
 // ---------- Positive Set-of-Mark prompt preparation ----------

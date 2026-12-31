@@ -236,7 +236,7 @@ function loadServerParts(alive: () => boolean) {
     // The server sends them sorted: the suggested ones first, then by name.
     SET.modelChoices = c && c.models;
     SET.decisionChoices = c && (c.decision_models ?? null);
-    syncModelChoices(SET.modelChoices, c ? (c.media_prices ?? []) : null);
+    syncModelChoices(SET.modelChoices, c ? (c.media_prices ?? []) : null, c ? (c.media_models ?? []) : null);
   }, e => { console.warn(e); })
     .then(() => { if (alive()) redrawSettings(); });
   invoke<ProviderAuthStatus | null>("provider_auth").then(a => {
@@ -1197,7 +1197,7 @@ async function readServedModels() {
   if (choices) {
     SET.modelChoices = choices.models;
     SET.decisionChoices = choices.decision_models ?? null;
-    syncModelChoices(SET.modelChoices, choices.media_prices ?? []);
+    syncModelChoices(SET.modelChoices, choices.media_prices ?? [], choices.media_models ?? []);
   }
   if (embedding) SET.embedding = embedding;
 }

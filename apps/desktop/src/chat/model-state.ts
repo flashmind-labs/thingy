@@ -1,7 +1,7 @@
 // Per-chat model overrides and pure view-model helpers for the Beep-style
 // combined model and thinking picker in the composer.
 
-import { formatContext, formatInputCost, formatMediaPrice, DIRECT_CHAT_SERVICES, directChats, directServiceOf, isChatGptModel, pricePair, seconds, SHOWN, takesThinking, typedModel, vendorOf, type DirectChatService, type ListedModel, type MediaModelPrice, type ProviderAuthStatus, type ServerKeysStatus } from "../settings/models-state.ts";
+import { formatContext, formatInputCost, formatMediaPrice, DIRECT_CHAT_SERVICES, directChats, directServiceOf, isChatGptModel, pricePair, seconds, SHOWN, takesThinking, typedModel, vendorOf, type DirectChatService, type ListedMediaModel, type ListedModel, type MediaModelPrice, type ProviderAuthStatus, type ServerKeysStatus } from "../settings/models-state.ts";
 import { pickLabel, THINKING_PICKS, type ThinkingLevel } from "./thinking-state.ts";
 
 export const MAX_KLING_REFERENCES = 10;
@@ -97,8 +97,26 @@ export function klingAvailable(serverKeys: ServerKeysStatus | null): boolean {
   return serverKeys.can_use_kling === true;
 }
 
+type MediaServiceKey = "openrouter" | "google" | "open_ai" | "fal" | "venice" | "kling" | "zai";
+
+export function mediaServiceKeyForId(id: string): MediaServiceKey | null {
+  const colon = id.indexOf(":");
+  const prefix = (colon > 0 ? id.slice(0, colon) : "").toLowerCase();
+  switch (prefix) {
+    case "openrouter": return "openrouter";
+    case "google": return "google";
+    case "openai":
+    case "open_ai": return "open_ai";
+    case "fal": return "fal";
+    case "venice": return "venice";
+    case "kling": return "kling";
+    case "zai": return "zai";
+    default: return null;
+  }
+}
+
 function serviceConnected(
-  serviceKey: "openrouter" | "google" | "open_ai" | "fal" | "venice" | "kling" | "zai",
+  serviceKey: MediaServiceKey,
   providerAuth: ProviderAuthStatus | null,
   serverKeys: ServerKeysStatus | null,
 ): boolean {
@@ -110,23 +128,73 @@ function serviceConnected(
   return serverKeys.keys.some(entry => entry.service === serviceKey && entry.configured);
 }
 
-/// Connected text-to-image models available in the chat composer.
+/// Connected text-to-image models available in the chat composer, newest release first.
 export function availableImageModels(
   providerAuth: ProviderAuthStatus | null,
   serverKeys: ServerKeysStatus | null,
+  mediaModels: readonly ListedMediaModel[] = [],
 ): readonly ImagePromptModelOption[] {
-  return CURATED_IMAGE_MODELS
-    .filter(item => serviceConnected(item.serviceKey, providerAuth, serverKeys))
+  const liveServices = new Set<MediaServiceKey>();
+  const live: { item: ImagePromptModelOption; created: number }[] = [];
+
+  for (const entry of mediaModels) {
+    if (entry.kind !== "image") continue;
+    const serviceKey = mediaServiceKeyForId(entry.id);
+    if (!serviceKey) continue;
+    liveServices.add(serviceKey);
+    if (entry.from_text === false || !serviceConnected(serviceKey, providerAuth, serverKeys)) continue;
+    live.push({
+      created: entry.created ?? 0,
+      item: {
+        id: entry.id,
+        editId: entry.from_image_id ?? null,
+        label: entry.label,
+        service: entry.service,
+      },
+    });
+  }
+
+  live.sort((a, b) => b.created - a.created);
+
+  const fallbacks = CURATED_IMAGE_MODELS
+    .filter(item => !liveServices.has(item.serviceKey) && serviceConnected(item.serviceKey, providerAuth, serverKeys))
     .map(({ id, editId, label, service }) => ({ id, editId, label, service }));
+
+  return [...live.map(entry => entry.item), ...fallbacks];
 }
 
-/// Connected text-to-video models available in the chat composer.
+/// Connected text-to-video models available in the chat composer, newest release first.
 export function availableVideoModels(
   providerAuth: ProviderAuthStatus | null,
   serverKeys: ServerKeysStatus | null,
+  mediaModels: readonly ListedMediaModel[] = [],
 ): readonly VideoPromptModelOption[] {
-  return CURATED_VIDEO_MODELS
-    .filter(item => serviceConnected(item.serviceKey, providerAuth, serverKeys))
+  const liveServices = new Set<MediaServiceKey>();
+  const live: { item: VideoPromptModelOption; created: number }[] = [];
+
+  for (const entry of mediaModels) {
+    if (entry.kind !== "video") continue;
+    const serviceKey = mediaServiceKeyForId(entry.id);
+    if (!serviceKey) continue;
+    liveServices.add(serviceKey);
+    if (entry.from_text === false || !serviceConnected(serviceKey, providerAuth, serverKeys)) continue;
+    live.push({
+      created: entry.created ?? 0,
+      item: {
+        id: entry.id,
+        fromImageId: entry.from_image_id ?? null,
+        maxImages: entry.max_images ?? 0,
+        usesFirstFrame: entry.uses_first_frame === true,
+        label: entry.label,
+        service: entry.service,
+      },
+    });
+  }
+
+  live.sort((a, b) => b.created - a.created);
+
+  const fallbacks = CURATED_VIDEO_MODELS
+    .filter(item => !liveServices.has(item.serviceKey) && serviceConnected(item.serviceKey, providerAuth, serverKeys))
     .map(({ id, fromImageId, maxImages, usesFirstFrame, label, service }) => ({
       id,
       fromImageId,
@@ -135,6 +203,8 @@ export function availableVideoModels(
       label,
       service,
     }));
+
+  return [...live.map(entry => entry.item), ...fallbacks];
 }
 
 /// Which provider serves `id`.
@@ -150,13 +220,14 @@ export function providerRailItems(
   serverKeys: ServerKeysStatus | null = null,
   mediaPick: MediaPromptPick | null = null,
   allowMedia = true,
+  mediaModels: readonly ListedMediaModel[] = [],
 ): readonly ProviderRailItem[] {
   const hasChatGpt = providerAuth ? providerAuth.chatgpt_connected : models.some(model => isChatGptModel(model.id));
   const hasOpenRouter = providerAuth ? providerAuth.openrouter_connected && providerAuth.openrouter_chat !== false : models.some(model => providerOfModel(model.id) === "open_router");
   const connected = providerAuth ? directChats(providerAuth) : models.map(model => directServiceOf(model.id)?.service);
   const direct = DIRECT_CHAT_SERVICES.filter(({ service }) => connected.includes(service));
-  const hasImages = allowMedia && (mediaPick?.kind === "image" || availableImageModels(providerAuth, serverKeys).length > 0);
-  const hasVideo = allowMedia && (mediaPick?.kind === "video" || availableVideoModels(providerAuth, serverKeys).length > 0);
+  const hasImages = allowMedia && (mediaPick?.kind === "image" || availableImageModels(providerAuth, serverKeys, mediaModels).length > 0);
+  const hasVideo = allowMedia && (mediaPick?.kind === "video" || availableVideoModels(providerAuth, serverKeys, mediaModels).length > 0);
   const showMedia = allowMedia && (providerAuth !== null || serverKeys !== null);
   return [
     { id: "chat_gpt", label: "ChatGPT", enabled: hasChatGpt, section: "chat" },
@@ -395,7 +466,7 @@ export function findMediaPrice(
   for (const entry of mediaPrices) {
     if (entry.id.toLowerCase() !== lower) continue;
     if (kind === "video" && entry.unit === "second") return entry;
-    if (kind === "image" && (entry.unit === "image" || entry.unit === "megapixel")) return entry;
+    if (kind === "image" && (entry.unit === "image" || entry.unit === "megapixel" || entry.unit === "million_tokens")) return entry;
   }
   return null;
 }

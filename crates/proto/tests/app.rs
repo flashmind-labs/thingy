@@ -258,7 +258,8 @@ mod tool_details {
 mod model_choices {
     use serde::{Deserialize, Serialize};
     use thingy_proto::{
-        MediaModelPrice, MediaPriceUnit, ModelChoiceInfo, OwnerModelChoices,
+        ListedMediaModel, MediaModelKind, MediaModelPrice, MediaPriceUnit, ModelChoiceInfo,
+        OwnerModelChoices,
         http::{decode, encode},
     };
 
@@ -277,14 +278,33 @@ mod model_choices {
         };
         let decoded: OwnerModelChoices = decode(&encode(&older).unwrap()).unwrap();
         assert!(decoded.media_prices.is_empty());
+        assert!(decoded.media_models.is_empty());
 
         let current = OwnerModelChoices {
             models: Vec::new(),
             decision_models: Vec::new(),
-            media_prices: vec![MediaModelPrice {
-                id: "openrouter:google/veo-3.1-fast".to_owned(),
-                usd: 0.1,
-                unit: MediaPriceUnit::Second,
+            media_prices: vec![
+                MediaModelPrice {
+                    id: "openrouter:google/veo-3.1-fast".to_owned(),
+                    usd: 0.1,
+                    unit: MediaPriceUnit::Second,
+                },
+                MediaModelPrice {
+                    id: "openrouter:google/gemini-nano-banana-3".to_owned(),
+                    usd: 30.0,
+                    unit: MediaPriceUnit::MillionTokens,
+                },
+            ],
+            media_models: vec![ListedMediaModel {
+                id: "openrouter:google/gemini-nano-banana-3".to_owned(),
+                label: "Nano Banana 3".to_owned(),
+                service: "OpenRouter".to_owned(),
+                kind: MediaModelKind::Image,
+                created: Some(1_796_749_366),
+                from_text: true,
+                from_image_id: Some("openrouter:google/gemini-nano-banana-3".to_owned()),
+                max_images: 14,
+                uses_first_frame: false,
             }],
         };
         let released: ReleasedChoices = decode(&encode(&current).unwrap()).unwrap();

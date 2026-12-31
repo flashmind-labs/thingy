@@ -154,7 +154,14 @@ sample_values! {
     VoiceJob => [VoiceJob::Input, VoiceJob::Speech, VoiceJob::Unknown]
     VoiceModelBlock => [VoiceModelBlock::Privacy, VoiceModelBlock::Key, VoiceModelBlock::Unknown]
     ServerKeySource => [ServerKeySource::None, ServerKeySource::Saved, ServerKeySource::Config, ServerKeySource::Unknown]
-    MediaPriceUnit => [MediaPriceUnit::Image, MediaPriceUnit::Megapixel, MediaPriceUnit::Second, MediaPriceUnit::Unknown]
+    MediaModelKind => [MediaModelKind::Image, MediaModelKind::Video, MediaModelKind::Unknown]
+    MediaPriceUnit => [
+        MediaPriceUnit::Image,
+        MediaPriceUnit::Megapixel,
+        MediaPriceUnit::Second,
+        MediaPriceUnit::MillionTokens,
+        MediaPriceUnit::Unknown,
+    ]
     MemoryBackendKind => [MemoryBackendKind::Native, MemoryBackendKind::Honcho, MemoryBackendKind::Unknown]
     PortableMemoryScope => [
         PortableMemoryScope::User,

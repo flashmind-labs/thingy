@@ -12,7 +12,7 @@ mod tools;
 
 pub(crate) use input::SentPictures;
 pub(crate) use meshy::{Meshy, makes_files, pays, register as register_meshy};
-pub(crate) use services::{Service, Services, VoiceList};
+pub(crate) use services::{MediaCatalog, Service, Services, VoiceList};
 pub(crate) use speech::AUDIO;
 pub(crate) use tools::{
     DirectEditOutcome, DirectImageEdit, IMAGE, Media, VIDEO, register, run_direct_edit,
