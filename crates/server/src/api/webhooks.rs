@@ -10,7 +10,7 @@ use crate::{
         WebhookInfo, WebhooksState,
     },
     routines::callback::{self, Ended},
-    routines::events::{AppEvent, DedupeKey, EventApp, EventKind, Source, submit},
+    routines::events::{AppEvent, DedupeKey, EventApp, EventKind, Source, accept},
     store::{NewWebhook, NewWebhookCall, UpdateWebhook, WebhookRow},
     tools::webhooks::validate_custom_domain,
 };
@@ -33,8 +33,8 @@ use uuid::Uuid;
 pub(crate) const MAX_BODY_BYTES: usize = 1024 * 1024;
 /// Maximum characters of payload preview kept in the event detail.
 const PREVIEW_CHARS: usize = 500;
-/// Maximum characters of payload handed directly to a woken webhook turn.
-const WAKE_PAYLOAD_CHARS: usize = 4000;
+/// Maximum characters of payload kept in the webhook's call log.
+const LOGGED_PAYLOAD_CHARS: usize = 4000;
 /// Maximum characters of the caller's program and of the event name kept in the log.
 const LOGGED_CHARS: usize = 200;
 
@@ -119,64 +119,30 @@ pub(crate) async fn receive(
         log::warn!("webhooks: failed to update last_triggered_at: {error:#}");
     }
 
-    let chat = webhook
-        .chat_id
-        .as_deref()
-        .and_then(|id| Uuid::parse_str(id).ok());
-    let has_prompt = webhook
-        .prompt
-        .as_deref()
-        .is_some_and(|text| !text.trim().is_empty());
-    let mut outcome = WebhookCallOutcome::Accepted;
-    let direct_wake = webhook.bot_id.is_some() || has_prompt || chat.is_some();
-
-    if direct_wake && let Some(user) = app.user(&webhook.user_id) {
-        let raw_text = clip(&event.raw.to_string(), WAKE_PAYLOAD_CHARS);
-        let wake_event = crate::routines::wake::Event {
-            label: event.summary.clone(),
-            description: match webhook
-                .prompt
-                .as_deref()
-                .map(str::trim)
-                .filter(|text| !text.is_empty())
-            {
-                Some(prompt) => format!("{}\n\nInstructions: {prompt}", event.summary),
-                None => event.summary.clone(),
-            },
-            data: json!({
-                "webhook_id": webhook.id,
-                "webhook_name": webhook.name,
-                "delivery_id": delivery_id,
-                "payload": raw_text,
-            }),
-        };
-        let woken = crate::routines::wake::wake_or_queue_webhook(
-            &app,
-            &user,
-            &webhook.id,
-            webhook.bot_id.as_deref(),
-            chat,
-            wake_event,
-        )
-        .await;
-
-        match woken {
-            Ok(crate::routines::wake::WebhookWake::Accepted) => {}
-            Ok(crate::routines::wake::WebhookWake::Dropped) => {
+    let outcome = if app.draining() {
+        log::warn!(
+            "webhooks: delivery not started (server restarting); webhook_id={}",
+            webhook.id
+        );
+        WebhookCallOutcome::Failed
+    } else if let Some(user) = app.user(&webhook.user_id) {
+        match accept(&app, &user, event).await {
+            Ok(_) => WebhookCallOutcome::Accepted,
+            Err(error) => {
                 log::warn!(
-                    "webhooks: delivery not started (server restarting or queue full); webhook_id={}",
+                    "webhooks: failed to accept webhook {}: {error:#}",
                     webhook.id
                 );
-                outcome = WebhookCallOutcome::Failed;
-            }
-            Err(error) => {
-                log::warn!("webhooks: failed to wake webhook {}: {error:#}", webhook.id);
-                outcome = WebhookCallOutcome::Failed;
+                WebhookCallOutcome::Failed
             }
         }
     } else {
-        submit(&app, &webhook.user_id, event).await;
-    }
+        log::warn!(
+            "webhooks: delivery not started (account inactive); webhook_id={}",
+            webhook.id
+        );
+        WebhookCallOutcome::Failed
+    };
 
     let stored_payload = (outcome == WebhookCallOutcome::Accepted && !body.is_empty())
         .then(|| String::from_utf8_lossy(&body).into_owned());
@@ -224,7 +190,7 @@ async fn log_call(
         header_str(headers, header::USER_AGENT.as_str()).map(|agent| clip(agent, LOGGED_CHARS));
     // Postgres keeps no NUL in a text, and JSON can hold one.
     let event = event.map(|event| clip(&event.replace('\0', ""), LOGGED_CHARS));
-    let payload = payload.map(|text| clip(&text.replace('\0', ""), WAKE_PAYLOAD_CHARS));
+    let payload = payload.map(|text| clip(&text.replace('\0', ""), LOGGED_PAYLOAD_CHARS));
 
     let call = NewWebhookCall {
         webhook_id: &webhook.id,
@@ -420,34 +386,18 @@ fn build_event(
         other => clip(&other.to_string(), PREVIEW_CHARS),
     };
 
-    let detail = match webhook
-        .prompt
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        Some(prompt) => Some(format!("Instructions: {prompt}\nPayload: {preview}")),
-        None => Some(format!("Payload: {preview}")),
-    };
-
-    let mut ids = json!({
+    let ids = json!({
         "webhook_id": webhook.id,
         "webhook_name": webhook.name,
         "delivery_id": delivery_id,
     });
-    if let Some(chat_id) = &webhook.chat_id {
-        ids["chat_id"] = json!(chat_id);
-    }
-    if let Some(prompt) = &webhook.prompt {
-        ids["prompt"] = json!(prompt);
-    }
 
     AppEvent {
         app: EventApp::Webhook,
         kind: EventKind::Webhook,
         key: DedupeKey::new(&["webhook", &webhook.id, delivery_id]),
         summary,
-        detail,
+        detail: Some(format!("Payload: {preview}")),
         ids,
         raw,
         source: Source::Webhook,
@@ -483,7 +433,7 @@ fn webhook_info(row: WebhookRow, public_url: Option<&str>) -> WebhookInfo {
         custom_domain: row.custom_domain,
         has_secret: row.secret.is_some(),
         prompt: row.prompt,
-        chat_id: row.chat_id,
+        chat_id: None,
         bot_id: row.bot_id,
         enabled: row.enabled,
         last_triggered_at: row.last_triggered_at.map(SystemTime::from),
@@ -577,7 +527,6 @@ pub(super) async fn create_webhook(cx: Cx, req: CreateWebhook) -> Reply<CreatedW
                 secret: secret.as_deref(),
                 custom_domain: custom_domain.as_deref(),
                 prompt,
-                chat_id: req.chat_id.as_deref(),
                 bot_id,
             },
         )
@@ -676,7 +625,6 @@ pub(super) async fn update_webhook(cx: Cx, req: UpdateWebhookReq) -> Reply<Webho
                 secret: secret.as_ref().map(|opt| opt.as_deref()),
                 custom_domain: custom_domain.as_ref().map(|opt| opt.as_deref()),
                 prompt: prompt.as_ref().map(|opt| opt.as_deref()),
-                chat_id: None,
                 bot_id: bot_id.as_ref().map(|opt| opt.as_deref()),
                 enabled: req.enabled,
             },

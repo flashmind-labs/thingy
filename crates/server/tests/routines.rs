@@ -27,7 +27,7 @@ use thingy_server::{
     memory::skills::INDEX_HEADER,
     protocol::{ApprovalDecision, DeviceKind},
     push::Pulse,
-    routines::cron,
+    routines::{cron, events},
     store::{CreateRun, TestDb},
 };
 use tokio::{
@@ -97,8 +97,9 @@ impl LlmProvider for Scripted {
         }
 
         let command = asked
-            .split_once("\n\nInstructions: ")
-            .map_or(asked.as_str(), |(_, instructions)| instructions);
+            .strip_prefix("Webhook instructions:\n")
+            .and_then(|rest| rest.lines().next())
+            .unwrap_or(asked.as_str());
         let (action, rest) = command.split_once(':').unwrap_or(("say", command));
         let word = rest.split_whitespace().next().unwrap_or_default();
         let reply = format!("Result of {word}");
@@ -934,8 +935,17 @@ async fn work_left_running_wakes_its_chat_once_when_it_ends() {
 }
 
 #[tokio::test]
-async fn a_webhook_reads_added_mcp_tools_and_waits_for_a_busy_chat() {
+async fn a_webhook_reads_added_mcp_tools_without_waiting_for_a_busy_chat() {
     let h = Harness::new().await;
+    events::start(
+        &h.app,
+        events::Settings {
+            webhook_window: Duration::ZERO,
+            tick: Duration::from_millis(20),
+            poll: false,
+            ..events::Settings::default()
+        },
+    );
     let schema = json!({"type": "object", "properties": {}});
     let tools = json!([
         {
@@ -975,11 +985,13 @@ async fn a_webhook_reads_added_mcp_tools_and_waits_for_a_busy_chat() {
         .await
         .expect("webhook created")
         .webhook;
+    assert_eq!(made.chat_id, None);
 
     let url = format!("{}{}", local.url(), made.url);
     let http = reqwest::Client::new();
 
-    // Busy chat: two deliveries arrive while another turn is mid-reply.
+    // Another chat is mid-reply; webhook deliveries run in their own alert
+    // sessions without waiting on it.
     let CreateRun::Created(busy) = h
         .app
         .submit(&h.user, typed(chat, "hang:busy"))
@@ -994,9 +1006,10 @@ async fn a_webhook_reads_added_mcp_tools_and_waits_for_a_busy_chat() {
         .unwrap()
         .forget();
 
-    for marker in ["FIRST_SMS", "SECOND_SMS"] {
+    for (delivery, marker) in [("d-1", "FIRST_SMS"), ("d-1", "FIRST_SMS")] {
         let res = http
             .post(&url)
+            .header("webhook-id", delivery)
             .json(&json!({"type": "sms", "body": marker}))
             .send()
             .await
@@ -1004,25 +1017,37 @@ async fn a_webhook_reads_added_mcp_tools_and_waits_for_a_busy_chat() {
         assert_eq!(res.status(), 202);
     }
 
-    // Both calls were accepted immediately, not dropped.
-    let calls = client
-        .call(&thingy_server::protocol::ListWebhookCalls {
-            webhook: made.id.clone(),
-            before: None,
-        })
-        .await
-        .expect("webhook log");
-    assert_eq!(calls.calls.len(), 2);
-    assert!(
-        calls
-            .calls
-            .iter()
-            .all(|call| call.outcome == thingy_server::protocol::WebhookCallOutcome::Accepted)
-    );
+    let first_turn = timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(turn) = h
+                .model
+                .seen
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|seen| seen.asked.contains("FIRST_SMS"))
+                .cloned()
+            {
+                break turn;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("webhook delivery ran while chat was still busy");
 
-    // Once the busy turn ends, both queued deliveries run in FIFO order, and
-    // each webhook turn gets the read-only MCP tool without the acting one.
-    h.app.cancel(&busy.id).await;
+    // A second distinct delivery runs too, while a retry of d-1 does not.
+    for (delivery, marker) in [("d-1", "FIRST_SMS"), ("d-2", "SECOND_SMS")] {
+        let res = http
+            .post(&url)
+            .header("webhook-id", delivery)
+            .json(&json!({"type": "sms", "body": marker}))
+            .send()
+            .await
+            .expect("webhook post");
+        assert_eq!(res.status(), 202);
+    }
+
     let webhook_turns = timeout(Duration::from_secs(5), async {
         loop {
             let turns: Vec<Seen> = h
@@ -1039,12 +1064,28 @@ async fn a_webhook_reads_added_mcp_tools_and_waits_for_a_busy_chat() {
                 break turns;
             }
 
-            sleep(Duration::from_millis(5)).await;
+            sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .expect("both queued webhook deliveries ran");
+    .expect("distinct webhook deliveries ran once each");
 
+    let calls = client
+        .call(&thingy_server::protocol::ListWebhookCalls {
+            webhook: made.id.clone(),
+            before: None,
+        })
+        .await
+        .expect("webhook log");
+    assert_eq!(calls.calls.len(), 4);
+    assert!(
+        calls
+            .calls
+            .iter()
+            .all(|call| call.outcome == thingy_server::protocol::WebhookCallOutcome::Accepted)
+    );
+
+    assert_eq!(first_turn.asked, webhook_turns[0].asked);
     assert!(webhook_turns[0].asked.contains("FIRST_SMS"));
     assert!(webhook_turns[1].asked.contains("SECOND_SMS"));
     for turn in &webhook_turns {
@@ -1060,11 +1101,22 @@ async fn a_webhook_reads_added_mcp_tools_and_waits_for_a_busy_chat() {
             "acting MCP tool must not be offered on a webhook turn"
         );
     }
+
+    h.app.cancel(&busy.id).await;
 }
 
 #[tokio::test]
-async fn routine_and_webhook_chats_archive_when_idle_and_restore_on_new_events() {
+async fn routine_chats_archive_when_idle_and_restore_on_new_events() {
     let h = Harness::new().await;
+    events::start(
+        &h.app,
+        events::Settings {
+            webhook_window: Duration::ZERO,
+            tick: Duration::from_millis(20),
+            poll: false,
+            ..events::Settings::default()
+        },
+    );
     h.user
         .add_custom_mcp("Mail", &mail_server().await, None, None)
         .await
@@ -1159,7 +1211,7 @@ async fn routine_and_webhook_chats_archive_when_idle_and_restore_on_new_events()
     h.run(routine(routine_chat, routine_id, "mail:ask")).await;
     assert_eq!(state(routine_chat).await, (false, true));
 
-    // An inbound webhook event that notifies restores its archived chat too.
+    // An inbound webhook event lands as an alert without disturbing the archived setup chat.
     let url = format!("{}{}", local.url(), hook.url);
     let res = reqwest::Client::new()
         .post(&url)
@@ -1168,12 +1220,17 @@ async fn routine_and_webhook_chats_archive_when_idle_and_restore_on_new_events()
         .await
         .unwrap();
     assert_eq!(res.status(), 202);
-    timeout(Duration::from_secs(4), async {
-        while state(hook_chat).await.0 {
-            sleep(Duration::from_millis(5)).await;
+    let alerts = timeout(Duration::from_secs(4), async {
+        loop {
+            let alerts = h.user.alerts().await.unwrap();
+            if !alerts.is_empty() {
+                break alerts;
+            }
+            sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .expect("webhook event restores its archived chat");
-    assert_eq!(state(hook_chat).await, (false, true));
+    .expect("webhook event creates an alert");
+    assert_eq!(alerts[0].source, "Webhooks");
+    assert_eq!(state(hook_chat).await, (true, false));
 }

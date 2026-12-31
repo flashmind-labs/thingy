@@ -23,7 +23,6 @@ pub struct WebhookRow {
     pub secret: Option<String>,
     pub custom_domain: Option<String>,
     pub prompt: Option<String>,
-    pub chat_id: Option<String>,
     pub bot_id: Option<String>,
     pub enabled: bool,
     pub last_triggered_at: Option<DateTime<Utc>>,
@@ -38,7 +37,6 @@ pub struct NewWebhook<'a> {
     pub secret: Option<&'a str>,
     pub custom_domain: Option<&'a str>,
     pub prompt: Option<&'a str>,
-    pub chat_id: Option<&'a str>,
     pub bot_id: Option<&'a str>,
 }
 
@@ -49,7 +47,6 @@ pub struct UpdateWebhook<'a> {
     pub secret: Option<Option<&'a str>>,
     pub custom_domain: Option<Option<&'a str>>,
     pub prompt: Option<Option<&'a str>>,
-    pub chat_id: Option<Option<&'a str>>,
     pub bot_id: Option<Option<&'a str>>,
     pub enabled: Option<bool>,
 }
@@ -75,7 +72,6 @@ fn decode_row(row: sqlx::postgres::PgRow) -> Result<WebhookRow> {
         secret: row.try_get("secret")?,
         custom_domain: row.try_get("custom_domain")?,
         prompt: row.try_get("prompt")?,
-        chat_id: row.try_get("chat_id")?,
         bot_id: row.try_get("bot_id")?,
         enabled: row.try_get("enabled")?,
         last_triggered_at: row.try_get("last_triggered_at")?,
@@ -88,7 +84,7 @@ fn new_token() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 
-const SELECT_COLUMNS: &str = "id, user_id, name, token, secret, custom_domain, prompt, chat_id, \
+const SELECT_COLUMNS: &str = "id, user_id, name, token, secret, custom_domain, prompt, \
     bot_id, enabled, last_triggered_at, created_at, updated_at";
 
 impl Store {
@@ -97,8 +93,8 @@ impl Store {
         let id = Uuid::new_v4().to_string();
         let token = new_token();
         let sql = format!(
-            "INSERT INTO webhooks (id, user_id, name, token, secret, custom_domain, prompt, chat_id, bot_id) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+            "INSERT INTO webhooks (id, user_id, name, token, secret, custom_domain, prompt, bot_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
              RETURNING {SELECT_COLUMNS}"
         );
         let row = sqlx::query(&sql)
@@ -109,7 +105,6 @@ impl Store {
             .bind(new.secret)
             .bind(new.custom_domain)
             .bind(new.prompt)
-            .bind(new.chat_id)
             .bind(new.bot_id)
             .fetch_one(&self.pool)
             .await?;
@@ -170,14 +165,13 @@ impl Store {
             .custom_domain
             .unwrap_or(existing.custom_domain.as_deref());
         let prompt = patch.prompt.unwrap_or(existing.prompt.as_deref());
-        let chat_id = patch.chat_id.unwrap_or(existing.chat_id.as_deref());
         let bot_id = patch.bot_id.unwrap_or(existing.bot_id.as_deref());
         let enabled = patch.enabled.unwrap_or(existing.enabled);
 
         let sql = format!(
             "UPDATE webhooks \
-             SET name = $3, secret = $4, custom_domain = $5, prompt = $6, chat_id = $7, \
-                 bot_id = $8, enabled = $9, updated_at = NOW() \
+             SET name = $3, secret = $4, custom_domain = $5, prompt = $6, \
+                 bot_id = $7, enabled = $8, updated_at = NOW() \
              WHERE user_id = $1 AND id = $2 \
              RETURNING {SELECT_COLUMNS}"
         );
@@ -188,7 +182,6 @@ impl Store {
             .bind(secret)
             .bind(custom_domain)
             .bind(prompt)
-            .bind(chat_id)
             .bind(bot_id)
             .bind(enabled)
             .fetch_optional(&self.pool)

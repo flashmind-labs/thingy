@@ -661,14 +661,12 @@ impl App {
                 registry.register(Arc::new(tools::webhooks::CreateWebhookTool {
                     app: self.clone(),
                     user: user.clone(),
-                    chat,
                     approved: approved.clone(),
                     untrusted,
                 }));
                 registry.register(Arc::new(tools::webhooks::UpdateWebhookTool {
                     app: self.clone(),
                     user: user.clone(),
-                    chat,
                     approved: approved.clone(),
                     untrusted,
                 }));

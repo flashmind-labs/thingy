@@ -17,12 +17,14 @@ use thingy_server::{
     account::user::User,
     agent::models::ModelChoices,
     agent::subagents::Pool,
+    api::http::Local,
     app::{App, ServerTools, UserNotice},
     protocol::Session,
+    push::Pulse,
     routines::events::{
         self, Accepted, AppEvent, EventApp, Settings, Topic, Urgency, Verdict, normalize,
     },
-    store::{EventState, SignIn, TestDb},
+    store::{EventState, NewWebhook, SignIn, TestDb},
 };
 use tokio::{
     sync::broadcast,
@@ -169,6 +171,7 @@ impl Harness {
             &app,
             Settings {
                 batch_window: Duration::ZERO,
+                webhook_window: Duration::ZERO,
                 tick: Duration::from_millis(20),
                 digest_after: Duration::ZERO,
                 sweep_every: Duration::from_millis(100),
@@ -512,4 +515,123 @@ async fn a_trigger_on_one_users_channel_never_reaches_another() {
     let since = Utc::now() - chrono::Duration::hours(1);
     assert_eq!(h.bob.recent_events(since, 10).await.unwrap().len(), 1);
     assert!(h.alice.recent_events(since, 10).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn inbound_webhooks_flow_through_events_and_land_as_alerts() {
+    let h = Harness::new().await;
+    let mut notices = h.app.notifications.subscribe();
+    let alice = &h.alice;
+    let local = Local::start(h.app.clone(), &SecretKey::generate(), Pulse::manual())
+        .await
+        .expect("local http starts");
+    let _ = thingy_proto::https::crypto_provider().install_default();
+    let http = reqwest::Client::new();
+
+    // 1. Prompted webhook: wakes directly in a hidden alert session, deduplicates
+    // retries by delivery id, and keeps trusted instructions out of stored event text.
+    let deploys = h
+        .app
+        .store
+        .create_webhook(
+            alice.id(),
+            NewWebhook {
+                name: "Deploys",
+                secret: None,
+                custom_domain: None,
+                prompt: Some("Summarize failed builds"),
+                bot_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    let deploy_url = format!("{}/webhooks/{}", local.url(), deploys.token);
+
+    for _ in 0..2 {
+        let res = http
+            .post(&deploy_url)
+            .header("webhook-id", "deploy-1")
+            .json(&json!({"event": "ci failed"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 202);
+    }
+
+    let notice = next_notice(&mut notices).await;
+    let alert_chat = Uuid::parse_str(&notice.notice.session_id).expect("an alert session");
+    let alerts = alice.alerts().await.unwrap();
+    assert_eq!(alerts.len(), 1);
+    assert_eq!(alerts[0].chat, alert_chat);
+    assert_eq!(alerts[0].source, "Webhooks");
+    assert!(alice.chats().await.unwrap().is_empty());
+
+    let woken = events_in(alice, EventState::Woken, 1).await;
+    let recent = alice
+        .recent_events(Utc::now() - chrono::Duration::hours(1), 10)
+        .await
+        .unwrap();
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].event.id, woken[0]);
+    assert!(
+        recent[0]
+            .event
+            .detail
+            .as_deref()
+            .is_none_or(|detail| !detail.contains("Summarize failed builds")),
+        "trusted webhook prompt must stay out of stored event detail"
+    );
+
+    // 2. Unprompted webhook: enters event triage and wakes as an alert on urgent verdicts.
+    let github = h
+        .app
+        .store
+        .create_webhook(
+            alice.id(),
+            NewWebhook {
+                name: "GitHub",
+                secret: None,
+                custom_domain: None,
+                prompt: None,
+                bot_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    let github_url = format!("{}/webhooks/{}", local.url(), github.token);
+    let res = http
+        .post(&github_url)
+        .header("webhook-id", "gh-1")
+        .json(&json!({"event": "review requested"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 202);
+
+    next_notice(&mut notices).await;
+    let triaged_ids = events_in(alice, EventState::Triaged, 1).await;
+    assert_eq!(
+        verdict_of(alice, triaged_ids[0]).await,
+        (Verdict::Inform, Some(Urgency::Now), true)
+    );
+    assert_eq!(alice.alerts().await.unwrap().len(), 2);
+
+    // 3. Turning the webhooks topic off drops new deliveries before waking or triaging.
+    alice.set_event_topic(Topic::Webhooks, false).await.unwrap();
+    let res = http
+        .post(&deploy_url)
+        .header("webhook-id", "deploy-off")
+        .json(&json!({"event": "ci failed"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 202);
+    assert_eq!(
+        alice
+            .recent_events(Utc::now() - chrono::Duration::hours(1), 10)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
 }

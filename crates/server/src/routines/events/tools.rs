@@ -183,10 +183,11 @@ impl Tool for RecentEventsTool {
         "event_recent"
     }
     fn description(&self) -> &str {
-        "List what came in from the user's connected accounts (mail, calendar, GitHub), newest \
+        "List what came in from the user's connected accounts, webhooks and listeners, newest \
          first, with what the event triage agent decided about each: passed on now or for \
-         later, with its summary, ignored and why, or not triaged yet. Use it when the user \
-         asks what came in today or why they were or were not told about something."
+         later, with its summary, ignored and why, passed on directly, or not triaged yet. Use \
+         it when the user asks what came in today or why they were or were not told about \
+         something."
     }
     fn parameters(&self) -> Value {
         json!({

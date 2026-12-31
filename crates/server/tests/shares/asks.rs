@@ -40,7 +40,7 @@ use thingy_server::{
     },
     routines::{
         cron,
-        wake::{Event, wake_webhook},
+        wake::{Event, Rule, wake_in},
     },
     store::{ChatSearchFilter, StepBody},
 };
@@ -986,7 +986,7 @@ impl Harness {
             description: "It opened.".into(),
             data: json!({}),
         };
-        let run = wake_webhook(&self.app, &self.user, None, Some(chat), event).await;
+        let run = wake_in(&self.app, &self.user, chat, event, Rule::Triaged).await;
         let run = run.expect("the store").expect("a run");
         // One that tells the user nothing changes nothing that the apps hear of.
         self.followed(run.id).await;

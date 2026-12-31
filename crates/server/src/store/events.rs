@@ -126,6 +126,13 @@ pub struct TriggerRow {
     pub trigger_id: String,
 }
 
+/// An inbound webhook delivery claimed for waking or triage, with its payload.
+#[derive(Debug, Clone)]
+pub(crate) struct WebhookEvent {
+    pub row: EventRow,
+    pub raw: Value,
+}
+
 /// A routine that starts on events of `topic`.
 #[derive(Debug, Clone)]
 pub(crate) struct EventRoutine {
@@ -261,7 +268,8 @@ impl Store {
     }
 
     /// Up to `limit` events in `state` received at least `age` ago, oldest first. What listeners
-    /// heard is left out: [`Self::take_heard_events`] takes it.
+    /// heard and pending webhooks are left out: [`Self::take_heard_events`] and
+    /// [`Self::take_webhook_events`] take them.
     pub(crate) async fn events_in(
         &self,
         user: &UserKey,
@@ -272,7 +280,7 @@ impl Store {
         let rows = sqlx::query(
             "SELECT id, app, kind, summary, detail, ids, occurred_at, state FROM app_events
              WHERE user_id=$1 AND state=$2 AND received_at <= now() - make_interval(secs => $3)
-                 AND kind <> $5
+                 AND kind <> $5 AND NOT ($2 = $6 AND kind = $7)
              ORDER BY received_at, id LIMIT $4",
         )
         .bind(user.as_ref())
@@ -280,9 +288,37 @@ impl Store {
         .bind(age.as_secs_f64())
         .bind(limit)
         .bind(EventKind::Listener.as_ref())
+        .bind(EventState::Pending.as_ref())
+        .bind(EventKind::Webhook.as_ref())
         .fetch_all(&self.pool)
         .await?;
         rows.iter().map(event_row).collect()
+    }
+
+    /// Moves pending webhook deliveries to triaging, oldest first, with their payloads.
+    pub(crate) async fn take_webhook_events(&self, user: &UserKey) -> Result<Vec<WebhookEvent>> {
+        let rows = sqlx::query(
+            "UPDATE app_events SET state=$2, state_at=now()
+             WHERE user_id=$1 AND state=$3 AND kind=$4
+             RETURNING id, app, kind, summary, detail, ids, raw, occurred_at, state",
+        )
+        .bind(user.as_ref())
+        .bind(EventState::Triaging.as_ref())
+        .bind(EventState::Pending.as_ref())
+        .bind(EventKind::Webhook.as_ref())
+        .fetch_all(&self.pool)
+        .await?;
+        let mut events: Vec<WebhookEvent> = rows
+            .iter()
+            .map(|row| {
+                Ok(WebhookEvent {
+                    row: event_row(row)?,
+                    raw: row.try_get("raw")?,
+                })
+            })
+            .collect::<Result<_>>()?;
+        events.sort_by_key(|event| event.row.id);
+        Ok(events)
     }
 
     /// Moves what the user's listeners heard from pending to triaging, for their routines.

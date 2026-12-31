@@ -856,7 +856,6 @@ const MAKES_LISTENER: &str = "const routine = await tools.event_routine({
 struct Answered {
     app: Arc<App>,
     user: Arc<crate::account::user::User>,
-    chat: Uuid,
     approval: crate::protocol::Approval,
     /// What the script returned.
     result: String,
@@ -934,7 +933,6 @@ async fn script_answered(code: &str, decision: ApprovalDecision) -> Answered {
     Answered {
         app,
         user,
-        chat,
         approval,
         result: results.join("\n"),
         tools,
@@ -953,8 +951,12 @@ async fn a_script_waits_for_the_user_and_goes_on_with_the_answer() {
     assert!(
         fields
             .iter()
-            .any(|field| field.label == "Delivers to" && field.value == "this chat"),
-        "the card says where deliveries go: {fields:?}"
+            .any(|field| field.label == "Name" && field.value == "Deploys"),
+        "the card names the webhook: {fields:?}"
+    );
+    assert!(
+        fields.iter().all(|field| field.label != "Delivers to"),
+        "webhooks are not tied to a chat: {fields:?}"
     );
     let webhooks = allowed
         .app
@@ -962,12 +964,8 @@ async fn a_script_waits_for_the_user_and_goes_on_with_the_answer() {
         .list_webhooks(allowed.user.id())
         .await
         .expect("webhooks read");
-    assert!(
-        webhooks
-            .iter()
-            .all(|webhook| webhook.chat_id == Some(allowed.chat.to_string())),
-        "a webhook delivers to the chat it was made in"
-    );
+    assert_eq!(webhooks.len(), 1);
+    assert_eq!(webhooks[0].name, "Deploys");
 
     let Answered { result, tools, .. } = allowed;
     assert!(

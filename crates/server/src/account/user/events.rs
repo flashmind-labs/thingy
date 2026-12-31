@@ -6,7 +6,7 @@ use crate::{
     routines::events::{AppEvent, EventApp, MailThread, Topic},
     store::{
         EventRoutine, EventRow, EventState, NewTriage, RecentEvent, TriageRow, TriggerRow,
-        UpdateChat, UpdateChatSeed, UpdateDetail, UpdateRow,
+        UpdateChat, UpdateChatSeed, UpdateDetail, UpdateRow, WebhookEvent,
     },
 };
 use anyhow::Result;
@@ -59,6 +59,11 @@ impl User {
     /// Takes what the user's listeners heard, for their routines.
     pub(crate) async fn take_heard_events(&self) -> Result<Vec<EventRow>> {
         self.store.take_heard_events(&self.key).await
+    }
+
+    /// Takes pending inbound webhook deliveries, oldest first, with their payloads.
+    pub(crate) async fn take_webhook_events(&self) -> Result<Vec<WebhookEvent>> {
+        self.store.take_webhook_events(&self.key).await
     }
 
     pub(crate) async fn move_events(
