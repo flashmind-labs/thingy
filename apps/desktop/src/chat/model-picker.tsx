@@ -23,6 +23,7 @@ import {
   findMediaPrice,
   initialPickerProvider,
   modelPillView,
+  onlyThinking,
   PICKER_SIZE,
   placeModelPicker,
   providerRailItems,
@@ -157,13 +158,14 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
   const twoColumn = Boolean(images) || provider === "images" || provider === "video";
 
   // A search looks in every provider, so typing a name is enough to pick it.
-  const scope = query.trim() ? undefined : provider;
+  // A thinking level alone stays in the provider shown.
+  const scope = !query.trim() || (onlyThinking(query) && !twoColumn) ? provider : undefined;
   const activeChatShort = activeId ? shortModelName(activeListed.name) : "Chat";
   const { rows: chatRows, more } = useMemo(
     () => (open && !images && (defaultId || videoModels.length > 0 || imageModels.length > 0)
-      ? chatModelRows(all, defaultListed, query, scope, { imageModels, videoModels, mediaPrices, activeChatLabel: activeChatShort })
+      ? chatModelRows(all, defaultListed, query, scope, { imageModels, videoModels, mediaPrices, activeChatLabel: activeChatShort, activeModel: isDefaultModel ? undefined : activeListed })
       : { rows: [] as readonly ChatModelRow[], more: 0 }),
-    [open, images, defaultId, videoModels, imageModels, mediaPrices, all, defaultListed, query, scope, activeChatShort],
+    [open, images, defaultId, videoModels, imageModels, mediaPrices, all, defaultListed, query, scope, activeChatShort, isDefaultModel, activeListed],
   );
   const rawImageQuery = query.trim();
   const trimmedImageQuery = rawImageQuery.toLowerCase();

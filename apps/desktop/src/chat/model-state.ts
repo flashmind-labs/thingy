@@ -402,8 +402,15 @@ const normalizeSearch = (text: string) => text.toLowerCase().replace(/[-_]/g, ".
 
 const wordsOf = (text: string) => normalizeSearch(text).split(/\s+/).filter(Boolean);
 
+/// Whether `word` starts the level's value or label: `high` is High, not Extra high.
 const startsThinking = (word: string, level: { pick: ThinkingLevel; label: string }) =>
-  level.pick.startsWith(word) || level.label.toLowerCase().split(" ").some(part => part.startsWith(word));
+  level.pick.startsWith(word) || level.label.toLowerCase().startsWith(word);
+
+/// Whether the search names thinking levels and no model.
+export function onlyThinking(query: string): boolean {
+  const words = wordsOf(query);
+  return words.length > 0 && words.every(word => THINKING_PICKS.some(level => startsThinking(word, level)));
+}
 
 /// Matches `models` against normalized search `words`.
 function filterModels(models: readonly ListedModel[], words: readonly string[]): ListedModel[] {
@@ -481,6 +488,8 @@ export function chatModelRows(
     readonly videoModels?: readonly VideoPromptModelOption[];
     readonly mediaPrices?: readonly MediaModelPrice[];
     readonly activeChatLabel?: string;
+    /// The chat's model when it is not the default.
+    readonly activeModel?: ListedModel;
   },
 ): ChatModelSearch {
   const trimmed = query.trim();
@@ -581,15 +590,22 @@ export function chatModelRows(
   // Support Beep-style combined search such as "sonnet high" or "high".
   if (words.length > 0) {
     for (const choice of THINKING_PICKS) {
-      const rest = words.filter(word => !startsThinking(word, choice));
-      if (rest.length === words.length) continue;
+      if (!words.some(word => startsThinking(word, choice))) continue;
 
-      const restMatches = filterModels(scoped, rest).filter(model => takesThinking(model, choice.pick));
+      // The other words of a label, such as the `high` of `extra high`, name the level too.
+      const parts = choice.label.toLowerCase().split(" ");
+      const rest = words.filter(word => !startsThinking(word, choice) && !parts.some(part => part.startsWith(word)));
+      let restMatches = filterModels(scoped, rest).filter(model => takesThinking(model, choice.pick));
+
+      // A level alone keeps the chat's model: it comes first, then the others.
       if (rest.length === 0) {
-        if (includeDefault && takesThinking(defaultModel, choice.pick)) {
+        const active = options?.activeModel;
+        if (active && takesThinking(active, choice.pick)) rows.push(makeListed(active, choice.pick));
+        // With no override the default is the chat's model, whatever the provider shown.
+        if (defaultModel.id && (includeDefault || !active) && takesThinking(defaultModel, choice.pick)) {
           rows.push({ kind: "default", model: defaultModel.id, label: `Default · ${choice.label}`, note: defaultShort, thinking: choice.pick });
         }
-        continue;
+        restMatches = restMatches.filter(model => model.id !== active?.id);
       }
 
       const cap = Math.max(0, SHOWN - rows.length);

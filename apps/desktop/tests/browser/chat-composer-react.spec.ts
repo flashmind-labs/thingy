@@ -242,6 +242,16 @@ test("composer defaults thinking to Settings without Auto and switches models ac
   await expect(modelBtn).toHaveAccessibleName("Model: Claude Sonnet 5.6, Thinking: High");
   await expect(page.locator("#ask")).toBeFocused();
 
+  // A level alone keeps the chat's model, on its first row; High is not Extra high.
+  await modelBtn.click();
+  await page.keyboard.type("high");
+  await expect(dialog.getByRole("option")).toHaveText([/^Claude Sonnet 5\.6 · High/, /^Default · High/, /^GPT 6\.3 Astra · High/]);
+  await dialog.getByRole("combobox", { name: "Search models" }).fill("extra high");
+  await expect(dialog.getByRole("option").first()).toHaveText(/^Claude Sonnet 5\.6 · Extra high/);
+  await dialog.getByRole("combobox", { name: "Search models" }).fill("medium");
+  await page.keyboard.press("Enter");
+  await expect(modelBtn).toHaveAccessibleName("Model: Claude Sonnet 5.6, Thinking: Medium (default)");
+
   // A ChatGPT plan model thinks at Low at the least and omits per-token pricing.
   await modelBtn.click();
   await dialog.getByRole("button", { name: "ChatGPT" }).click();
@@ -255,6 +265,14 @@ test("composer defaults thinking to Settings without Auto and switches models ac
   // A new chat starts back on Settings' default thinking and model.
   await page.evaluate(() => window.__navigation.open({ chat: { session: null } }));
   await expect(modelBtn).toHaveAccessibleName("Model: GPT 6.3 Astra (default), Thinking: Medium (default)");
+
+  // From another provider's list, a level alone still keeps the default model.
+  await modelBtn.click();
+  await dialog.getByRole("button", { name: "ChatGPT" }).click();
+  await page.keyboard.type("high");
+  await expect(dialog.getByRole("option").first()).toHaveText(/^Default · High/);
+  await page.keyboard.press("Enter");
+  await expect(modelBtn).toHaveAccessibleName("Model: GPT 6.3 Astra (default), Thinking: High");
 });
 
 test.describe("on a phone", () => {
