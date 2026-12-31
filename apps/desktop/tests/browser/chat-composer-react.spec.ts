@@ -36,6 +36,16 @@ test("a chat's model and thinking follow it from the server, and changes go back
   await open("picked-elsewhere");
   await expect(button).toHaveAccessibleName(/Claude Sonnet 5\.6, Thinking: Extra high/);
 
+  // The model picker always sits on the row below the text field, so typing past it does not shift the composer or chat.
+  const ask = page.locator("#ask"), prompt = page.locator(".dinput.dgrow"), body = page.locator("#body");
+  const askBefore = await ask.boundingBox(), buttonBefore = await button.boundingBox(), promptBefore = await prompt.boundingBox(), bodyBefore = await body.boundingBox();
+  expect(askBefore && buttonBefore && buttonBefore.y).toBeGreaterThanOrEqual((askBefore?.y ?? 0) + (askBefore?.height ?? 0));
+  await ask.fill("I want a remote assistant that can connect to my phone");
+  expect(await prompt.boundingBox()).toEqual(promptBefore);
+  expect(await button.boundingBox()).toEqual(buttonBefore);
+  expect(await body.boundingBox()).toEqual(bodyBefore);
+  await ask.fill("");
+
   // The server does not answer: the change shows here, and goes up when the chat opens again.
   await page.evaluate(() => window.__navigation.rejectWith("set_chat_pick", "no connection"));
   await button.click();

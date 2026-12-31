@@ -114,14 +114,6 @@ html, body.cbody { background: var(--ink) }
 #pane-box .dinput .dattach:not(:has(~ .dmodel)) { margin-right: auto }
 #pane-box .dsend, #pane-box .dmic, #pane-box .dmic::after { border-radius: 50% }
 #pane-box .dmic:hover { background: var(--hover) }
-/* One line sits in one row with the controls, where there is room. Two or more take a row of their own (ask-height.ts). */
-@container (min-width: 560px) {
-  :root:not([data-mobile="1"]) #pane-box > .dbar[data-view="chat"] .dinput.dgrow:not([data-lines]) { align-items: center; padding: 8px }
-  :root:not([data-mobile="1"]) #pane-box > .dbar[data-view="chat"] .dinput.dgrow:not([data-lines]) > textarea { flex: 1 1 160px; padding: 0 4px }
-  :root:not([data-mobile="1"]) #pane-box > .dbar .dinput.dgrow:not([data-lines]) > .dasks { margin: -8px -8px 0 }
-  :root:not([data-mobile="1"]) #pane-box .dinput:not([data-lines]) > .dattach { order: -1; margin: 0 }
-  :root:not([data-mobile="1"]) #pane-box .dinput:not([data-lines]) > .dmodel { margin: 0 }
-}
 /* Nothing typed: the button waits, without its color. */
 #pane-box .dinput textarea:placeholder-shown ~ .dsend { opacity: 1; background: var(--elev); color: var(--dim) }
 
