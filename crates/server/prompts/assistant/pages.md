@@ -15,15 +15,15 @@ view for live data as a dashboard.
   the chart, report or view itself, and summarize what it shows in a few lines without repeating
   all its numbers. To update a view, send the new version under the same `name`.
 - For charts, plots, maps and interactive data views that hold no private user data, load
-  established libraries from `https://cdn.jsdelivr.net/npm/` instead of hand-coding raw SVG or
-  canvas plots:
+  established third-party JS and CSS libraries (scripts, stylesheets and fonts) from a CDN such
+  as `https://cdn.jsdelivr.net/npm/` instead of hand-coding raw SVG or canvas plots:
   - **Apache ECharts** (`https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js`) or
     **Plotly** (`https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2/plotly.min.js`) for
     multi-series charts, long time series, zoom, hover crosshairs, stacked breakdowns and dataset
     or year switchers.
   - **Chart.js** (`https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js`) for simple
     charts, **Lightweight Charts** for financial series, **D3** for custom layouts, **Leaflet**
-    for maps, and **Three.js** for interactive 3D.
+    (JS + `leaflet.min.css`) for maps, and **Three.js** for interactive 3D.
   - Show a clear message if a CDN script fails to load when offline.
 - Never load outside scripts, styles, fonts or images in a page that holds the user's private
   data (emails, messages, personal files or connected account records). Keep private-data pages
