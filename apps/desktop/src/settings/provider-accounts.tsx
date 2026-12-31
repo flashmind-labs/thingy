@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { MOBILE } from "../ui/platform.ts";
 import { Logo } from "./model-badge.tsx";
 import { KeyRow } from "./key-row.tsx";
-import { canConnect, serverKeyLine, type ModelProviderAuth, type ProviderAuthStatus, type ServerServiceKeyStatus } from "./models-state.ts";
+import { canConnect, DIRECT_CHAT_SERVICES, directChats, serverKeyLine, type DirectChatService, type ModelProviderAuth, type ProviderAuthStatus, type ServerServiceKeyStatus } from "./models-state.ts";
 
-/// The server's Venice key, which its chat models, pictures and videos share.
-export interface VeniceKey {
+/// The server's key for a direct chat service, which its other uses share.
+export interface DirectKey {
+  service: DirectChatService;
   entry: ServerServiceKeyStatus;
   /// It is being saved or removed.
   busy: boolean;
@@ -24,22 +25,33 @@ export function ProviderAccounts(p: {
   disconnect(provider: ModelProviderAuth): void;
   /// Lets chat models run on OpenRouter, or keeps them off it.
   allowChat(allowed: boolean): void;
-  venice: VeniceKey | null;
+  /// Empty unless the user may change the server's keys.
+  direct: readonly DirectKey[];
 }) {
   const s = p.status;
   const [expanded, setExpanded] = useState<ModelProviderAuth | null>(null);
   const chatgptLabel = [s.chatgpt_email, s.chatgpt_plan ? `${s.chatgpt_plan} plan` : null].filter(Boolean).join(" · ");
 
+  const others = DIRECT_CHAT_SERVICES.filter(({ service }) => directChats(s).includes(service)).map(direct => direct.name);
+  const offLine = others.length
+    ? `Off: chat runs only on ${new Intl.ListFormat("en").format(["ChatGPT", ...others])}`
+    : "Off: chat runs only on your ChatGPT plan";
+
   /// Under the sign-ins, on the desktop and the phone.
   const rest = <>
-    {p.venice && <KeyRow id="provider-venice" name="Venice" logo="venice" label="Venice API key" about="Private chat models, and pictures and videos"
-      line={serverKeyLine(p.venice.entry)} placeholder="Venice API key" guide={null} configured={p.venice.entry.configured} canChange
-      busy={p.venice.busy} locked={p.venice.locked} save={p.venice.save} />}
-    {p.venice?.error && <div className="derr djob-note" role="alert">{p.venice.error}</div>}
+    {DIRECT_CHAT_SERVICES.map(({ service, name, about }) => {
+      const key = p.direct.find(direct => direct.service === service);
+      return key && <Fragment key={service}>
+        <KeyRow id={`provider-${service}`} name={name} logo={service} label={`${name} API key`} about={about}
+          line={serverKeyLine(key.entry)} placeholder={`${name} API key`} guide={null} configured={key.entry.configured} canChange
+          busy={key.busy} locked={key.locked} save={key.save} />
+        {key.error && <div className="derr djob-note" role="alert">{key.error}</div>}
+      </Fragment>;
+    })}
     {s.can_change && s.openrouter_connected && s.openrouter_chat !== null && <div className="dtoggle">
       <span><b>Use OpenRouter for chat</b><small>{!s.chatgpt_connected && s.openrouter_chat
         ? "Connect ChatGPT to turn this off"
-        : s.venice_connected ? "Off: chat runs only on ChatGPT and Venice" : "Off: chat runs only on your ChatGPT plan"}</small></span>
+        : offLine}</small></span>
       <button type="button" className="dswitch" role="switch" id="openrouter-chat" aria-label="Use OpenRouter for chat" aria-checked={s.openrouter_chat}
         disabled={p.busy !== null || (s.openrouter_chat && !s.chatgpt_connected)} onClick={() => p.allowChat(!s.openrouter_chat)} />
     </div>}

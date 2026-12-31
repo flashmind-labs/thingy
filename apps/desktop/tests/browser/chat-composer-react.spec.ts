@@ -493,7 +493,7 @@ test("composer selects video models across providers for text-to-video and attac
       openrouter_source: "config",
       embeddings_enabled: true,
       openrouter_chat: true,
-      venice_connected: true,
+      direct_chat: ["mistral", "venice"],
     },
     server_keys: {
       can_change: true,
@@ -533,6 +533,8 @@ test("composer selects video models across providers for text-to-video and attac
   const dialog = page.getByRole("dialog", { name: "Provider, model and thinking" });
   await expect(dialog.locator(".dmodel-rail .dmodel-sep")).toHaveCount(1);
   await expect(dialog.getByRole("button", { name: "Kling" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Mistral", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Z.ai", exact: true })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Venice", exact: true }).click();
   await expect(dialog.getByRole("option", { name: /Quiet Model/ })).toBeVisible();
   await dialog.getByRole("button", { name: "Video" }).click();

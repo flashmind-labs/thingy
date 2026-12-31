@@ -1,6 +1,7 @@
 //! The people on the server: inviting and removing members, and what the admin shares with them.
 
 use super::App;
+use crate::agent::direct::DirectService;
 use crate::{
     account::user::User,
     protocol::{
@@ -99,10 +100,13 @@ impl App {
                 let on_openrouter = decision.on_openrouter().then_some(OPENROUTER);
                 on_openrouter.into_iter().chain(on_google).collect()
             }
-            SharedUse::ChatModels => [openrouter, key(ServerServiceKey::Venice, "Venice")]
-                .into_iter()
-                .flatten()
-                .collect(),
+            SharedUse::ChatModels => {
+                let direct = DirectService::ALL.map(|service| key(service.key(), service.name()));
+                std::iter::once(openrouter)
+                    .chain(direct)
+                    .flatten()
+                    .collect()
+            }
             SharedUse::MemorySearch if !self.store.has_embedders() => Vec::new(),
             SharedUse::MemorySearch => [openrouter, openai, google].into_iter().flatten().collect(),
             SharedUse::Voice => [

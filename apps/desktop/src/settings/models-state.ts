@@ -129,11 +129,31 @@ export interface ProviderAuthStatus {
   embeddings_enabled: boolean;
   /// Whether chat and the other jobs on a chat model may run on OpenRouter; null from an older server.
   openrouter_chat: boolean | null;
-  /// Whether the user's chat models may run on Venice, with the server's key.
-  venice_connected: boolean;
+  /// The services whose chat models the user may run on the server's own key; null from
+  /// an older server, which has none.
+  direct_chat: readonly DirectChatService[] | null;
   /// Whether the user may connect their own ChatGPT; false from an older server, where only
   /// `can_change` says it.
   can_connect_chatgpt: boolean;
+}
+
+/// The services chat runs on with the server's own key, without OpenRouter. Their model
+/// ids are `<service>:<model>`.
+export const DIRECT_CHAT_SERVICES = [
+  { service: "mistral", name: "Mistral", about: "Chat models, voice note transcription and fallback live dictation" },
+  { service: "venice", name: "Venice", about: "Private chat models, and pictures and videos" },
+  { service: "zai", name: "Z.ai", about: "Chat models and pictures" },
+] as const;
+
+export type DirectChatService = (typeof DIRECT_CHAT_SERVICES)[number]["service"];
+
+/// The direct service that serves `id`, if one does.
+export function directServiceOf(id: string): (typeof DIRECT_CHAT_SERVICES)[number] | null {
+  return DIRECT_CHAT_SERVICES.find(direct => id.startsWith(`${direct.service}:`)) ?? null;
+}
+
+export function directChats(status: ProviderAuthStatus): readonly DirectChatService[] {
+  return status.direct_chat ?? [];
 }
 
 /// Everyone connects their own ChatGPT; OpenRouter is the server's.
@@ -213,7 +233,7 @@ const GOOGLE_KEY_GUIDE: KeyGuide = {
 export const SERVER_KEY_META: readonly ServerKeyMeta[] = [
   { service: "firecrawl", name: "Firecrawl", logo: "firecrawl", about: "Web search, page reading, and site extraction", placeholder: "fc-…", guide: null },
   { service: "eleven_labs", name: "ElevenLabs", logo: "elevenlabs", about: "Live dictation (Scribe) and spoken replies", placeholder: "sk_…", guide: null },
-  { service: "mistral", name: "Mistral", logo: "mistral", about: "Voice note transcription and fallback live dictation", placeholder: "Mistral API key", guide: null },
+  { service: "mistral", name: "Mistral", logo: "mistral", about: "Chat models, voice note transcription and fallback live dictation", placeholder: "Mistral API key", guide: null },
   { service: "open_ai", name: "OpenAI", logo: "openai", about: "Memory search with OpenAI models, and pictures", placeholder: "sk-…", guide: null },
   { service: "google", name: "Google AI", logo: "gemini", about: "Decisions, memory search, pictures and videos", placeholder: "Gemini API key", guide: GOOGLE_KEY_GUIDE },
 ];
@@ -223,7 +243,7 @@ export const MEDIA_KEY_META: readonly ServerKeyMeta[] = [
   { service: "fal", name: "fal", logo: "fal", about: "Pictures and videos", placeholder: "fal API key", guide: null },
   { service: "venice", name: "Venice", logo: "venice", about: "Chat models, pictures and videos", placeholder: "Venice API key", guide: null },
   { service: "kling", name: "Kling", logo: "kling", about: "Pictures and videos", placeholder: "Kling bearer token", guide: null },
-  { service: "zai", name: "Z.ai", logo: "zai", about: "Pictures", placeholder: "Z.ai API key", guide: null },
+  { service: "zai", name: "Z.ai", logo: "zai", about: "Chat models and pictures", placeholder: "Z.ai API key", guide: null },
   { service: "meshy", name: "Meshy", logo: "meshy", about: "3D models", placeholder: "Meshy API key", guide: null },
 ];
 
@@ -232,26 +252,21 @@ export function isChatGptModel(id: string): boolean {
   return id.startsWith("openai:");
 }
 
-/// Whether `id` is a Venice model (`venice:<model>`).
-export function isVeniceModel(id: string): boolean {
-  return id.startsWith("venice:");
-}
-
 /// Whether `id` is a decision model on the server's own Google key (`google:<model>`).
 export function isGoogleKeyModel(id: string): boolean {
   return id.startsWith("google:");
 }
 
 /// Who serves `id`: the connected ChatGPT plan for `openai:` ids, the server's Google
-/// key for `google:` ones, Venice for `venice:` ones, else OpenRouter.
-export function providerLabel(id: string): "ChatGPT" | "Google" | "Venice" | "OpenRouter" {
+/// key for `google:` ones, a direct service for its own, else OpenRouter.
+export function providerLabel(id: string): string {
   if (isChatGptModel(id)) return "ChatGPT";
-  if (isVeniceModel(id)) return "Venice";
-  return isGoogleKeyModel(id) ? "Google" : "OpenRouter";
+  if (isGoogleKeyModel(id)) return "Google";
+  return directServiceOf(id)?.name ?? "OpenRouter";
 }
 
-/// A model id typed in: an OpenRouter `vendor/model`, ChatGPT `openai:<slug>` or `venice:<model>`
-/// id, or why it is not one.
+/// A model id typed in: an OpenRouter `vendor/model`, ChatGPT `openai:<slug>` or a direct
+/// service's `<service>:<model>` id, or why it is not one.
 export type TypedModel = { ok: true; id: string } | { ok: false; error: string };
 
 export function typedModel(text: string, allowDecision = false): TypedModel {
@@ -262,7 +277,7 @@ export function typedModel(text: string, allowDecision = false): TypedModel {
     if (!slug || /\s/.test(slug)) return { ok: false, error: `"${raw}" is not a valid ChatGPT model id, such as openai:gpt-6.2-sol.` };
     return { ok: true, id: raw };
   }
-  if (!allowDecision && /^venice:[^\s,]+$/.test(raw)) return { ok: true, id: raw };
+  if (!allowDecision && directServiceOf(raw) && /^[a-z]+:[^\s,]+$/.test(raw)) return { ok: true, id: raw };
   if (allowDecision && /^google:[^\s/]+$/.test(raw)) return { ok: true, id: raw };
   const id = raw.replace(/^openrouter:/, "");
   if (allowDecision && /^jev-\S+$/.test(id)) return { ok: true, id };
@@ -461,8 +476,8 @@ export function vendorOf(id: string): string {
   const rest = id.startsWith("openrouter:") ? id.slice("openrouter:".length) : id;
   if (rest.startsWith("kling:")) return "kling";
   if (rest.startsWith("fal:")) return "fal";
-  if (rest.startsWith("venice:")) return "venice";
-  if (rest.startsWith("zai:")) return "zai";
+  const direct = directServiceOf(rest);
+  if (direct) return direct.service;
   if (isChatGptModel(rest)) return "openai";
   if (isGoogleKeyModel(rest)) return "google";
   return rest.replace(/^~/, "").split("/")[0] ?? rest;

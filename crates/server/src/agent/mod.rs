@@ -6,6 +6,7 @@ pub mod auth;
 pub mod cache_session;
 pub mod compaction;
 pub mod decision;
+pub mod direct;
 pub mod followups;
 mod forward;
 pub mod gates;

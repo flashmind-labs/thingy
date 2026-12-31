@@ -13,8 +13,8 @@ use crate::{
             openrouter, random_state,
         },
         decision::{DecisionKeys, DecisionTool},
+        direct::DirectService,
         provider::{CHATGPT_MODEL_PREFIX, MultiProvider},
-        venice::{self, VeniceChat},
     },
     memory::memories::embeddings::{EmbedderConfig, Embedders},
     protocol::{
@@ -48,7 +48,8 @@ pub struct ProviderAuthRuntime {
     pub chatgpt_endpoints: chatgpt::Endpoints,
     pub openrouter_authorize_url: String,
     pub openrouter_exchange_url: String,
-    pub(crate) venice_url: String,
+    /// Where each direct service's API is, when not at its own address.
+    chat_urls: HashMap<DirectService, String>,
     pending: PendingFlows,
     /// The model unpicked jobs of each person on ChatGPT alone run on.
     chatgpt_default_model: RwLock<HashMap<Seat, Model>>,
@@ -81,7 +82,7 @@ impl ProviderAuthRuntime {
             chatgpt_endpoints: chatgpt::Endpoints::default(),
             openrouter_authorize_url: openrouter::AUTHORIZE_URL.to_owned(),
             openrouter_exchange_url: openrouter::EXCHANGE_URL.to_owned(),
-            venice_url: venice::default_url().to_owned(),
+            chat_urls: HashMap::new(),
             pending: PendingFlows::default(),
             chatgpt_default_model: RwLock::default(),
             http,
@@ -101,19 +102,18 @@ impl ProviderAuthRuntime {
         self
     }
 
-    /// Overrides Venice's API address for integration tests.
-    pub fn with_venice_url(mut self, venice_url: String) -> Self {
-        self.venice_url = venice_url;
+    /// Overrides a direct service's API address for integration tests.
+    pub fn with_chat_url(mut self, service: DirectService, url: String) -> Self {
+        self.chat_urls.insert(service, url);
         self
     }
 
-    /// Puts Venice on `key` for chats, or takes it off when there is none.
-    pub fn set_venice_key(&self, key: Option<SecretString>) -> Result<()> {
-        let provider = key
-            .map(|key| VeniceChat::connect(&key, &self.venice_url))
-            .transpose()?
-            .map(|provider| Arc::new(provider) as Arc<dyn LlmProvider>);
-        self.multi.set_venice(provider);
+    /// Puts chats on `service` with `key`, or takes them off it when there is none.
+    pub fn set_chat_key(&self, service: DirectService, key: Option<SecretString>) -> Result<()> {
+        let url = self.chat_urls.get(&service).map(String::as_str);
+        let url = url.unwrap_or_else(|| service.default_url());
+        let provider = key.map(|key| service.connect(&key, url)).transpose()?;
+        self.multi.set_direct(service, provider);
         Ok(())
     }
 
@@ -259,7 +259,7 @@ impl App {
                 openrouter_source: OpenRouterAuthSource::Config,
                 embeddings_enabled: self.store.embeds_for(user.id()),
                 openrouter_chat: None,
-                venice_connected: false,
+                direct_chat: None,
                 can_connect_chatgpt: false,
             });
         };
@@ -291,7 +291,13 @@ impl App {
             openrouter_source,
             embeddings_enabled: self.store.embeds_for(user.id()),
             openrouter_chat: Some(runtime.multi.openrouter_chat()),
-            venice_connected: runtime.multi.chats_on_venice(&seat),
+            direct_chat: Some(
+                DirectService::ALL
+                    .into_iter()
+                    .filter(|service| runtime.multi.chats_on_direct(*service, &seat))
+                    .map(DirectService::key)
+                    .collect(),
+            ),
             can_connect_chatgpt: true,
         })
     }
@@ -662,9 +668,12 @@ impl App {
         };
         let seat = self.seat(user);
 
+        if let Some(service) = DirectService::of(model) {
+            return runtime.multi.chats_on_direct(service, &seat);
+        }
+
         match model.provider {
             Provider::OpenAi => runtime.multi.has_chatgpt(&seat),
-            _ if venice::is_venice(model) => runtime.multi.chats_on_venice(&seat),
             _ => runtime.multi.chats_on_openrouter(&seat),
         }
     }

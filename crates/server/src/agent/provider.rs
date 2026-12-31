@@ -3,8 +3,8 @@
 //! when either provider is connected or disconnected via OAuth.
 
 use crate::agent::auth::chatgpt::ChatGptTokens;
+use crate::agent::direct::DirectService;
 use crate::agent::metering::billed_user;
-use crate::agent::venice;
 use crate::protocol::SharedUse;
 use crate::store::{Access, Seat};
 use anyhow::anyhow;
@@ -14,7 +14,7 @@ use flashmind::types::{
     CompletionRequest, CompletionStream, LlmProvider, Model, ModelCapabilities, ModelInfo,
     Provider, ReasoningLevel, SttRequest, TtsRequest, Voice,
 };
-use futures::stream;
+use futures::{future::join_all, stream};
 use std::collections::HashMap;
 use std::sync::{
     Arc, RwLock,
@@ -24,6 +24,8 @@ use std::time::Duration;
 use tokio::time::timeout;
 
 const CHATGPT_MODELS_TIMEOUT: Duration = Duration::from_secs(15);
+/// Startup and the model pickers wait for a service's list no longer than this.
+const DIRECT_MODELS_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Why a completion could not start. Each is shown to the user as it is, so it says
 /// what to do.
@@ -38,10 +40,6 @@ pub(crate) const MEMBER_NEEDS_CHATGPT: &str =
     "Connect your ChatGPT account in Settings > Models to chat on this server.";
 pub(crate) const OPENROUTER_NOT_SHARED: &str =
     "This server does not share OpenRouter for chats. Pick a ChatGPT model.";
-pub(crate) const VENICE_NOT_CONNECTED: &str =
-    "Venice is not connected. Add a Venice key in Settings > Models.";
-pub(crate) const VENICE_NOT_SHARED: &str =
-    "This server does not share Venice for chats. Pick a ChatGPT model.";
 /// A call that names nobody cannot run: it would spend someone's plan without asking whose.
 const NO_CALLER: &str = "This model call names no account, so it was not made.";
 
@@ -54,7 +52,7 @@ struct ChatGptSlot {
     provider: Arc<ResponsesProvider>,
 }
 
-/// Dispatches requests to the live OpenRouter and Venice providers and the caller's own
+/// Dispatches requests to the live OpenRouter and direct providers and the caller's own
 /// ChatGPT. The one place that decides whose sign-in a completion runs on, from the user its
 /// request names.
 pub struct MultiProvider {
@@ -62,7 +60,8 @@ pub struct MultiProvider {
     openrouter: RwLock<Option<Arc<dyn LlmProvider>>>,
     /// Whether completions may run on OpenRouter; speech may either way.
     openrouter_chat: AtomicBool,
-    venice: RwLock<Option<Arc<dyn LlmProvider>>>,
+    /// The services chat runs on with the server's own key for each.
+    direct: RwLock<HashMap<DirectService, Arc<dyn LlmProvider>>>,
     /// Each person's ChatGPT sign-in; nobody's calls run on another's.
     chatgpt: RwLock<HashMap<Seat, ChatGptSlot>>,
 }
@@ -95,7 +94,7 @@ impl MultiProvider {
             access,
             openrouter: RwLock::new(openrouter),
             openrouter_chat: AtomicBool::new(true),
-            venice: RwLock::default(),
+            direct: RwLock::default(),
             chatgpt: RwLock::new(chatgpt),
         }
     }
@@ -113,14 +112,19 @@ impl MultiProvider {
         };
     }
 
-    pub fn set_venice(&self, provider: Option<Arc<dyn LlmProvider>>) {
-        *crate::write(&self.venice) = provider;
+    pub fn set_direct(&self, service: DirectService, provider: Option<Arc<dyn LlmProvider>>) {
+        let mut providers = crate::write(&self.direct);
+
+        match provider {
+            Some(provider) => providers.insert(service, provider),
+            None => providers.remove(&service),
+        };
     }
 
-    /// Whether completions for `seat` can run on Venice: it has a key, and is shared when
-    /// the seat is a member's.
-    pub fn chats_on_venice(&self, seat: &Seat) -> bool {
-        self.venice_for_chat(seat).is_some()
+    /// Whether completions for `seat` can run on `service`: it has a key, and is shared
+    /// when the seat is a member's.
+    pub fn chats_on_direct(&self, service: DirectService, seat: &Seat) -> bool {
+        self.direct_for_chat(service, seat).is_some()
     }
 
     pub fn has_openrouter(&self) -> bool {
@@ -161,12 +165,12 @@ impl MultiProvider {
             .filter(|_| self.shares_chat_with(seat) && self.openrouter_chat())
     }
 
-    fn venice(&self) -> Option<Arc<dyn LlmProvider>> {
-        crate::read(&self.venice).clone()
+    fn direct(&self, service: DirectService) -> Option<Arc<dyn LlmProvider>> {
+        crate::read(&self.direct).get(&service).cloned()
     }
 
-    fn venice_for_chat(&self, seat: &Seat) -> Option<Arc<dyn LlmProvider>> {
-        self.venice().filter(|_| self.shares_chat_with(seat))
+    fn direct_for_chat(&self, service: DirectService, seat: &Seat) -> Option<Arc<dyn LlmProvider>> {
+        self.direct(service).filter(|_| self.shares_chat_with(seat))
     }
 
     /// Whether the server's chat providers are `seat`'s to use.
@@ -183,17 +187,44 @@ impl MultiProvider {
         request.user.as_deref().map(|user| self.access.seat(user))
     }
 
-    /// Lists Venice's private models with `venice:`-prefixed IDs.
-    async fn list_venice_models(&self, provider: &dyn LlmProvider) -> Option<Vec<ModelInfo>> {
-        let mut models = provider.list_models().await?;
+    /// Lists a service's chat models with ids such as `zai:<model>`.
+    async fn list_direct_models(
+        &self,
+        service: DirectService,
+        provider: Arc<dyn LlmProvider>,
+    ) -> Option<Vec<ModelInfo>> {
+        let listing = timeout(DIRECT_MODELS_TIMEOUT, provider.list_models());
+        let Some(mut models) = listing.await.ok().flatten() else {
+            log::warn!("fetching {} models failed", service.name());
+            return None;
+        };
+        models.retain(|info| service.chats(&info.id));
 
         for info in &mut models {
+            service.correct(&info.id, &mut info.capabilities);
             let name = info.name.as_deref().unwrap_or(&info.id);
-            info.name = Some(format!("Venice: {name}"));
-            info.id = format!("{}{}", venice::MODEL_PREFIX, info.id);
+            info.name = Some(format!("{}: {name}", service.name()));
+            info.id = service.model_id(&info.id);
         }
 
         Some(models)
+    }
+
+    fn complete_direct(
+        &self,
+        service: DirectService,
+        seat: &Seat,
+        request: CompletionRequest,
+    ) -> CompletionStream {
+        if let Some(provider) = self.direct_for_chat(service, seat) {
+            return provider.complete(request);
+        }
+
+        let why = match self.direct(service).is_some() {
+            true => service.not_shared(),
+            false => service.not_connected(),
+        };
+        Box::pin(stream::once(async move { Err(anyhow!(why)) }))
     }
 
     /// Lists ChatGPT plan models with `openai:`-prefixed IDs and readable names.
@@ -369,14 +400,17 @@ impl LlmProvider for MultiProvider {
     }
 
     fn supports_native_context(&self, request: &CompletionRequest) -> bool {
+        if let Some(service) = DirectService::of(&request.model) {
+            return self
+                .direct(service)
+                .is_some_and(|provider| provider.supports_native_context(request));
+        }
+
         match request.model.provider {
             Provider::OpenAi => self
                 .seat_of(request)
                 .and_then(|seat| self.chatgpt(&seat))
                 .is_some_and(|slot| slot.provider.supports_native_context(request)),
-            _ if venice::is_venice(&request.model) => self
-                .venice()
-                .is_some_and(|provider| provider.supports_native_context(request)),
             _ => self
                 .openrouter()
                 .is_some_and(|provider| provider.supports_native_context(request)),
@@ -384,6 +418,10 @@ impl LlmProvider for MultiProvider {
     }
 
     async fn context_window(&self, model: &Model) -> Option<u32> {
+        if let Some(service) = DirectService::of(model) {
+            return self.direct(service)?.context_window(model).await;
+        }
+
         match model.provider {
             Provider::OpenAi => {
                 // A plan may lack a model that another one has.
@@ -399,10 +437,6 @@ impl LlmProvider for MultiProvider {
 
                 None
             }
-            _ if venice::is_venice(model) => match self.venice() {
-                Some(provider) => provider.context_window(model).await,
-                None => None,
-            },
             _ => match self.openrouter() {
                 Some(provider) => provider.context_window(model).await,
                 None => None,
@@ -411,6 +445,15 @@ impl LlmProvider for MultiProvider {
     }
 
     async fn capabilities(&self, model: &Model) -> ModelCapabilities {
+        if let Some(service) = DirectService::of(model) {
+            let Some(provider) = self.direct(service) else {
+                return ModelCapabilities::default();
+            };
+            let mut capabilities = provider.capabilities(model).await;
+            service.correct(model.name(), &mut capabilities);
+            return capabilities;
+        }
+
         match model.provider {
             // What a model can do is the same on every plan.
             Provider::OpenAi => {
@@ -421,10 +464,6 @@ impl LlmProvider for MultiProvider {
                     None => ModelCapabilities::default(),
                 }
             }
-            _ if venice::is_venice(model) => match self.venice() {
-                Some(provider) => provider.capabilities(model).await,
-                None => ModelCapabilities::default(),
-            },
             _ => match self.openrouter() {
                 Some(provider) => provider.capabilities(model).await,
                 None => ModelCapabilities::default(),
@@ -436,22 +475,20 @@ impl LlmProvider for MultiProvider {
     async fn list_models(&self) -> Option<Vec<ModelInfo>> {
         let seat = billed_user().map_or(Seat::Admin, |user| self.access.seat(&user));
         let openrouter = self.openrouter_for_chat(&seat);
-        let venice = self.venice_for_chat(&seat);
         let chatgpt = self.chatgpt(&seat);
+        let direct = DirectService::ALL.into_iter().filter_map(|service| {
+            let provider = self.direct_for_chat(service, &seat)?;
+            Some(self.list_direct_models(service, provider))
+        });
 
-        let (chatgpt, venice, openrouter) = tokio::join!(
+        let (chatgpt, direct, openrouter) = tokio::join!(
             async {
                 match chatgpt {
                     Some(slot) => self.list_chatgpt_models(&slot).await,
                     None => None,
                 }
             },
-            async {
-                match venice {
-                    Some(provider) => self.list_venice_models(provider.as_ref()).await,
-                    None => None,
-                }
-            },
+            join_all(direct),
             async {
                 match openrouter {
                     Some(provider) => provider.list_models().await,
@@ -460,8 +497,9 @@ impl LlmProvider for MultiProvider {
             }
         );
 
-        [chatgpt, venice, openrouter]
-            .into_iter()
+        std::iter::once(chatgpt)
+            .chain(direct)
+            .chain([openrouter])
             .flatten()
             .reduce(|mut all, more| {
                 all.extend(more);
@@ -475,6 +513,10 @@ impl LlmProvider for MultiProvider {
             return Box::pin(stream::once(async { Err(anyhow!(NO_CALLER)) }));
         };
 
+        if let Some(service) = DirectService::of(&request.model) {
+            return self.complete_direct(service, &seat, request);
+        }
+
         match request.model.provider {
             Provider::OpenAi => match self.chatgpt(&seat) {
                 Some(slot) => {
@@ -486,16 +528,6 @@ impl LlmProvider for MultiProvider {
                     slot.provider.complete(request)
                 }
                 None => Box::pin(stream::once(async { Err(anyhow!(CHATGPT_NOT_CONNECTED)) })),
-            },
-            _ if venice::is_venice(&request.model) => match self.venice_for_chat(&seat) {
-                Some(provider) => provider.complete(request),
-                None => {
-                    let why = match self.venice().is_some() {
-                        true => VENICE_NOT_SHARED,
-                        false => VENICE_NOT_CONNECTED,
-                    };
-                    Box::pin(stream::once(async move { Err(anyhow!(why)) }))
-                }
             },
             _ => match self.openrouter_for_chat(&seat) {
                 Some(provider) => provider.complete(request),

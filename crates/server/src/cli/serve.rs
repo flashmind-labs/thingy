@@ -25,6 +25,7 @@ use thingy_server::{
         },
         cache_session::SharedCacheSessions,
         decision::{DecisionKeys, DecisionTool},
+        direct::DirectService,
         metering::Metered,
         models::ModelChoices,
         provider::MultiProvider,
@@ -191,8 +192,10 @@ pub async fn run(config_path: &Path) -> Result<()> {
         embedder_config,
         config.decision_model.clone(),
     );
-    // Before the first model list, which prices Venice's models.
-    provider_auth.set_venice_key(server_keys.key(ServerServiceKey::Venice))?;
+    // Before the first model list, which prices their models.
+    for service in DirectService::ALL {
+        provider_auth.set_chat_key(service, server_keys.key(service.key()))?;
+    }
     let provider_auth = Arc::new(provider_auth);
 
     let cached = Arc::new(SharedCacheSessions::new(multi, &secret_key.public()));

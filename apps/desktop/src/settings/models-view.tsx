@@ -1,5 +1,5 @@
 import { KeyRow } from "./key-row.tsx";
-import { ProviderAccounts, type VeniceKey } from "./provider-accounts.tsx";
+import { ProviderAccounts, type DirectKey } from "./provider-accounts.tsx";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Combo, type ComboAfterPick } from "./combo-view.tsx";
 import { OpenRouterRouting } from "./providers-view.tsx";
@@ -59,8 +59,8 @@ interface ModelsViewProps {
   pickEmbedding(model: string | null): void;
   /// Starts a failed move again.
   retryEmbedding(): void;
-  /// The server's Venice key; null unless the user owns a server that takes one.
-  veniceKey: VeniceKey | null;
+  /// The server's keys for direct chat services; empty unless the user owns the server.
+  directKeys: readonly DirectKey[];
   /// Connected status of ChatGPT plan usage and OpenRouter; null from an older server.
   providerAuth: ProviderAuthStatus | null;
   /// Which provider OAuth action is currently in flight, if any.
@@ -81,15 +81,15 @@ interface ModelsViewProps {
   setFirecrawl(apiKey: string | null): Promise<boolean>;
 }
 
-/// Settings > Models: connected providers (ChatGPT plan usage, OpenRouter and Venice),
+/// Settings > Models: connected providers (ChatGPT plan usage, OpenRouter and direct services),
 /// what each job uses, and which hosts may run OpenRouter models.
 export function ModelsView(p: ModelsViewProps) {
   const routed = useRouted(p.models, p.embedding);
 
   return <>
-    <div className="dmuted dmodels-intro">Connect ChatGPT or OpenRouter, choose which model does each job, and control routing.</div>
+    <div className="dmuted dmodels-intro">Connect model providers, choose which model does each job, and control routing.</div>
     {!p.models.can_change && <div className="dmuted">Only the assistant's owner can change its models or providers.</div>}
-    {p.providerAuth && <ProviderAccounts openUsage={url => void invoke("open_url", { url })} status={p.providerAuth} busy={p.providerAuthBusy} error={p.providerAuthError} connect={p.connectProvider} disconnect={p.disconnectProvider} allowChat={p.allowOpenRouterChat} venice={p.veniceKey} />}
+    {p.providerAuth && <ProviderAccounts openUsage={url => void invoke("open_url", { url })} status={p.providerAuth} busy={p.providerAuthBusy} error={p.providerAuthError} connect={p.connectProvider} disconnect={p.disconnectProvider} allowChat={p.allowOpenRouterChat} direct={p.directKeys} />}
     {p.firecrawl && <OwnFirecrawlKey info={p.firecrawl} busy={p.firecrawlBusy} error={p.firecrawlError} save={p.setFirecrawl} />}
     <h3 className="dsec-title">What each job uses</h3>
     <div className="djobs-box"><div className="djobs">

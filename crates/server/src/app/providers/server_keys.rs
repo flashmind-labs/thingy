@@ -1,6 +1,7 @@
 //! Server-wide optional service API keys (search, voice, memory and media)
 //! stored sealed in Postgres `server_settings`, overriding `config.toml` and hot-swapping live.
 
+use crate::agent::direct::DirectService;
 use crate::app::App;
 use crate::{
     account::{credentials::ServerAuthOwner, user::User},
@@ -433,6 +434,17 @@ impl App {
 
     /// Hot-swaps the live runtime component backed by `service`.
     async fn apply_server_key(&self, service: ServerServiceKey) -> Result<()> {
+        let chat = DirectService::ALL
+            .into_iter()
+            .find(|chat| chat.key() == service);
+
+        if let Some(chat) = chat
+            && let Some(runtime) = &self.provider_auth
+        {
+            runtime.set_chat_key(chat, self.server_keys.key(service))?;
+            self.catalog.clear();
+        }
+
         match service {
             ServerServiceKey::Firecrawl => {
                 let key = self.server_keys.key(ServerServiceKey::Firecrawl);
@@ -478,15 +490,8 @@ impl App {
                 self.apply_google_key(google).await?;
                 self.catalog.clear();
             }
-            // The media tools read the key on every turn; the cached media prices do not.
-            ServerServiceKey::Fal => {
-                self.catalog.clear();
-            }
-            ServerServiceKey::Venice => {
-                if let Some(runtime) = &self.provider_auth {
-                    runtime.set_venice_key(self.server_keys.key(ServerServiceKey::Venice))?;
-                }
-
+            // The media tools read these on every turn; clear cached media prices when fal or Venice changes.
+            ServerServiceKey::Fal | ServerServiceKey::Venice => {
                 self.catalog.clear();
             }
             ServerServiceKey::Kling

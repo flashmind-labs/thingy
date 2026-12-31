@@ -9,9 +9,9 @@ use crate::{
     account::user::User,
     agent::{
         decision::{DecisionModel, GOOGLE_DECISION_MODEL, NotADecisionModel},
+        direct::DirectService,
         metering::billed_to,
         models::per_million,
-        venice,
     },
     cached::Cached,
     lock,
@@ -367,12 +367,10 @@ pub(crate) fn probe_failure(model: &Model, error: &str) -> String {
         failure_message(error).trim_end_matches('.').to_owned()
     } else {
         let said = provider_message(error).unwrap_or_default();
-        let vendor = if model.provider == Provider::OpenAi {
-            "ChatGPT"
-        } else if venice::is_venice(model) {
-            "Venice"
-        } else {
-            "OpenRouter"
+        let vendor = match DirectService::of(model) {
+            Some(service) => service.name(),
+            None if model.provider == Provider::OpenAi => "ChatGPT",
+            None => "OpenRouter",
         };
         format!("{vendor} said \"{}\"", said.trim_end_matches('.'))
     };
@@ -423,19 +421,22 @@ impl From<TurnKind> for ModelUse {
     }
 }
 
-/// Wire/UI model id: `openai:<slug>` for ChatGPT plan models, `venice:<model>` for Venice,
-/// `vendor/model` for OpenRouter.
+/// Wire/UI model id: `openai:<slug>` for ChatGPT plan models, `<service>:<model>` for a
+/// direct service's, `vendor/model` for OpenRouter.
 pub(crate) fn display_model_id(model: &Model) -> String {
+    if let Some(service) = DirectService::of(model) {
+        return service.model_id(model.name());
+    }
+
     match model.provider {
         Provider::OpenAi => format!("openai:{}", model.name()),
-        _ if venice::is_venice(model) => format!("{}{}", venice::MODEL_PREFIX, model.name()),
         _ => model.name().to_owned(),
     }
 }
 
 /// Parses a model id accepted by Settings and per-turn overrides:
 /// - `openai:<slug>` for ChatGPT plan usage
-/// - `venice:<model>` for Venice
+/// - `mistral:<model>`, `venice:<model>` or `zai:<model>` for a direct service
 /// - `vendor/model` or `openrouter:vendor/model` for OpenRouter
 pub(crate) fn openrouter_model(id: &str) -> Result<Model, ApiError> {
     let id = id.trim();
@@ -452,8 +453,11 @@ pub(crate) fn openrouter_model(id: &str) -> Result<Model, ApiError> {
         });
     }
 
-    if let Some(name) = id.strip_prefix(venice::MODEL_PREFIX) {
-        let invalid = || ApiError::bad_request(format!("\"{id}\" is not a valid Venice model id"));
+    if let Some((service, name)) = DirectService::of_id(id) {
+        let invalid = || {
+            let service = service.name();
+            ApiError::bad_request(format!("\"{id}\" is not a valid {service} model id"))
+        };
 
         if name.is_empty() || name.len() > 200 || name.contains([' ', '\t', '\n', ',']) {
             return Err(invalid());
@@ -793,12 +797,13 @@ impl App {
                 .provider_auth
                 .as_ref()
                 .is_some_and(|auth| auth.multi.has_openrouter());
-            let msg = if model.provider == Provider::OpenAi {
+            let msg = if let Some(service) = DirectService::of(model) {
+                match user.is_member() {
+                    true => service.not_shared(),
+                    false => service.not_connected(),
+                }
+            } else if model.provider == Provider::OpenAi {
                 "ChatGPT is not connected. Connect ChatGPT in Settings > Models first."
-            } else if venice::is_venice(model) && user.is_member() {
-                "This server does not share Venice. Pick a ChatGPT model."
-            } else if venice::is_venice(model) {
-                "Venice is not connected. Add a Venice key in Settings > Models first."
             } else if user.is_member() {
                 "This server does not share OpenRouter. Pick a ChatGPT model."
             } else if kept_off {
@@ -831,9 +836,14 @@ impl App {
             )));
         }
 
-        if venice::is_venice(model) {
+        if let Some(service) = DirectService::of(model) {
+            let kind = match service {
+                DirectService::Venice => "private model",
+                DirectService::Mistral | DirectService::Zai => "model",
+            };
             return Err(ApiError::bad_request(format!(
-                "Venice lists no private model \"{}\".",
+                "{} lists no {kind} \"{}\".",
+                service.name(),
                 model.name()
             )));
         }

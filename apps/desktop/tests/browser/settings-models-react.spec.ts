@@ -68,6 +68,7 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
     openrouter_source: "config",
     embeddings_enabled: true,
     openrouter_chat: true,
+    direct_chat: [],
   };
   const disconnectedAuth = { ...providerAuth, needs_setup: true, openrouter_connected: false, openrouter_source: "none", embeddings_enabled: false };
   const serverKeys = {
@@ -179,7 +180,7 @@ test.describe("mobile", () => {
       openrouter_source: "config",
       embeddings_enabled: true,
       openrouter_chat: false,
-      venice_connected: true,
+      direct_chat: ["mistral", "venice"],
     };
     const serverKeys = {
       can_change: true,
@@ -206,7 +207,7 @@ test.describe("mobile", () => {
     await page.locator(".cc-menu-btn").click();
     const sheet = await openSettings(page);
     await sheet.getByRole("button", { name: /^Models/ }).click();
-    await expect(sheet).toContainText("Off: chat runs only on ChatGPT and Venice");
+    await expect(sheet).toContainText("Off: chat runs only on ChatGPT, Mistral, and Venice");
     await sheet.getByRole("button", { name: "Back to Settings" }).click();
     await sheet.locator('[data-goto="devices"]').click();
     const firecrawlHead = sheet.getByRole("group", { name: "Firecrawl" }).locator(".dprovider-mhead");

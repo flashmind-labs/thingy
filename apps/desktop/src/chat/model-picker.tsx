@@ -11,7 +11,7 @@ import { pushLayer } from "../ui/escape.ts";
 import { dialogOpen } from "../ui/parts.ts";
 import { commandKey, MOBILE } from "../ui/platform.ts";
 import { Badge, Logo } from "../settings/model-badge.tsx";
-import { formatMediaPrice, takesThinking, type ProviderAuthStatus, type ListedModel, type MediaModelPrice, type ServerKeysStatus } from "../settings/models-state.ts";
+import { formatMediaPrice, takesThinking, type ProviderAuthStatus, type ListedModel, type MediaModelPrice, type ServerKeysStatus, DIRECT_CHAT_SERVICES } from "../settings/models-state.ts";
 import {
   BAR_PICKER_MARGIN,
   BAR_PICKER_SIZE,
@@ -40,7 +40,7 @@ import { pickLabel, THINKING_PICKS, type ThinkingLevel } from "./thinking-state.
 function ProviderBadge({ provider }: { provider: ModelPickerProvider }) {
   if (provider === "images") return <span className="dmodel-rmk" aria-hidden="true"><Icon name="image" size={15} /></span>;
   if (provider === "video") return <span className="dmodel-rmk" aria-hidden="true"><Icon name="video" size={15} /></span>;
-  if (provider === "venice") return <span className="dmodel-rmk" aria-hidden="true"><Logo logo="venice" /></span>;
+  if (provider === "mistral" || provider === "venice" || provider === "zai") return <span className="dmodel-rmk" aria-hidden="true"><Logo logo={provider} /></span>;
   const mark = providerMark(provider === "chat_gpt" ? "chatgpt" : "openrouter");
   return <span className="dmodel-rmk" aria-hidden="true">{mark ?? <Icon name="paneModel" />}</span>;
 }
@@ -556,8 +556,8 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
                 ? "No video model matches. Type service:model to use it anyway."
                 : provider === "chat_gpt"
                   ? "No ChatGPT model matches. Type openai:<model> to use it anyway."
-                  : provider === "venice"
-                    ? "No private Venice model matches."
+                  : DIRECT_CHAT_SERVICES.some(direct => direct.service === provider)
+                    ? "No model matches."
                     : "No OpenRouter model matches. Type vendor/model to use it anyway."}
           </p>}
           {provider === "chat_gpt" && providerAuth?.chatgpt_connected && <p className="dmodel-none">

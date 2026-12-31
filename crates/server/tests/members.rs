@@ -22,6 +22,7 @@ use thingy_server::{
         auth::chatgpt::{ChatGptTokens, StoredChatGptAuth},
         cache_session::SharedCacheSessions,
         decision::DecisionTool,
+        direct::DirectService,
         metering::Metered,
         models::ModelChoices,
         provider::MultiProvider,
@@ -202,17 +203,18 @@ impl LlmProvider for OpenRouter {
     }
 }
 
-/// Venice's API with one model it keeps private and one it passes on to another company.
+/// The APIs of the services chat runs on without OpenRouter: Venice with one model it
+/// keeps private and one it passes on, Mistral and Z.ai.
 #[derive(Clone, Default)]
-struct Venice {
-    /// The completions asked of it.
+struct Services {
+    /// The completions asked of them.
     asked: Arc<Mutex<Vec<serde_json::Value>>>,
 }
 
-impl Venice {
-    /// Serves it on this machine and gives its base address.
-    async fn serve(&self) -> String {
-        let model = |id: &str, privacy: &str| {
+impl Services {
+    /// Serves them on this machine and gives each one's base address.
+    async fn serve(&self) -> [(DirectService, String); 3] {
+        let venice = |id: &str, privacy: &str| {
             serde_json::json!({
                 "id": id,
                 "type": "text",
@@ -223,42 +225,54 @@ impl Venice {
                 },
             })
         };
-        let models = serde_json::json!({ "data": [
-            model("quiet-model", "private"),
-            model("passed-on-model", "anonymized"),
+        let venice = serde_json::json!({ "data": [
+            venice("quiet-model", "private"),
+            venice("passed-on-model", "anonymized"),
         ]});
+        let mistral = serde_json::json!({ "data": [
+            { "id": "windy-model",
+              "capabilities": { "completion_chat": true, "function_calling": true } },
+            { "id": "windy-transcribe",
+              "capabilities": { "completion_chat": false, "audio_transcription": true } },
+        ]});
+        let zai = serde_json::json!({ "data": [{ "id": "glm-9" }, { "id": "glm-image" }] });
         let asked = self.asked.clone();
+        let complete = post(move |Json(body): Json<serde_json::Value>| {
+            asked.lock().unwrap().push(body);
+            let delta = serde_json::json!({ "id": "1", "choices": [
+                { "index": 0, "delta": { "content": "Hello." }, "finish_reason": "stop" }
+            ]});
+            std::future::ready((
+                [("content-type", "text/event-stream")],
+                format!("data: {delta}\n\ndata: [DONE]\n\n"),
+            ))
+        });
+        let listing =
+            |models: serde_json::Value| get(move || std::future::ready(Json(models.clone())));
         let router = Router::new()
-            .route(
-                "/api/v1/models",
-                get(move || std::future::ready(Json(models.clone()))),
-            )
-            .route(
-                "/api/v1/chat/completions",
-                post(move |Json(body): Json<serde_json::Value>| {
-                    asked.lock().unwrap().push(body);
-                    let delta = serde_json::json!({ "id": "1", "choices": [
-                        { "index": 0, "delta": { "content": "Hello." }, "finish_reason": "stop" }
-                    ]});
-                    std::future::ready((
-                        [("content-type", "text/event-stream")],
-                        format!("data: {delta}\n\ndata: [DONE]\n\n"),
-                    ))
-                }),
-            );
+            .route("/api/v1/models", listing(venice))
+            .route("/api/v1/chat/completions", complete.clone())
+            .route("/v1/models", listing(mistral))
+            .route("/v1/chat/completions", complete.clone())
+            .route("/api/paas/v4/models", listing(zai))
+            .route("/api/paas/v4/chat/completions", complete);
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
             .unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, router).await });
 
-        format!("http://{address}/api/v1")
+        [
+            (DirectService::Venice, format!("http://{address}/api/v1")),
+            (DirectService::Mistral, format!("http://{address}")),
+            (DirectService::Zai, format!("http://{address}/api/paas/v4")),
+        ]
     }
 }
 
 struct Server {
     multi: Arc<MultiProvider>,
-    venice: Venice,
+    services: Services,
     _db: TestDb,
     http: http::Local,
     app: Arc<App>,
@@ -284,8 +298,8 @@ impl Server {
             Some(openrouter.clone()),
             None,
         ));
-        let venice = Venice::default();
-        let runtime = ProviderAuthRuntime::with_openrouter_state(
+        let services = Services::default();
+        let mut runtime = ProviderAuthRuntime::with_openrouter_state(
             multi.clone(),
             true,
             OpenRouterAuthSource::Config,
@@ -293,8 +307,12 @@ impl Server {
             Default::default(),
             EmbedderConfig::default(),
             None,
-        )
-        .with_venice_url(venice.serve().await);
+        );
+
+        for (service, url) in services.serve().await {
+            runtime = runtime.with_chat_url(service, url);
+        }
+
         let server_key = SecretKey::generate();
         let cached = Arc::new(SharedCacheSessions::new(
             multi.clone(),
@@ -344,7 +362,7 @@ impl Server {
             app,
             openrouter,
             multi,
-            venice,
+            services,
             admin,
             admin_id,
         }
@@ -454,35 +472,54 @@ fn api_error(error: anyhow::Error) -> ApiError {
     error.downcast::<ApiError>().unwrap()
 }
 
-/// The Venice models `client` may pick.
-async fn venice_choices(client: &Client) -> Vec<String> {
+/// The models of direct services `client` may pick.
+async fn direct_choices(client: &Client) -> Vec<String> {
     let choices = client.call(&ListOwnerModelChoices {}).await.unwrap();
     let ids = choices.models.into_iter().map(|model| model.id);
-    ids.filter(|id| id.starts_with("venice:")).collect()
+    let mut direct: Vec<String> = ids
+        .filter(|id| {
+            ["mistral:", "venice:", "zai:"]
+                .iter()
+                .any(|at| id.starts_with(at))
+        })
+        .collect();
+    direct.sort();
+    direct
+}
+
+async fn direct_chat(client: &Client) -> Vec<ServerServiceKey> {
+    let auth = client.call(&GetProviderAuth {}).await.unwrap();
+    auth.direct_chat.expect("the server has direct services")
 }
 
 #[tokio::test]
-async fn venice_chats_on_private_models_only_and_is_shared_with_chat_models() {
+async fn direct_services_chat_on_their_keys_and_are_shared_with_chat_models() {
     let server = Server::new().await;
     let sam = server.join("Sam").await;
     server.multi.set_openrouter_chat(false);
-    let save = |key: Option<&str>| SetServerKey {
-        service: ServerServiceKey::Venice,
+    let save = |service, key: Option<&str>| SetServerKey {
+        service,
         api_key: key.map(SecretText::new),
     };
     let pick = |id: &str| SetOwnerModel {
         kind: ModelUse::Chat,
         model: Some(id.to_owned()),
     };
+    let keys = [
+        ServerServiceKey::Mistral,
+        ServerServiceKey::Venice,
+        ServerServiceKey::Zai,
+    ];
 
-    server
-        .admin
-        .call(&save(Some("example-venice-key")))
-        .await
-        .unwrap();
-    let auth = server.admin.call(&GetProviderAuth {}).await.unwrap();
-    assert!(auth.venice_connected);
-    assert_eq!(venice_choices(&server.admin).await, ["venice:quiet-model"]);
+    for service in keys {
+        let key = save(service, Some("example-service-key"));
+        server.admin.call(&key).await.unwrap();
+    }
+
+    // Venice's passed-on model, Mistral's transcriber and Z.ai's picture maker are left out.
+    let all = ["mistral:windy-model", "venice:quiet-model", "zai:glm-9"];
+    assert_eq!(direct_chat(&server.admin).await, keys);
+    assert_eq!(direct_choices(&server.admin).await, all);
     assert!(
         server
             .admin
@@ -490,24 +527,23 @@ async fn venice_chats_on_private_models_only_and_is_shared_with_chat_models() {
             .await
             .is_err()
     );
-    server
-        .admin
-        .call(&pick("venice:quiet-model"))
-        .await
-        .unwrap();
-    assert_eq!(chat(&server.admin).await, None);
-    let asked = server.venice.asked.lock().unwrap().clone();
-    assert_eq!(asked.len(), 1);
-    assert!(
-        asked[0].get("user").is_none(),
-        "Venice is not told who asks"
-    );
-    assert_eq!(asked[0]["model"], "quiet-model");
-    assert!(asked[0].get("provider").is_none(), "no OpenRouter routing");
-    let venice = &asked[0]["venice_parameters"];
-    assert_eq!(venice["include_venice_system_prompt"], false);
 
-    // A typed id cannot get round the privacy rule.
+    for id in all {
+        server.admin.call(&pick(id)).await.unwrap();
+        assert_eq!(chat(&server.admin).await, None, "{id}");
+
+        let asked = server.services.asked.lock().unwrap().pop();
+        let asked = asked.expect("its service was asked");
+        assert_eq!(Some(asked["model"].as_str().unwrap()), id.split(':').nth(1));
+        assert!(asked.get("provider").is_none(), "no OpenRouter routing");
+        assert!(asked.get("user").is_none(), "{id} is not told who asks");
+        if id.starts_with("venice:") {
+            let venice = &asked["venice_parameters"];
+            assert_eq!(venice["include_venice_system_prompt"], false);
+        }
+    }
+
+    // A typed id cannot get round Venice's privacy rule.
     let typed = ChatPick {
         model: Some("venice:passed-on-model".into()),
         thinking: None,
@@ -515,29 +551,19 @@ async fn venice_chats_on_private_models_only_and_is_shared_with_chat_models() {
     let failed = say_with(&server.admin, Uuid::new_v4(), "hello", typed).await;
     let failed = failed.expect("the turn is refused");
     assert!(failed.contains("private"), "{failed}");
-    assert_eq!(server.venice.asked.lock().unwrap().len(), 1);
+    assert!(server.services.asked.lock().unwrap().is_empty());
 
-    assert!(venice_choices(&sam.client).await.is_empty());
+    assert!(direct_choices(&sam.client).await.is_empty());
     server.share(SharedUse::ChatModels, true).await;
-    assert_eq!(venice_choices(&sam.client).await, ["venice:quiet-model"]);
-    assert!(
-        sam.client
-            .call(&GetProviderAuth {})
-            .await
-            .unwrap()
-            .venice_connected
-    );
+    assert_eq!(direct_choices(&sam.client).await, all);
+    assert_eq!(direct_chat(&sam.client).await, keys);
 
-    server.admin.call(&save(None)).await.unwrap();
-    assert!(venice_choices(&server.admin).await.is_empty());
-    assert!(
-        !server
-            .admin
-            .call(&GetProviderAuth {})
-            .await
-            .unwrap()
-            .venice_connected
-    );
+    for service in keys {
+        server.admin.call(&save(service, None)).await.unwrap();
+    }
+
+    assert!(direct_choices(&server.admin).await.is_empty());
+    assert!(direct_chat(&server.admin).await.is_empty());
 }
 
 #[tokio::test]

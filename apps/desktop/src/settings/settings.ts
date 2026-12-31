@@ -11,8 +11,8 @@ import { ComputerView, GeneralView, VoiceView } from "./general-view.tsx";
 import { parseRecallSensitivity, RECALL_SENSITIVITY_EVENT, type RecallSensitivity } from "../chat/memory-preview.tsx";
 import { AppearanceView } from "./local-view.tsx";
 import { ModelsView, ServiceKeys, type ModelNote, type ModelTesting } from "./models-view.tsx";
-import type { VeniceKey } from "./provider-accounts.tsx";
-import { settingOf, type FirecrawlIntegration, type JobThinking, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModelChoices, type OwnerModels, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
+import type { DirectKey } from "./provider-accounts.tsx";
+import { DIRECT_CHAT_SERVICES, directChats, settingOf, type FirecrawlIntegration, type JobThinking, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModelChoices, type OwnerModels, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
 import type { LanguageCode, SpeakingLanguages } from "./speaking-state.ts";
 import { downloadsLater, type PhoneDictation, type PhoneDictationSaving, type SpeechLanguage } from "./phone-dictation-state.ts";
 import type { CompactionSettings } from "./compaction-state.ts";
@@ -378,7 +378,8 @@ function mobileSubtitle(page: SettingsPage): string {
       const providers: string[] = [];
       if (SET.providerAuth?.chatgpt_connected) providers.push("ChatGPT");
       if (SET.providerAuth?.openrouter_connected) providers.push("OpenRouter");
-      if (SET.providerAuth?.venice_connected) providers.push("Venice");
+      const direct = SET.providerAuth ? directChats(SET.providerAuth) : [];
+      providers.push(...DIRECT_CHAT_SERVICES.filter(({ service }) => direct.includes(service)).map(({ name }) => name));
       return providers.length ? providers.join(" · ") : "Providers, API keys & jobs";
     }
     case "instructions":
@@ -777,7 +778,7 @@ function localView(kind: LocalView): ReactNode {
       change: connectChange(),
       children: SET.serverKeys && (SET.serverKeys.can_change || SET.serverKeys.keys.length > 0)
         ? createElement(ServiceKeys, {
-          status: SET.serverKeys, busy: serverKeyBusy, error: serverKeyError, save: saveServerKey,
+          status: SET.serverKeys, busy: serverKeyBusy, error: serverKeyError?.text ?? null, save: saveServerKey,
           personalFirecrawl: SET.firecrawl?.user_key ?? false,
         }) : null,
     }) : null;
@@ -795,7 +796,7 @@ function localView(kind: LocalView): ReactNode {
       connectProvider: (provider: ModelProviderAuth) => void runProviderAuth("connect_provider_auth", provider),
       disconnectProvider: (provider: ModelProviderAuth) => void runProviderAuth("disconnect_provider_auth", provider),
       allowOpenRouterChat: (allowed: boolean) => void changeProviders("open_router", "set_openrouter_chat", { allowed }),
-      veniceKey: veniceKey(),
+      directKeys: directKeys(),
       firecrawl: SET.firecrawl, firecrawlBusy, firecrawlError, setFirecrawl: saveFirecrawl,
     }) : null;
     case "apps": return createElement(AppsOverview, { apps: A.apps, servers: A.servers, open: () => setAway("apps", renderApps) });
@@ -1158,7 +1159,8 @@ async function readServedModels() {
   if (embedding) SET.embedding = embedding;
 }
 
-let serverKeyBusy: ServerServiceKey | null = null, serverKeyError: string | null = null;
+let serverKeyBusy: ServerServiceKey | null = null;
+let serverKeyError: { service: ServerServiceKey; text: string } | null = null;
 async function saveServerKey(service: ServerServiceKey, apiKey: string | null): Promise<boolean> {
   if (serverKeyBusy !== null) return false;
   serverKeyBusy = service;
@@ -1178,7 +1180,7 @@ async function saveServerKey(service: ServerServiceKey, apiKey: string | null): 
     window.dispatchEvent(new CustomEvent("thingy:credits-refresh"));
     return true;
   } catch (error) {
-    serverKeyError = String(error);
+    serverKeyError = { service, text: String(error) };
     return false;
   } finally {
     serverKeyBusy = null;
@@ -1186,14 +1188,19 @@ async function saveServerKey(service: ServerServiceKey, apiKey: string | null): 
   }
 }
 
-/// Venice's row among the model providers; only the server's owner gets its key.
-function veniceKey(): VeniceKey | null {
-  const entry = SET.serverKeys?.can_change ? SET.serverKeys.keys.find(key => key.service === "venice") : null;
-  if (!entry) return null;
-  return {
-    entry, busy: serverKeyBusy === "venice", locked: serverKeyBusy !== null, error: serverKeyError,
-    save: apiKey => saveServerKey("venice", apiKey),
-  };
+/// The rows of direct services among the model providers; only the server's owner gets
+/// their keys.
+function directKeys(): DirectKey[] {
+  // An older server takes these keys but cannot chat on them.
+  const keys = SET.serverKeys?.can_change && SET.providerAuth?.direct_chat ? SET.serverKeys.keys : [];
+  return DIRECT_CHAT_SERVICES.flatMap(({ service }) => {
+    const entry = keys.find(key => key.service === service);
+    if (!entry) return [];
+    return [{
+      service, entry, busy: serverKeyBusy === service, locked: serverKeyBusy !== null, error: serverKeyError?.service === service ? serverKeyError.text : null,
+      save: (apiKey: string | null) => saveServerKey(service, apiKey),
+    }];
+  });
 }
 
 let firecrawlBusy = false, firecrawlError: string | null = null;

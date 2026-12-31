@@ -956,9 +956,10 @@ wire_structs! {
         /// `None` from a server from before `SetOpenRouterChat`.
         #[serde(default)]
         pub openrouter_chat: Option<bool>,
-        /// Whether the caller's chat models may run on Venice, with the server's key.
+        /// The services whose chat models the caller may run on the server's own key,
+        /// without OpenRouter; `None` from a server that has no such services.
         #[serde(default)]
-        pub venice_connected: bool,
+        pub direct_chat: Option<Vec<ServerServiceKey>>,
         /// Whether the caller may connect ChatGPT for their own chats, as every person may;
         /// `can_change` is about the server's OpenRouter.
         #[serde(default)]

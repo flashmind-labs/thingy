@@ -6,16 +6,11 @@ use crate::cached::Cached;
 use anyhow::{Context, Result, anyhow};
 use flashmind::{
     llm::{OpenAiCompatProfile, OpenAiProvider},
-    types::{CompletionRequest, CompletionStream, LlmProvider, Model, ModelInfo, Provider},
+    types::{CompletionRequest, CompletionStream, LlmProvider, ModelInfo, Provider},
 };
 use futures::StreamExt;
 use secrecy::{ExposeSecret, SecretString};
 use std::{collections::HashSet, sync::Arc, time::Duration};
-use tokio::time::timeout;
-
-/// The provider part of a Venice model id, as in `venice:<model>`.
-pub(crate) const PROVIDER: &str = "venice";
-pub(crate) const MODEL_PREFIX: &str = "venice:";
 
 /// Why a completion on a model Venice does not mark private is refused.
 pub(crate) const NOT_PRIVATE: &str =
@@ -24,17 +19,6 @@ pub(crate) const NOT_PRIVATE: &str =
 /// How long the private models read last are trusted before a completion reads them again.
 const PRIVATE_FOR: Duration = Duration::from_secs(60 * 60);
 const LIST_TIMEOUT: Duration = Duration::from_secs(10);
-
-pub(crate) fn is_venice(model: &Model) -> bool {
-    matches!(&model.provider, Provider::Custom(name) if name == PROVIDER)
-}
-
-/// Venice's own API address.
-pub(crate) fn default_url() -> &'static str {
-    OpenAiCompatProfile::Venice
-        .default_url()
-        .expect("the Venice profile names its address")
-}
 
 pub(crate) struct VeniceChat {
     inner: Arc<dyn LlmProvider>,
@@ -115,7 +99,7 @@ impl VeniceChat {
     pub(crate) fn connect(key: &SecretString, url: &str) -> Result<Self> {
         let client = OpenAiProvider::builder(url)
             .profile(OpenAiCompatProfile::Venice)
-            .provider(Provider::Custom(PROVIDER.to_owned()))
+            .provider(Provider::Custom("venice".to_owned()))
             .api_key(key.expose_secret())
             // Venice adds a system prompt of its own unless a request says not to, and has
             // no use for who asks.
@@ -147,14 +131,8 @@ impl VeniceChat {
 
 forward_llm!(VeniceChat {
     async fn list_models(&self) -> Option<Vec<ModelInfo>> {
-        // Startup and the model pickers wait for this.
-        let listing = async {
-            tokio::join!(self.inner.list_models(), self.private.get(Duration::ZERO))
-        };
-        let Ok((listed, private)) = timeout(LIST_TIMEOUT, listing).await else {
-            log::warn!("listing Venice's models took too long");
-            return None;
-        };
+        let (listed, private) =
+            tokio::join!(self.inner.list_models(), self.private.get(Duration::ZERO));
         let (mut listed, private) = (listed?, private?);
         listed.retain(|info| private.contains(&info.id));
 
