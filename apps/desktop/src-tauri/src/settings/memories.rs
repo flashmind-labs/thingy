@@ -13,12 +13,13 @@ use std::{
     time::Duration,
 };
 use tauri::State;
-use thingy_desktop_core::error::known;
+use thingy_desktop_core::error::{known, worded};
 use thingy_proto::{
-    ClearMemories, DeleteMemory, ListMemoryAudit, ListMemoryGraph, ListMemoryHistory,
-    ListMemoryImprovements, ListMemoryReads, MemoryAudit, MemoryImprovement, MemoryLink,
-    MemoryRead, MemoryVersion, MergeMemoryEntities, PauseMemoryImprovement, PreviewMemories,
-    StartMemoryImprovement, UndoMemoryImprovement, UpdateMemory, UpdateMemoryRelation,
+    ClearMemories, DeleteMemory, GetRecallSensitivity, ListMemoryAudit, ListMemoryGraph,
+    ListMemoryHistory, ListMemoryImprovements, ListMemoryReads, MemoryAudit, MemoryImprovement,
+    MemoryLink, MemoryRead, MemoryVersion, MergeMemoryEntities, PauseMemoryImprovement,
+    PreviewMemories, RecallSensitivity, SetRecallSensitivity, StartMemoryImprovement,
+    UndoMemoryImprovement, UpdateMemory, UpdateMemoryRelation,
 };
 use uuid::Uuid;
 
@@ -242,4 +243,20 @@ pub async fn suggest_prompts(thingy: Service<'_>) -> Result<thingy_proto::Prompt
 #[tauri::command]
 pub async fn preview_memories(thingy: Service<'_>, draft: String) -> Result<Vec<String>> {
     thingy.call(PreviewMemories { draft }).await
+}
+
+/// How closely a memory must match before automatic recall includes it;
+/// `None` from a server too old to say.
+#[tauri::command]
+pub async fn recall_sensitivity(thingy: Service<'_>) -> Result<Option<RecallSensitivity>> {
+    known(thingy.call(GetRecallSensitivity {}).await)
+}
+
+/// Saves how closely a memory must match before automatic recall includes it.
+#[tauri::command]
+pub async fn set_recall_sensitivity(
+    thingy: Service<'_>,
+    sensitivity: RecallSensitivity,
+) -> Result<RecallSensitivity> {
+    worded(thingy.call(SetRecallSensitivity { sensitivity }).await)
 }

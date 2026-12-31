@@ -2,10 +2,7 @@
 use super::{MemoryRow, Scored, Store};
 use crate::{
     account::user::UserKey,
-    memory::memories::{
-        embeddings::{Cut, EmbeddingModel},
-        graph::Observation,
-    },
+    memory::memories::{embeddings::EmbeddingModel, graph::Observation},
     protocol::{MemoryAudit, ReviewMemory},
 };
 use anyhow::{Result, ensure};
@@ -62,9 +59,16 @@ pub(crate) enum ObservationWrite<'a> {
     Review(&'a ReviewMemory),
 }
 
+/// Entities shared across more than this many memories in one scope are broad
+/// hubs (such as the user or assistant themselves) rather than specific links.
+const MAX_RELATED_ENTITY_DEGREE: i64 = 25;
+
 pub(crate) enum Candidates<'a> {
-    Direct(Cut),
+    Direct {
+        floor: f32,
+    },
     Related {
+        floor: f32,
         seeds: &'a [String],
         seen: &'a [String],
     },
@@ -456,7 +460,7 @@ impl Store {
     }
 
     /// Keep the better of the original and contextual matches. With seeds, rank only
-    /// observations sharing an entity, even when the question uses unrelated words.
+    /// observations sharing a specific entity that also clear `floor`.
     pub(crate) async fn ranked_memories(
         &self,
         user: &UserKey,
@@ -465,9 +469,9 @@ impl Store {
         limit: usize,
     ) -> Result<Vec<Scored>> {
         let (floor, seeds, exclude): (_, &[String], &[String]) = match candidates {
-            Candidates::Direct(cut) => (query.model.score(cut), &[], &[]),
+            Candidates::Direct { floor } => (floor, &[], &[]),
             Candidates::Related { seeds: [], .. } => return Ok(Vec::new()),
-            Candidates::Related { seeds, seen } => (0.0, seeds, seen),
+            Candidates::Related { floor, seeds, seen } => (floor, seeds, seen),
         };
         let matches: Vec<(String, f64)> = sqlx::query_as(
             "SELECT m.id, least(v.embedding <-> $3, CASE WHEN o.model=$2 THEN o.embedding <-> $3 END) AS distance
@@ -478,13 +482,34 @@ impl Store {
              WHERE (m.expires_at IS NULL OR m.expires_at > extract(epoch FROM now()))
                AND NOT (m.id=ANY($5))
                AND (cardinality($4::text[])=0 OR m.id IN (
-                   SELECT neighbor.memory_id FROM memory_observations seed
-                   JOIN memory_meta owner ON owner.memory_id=seed.memory_id AND owner.key='user' AND owner.value=$1
-                   JOIN memory_observations neighbor ON neighbor.scope=seed.scope AND neighbor.entities && seed.entities
-                   WHERE seed.memory_id=ANY($4)))
+                   WITH seed_entities AS (
+                       SELECT DISTINCT seed.scope, entity_id
+                       FROM memory_observations seed
+                       JOIN memory_meta owner ON owner.memory_id=seed.memory_id AND owner.key='user' AND owner.value=$1
+                       CROSS JOIN LATERAL unnest(seed.entities) AS entity_id
+                       WHERE seed.memory_id=ANY($4)
+                   ),
+                   specific_entities AS (
+                       SELECT se.scope, se.entity_id
+                       FROM seed_entities se
+                       JOIN memory_observations member ON member.scope=se.scope AND member.entities @> ARRAY[se.entity_id]
+                       JOIN memory_meta mu ON mu.memory_id=member.memory_id AND mu.key='user' AND mu.value=$1
+                       GROUP BY se.scope, se.entity_id
+                       HAVING count(*) <= $7
+                   )
+                   SELECT neighbor.memory_id
+                   FROM specific_entities se
+                   JOIN memory_observations neighbor ON neighbor.scope=se.scope AND neighbor.entities @> ARRAY[se.entity_id]))
              ORDER BY distance, m.id LIMIT $6")
-            .bind(user.as_ref()).bind(query.model.id).bind(&query.embedding)
-            .bind(seeds).bind(exclude).bind(i64::try_from(limit)?).fetch_all(&self.pool).await?;
+            .bind(user.as_ref())
+            .bind(query.model.id)
+            .bind(&query.embedding)
+            .bind(seeds)
+            .bind(exclude)
+            .bind(i64::try_from(limit)?)
+            .bind(MAX_RELATED_ENTITY_DEGREE)
+            .fetch_all(&self.pool)
+            .await?;
         let scores: HashMap<_, _> = matches
             .into_iter()
             .map(|(id, d)| (id, 1.0 - d as f32 / 2.0))
@@ -503,6 +528,39 @@ impl Store {
             .collect();
         found.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.row.id.cmp(&b.row.id)));
         Ok(found)
+    }
+
+    /// Vector similarity scores of `ids` against `query`, taking the closer of the
+    /// raw and observation embeddings.
+    pub(crate) async fn vector_scores(
+        &self,
+        user: &UserKey,
+        query: &RecallVector,
+        ids: &[String],
+    ) -> Result<HashMap<String, f32>> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        let matches: Vec<(String, f64)> = sqlx::query_as(
+            "SELECT m.id, least(v.embedding <-> $3, CASE WHEN o.model=$2 THEN o.embedding <-> $3 END) AS distance
+             FROM memories m
+             JOIN memory_meta u ON u.memory_id=m.id AND u.key='user' AND u.value=$1
+             JOIN memory_vectors v ON v.memory_id=m.id AND v.model=$2
+             LEFT JOIN memory_observations o ON o.memory_id=m.id
+             WHERE m.id=ANY($4)
+               AND (m.expires_at IS NULL OR m.expires_at > extract(epoch FROM now()))",
+        )
+        .bind(user.as_ref())
+        .bind(query.model.id)
+        .bind(&query.embedding)
+        .bind(ids)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(matches
+            .into_iter()
+            .map(|(id, d)| (id, 1.0 - d as f32 / 2.0))
+            .collect())
     }
 }
 

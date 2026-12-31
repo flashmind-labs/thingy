@@ -3,6 +3,13 @@ import { invoke } from "../ui/tauri.ts";
 import { MemoryTags } from "./sources-view.tsx";
 
 const preference = "memory-preview";
+export const RECALL_SENSITIVITY_EVENT = "recall-sensitivity";
+
+export type RecallSensitivity = "off" | "strict" | "balanced" | "broad";
+
+export function parseRecallSensitivity(value: unknown): RecallSensitivity | null {
+  return value === "off" || value === "strict" || value === "balanced" || value === "broad" ? value : null;
+}
 
 function enabled() {
   try { return localStorage.getItem(preference) === "on"; } catch { return false; }
@@ -45,30 +52,41 @@ export function MemoryPreview({ field }: { field: RefObject<HTMLTextAreaElement 
       setHits([]);
     }
 
+    async function fetchPreview(draft: string, current: number) {
+      if (ask?.value.trim() !== draft) return;
+      try {
+        const memories = await invoke<string[]>("preview_memories", { draft });
+        if (current === revision && ask.value.trim() === draft) setHits([...new Set(memories)]);
+      } catch {
+        // A preview is optional, including on older servers.
+      }
+    }
+
     function edit(event: Event) {
       clear();
       const draft = ask?.value.trim();
       if (!draft || (event instanceof InputEvent && event.isComposing)) return;
       const current = revision;
-      timer = window.setTimeout(async () => {
-        if (ask?.value.trim() !== draft) return;
-        try {
-          const memories = await invoke<string[]>("preview_memories", { draft });
-          if (current === revision && ask.value.trim() === draft) setHits([...new Set(memories)]);
-        } catch {
-          // A preview is optional, including on older servers.
-        }
-      }, 400);
+      timer = window.setTimeout(() => { void fetchPreview(draft, current); }, 400);
+    }
+
+    function refresh() {
+      clear();
+      const draft = ask?.value.trim();
+      if (!draft) return;
+      void fetchPreview(draft, revision);
     }
 
     ask.addEventListener("input", edit);
     ask.addEventListener("compositionend", edit);
     ask.addEventListener("draft-replaced", clear);
+    window.addEventListener(RECALL_SENSITIVITY_EVENT, refresh);
     return () => {
       clear();
       ask.removeEventListener("input", edit);
       ask.removeEventListener("compositionend", edit);
       ask.removeEventListener("draft-replaced", clear);
+      window.removeEventListener(RECALL_SENSITIVITY_EVENT, refresh);
     };
   }, [active, field]);
 

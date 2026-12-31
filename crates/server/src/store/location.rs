@@ -181,6 +181,36 @@ impl Store {
         .await?;
         Ok(())
     }
+
+    /// How closely a memory must match before automatic recall includes it for `user`.
+    pub(crate) async fn recall_sensitivity(
+        &self,
+        user: &UserKey,
+    ) -> Result<crate::protocol::RecallSensitivity> {
+        let value: Option<String> =
+            sqlx::query_scalar("SELECT recall_sensitivity FROM users WHERE id=$1")
+                .bind(user.as_ref())
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(value
+            .and_then(|text| text.parse().ok())
+            .filter(|level| *level != crate::protocol::RecallSensitivity::Unknown)
+            .unwrap_or_default())
+    }
+
+    /// Saves how closely a memory must match before automatic recall includes it.
+    pub(crate) async fn set_recall_sensitivity(
+        &self,
+        user: &UserKey,
+        sensitivity: crate::protocol::RecallSensitivity,
+    ) -> Result<()> {
+        sqlx::query("UPDATE users SET recall_sensitivity=$2 WHERE id=$1")
+            .bind(user.as_ref())
+            .bind(sensitivity.as_ref())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
 }
 
 /// The compaction settings in `row`'s three columns from `first` on:

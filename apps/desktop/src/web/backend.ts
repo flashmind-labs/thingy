@@ -1690,6 +1690,12 @@ export async function webInvoke<T = unknown>(
       return (await client.call("GetCompactionSettings", {})) as T;
     case "set_compaction_settings":
       return (await client.call("SetCompactionSettings", args)) as T;
+    case "recall_sensitivity":
+      return (await client.call("GetRecallSensitivity", {}).catch(() => null)) as T;
+    case "set_recall_sensitivity":
+      return (await client.call("SetRecallSensitivity", args)) as T;
+    case "preview_memories":
+      return (await client.call("PreviewMemories", { draft: strArg(args, "draft") }).catch(() => [])) as T;
     case "credits":
       return (await client.call("GetCredits", {})) as T;
     case "usage_details":

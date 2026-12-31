@@ -121,6 +121,13 @@ sample_values! {
         AddressProblem::PublishAgain, AddressProblem::Unknown]
     ModelUse => [ModelUse::Chat, ModelUse::Voice, ModelUse::Unknown]
     WebhookCallOutcome => [WebhookCallOutcome::Accepted, WebhookCallOutcome::BadSignature, WebhookCallOutcome::Unknown]
+    RecallSensitivity => [
+        RecallSensitivity::Off,
+        RecallSensitivity::Strict,
+        RecallSensitivity::Balanced,
+        RecallSensitivity::Broad,
+        RecallSensitivity::Unknown,
+    ]
     AgentName => [AgentName::ChatTurn, AgentName::MemoryKeeper, AgentName::Unknown]
     UsageGroup => [UsageGroup::Agent, UsageGroup::Model, UsageGroup::Provider, UsageGroup::Chat]
     UsageSubject => [

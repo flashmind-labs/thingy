@@ -102,38 +102,32 @@ impl User {
             return Ok(Vec::new());
         }
 
+        let sensitivity = self.recall_sensitivity().await?;
         let model = self
             .store
             .memory_space(&self.key)
             .await?
             .map_or_else(|| self.store.default_embedding_model(), |space| space.model);
-        let floor = model.score(Cut::Recall);
+        let (Some(floor), Some(word_floor)) = (
+            model.recall_score(sensitivity),
+            model.keyword_recall_score(sensitivity),
+        ) else {
+            return Ok(Vec::new());
+        };
         let with_context = recall.with_context.trim();
         let today = self.today().await;
         let zone = self.zone().await;
-        let alone = async {
-            let Some(query) = self.store.recall_vector(&self.key, message).await? else {
-                return Ok::<_, anyhow::Error>((None, Vec::new()));
-            };
-            let hits = self
-                .store
-                .ranked_memories(
-                    &self.key,
-                    &query,
-                    Candidates::Direct(Cut::Recall),
-                    CANDIDATES,
-                )
-                .await?;
-            Ok::<_, anyhow::Error>((Some(query), hits))
-        };
+        let alone = self
+            .store
+            .similar_memories(&self.key, message, floor, CANDIDATES);
         let in_context = async {
             match with_context != message && !with_context.is_empty() {
                 true => {
                     self.store
-                        .similar_memories(&self.key, with_context, Cut::Recall, CANDIDATES)
+                        .similar_memories(&self.key, with_context, floor, CANDIDATES)
                         .await
                 }
-                false => Ok(Vec::new()),
+                false => Ok((None, Vec::new())),
             }
         };
         let words = self
@@ -149,7 +143,7 @@ impl User {
                 None => Ok(Vec::new()),
             }
         };
-        let ((query, alone), in_context, words, between) =
+        let ((query, alone), (context_query, in_context), mut words, between) =
             tokio::try_join!(alone, in_context, words, between)?;
 
         // Each memory by meaning keeps the better of its two scores.
@@ -160,6 +154,44 @@ impl User {
                 Some(known) => known.score = known.score.max(found.score),
                 None => close.push(found),
             }
+        }
+
+        // When vector embeddings are active, require rare-word keyword hits to clear
+        // the keyword vector floor so accidental common-word overlaps are dropped.
+        let mut word_scores = HashMap::new();
+
+        if let Some(query) = &query {
+            let unscored: Vec<String> = words
+                .iter()
+                .filter(|row| !close.iter().any(|found| found.row.id == row.id))
+                .map(|row| row.id.clone())
+                .collect();
+            word_scores = self
+                .store
+                .vector_scores(&self.key, query, &unscored)
+                .await?;
+
+            if let Some(context_query) = &context_query {
+                for (id, score) in self
+                    .store
+                    .vector_scores(&self.key, context_query, &unscored)
+                    .await?
+                {
+                    word_scores
+                        .entry(id)
+                        .and_modify(|best| *best = best.max(score))
+                        .or_insert(score);
+                }
+            }
+
+            words.retain(|row| {
+                close
+                    .iter()
+                    .find(|found| found.row.id == row.id)
+                    .map(|found| found.score)
+                    .or_else(|| word_scores.get(&row.id).copied())
+                    .is_some_and(|score| score >= word_floor)
+            });
         }
 
         close.sort_by(|a, b| b.score.total_cmp(&a.score));
@@ -189,7 +221,9 @@ impl User {
             close
                 .iter()
                 .find(|found| found.row.id == id)
-                .map_or(floor, |found| found.score)
+                .map(|found| found.score)
+                .or_else(|| word_scores.get(id).copied())
+                .unwrap_or(floor)
         };
         let matched = |id: &str| {
             fused.iter().any(|fused| fused == id)
@@ -247,8 +281,8 @@ impl User {
             ranked.extend(then_only.into_iter().take(SPAN_ONLY));
         }
 
-        // Follow at most two links from the strongest direct matches. Only facts
-        // we can actually show may lead on to another fact.
+        // Follow at most two specific entity links from the strongest direct matches,
+        // keeping only neighbors that also clear the recall floor.
         let mut seeds: Vec<_> = fused.into_iter().take(2).collect();
         let mut seen: Vec<_> = ranked.iter().map(|hit| hit.row.id.clone()).collect();
 
@@ -264,6 +298,7 @@ impl User {
                         &self.key,
                         query,
                         Candidates::Related {
+                            floor,
                             seeds: &seeds,
                             seen: &seen,
                         },

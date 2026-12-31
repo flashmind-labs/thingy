@@ -1,4 +1,4 @@
-import { MemoryPreviewSetting } from "../chat/memory-preview.tsx";
+import { MemoryPreviewSetting, type RecallSensitivity } from "../chat/memory-preview.tsx";
 import { useState, type ReactNode } from "react";
 import type { VoiceJob, VoiceModels } from "./voice-models-state.ts";
 import { VoiceModelRows, type VoiceSaving } from "./voice-models-view.tsx";
@@ -13,7 +13,22 @@ import { Combo, type ComboAfterPick } from "./combo-view.tsx";
 interface GeneralProps {
   settings: MacSettings; busy: ReadonlySet<string>;
   autostart(enabled: boolean): void; avatar(enabled: boolean): void; shortcuts(): void; report(): void;
+  recall: RecallSensitivity | null; recallBusy: boolean; recallError: string | null;
+  pickRecall(sensitivity: RecallSensitivity): void;
 }
+
+const recallSensitivities: readonly [RecallSensitivity, string][] = [
+  ["off", "Off"],
+  ["strict", "Strict"],
+  ["balanced", "Balanced"],
+  ["broad", "Broad"],
+];
+const recallNotes: Record<RecallSensitivity, string> = {
+  off: "Do not add related memories on their own. Thingy can still search memories when needed.",
+  strict: "Only include memories that closely match your message",
+  balanced: "Include memories that clearly match your message",
+  broad: "Include looser related matches too",
+};
 
 /// General: what is true of the whole app, then where to get help.
 export function GeneralView(p: GeneralProps) {
@@ -22,7 +37,19 @@ export function GeneralView(p: GeneralProps) {
       <div className="dtoggle"><span><b>Launch at login</b><small>Keep Thingy in the tray after a restart</small></span><button type="button" className="dswitch" role="switch" id="autostart" aria-label="Launch at login" aria-checked={s.autostart} disabled={p.busy.size > 0} onClick={() => p.autostart(!s.autostart)} /></div>
       <div className="dtoggle"><span><b>Show the assistant on screen</b><small>{s.show_avatar ? "A little robot in the corner: click it to talk, drag it anywhere" : "It only comes up while you talk or a message arrives"}</small></span><button type="button" className="dswitch" role="switch" id="showAvatar" aria-label="Show the assistant on screen" aria-checked={s.show_avatar} disabled={p.busy.size > 0} onClick={() => p.avatar(!s.show_avatar)} /></div>
     </Group>}
-    {!MOBILE && <Group title="Chat"><MemoryPreviewSetting /></Group>}
+    {(!MOBILE || p.recall !== null) && <Group title="Chat">
+      {!MOBILE && <MemoryPreviewSetting />}
+      {p.recall !== null && <>
+        <div className="dtoggle"><span><b>Recall sensitivity</b><small>{recallNotes[p.recall]}</small></span></div>
+        <div className="dchips dgap" role="radiogroup" aria-label="Recall sensitivity">
+          {recallSensitivities.map(([key, label]) => {
+            const on = p.recall === key;
+            return <button key={key} type="button" className="dchip" role="radio" aria-checked={on} aria-pressed={on} data-recall={key} disabled={p.recallBusy} onClick={() => p.pickRecall(key)}>{label}</button>;
+          })}
+        </div>
+        {p.recallError && <div className="derr" role="alert">{p.recallError}</div>}
+      </>}
+    </Group>}
     <Group title="Help">
       {!MOBILE && <div className="dtoggle"><span><b>Keyboard shortcuts</b><small>Every shortcut, by where it works</small></span><button className="dbtn" id="openShortcuts" onClick={p.shortcuts}>Show…</button></div>}
       <div className="dtoggle"><span><b>Report a problem</b><small>Collect logs and send them to us</small></span><button className="dbtn" id="openReport" onClick={p.report}>Report…</button></div>

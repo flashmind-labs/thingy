@@ -16,6 +16,9 @@ const ACTIVE: &str = "memory";
 /// Most memories one turn adds; what is relevant is decided in `User::prompt_memories`.
 const MAX_HITS: usize = 12;
 pub(super) const MAX_CHARS: usize = 4000;
+/// Most recalled memories carried across a chat window before compaction.
+const MAX_CHAT_HITS: usize = 24;
+const MAX_CHAT_CHARS: usize = 8000;
 
 /// Keep the hash of the original text alongside its formatted prompt entry.
 pub(super) struct Recalled {
@@ -109,6 +112,10 @@ pub(crate) fn discard_saved(chat: &mut Conversation) {
     chat.entries_mut().retain(|entry| !tagged(entry, SAVED));
 }
 
+pub(super) fn strip_all(chat: &mut Conversation) {
+    chat.entries_mut().retain(|entry| !is_memory(entry));
+}
+
 fn current<'a>(
     entry: &ConversationEntry,
     rows: &HashMap<&str, &'a MemoryRow>,
@@ -152,7 +159,28 @@ pub(super) fn activate(
         });
         true
     });
+    trim_carried(&mut active);
     active
+}
+
+/// Drops the oldest carried memories when a chat window outgrows its budget,
+/// keeping the most recently added facts.
+pub(super) fn trim_carried(entries: &mut Vec<Recalled>) {
+    let mut kept_chars = 0;
+    let mut keep_from = entries.len();
+
+    for (index, item) in entries.iter().enumerate().rev() {
+        let chars = item.entry.content().chars().count();
+        if entries.len() - index > MAX_CHAT_HITS || kept_chars + chars > MAX_CHAT_CHARS {
+            break;
+        }
+        kept_chars += chars;
+        keep_from = index;
+    }
+
+    if keep_from > 0 {
+        entries.drain(0..keep_from);
+    }
 }
 
 pub(super) fn retain_current(

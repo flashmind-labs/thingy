@@ -346,6 +346,23 @@ impl User {
         Ok(())
     }
 
+    /// How closely a memory must match before automatic recall includes it.
+    pub async fn recall_sensitivity(&self) -> Result<crate::protocol::RecallSensitivity> {
+        self.store.recall_sensitivity(&self.key).await
+    }
+
+    /// Saves how closely a memory must match before automatic recall includes it.
+    pub async fn set_recall_sensitivity(
+        &self,
+        sensitivity: crate::protocol::RecallSensitivity,
+    ) -> Result<()> {
+        self.store
+            .set_recall_sensitivity(&self.key, sensitivity)
+            .await?;
+        log::info!("the user changed recall sensitivity; user={self} sensitivity={sensitivity}");
+        Ok(())
+    }
+
     /// Deletes a memory; `false` when the user has no memory with `id`.
     pub async fn forget(&self, id: &str) -> Result<bool> {
         self.store.forget(&self.key, id).await

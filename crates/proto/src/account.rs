@@ -137,6 +137,39 @@ pub enum WebhookCallOutcome {
     Unknown,
 }
 
+/// How closely a memory must match a message before Thingy includes it on its
+/// own in a turn or draft preview. Explicit `memory` tool searches still run.
+#[derive(
+    Debug,
+    Default,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::IntoStaticStr,
+    strum::EnumString,
+    strum::AsRefStr,
+    strum::Display,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum RecallSensitivity {
+    /// No automatic recall into prompts or draft previews.
+    Off,
+    /// Only strong direct matches.
+    Strict,
+    /// Direct matches above the balanced cut.
+    #[default]
+    Balanced,
+    /// Wider recall, closer to the lower floor.
+    Broad,
+    /// A level this app does not know.
+    #[serde(other)]
+    Unknown,
+}
+
 ffi_structs! {
     /// The models the assistant runs on, and whether the caller, its owner,
     /// may change them.

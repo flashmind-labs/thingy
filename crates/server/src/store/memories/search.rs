@@ -66,19 +66,21 @@ impl Store {
         .await
     }
 
-    /// Vector-only candidates for automatic recall, scoped to one user, scoring at least `cut`.
+    /// Vector-only candidates for automatic recall, scoped to one user, scoring at least `floor`.
     pub(crate) async fn similar_memories(
         &self,
         user: &UserKey,
         query: &str,
-        cut: Cut,
+        floor: f32,
         limit: usize,
-    ) -> Result<Vec<Scored>> {
+    ) -> Result<(Option<super::graph::RecallVector>, Vec<Scored>)> {
         let Some(vector) = self.recall_vector(user, query).await? else {
-            return Ok(Vec::new());
+            return Ok((None, Vec::new()));
         };
-        self.ranked_memories(user, &vector, super::Candidates::Direct(cut), limit)
-            .await
+        let hits = self
+            .ranked_memories(user, &vector, super::Candidates::Direct { floor }, limit)
+            .await?;
+        Ok((Some(vector), hits))
     }
 
     /// The user's memories sharing a rare word with `text`, best first, at most `limit`: a

@@ -43,6 +43,7 @@ export const SETTINGS: readonly SettingEntry[] = [
   page("general", ["preferences"]),
   row("general", "Launch at login", ["autostart", "start at login", "open at startup"], undefined, "computer"),
   row("general", "Preview memories", ["recall", "draft"], undefined, "computer"),
+  row("general", "Recall sensitivity", ["memories", "threshold", "rag", "suggestions"]),
   row("general", "Show the assistant on screen", ["avatar", "robot", "mascot"], undefined, "computer"),
 
   page("computer", ["this mac", "mac access", "permissions"]),

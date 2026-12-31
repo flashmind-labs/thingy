@@ -508,7 +508,7 @@ impl App {
             )
             .await;
         let mut recalled = saved_memories(user, &mut conversation, seen.before).await;
-        recall_for(
+        let _ = recall_for(
             user,
             &conversation,
             &request.prompt,
@@ -557,6 +557,7 @@ impl App {
 
         loop {
             // Flashmind removes memory entries after each agent pass.
+            memory_context::strip_all(&mut conversation);
             memory_context::restore(&mut conversation, &recalled, false);
             if let Some(turn_context) = turn_context.take() {
                 conversation.add(turn_context.into_entry());

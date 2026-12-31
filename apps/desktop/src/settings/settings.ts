@@ -8,6 +8,7 @@ import { ServerView } from "./server-view.tsx";
 import type { VoiceJob, VoiceModels } from "./voice-models-state.ts";
 import type { VoiceSaving } from "./voice-models-view.tsx";
 import { ComputerView, GeneralView, VoiceView } from "./general-view.tsx";
+import { parseRecallSensitivity, RECALL_SENSITIVITY_EVENT, type RecallSensitivity } from "../chat/memory-preview.tsx";
 import { AppearanceView } from "./local-view.tsx";
 import { ModelsView, type ModelNote, type ModelTesting } from "./models-view.tsx";
 import { settingOf, type FirecrawlIntegration, type JobThinking, type ListedModel, type ModelProviderAuth, type ModelTest, type ModelUse, type OwnerModelChoices, type OwnerModels, type ProviderAuthStatus, type ServerKeysStatus, type ServerServiceKey } from "./models-state.ts";
@@ -144,6 +145,8 @@ export const SET: {
   phoneDictation: PhoneDictation | null;
   /// When the user's chats compact on their own; null until the server answered, or when it has no such setting.
   compaction: CompactionSettings | null;
+  /// How closely a memory must match before automatic recall includes it; null until the server answered or on older servers.
+  recall: RecallSensitivity | null;
   /// The model the user's memories are embedded with; null until the server answered, or when it has no such setting.
   embedding: EmbeddingSettings | null;
   /// The secrets the assistant's commands may use, without values; null until the server answered, or when it does not keep them.
@@ -158,7 +161,7 @@ export const SET: {
   instructions: string | null;
   /// What the agents used and changed.
   usage: UsageState;
-} = { root: null, token: 0, devices: null, reach: null, path: null, local: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, firecrawl: null, voiceModels: null, speaking: null, phoneDictation: null, compaction: null, embedding: null, secrets: null, webhooks: null, listeners: null, people: null, instructions: null, usage: NEW_USAGE };
+} = { root: null, token: 0, devices: null, reach: null, path: null, local: null, models: null, modelChoices: null, decisionChoices: null, providerAuth: null, serverKeys: null, firecrawl: null, voiceModels: null, speaking: null, phoneDictation: null, compaction: null, recall: null, embedding: null, secrets: null, webhooks: null, listeners: null, people: null, instructions: null, usage: NEW_USAGE };
 
 /// Draws Settings into `root` (the window's sheet), or the bar when none.
 /// The sheet opens on `page` when given, else on the page picked last.
@@ -252,6 +255,10 @@ function loadServerParts(alive: () => boolean) {
   if (MOBILE && IS_TAURI) void readPhoneDictation().then(() => { if (alive()) redrawSettings(); });
   compactionRead.run(invoke<CompactionSettings | null>("compaction_settings")).then(c => {
     if (c !== STALE) SET.compaction = c;
+  }, e => { console.warn(e); })
+    .then(() => { if (alive()) redrawSettings(); });
+  recallRead.run(invoke<unknown>("recall_sensitivity")).then(r => {
+    if (r !== STALE) SET.recall = parseRecallSensitivity(r);
   }, e => { console.warn(e); })
     .then(() => { if (alive()) redrawSettings(); });
   readEmbedding(alive);
@@ -737,6 +744,8 @@ function localView(kind: LocalView): ReactNode {
       avatar: (enabled: boolean) => void changeGeneral("avatar", "set_show_avatar", { enabled }),
       shortcuts: () => windowHooks ? windowHooks.openShortcuts() : toggleShortcuts(),
       report: () => windowHooks ? windowHooks.openReport() : toWindow("report"),
+      recall: SET.recall, recallBusy: recallSaving, recallError,
+      pickRecall: (sensitivity: RecallSensitivity) => void changeRecallSensitivity(sensitivity),
     }) : null;
     case "computer": return local ? createElement(ComputerView, {
       settings: local.set, busy: generalPending,
@@ -876,6 +885,23 @@ async function changeCompaction(settings: CompactionSettings) {
     compactionError = String(error);
     SET.compaction = shown;
   } finally { compactionSaving = false; redrawSettings(); }
+}
+
+let recallSaving = false, recallError: string | null = null;
+const recallRead = latest();
+async function changeRecallSensitivity(sensitivity: RecallSensitivity) {
+  const shown = SET.recall;
+  if (!shown || recallSaving || shown === sensitivity) return;
+  SET.recall = sensitivity; recallError = null; recallSaving = true; recallRead.cancel();
+  redrawSettings();
+  try {
+    const saved = await invoke<unknown>("set_recall_sensitivity", { sensitivity });
+    SET.recall = parseRecallSensitivity(saved) ?? sensitivity;
+    window.dispatchEvent(new Event(RECALL_SENSITIVITY_EVENT));
+  } catch (error) {
+    recallError = String(error);
+    SET.recall = shown;
+  } finally { recallSaving = false; redrawSettings(); }
 }
 
 // While memories move to another embedding model, Settings asks the server how far the

@@ -417,6 +417,8 @@ pub fn run_with(context: tauri::Context) {
             settings::memories::delete_memory,
             settings::memories::list_memories,
             settings::memories::preview_memories,
+            settings::memories::recall_sensitivity,
+            settings::memories::set_recall_sensitivity,
             settings::memories::suggest_prompts,
             settings::memories::list_memory_graph,
             settings::memories::list_memory_audit,

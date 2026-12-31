@@ -2190,4 +2190,9 @@ requests! {
     /// Replaces the unsent message draft the caller keeps in `chat`; an empty `draft` clears it.
     /// `NotFound` when the caller has no such chat.
     671 SetChatDraft { chat: Uuid, draft: String } => Call<()>
+    /// How closely a memory must match a message before Thingy includes it on its
+    /// own in a turn or draft preview. Servers from before it do not answer it.
+    680 GetRecallSensitivity {} => Call<RecallSensitivity>
+    /// Sets how closely a memory must match before automatic recall includes it.
+    681 SetRecallSensitivity { sensitivity: RecallSensitivity } => Call<RecallSensitivity>
 }

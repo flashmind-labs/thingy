@@ -9,6 +9,7 @@ use axum::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{Days, Utc};
 use flashmind::cron::{CronJob, CronRegistry, JobSchedule};
+use flashmind::memory::EmbeddingProvider;
 use flashmind::types::{
     AgentLlmConfig, CompletionRequest, CompletionStream, ContentPart, FinishReason, LlmProvider,
     Provider, Role, StreamEvent, SttRequest, TokenUsage,
@@ -31,24 +32,28 @@ use thingy_server::{
     api::http,
     app::{App, Reach, ServerTools, UserNotice, admin},
     browser::BrowserHost,
+    memory::memories::embeddings::{
+        Embedder, Embedders, GEMINI_EMBEDDING_2, TEXT_EMBEDDING_3_SMALL,
+    },
     protocol::{
         AddHighlight, AddMcpServer, AgentName, ApiError, AppEvent, BotMemoryEdit, BrowserEvent,
         BrowserInput, CancelRun, Chat, ChatLive, CreateBot, CreateCron, DeleteLocation,
         DeletePlace, DeleteTurnsFrom, DeviceKind, DeviceQuery, DistanceTo, Event, ExistingSessions,
         FindPicture, GetAgents, GetCustomInstructions, GetEvents, GetFile, GetKitesurf,
-        GetOnePassword, GetRun, GetSession, GetSessionAgents, GetSessionFiles, GetSessionImages,
-        GetSessionMemories, GetToolOutput, GetUpdates, GetUsageBreakdown, Health, Highlight,
-        HistoryEntry, ImprovementStatus, InviteDevice, KitesurfState, LinkDevice, ListBots,
-        ListCrons, ListDevices, ListHighlights, ListMcpServers, ListMemories, ListMemoryGraph,
-        ListMemoryImprovements, ListPlaces, ListSecrets, ListSessions, LiveFrame, LiveSource,
-        MAX_CUSTOM_INSTRUCTIONS_BYTES, MeetingHeard, MeetingLine, MeetingName, MemorySource,
-        Mention, MentionKind, MessageBody, Notice, PeekInvite, PinSession, PreviewMemories,
-        RefreshOnePassword, RemoveDevice, RemoveHighlight, ReorderPinnedSessions, RoutineThread,
-        RunCron, RunEvent, SecretText, Session, SetAgents, SetCustomInstructions, SetKitesurf,
-        SetOnePassword, SpokenTurns, StartMemoryImprovement, SteerRunWith, Steered, SuggestPrompts,
-        TranscribeMeeting, UndoMemoryImprovement, Update, UpdateBot, UpdateCron, UpdateLocation,
-        UpdateMemory, UpdatePlace, Upload, UpsertPersonProfile, UsageGroup, UsageSubject,
-        WatchBrowser,
+        GetOnePassword, GetRecallSensitivity, GetRun, GetSession, GetSessionAgents,
+        GetSessionFiles, GetSessionImages, GetSessionMemories, GetToolOutput, GetUpdates,
+        GetUsageBreakdown, Health, Highlight, HistoryEntry, ImprovementStatus, InviteDevice,
+        KitesurfState, LinkDevice, ListBots, ListCrons, ListDevices, ListHighlights,
+        ListMcpServers, ListMemories, ListMemoryGraph, ListMemoryImprovements, ListPlaces,
+        ListSecrets, ListSessions, LiveFrame, LiveSource, MAX_CUSTOM_INSTRUCTIONS_BYTES,
+        MeetingHeard, MeetingLine, MeetingName, MemorySource, Mention, MentionKind, MessageBody,
+        Notice, PeekInvite, PinSession, PreviewMemories, RecallSensitivity, RefreshOnePassword,
+        RemoveDevice, RemoveHighlight, ReorderPinnedSessions, RoutineThread, RunCron, RunEvent,
+        SecretText, Session, SetAgents, SetCustomInstructions, SetKitesurf, SetOnePassword,
+        SetRecallSensitivity, SpokenTurns, StartMemoryImprovement, SteerRunWith, Steered,
+        SuggestPrompts, TranscribeMeeting, UndoMemoryImprovement, Update, UpdateBot, UpdateCron,
+        UpdateLocation, UpdateMemory, UpdatePlace, Upload, UpsertPersonProfile, UsageGroup,
+        UsageSubject, WatchBrowser,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
         http as wire,
@@ -463,6 +468,20 @@ impl Harness {
     async fn with(tools: ServerTools) -> Self {
         let db = TestDb::new().await.unwrap();
         let store = db.store().await.unwrap();
+        Self::with_db_and_store(db, store, tools).await
+    }
+
+    async fn with_embedders(embedders: Embedders) -> Self {
+        let db = TestDb::new().await.unwrap();
+        let store = db.store_with(embedders).await.unwrap();
+        Self::with_db_and_store(db, store, ServerTools::default()).await
+    }
+
+    async fn with_db_and_store(
+        db: TestDb,
+        store: thingy_server::store::Store,
+        tools: ServerTools,
+    ) -> Self {
         let provider = Arc::new(ProviderStub {
             calls: AtomicUsize::new(0),
             tools: Mutex::default(),
@@ -1064,10 +1083,54 @@ async fn memory_preview_returns_up_to_four_texts_without_starting_a_chat() {
             .unwrap()
     };
     assert!(preview("   ").await.is_empty());
+    assert_eq!(
+        client.call(&GetRecallSensitivity {}).await.unwrap(),
+        RecallSensitivity::Balanced
+    );
+    assert_eq!(
+        api_error(
+            client
+                .call(&SetRecallSensitivity {
+                    sensitivity: RecallSensitivity::Unknown,
+                })
+                .await
+                .unwrap_err()
+        ),
+        ApiError::BadRequest {
+            message: "Pick off, strict, balanced or broad.".to_owned(),
+        }
+    );
     assert_eq!(preview("chess").await, ["Plays chess"]);
+    // A 5-topic dilute query scores 0.316 on the word embedder: skipped under
+    // Balanced (keyword floor 0.35), included once switched to Broad (0.22).
+    assert!(
+        preview("chess stamps coffee tulips physics")
+            .await
+            .is_empty()
+    );
+    assert_eq!(
+        client
+            .call(&SetRecallSensitivity {
+                sensitivity: RecallSensitivity::Broad,
+            })
+            .await
+            .unwrap(),
+        RecallSensitivity::Broad
+    );
     let matches = preview("chess stamps coffee tulips physics").await;
     assert_eq!(matches.len(), 4);
     assert!(matches.iter().all(|text| memories.contains(&text.as_str())));
+
+    assert_eq!(
+        client
+            .call(&SetRecallSensitivity {
+                sensitivity: RecallSensitivity::Off,
+            })
+            .await
+            .unwrap(),
+        RecallSensitivity::Off
+    );
+    assert!(preview("chess").await.is_empty());
     assert!(client.call(&ListSessions {}).await.unwrap().is_empty());
 
     h.app.shutdown().await;
@@ -1405,9 +1468,24 @@ async fn reply_memories_follow_the_context_and_explicit_recall() {
     assert_eq!(both.len(), 2);
     assert_eq!(both[0], turns[0]);
     assert_eq!(both[1].memories.len(), 2);
-    assert_eq!(both[1].memories[0].id, chess);
-    assert_eq!(both[1].memories[1].id, long);
-    assert_eq!(both[1].memories[1].content, prefix);
+    assert!(both[1].memories.iter().any(|m| m.id == chess));
+    let long_ref = both[1]
+        .memories
+        .iter()
+        .find(|m| m.id == long)
+        .expect("tool recall recorded long memory");
+    assert_eq!(long_ref.content, prefix);
+
+    // A follow-up turn without new automatic hits or recall tool calls keeps
+    // earlier memories in prompt context without duplicating them on the new reply.
+    memory_in(
+        &client,
+        session_id,
+        json!({"action":"store","content":"Prefers tea"}),
+    )
+    .await;
+    assert!(h.provider.context.lock().unwrap().contains("Plays chess"));
+    assert_eq!(client.call(&request).await.unwrap().len(), 2);
 
     // Edits beyond the snippet also hide the reference.
     client
@@ -1421,6 +1499,241 @@ async fn reply_memories_follow_the_context_and_explicit_recall() {
     assert_eq!(edited[1].memories, turns[0].memories);
     assert!(user.forget(&chess).await.unwrap());
     assert!(client.call(&request).await.unwrap().is_empty());
+    h.app.shutdown().await;
+}
+
+/// Deterministic unit vectors in the Gemini 3,072-d space whose cosine against
+/// `[1, 0, ...]` equals the `cos=<value>` tag in `text` (defaulting to `0.0`).
+struct TaggedGeminiEmbedder;
+
+#[async_trait]
+impl EmbeddingProvider for TaggedGeminiEmbedder {
+    fn name(&self) -> &str {
+        "tagged-gemini"
+    }
+
+    fn model(&self) -> &str {
+        GEMINI_EMBEDDING_2.id
+    }
+
+    fn dimensions(&self) -> usize {
+        GEMINI_EMBEDDING_2.dimensions as usize
+    }
+
+    async fn embed(&self, text: &str) -> flashmind::memory::Result<Vec<f32>> {
+        if let Some(val) = text
+            .split_whitespace()
+            .find_map(|word| word.strip_prefix("v2p")?.parse::<f32>().ok())
+        {
+            let cosine = (val / 100.0).clamp(-1.0, 1.0);
+            let mut vector = vec![0.0_f32; self.dimensions()];
+            vector[2] = cosine;
+            vector[3] = (1.0 - cosine * cosine).max(0.0).sqrt();
+            return Ok(vector);
+        }
+        let cosine = text
+            .split_whitespace()
+            .find_map(|word| word.strip_prefix("cos=")?.parse::<f32>().ok())
+            .unwrap_or(0.0)
+            .clamp(-1.0, 1.0);
+        let mut vector = vec![0.0_f32; self.dimensions()];
+        vector[0] = cosine;
+        vector[1] = (1.0 - cosine * cosine).max(0.0).sqrt();
+        Ok(vector)
+    }
+
+    async fn embed_batch(&self, texts: &[&str]) -> flashmind::memory::Result<Vec<Vec<f32>>> {
+        let mut out = Vec::with_capacity(texts.len());
+
+        for text in texts {
+            out.push(self.embed(text).await?);
+        }
+
+        Ok(out)
+    }
+}
+
+#[tokio::test]
+async fn recall_sensitivity_gates_vectors_keywords_and_entity_graph_hops() {
+    let embedders = Embedders {
+        models: vec![Embedder {
+            model: &GEMINI_EMBEDDING_2,
+            provider: Arc::new(TaggedGeminiEmbedder),
+            pages: None,
+            direct: true,
+        }],
+        default: &GEMINI_EMBEDDING_2,
+        legacy: &TEXT_EMBEDDING_3_SMALL,
+    };
+    let h = Harness::with_embedders(embedders).await;
+    let client = h.client().await;
+    let user = h.app.user(&h.alice_id).unwrap();
+
+    let strong = user
+        .add_memory(memory_fact("Strong match cos=0.75"))
+        .await
+        .unwrap();
+    let _balanced_only = user
+        .add_memory(memory_fact("Balanced match cos=0.71"))
+        .await
+        .unwrap();
+    let _lane2_balanced = user
+        .add_memory(memory_fact("Alpha threshold sample v2p71"))
+        .await
+        .unwrap();
+    let _lane2_broad = user
+        .add_memory(memory_fact("Beta threshold check v2p66"))
+        .await
+        .unwrap();
+    // Shares the rare word `zephyr` with the query: 0.55 fails every vector floor,
+    // while 0.65 clears Balanced's 0.64 keyword floor without clearing Strict's 0.70.
+    let _noisy_keyword = user
+        .add_memory(memory_fact("Noisy zephyr collision cos=0.55"))
+        .await
+        .unwrap();
+    let _valid_keyword = user
+        .add_memory(memory_fact("Valid zephyr mention cos=0.65"))
+        .await
+        .unwrap();
+    // Graph neighbors of `strong`: `specific_high` shares a 2-memory entity and clears
+    // 0.70, `specific_low` shares that entity at 0.60, and `hub_high` is linked only
+    // through an entity shared by 26 memories (above the 25-memory hub cap) and ranked
+    // behind 6 filler memories so only graph traversal could reach it.
+    let specific_high = user
+        .add_memory(memory_fact("Specific neighbor above floor cos=0.705"))
+        .await
+        .unwrap();
+    let specific_low = user
+        .add_memory(memory_fact("Specific neighbor below floor cos=0.60"))
+        .await
+        .unwrap();
+    for idx in 0..5 {
+        user.add_memory(memory_fact(&format!("Filler direct hit {idx} cos=0.74")))
+            .await
+            .unwrap();
+    }
+    let hub_only = user
+        .add_memory(memory_fact("Hub neighbor behind top six cos=0.702"))
+        .await
+        .unwrap();
+    let mut hub_fillers = Vec::new();
+
+    for idx in 0..25 {
+        hub_fillers.push(
+            user.add_memory(memory_fact(&format!("Hub background {idx} cos=0.40")))
+                .await
+                .unwrap(),
+        );
+    }
+
+    let specific_entity = Uuid::new_v4();
+    let hub_entity = Uuid::new_v4();
+    let mut conn = h.db.connection().await.unwrap();
+    for (id, entities) in [
+        (strong.as_str(), vec![specific_entity, hub_entity]),
+        (specific_high.as_str(), vec![specific_entity]),
+        (specific_low.as_str(), vec![specific_entity]),
+        (hub_only.as_str(), vec![hub_entity]),
+    ] {
+        sqlx::query(
+            "INSERT INTO memory_observations (memory_id, scope, entities, model) VALUES ($1, '', $2, $3)
+             ON CONFLICT (memory_id) DO UPDATE SET scope = '', entities = EXCLUDED.entities, model = EXCLUDED.model, embedding = NULL",
+        )
+        .bind(id)
+        .bind(&entities)
+        .bind(GEMINI_EMBEDDING_2.id)
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    }
+
+    for id in &hub_fillers {
+        sqlx::query(
+            "INSERT INTO memory_observations (memory_id, scope, entities, model) VALUES ($1, '', $2, $3)
+             ON CONFLICT (memory_id) DO UPDATE SET scope = '', entities = EXCLUDED.entities, model = EXCLUDED.model, embedding = NULL",
+        )
+        .bind(id)
+        .bind(vec![hub_entity])
+        .bind(GEMINI_EMBEDDING_2.id)
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    }
+
+    let ask_in = async |sensitivity: RecallSensitivity, query: &str| {
+        client
+            .call(&SetRecallSensitivity { sensitivity })
+            .await
+            .unwrap();
+        let chat = Uuid::new_v4();
+        memory_in(&client, chat, json!({"action":"recall","query": query})).await;
+        h.provider.context.lock().unwrap().clone()
+    };
+
+    // Balanced (default ~0.70): includes >=0.70 vectors, 0.65 keyword rescue, and
+    // specific graph neighbor >=0.70; excludes 0.66 vector, 0.55 keyword, 0.60 graph
+    // neighbor, and hub-only graph neighbor.
+    let balanced = ask_in(RecallSensitivity::Balanced, "zephyr cos=1.0 ").await;
+    assert!(balanced.contains("Strong match cos=0.75"), "{balanced}");
+    assert!(
+        balanced.contains("Valid zephyr mention cos=0.65"),
+        "{balanced}"
+    );
+    assert!(
+        balanced.contains("Specific neighbor above floor cos=0.705"),
+        "{balanced}"
+    );
+    assert!(
+        !balanced.contains("Noisy zephyr collision cos=0.55"),
+        "{balanced}"
+    );
+    assert!(
+        !balanced.contains("Specific neighbor below floor cos=0.60"),
+        "{balanced}"
+    );
+    assert!(
+        !balanced.contains("Hub neighbor behind top six cos=0.702"),
+        "{balanced}"
+    );
+    let balanced_lane2 = ask_in(RecallSensitivity::Balanced, "plainquery v2p100 ").await;
+    assert!(
+        balanced_lane2.contains("Alpha threshold sample v2p71"),
+        "{balanced_lane2}"
+    );
+    assert!(
+        !balanced_lane2.contains("Beta threshold check v2p66"),
+        "{balanced_lane2}"
+    );
+
+    // Strict (~0.724): keeps 0.75, drops 0.71, 0.65 keyword, and 0.705 graph neighbor.
+    let strict = ask_in(RecallSensitivity::Strict, "zephyr cos=1.0 ").await;
+    assert!(strict.contains("Strong match cos=0.75"), "{strict}");
+    assert!(!strict.contains("Balanced match cos=0.71"), "{strict}");
+    assert!(
+        !strict.contains("Valid zephyr mention cos=0.65"),
+        "{strict}"
+    );
+    assert!(
+        !strict.contains("Specific neighbor above floor cos=0.705"),
+        "{strict}"
+    );
+
+    // Broad (0.64): includes 0.66 pure vector match, still rejects 0.55 keyword (< 0.58 Recallable).
+    let broad_lane2 = ask_in(RecallSensitivity::Broad, "plainquery v2p100 ").await;
+    assert!(
+        broad_lane2.contains("Beta threshold check v2p66"),
+        "{broad_lane2}"
+    );
+    let broad = ask_in(RecallSensitivity::Broad, "zephyr cos=1.0 ").await;
+    assert!(
+        !broad.contains("Noisy zephyr collision cos=0.55"),
+        "{broad}"
+    );
+
+    // Off: no automatic recall at all.
+    let off = ask_in(RecallSensitivity::Off, "zephyr cos=1.0 ").await;
+    assert!(!off.contains("Relevant memory"), "{off}");
+
     h.app.shutdown().await;
 }
 

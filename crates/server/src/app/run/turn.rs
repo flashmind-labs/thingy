@@ -1377,8 +1377,12 @@ impl App {
             None
         };
 
-        if let Some(query) = query.filter(|query| !query.trim().is_empty()) {
-            recall_for(user, &conversation, query, chat, None, &mut recalled).await;
+        let mut turn_recalled = Vec::new();
+
+        if parked.is_none()
+            && let Some(query) = query.filter(|query| !query.trim().is_empty())
+        {
+            turn_recalled = recall_for(user, &conversation, query, chat, None, &mut recalled).await;
         }
 
         // Flashmind saves `context` as a developer message before the user message. It
@@ -1429,15 +1433,14 @@ impl App {
                 recover::Checkpoints::new(turn_started, model.to_string(), message.thinking)
             });
 
-            // Each pass restores the same memories. Capture them before compaction or edits.
-            memories.extend(
-                recalled
-                    .iter()
-                    .filter_map(memory_context::Recalled::reference),
-            );
+            // Record only memories newly recalled for this turn; earlier turns'
+            // carried memories already belong to the messages that brought them up.
+            memories.extend(turn_recalled);
 
             loop {
-                // Flashmind removes memory entries after each agent pass.
+                // Flashmind removes memory entries after each agent pass; strip
+                // first so older memories trimmed by the chat cap leave too.
+                memory_context::strip_all(&mut conversation);
                 memory_context::restore(&mut conversation, &recalled, false);
                 // Add the turn's developer context (with dedup hash metadata) right before the
                 // user message, matching `AgentInput::User.context` ordering.
@@ -2710,7 +2713,8 @@ pub(super) fn with_shared_line(from: Option<&str>, prompt: String) -> String {
     }
 }
 
-/// Adds to `recalled` the memories that `query`, the user's message, brings up.
+/// Adds to `recalled` the memories that `query`, the user's message, brings up,
+/// and returns references to the newly added memories for this turn.
 /// With `before`, only memories last changed before it come up.
 pub(super) async fn recall_for(
     user: &User,
@@ -2719,7 +2723,7 @@ pub(super) async fn recall_for(
     chat: Uuid,
     before: Option<DateTime<Utc>>,
     recalled: &mut Vec<memory_context::Recalled>,
-) {
+) -> Vec<(String, [u8; 32])> {
     let zone = user.zone().await;
     // The last turn gives a short follow-up like "and her address?" its subject.
     let with_context = memory_context::recall_query(query, conversation);
@@ -2736,18 +2740,26 @@ pub(super) async fn recall_for(
         Ok(Ok(mut found)) => {
             found.retain(|scored| kept_before(scored.row.changed_at(), before));
             let fresh = memory_context::select(found, recalled, zone);
+            let added: Vec<_> = fresh
+                .iter()
+                .filter_map(memory_context::Recalled::reference)
+                .collect();
             log::debug!(
                 "automatic memory recall took {}ms, {} added; user={user}",
                 started.elapsed().as_millis(),
                 fresh.len()
             );
             recalled.extend(fresh);
+            memory_context::trim_carried(recalled);
+            added
         }
         Ok(Err(_)) => {
             log::warn!("automatic memory recall failed; user={user}");
+            Vec::new()
         }
         Err(_) => {
             log::warn!("automatic memory recall timed out; user={user}");
+            Vec::new()
         }
     }
 }

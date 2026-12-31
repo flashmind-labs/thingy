@@ -333,6 +333,29 @@ pub(super) async fn set_compaction_settings(
     Ok(cx.app.store.compaction_settings(cx.user.id()).await?)
 }
 
+/// How closely a memory must match before automatic recall includes it.
+pub(super) async fn get_recall_sensitivity(
+    cx: Cx,
+    _: GetRecallSensitivity,
+) -> Reply<RecallSensitivity> {
+    Ok(cx.user.recall_sensitivity().await?)
+}
+
+/// Saves how closely a memory must match before automatic recall includes it.
+pub(super) async fn set_recall_sensitivity(
+    cx: Cx,
+    SetRecallSensitivity { sensitivity }: SetRecallSensitivity,
+) -> Reply<RecallSensitivity> {
+    if sensitivity == RecallSensitivity::Unknown {
+        return Err(ApiError::bad_request(
+            "Pick off, strict, balanced or broad.",
+        ));
+    }
+
+    cx.user.set_recall_sensitivity(sensitivity).await?;
+    Ok(cx.user.recall_sensitivity().await?)
+}
+
 /// Accepted and ignored: the server picks the model.
 pub(super) async fn set_model(cx: Cx, _: SetModel) -> Reply<Models> {
     Ok(picker(&cx))

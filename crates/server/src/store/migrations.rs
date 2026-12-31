@@ -177,6 +177,7 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
     migration!(171, "bot memory and routine threads", "0171_bot_memory"),
     migration!(172, "chat drafts", "0172_chat_drafts"),
     migration!(173, "drop webhook chat", "0173_drop_webhook_chat"),
+    migration!(174, "recall sensitivity", "0174_recall_sensitivity"),
 ];
 
 /// The last migration before the transcript backfill runs.

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { captureRun, openDesktop, pageErrors, runEvents, startReply } from "./harness.ts";
+import { captureRun, openDesktop, openSettings, pageErrors, runEvents, startReply } from "./harness.ts";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 
@@ -421,6 +421,44 @@ test("memory preview waits 400 ms after the last edit", async ({ page }) => {
   await page.clock.fastForward(400);
   await preview.getByText("Avoids dairy").click();
   await expect(page.getByRole("option", { selected: true })).toContainText("Avoids dairy");
+});
+
+test("recall sensitivity setting updates server preference and refreshes draft previews", async ({ page }) => {
+  await openDesktop(page, {
+    settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false },
+    list_devices: { devices: [], server: "answered" },
+    open_session: [], session_agents: [], session_files: [], session_sources: [],
+    preview_memories: ["Likes quiet cafes"],
+    recall_sensitivity: "balanced",
+    set_recall_sensitivity: "strict",
+  });
+  await page.clock.install({ time: new Date(2026, 0, 1) });
+  await page.clock.pauseAt(new Date(2026, 0, 1, 0, 1));
+  await page.evaluate(() => {
+    localStorage.setItem("memory-preview", "on");
+    window.dispatchEvent(new Event("memory-preview"));
+    window.__navigation.open({ chat: { session: "example" } });
+  });
+  const ask = page.locator("#ask");
+  await expect(ask).toBeVisible();
+  await ask.fill("Find a cafe");
+  await page.clock.fastForward(400);
+  await expect(page.getByRole("group", { name: "Related memories" }).getByText("Likes quiet cafes")).toBeVisible();
+
+  const sheet = await openSettings(page);
+  const group = sheet.getByRole("radiogroup", { name: "Recall sensitivity" });
+  await expect(group.getByRole("radio", { name: "Balanced" })).toHaveAttribute("aria-checked", "true");
+  await group.getByRole("radio", { name: "Strict" }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().filter(c => c.command === "set_recall_sensitivity").map(c => c.args))).toEqual([{ sensitivity: "strict" }]);
+  await expect(group.getByRole("radio", { name: "Strict" })).toHaveAttribute("aria-checked", "true");
+
+  await page.evaluate(() => {
+    window.__navigation.respond("set_recall_sensitivity", "off");
+    window.__navigation.respond("preview_memories", []);
+  });
+  await group.getByRole("radio", { name: "Off" }).click();
+  await expect(group.getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByRole("group", { name: "Related memories" })).toHaveCount(0);
 });
 
 test("composer selects video models across providers for text-to-video and attached images, keeps approval, and clears back to normal chat", async ({ page }) => {

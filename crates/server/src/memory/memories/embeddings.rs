@@ -7,7 +7,7 @@
 //! a store score.
 
 use super::{google_embedding::GoogleEmbedding, routed_embedding::RoutedEmbedding};
-use crate::config::Config;
+use crate::{config::Config, protocol::RecallSensitivity};
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use flashmind::memory::{EmbeddingProvider, OpenAIEmbedding};
@@ -142,6 +142,10 @@ pub trait PageEmbedding: Send + Sync {
 }
 
 impl EmbeddingModel {
+    fn cosine_score(cosine: f32) -> f32 {
+        1.0 - ((1.0 - cosine) / 2.0).sqrt()
+    }
+
     /// The store score of `cut`'s cosine.
     pub fn score(&self, cut: Cut) -> f32 {
         let t = &self.thresholds;
@@ -152,7 +156,35 @@ impl EmbeddingModel {
             Cut::Related => t.related,
             Cut::Recallable => t.recallable,
         };
-        1.0 - ((1.0 - cosine) / 2.0).sqrt()
+        Self::cosine_score(cosine)
+    }
+
+    /// Store score a direct vector or entity-graph recall hit needs at `sensitivity`,
+    /// or `None` when automatic recall is off. Interpolates along the model's calibrated
+    /// linear scale between `recall` (0.64 Gemini / 0.35 3-small) and `related` (0.78 / 0.60).
+    pub fn recall_score(&self, sensitivity: RecallSensitivity) -> Option<f32> {
+        let t = &self.thresholds;
+        let cosine = match sensitivity {
+            RecallSensitivity::Off => return None,
+            RecallSensitivity::Broad => t.recall,
+            RecallSensitivity::Balanced | RecallSensitivity::Unknown => {
+                t.recall + (t.related - t.recall) * (3.0 / 7.0)
+            }
+            RecallSensitivity::Strict => t.recall + (t.related - t.recall) * 0.6,
+        };
+        Some(Self::cosine_score(cosine))
+    }
+
+    /// Store score a rare-word keyword hit must reach when vector embeddings are active.
+    pub fn keyword_recall_score(&self, sensitivity: RecallSensitivity) -> Option<f32> {
+        let t = &self.thresholds;
+        let cosine = match sensitivity {
+            RecallSensitivity::Off => return None,
+            RecallSensitivity::Broad => t.recallable,
+            RecallSensitivity::Balanced | RecallSensitivity::Unknown => t.recall,
+            RecallSensitivity::Strict => t.recall + (t.related - t.recall) * (3.0 / 7.0),
+        };
+        Some(Self::cosine_score(cosine))
     }
 }
 
