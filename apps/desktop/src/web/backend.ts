@@ -1133,6 +1133,10 @@ export async function webInvoke<T = unknown>(
       // A server from before highlights does not know the request: null, as the app answers.
       return (await client.call("ListHighlights", {}).catch(() => null)) as T;
 
+    case "find_site_icon":
+      // A server from before link icons does not know the request: null, as the app answers.
+      return (await client.call("FindSiteIcon", { site: strArg(args, "site") }).catch(() => null)) as T;
+
     case "add_highlight":
       return (await client.call("AddHighlight", args?.highlight as Record<string, unknown>)) as T;
 

@@ -16,11 +16,12 @@ use thingy_desktop_core::thingy::{SyncStatus, image_uris, uploads};
 use thingy_proto::{
     ApiError, ArchiveSession, CancelRun, Chart, ChartRange, ChatPick, ContextUsage, DeleteSession,
     DeleteTurnsFrom, DistanceTo, DropSteer, DropSteerWith, EditImage, EditImageReply, FindPicture,
-    GetChatDraft, GetChatPick, GetContextUsage, GetRouteCard, GetSessionAgents, GetSessionFiles,
-    GetSessionMemories, GetSessionSources, GetShownCard, ImageEditBox, ListActiveRuns, Mention,
-    PinSession, ReadSession, ReasoningLevel, RenameSession, ReorderPinnedSessions, RouteCard,
-    SentFiles, Session, SessionMatch, SetChatDraft, SetChatPick, ShownCard, SteerRun, SteerRunWith,
-    Steered, StockChart, StopAgent, TurnAgent, TurnMemories, TurnSources, UnreadSession,
+    FindSiteIcon, GetChatDraft, GetChatPick, GetContextUsage, GetRouteCard, GetSessionAgents,
+    GetSessionFiles, GetSessionMemories, GetSessionSources, GetShownCard, ImageEditBox,
+    ListActiveRuns, Mention, PinSession, ReadSession, ReasoningLevel, RenameSession,
+    ReorderPinnedSessions, RouteCard, SentFiles, Session, SessionMatch, SetChatDraft, SetChatPick,
+    ShownCard, SteerRun, SteerRunWith, Steered, StockChart, StopAgent, TurnAgent, TurnMemories,
+    TurnSources, UnreadSession,
 };
 use uuid::Uuid;
 
@@ -385,6 +386,12 @@ pub async fn session_tool_arguments(
 #[tauri::command]
 pub async fn tool_output(thingy: Service<'_>, message: i64) -> Result<String> {
     thingy.tool_output(message).await
+}
+
+/// The icon the page of a linked `site` declares; `None` also from a server too old to look.
+#[tauri::command]
+pub async fn find_site_icon(thingy: Service<'_>, site: String) -> Result<Option<String>> {
+    Ok(known(thingy.call(FindSiteIcon { site }).await)?.flatten())
 }
 
 /// The files other than pictures sent in a session, by the `at` of the

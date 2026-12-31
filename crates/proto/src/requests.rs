@@ -2218,4 +2218,8 @@ requests! {
         #[serde(default)]
         bot_id: Option<String>,
     } => Call<EditImageReply>
+    /// The icon the home page of `site` declares, for a link the user sent whose site has no
+    /// `/favicon.ico`: an https URL, or a `data:` copy. `None` when there is none, or the site
+    /// is not public. Servers from before it do not answer it.
+    700 FindSiteIcon { site: String } => Call<Option<String>>
 }

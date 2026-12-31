@@ -6,6 +6,7 @@ import { sourceSite } from "../ui/format.ts";
 import { contentMarkdown } from "./copy-markdown.ts";
 import { copy, writeClipboard } from "../ui/parts.ts";
 import { COPY_ICON, ICON } from "../ui/icons.tsx";
+import { invoke } from "../ui/tauri.ts";
 
 /// The content width, in pixels, from which a table may leave the reply's 680px of text. One a little
 /// wider than the text wraps a cell or two instead, and stays in line with the text.
@@ -96,6 +97,40 @@ export function messageLinks(html: string, sources: readonly Source[], author: "
   }
 
   return message.innerHTML;
+}
+
+/// The most sites whose declared icon is remembered.
+const MAX_DECLARED_ICONS = 200;
+/// What each linked site's page declares, so a site is asked about once.
+const declaredIcons = new Map<string, Promise<string | null>>();
+
+function declaredIcon(site: string): Promise<string | null> {
+  const known = declaredIcons.get(site);
+  if (known) return known;
+
+  const oldest = declaredIcons.keys().next();
+  if (declaredIcons.size >= MAX_DECLARED_ICONS && !oldest.done) declaredIcons.delete(oldest.value);
+
+  const found = invoke<string | null>("find_site_icon", { site }).catch(error => {
+    console.warn("no declared icon", { site, error });
+    declaredIcons.delete(site);
+    return null;
+  });
+  declaredIcons.set(site, found);
+  return found;
+}
+
+/// Hides a link's icon that did not load, then shows the one the site's page declares, if any.
+export async function replaceBrokenIcon(image: HTMLImageElement) {
+  image.hidden = true;
+  if (image.dataset.replaced) return;
+
+  image.dataset.replaced = "true";
+  const icon = await declaredIcon(new URL(image.src).origin);
+  if (!icon) return;
+
+  image.src = icon;
+  image.hidden = false;
 }
 
 /// Copies the code block or quote containing the button.

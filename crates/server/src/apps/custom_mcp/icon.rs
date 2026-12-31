@@ -2,9 +2,11 @@
 //! `/favicon.ico`. Any failure just means no icon. An agent can also choose one, which is
 //! checked first. The app cannot load an image whose site keeps it from other sites, so the
 //! server keeps a copy of those as a `data:` URL.
+//!
+//! A link in a chat gets the icon its page declares too, from public sites only.
 
 use crate::tools::{
-    fetch::{content_type, fetch_up_to, is_public},
+    fetch::{content_type, fetch_up_to, follow_public, is_public},
     image_mime,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -19,7 +21,7 @@ use std::{
     sync::{LazyLock, Mutex},
     time::{Duration, Instant},
 };
-use tokio::net::lookup_host;
+use tokio::{net::lookup_host, time::timeout};
 use url::{Host, Url};
 
 /// How long each request for the page or the icon may take.
@@ -76,6 +78,27 @@ pub(crate) async fn find(server_url: &str) -> Option<String> {
 
     let favicon = origin.join("/favicon.ico").ok()?;
     loaded(&client, &favicon).await
+}
+
+/// The icon the home page of `site` declares, for a link the user sent. Unlike `find`, whose
+/// server the user added, every request here goes only to public addresses.
+pub(crate) async fn declared(site: &str) -> Option<String> {
+    let site = https(site).filter(|site| site.port().is_none())?;
+
+    let search = async {
+        let home = site.join("/").ok()?;
+        let page = follow_public(home.as_str()).await.ok()?;
+
+        if !page.response.status().is_success() {
+            return None;
+        }
+
+        let body = read_capped(page.response, MAX_PAGE_BYTES).await;
+        let icon = icon_in(&body, &page.url)?;
+        check(icon.as_str()).await.ok()
+    };
+
+    timeout(TIMEOUT * 2, search).await.ok().flatten()
 }
 
 /// `url` when it answers, or a copy of its image when only its own site may show it.

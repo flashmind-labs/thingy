@@ -5,7 +5,7 @@ use crate::app::TurnKind;
 use crate::{
     agent::compaction,
     api::router::Cx,
-    apps::custom_mcp::is_custom,
+    apps::custom_mcp::{icon, is_custom},
     apps::email,
     apps::feeds,
     apps::permissions,
@@ -192,6 +192,14 @@ pub(super) async fn get_maker_icon(
     GetMakerIcon { vendor }: GetMakerIcon,
 ) -> Reply<Option<String>> {
     Ok(cx.app.maker_icons.get(&vendor).await)
+}
+
+/// The icon a linked site's page declares, for a site with no `/favicon.ico`.
+pub(super) async fn find_site_icon(
+    _: Cx,
+    FindSiteIcon { site }: FindSiteIcon,
+) -> Reply<Option<String>> {
+    Ok(icon::declared(&site).await)
 }
 
 /// The owner picks what hears them, or what speaks and its voice.

@@ -116,6 +116,20 @@ test("sent links show the source title or a readable path and keep the destinati
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("https://example.test/guide");
 });
 
+test("a sent link to a site with no favicon.ico shows the icon its page declares", async ({ page }) => {
+  await page.route("https://example.com/favicon.ico?size=16", route => route.abort());
+  const icon = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="12"/></svg>')}`;
+  const message = { ...user("check", 1), html: '<p><a href="https://example.com/docs">https://example.com/docs</a></p>' };
+  await open(page, { open_session: [message], find_site_icon: icon });
+
+  const image = page.locator(".said .dlink-icon img");
+  await expect(image).toHaveJSProperty("naturalWidth", 24);
+  await expect(image).toBeVisible();
+  expect(await image.boundingBox()).toMatchObject({ width: 16, height: 16 });
+  const asked = await page.evaluate(() => window.__navigation.calls().filter(call => call.command === "find_site_icon").map(call => call.args));
+  expect(asked).toEqual([{ site: "https://example.com" }]);
+});
+
 test("a link with a host in other letters shows its real address", async ({ page }) => {
   const href = "https://p\u0430ges.example/a", shown = "xn--pges-53d.example/a", link = `<p><a href="${href}">${href}</a></p>`, pictured = `${link}<p><img src="${href}" alt="Chart"></p>`;
   await open(page, { open_session: [{ ...user("One", 1), html: link, copied: true }, reply(pictured, false, { copied: true }), user("Two", 2), reply(pictured, true)] });
