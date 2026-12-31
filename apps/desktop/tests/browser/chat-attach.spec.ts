@@ -366,16 +366,53 @@ test("self-contained image editor keeps New chat layout steady and supports mode
   const ask = page.locator("#ask");
 
   const samplePng = makeIndexedPng(240, 180, { patch: { x0: 80, y0: 60, x1: 160, y1: 120 } });
-  const chooser = page.waitForEvent("filechooser");
-  await choose(page, "Files…");
-  await (await chooser).setFiles({ name: "sample.png", mimeType: "image/png", buffer: samplePng });
+  const samplePngB64 = samplePng.toString("base64");
+  await page.evaluate(() => localStorage.setItem("thingy.imageEdits.recent", JSON.stringify(["venice:qwen-image-3-5-edit"])));
+
+  // Dragging a non-image file shows the single file drop overlay; dragging an image shows Attach (top) and Edit directly (bottom).
+  const dragFileOverBar = (type: "dragover" | "dragleave" | "drop", name: string, mimeType: string, yRatio: number, base64?: string) =>
+    page.evaluate(({ type, name, mimeType, yRatio, base64 }) => {
+      const host = document.getElementById("bar")!;
+      const rect = host.getBoundingClientRect();
+      const dt = new DataTransfer();
+      const bytes = base64 ? Uint8Array.from(atob(base64), c => c.charCodeAt(0)) : new Uint8Array([0x68, 0x69]);
+      dt.items.add(new File([bytes], name, { type: mimeType }));
+      host.dispatchEvent(new DragEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer: dt,
+        clientX: rect.left + rect.width * 0.5,
+        clientY: rect.top + rect.height * yRatio,
+      }));
+    }, { type, name, mimeType, yRatio, base64 });
+
+  await dragFileOverBar("dragover", "notes.txt", "text/plain", 0.3);
+  await expect(page.locator("#ddrop")).toBeVisible();
+  await expect(page.locator("#ddrop.ddrop-split")).toHaveCount(0);
+  await dragFileOverBar("dragleave", "notes.txt", "text/plain", 0.3);
+  await expect(page.locator("#ddrop")).toHaveCount(0);
+
+  await dragFileOverBar("dragover", "sample.png", "image/png", 0.25, samplePngB64);
+  await expect(page.locator('#ddrop [data-drop-zone="attach"]')).toHaveAttribute("data-active", "true");
+  await expect(page.locator('#ddrop [data-drop-zone="edit"]')).not.toHaveAttribute("data-active", "true");
+  await dragFileOverBar("dragover", "sample.png", "image/png", 0.75, samplePngB64);
+  await expect(page.locator('#ddrop [data-drop-zone="edit"]')).toHaveAttribute("data-active", "true");
+  await expect(page.locator('#ddrop [data-drop-zone="attach"]')).not.toHaveAttribute("data-active", "true");
+
+  // Dropping on the top square attaches to chat without opening the image editor.
+  await dragFileOverBar("drop", "sample.png", "image/png", 0.25, samplePngB64);
+  await expect(page.locator("#ddrop")).toHaveCount(0);
   await expect(page.locator(".dthumb")).toHaveCount(1);
+  await expect(page.locator("#side-panel")).toHaveCount(0);
   const askAfterAttach = await ask.boundingBox();
   if (!askAfterAttach) throw new Error("Missing #ask after attachment");
 
-  await page.evaluate(() => localStorage.setItem("thingy.imageEdits.recent", JSON.stringify(["venice:qwen-image-3-5-edit"])));
-  const pencil = page.getByRole("button", { name: "Edit image 1" });
-  await pencil.click();
+  // Dropping on the bottom square attaches and opens the image editor directly.
+  await page.getByRole("button", { name: "Remove image 1" }).click();
+  await expect(page.locator(".dthumb")).toHaveCount(0);
+  await dragFileOverBar("drop", "sample.png", "image/png", 0.75, samplePngB64);
+  await expect(page.locator(".dthumb")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Edit image 1" })).toHaveAttribute("aria-pressed", "true");
 
   const side = page.locator("#side-panel");
   await expect(side.getByLabel("Highlight canvas")).toBeVisible();

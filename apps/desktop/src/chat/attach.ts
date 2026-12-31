@@ -1,11 +1,13 @@
 import { chatAsk } from "./chat-shell.tsx";
 import { fitSize } from "./annotate-state.ts";
 import { drawQueue, focusAsk } from "./chat.ts";
-import { bar, S } from "../bar/core.ts";
+import { bar, PANE, S } from "../bar/core.ts";
 import { refreshHints } from "../bar/hints.ts";
 import { createElement } from "react";
 import { createDocumentScope } from "../ui/document-root.tsx";
-import { ICON } from "../ui/icons.tsx";
+import { Icon } from "../ui/icons.tsx";
+import { MOBILE } from "../ui/platform.ts";
+import { openPanel } from "./panel.ts";
 import { fits, joinQueued, type Attachment, type MessageLimits, type QueuedPrompt } from "./queue-state.ts";
 
 // ---------- Attached images and files ----------
@@ -278,25 +280,127 @@ document.addEventListener("paste", e => {
   void attach(files);
 });
 
-// Dropping images and files on the chat attaches them too.
-const dropOverlay = createDocumentScope<"drop">();
+// Dropping images and files on the chat attaches them, or opens the image editor directly when dropped on the bottom square.
+type ImageDropZone = "attach" | "edit";
+type DropOverlayState =
+  | { kind: "files" }
+  | { kind: "image-split"; active: ImageDropZone };
 
-const hideDropOverlay = () => { overlaid = false; dropOverlay.remove(["drop"]); };
-let overlaid = false;
+const dropOverlay = createDocumentScope<"drop">();
+let overlayState: DropOverlayState | null = null;
+
+function draggedFileTypes(dt: DataTransfer): string[] {
+  if (!dt.items) return [];
+
+  const types: string[] = [];
+  for (const item of dt.items) {
+    if (item.kind === "file") types.push(item.type.split(";")[0].trim().toLowerCase());
+  }
+
+  return types;
+}
+
+function dropOverlayKind(dt: DataTransfer): "files" | "image-split" {
+  if (!PANE || MOBILE) return "files";
+
+  const types = draggedFileTypes(dt);
+  if (types.length > 0 && types.every(type => type !== "" && !type.startsWith("image/"))) {
+    return "files";
+  }
+
+  return "image-split";
+}
+
+function pickImageDropZone(clientY: number): ImageDropZone {
+  const box = bar.getBoundingClientRect();
+  return clientY < box.top + box.height / 2 ? "attach" : "edit";
+}
+
+function sameDropOverlay(a: DropOverlayState | null, b: DropOverlayState): boolean {
+  if (!a || a.kind !== b.kind) return false;
+  if (a.kind === "files" || b.kind === "files") return true;
+  return a.active === b.active;
+}
+
+function renderDropOverlay(state: DropOverlayState) {
+  if (state.kind === "files") {
+    return createElement(
+      "div",
+      { className: "ddrop", id: "ddrop" },
+      createElement(Icon, { name: "image", size: 18 }),
+      "Drop images or files to ask about them",
+    );
+  }
+
+  const zone = (key: ImageDropZone, icon: "image" | "editFrame", title: string, desc: string) => {
+    const active = state.active === key;
+    return createElement(
+      "div",
+      {
+        className: active ? "ddrop-zone active" : "ddrop-zone",
+        "data-drop-zone": key,
+        "data-active": active ? "true" : undefined,
+      },
+      createElement("span", { className: "ddrop-icon" }, createElement(Icon, { name: icon, size: 22 })),
+      createElement("span", { className: "ddrop-title" }, title),
+      createElement("span", { className: "ddrop-desc" }, desc),
+    );
+  };
+
+  return createElement(
+    "div",
+    { className: "ddrop ddrop-split", id: "ddrop" },
+    zone("attach", "image", "Attach to chat", "Add to your message to ask questions or send with other files"),
+    zone("edit", "editFrame", "Edit directly", "Open the image editor to draw boxes, brush marks, or crop"),
+  );
+}
+
+function hideDropOverlay() {
+  if (!overlayState) return;
+  overlayState = null;
+  dropOverlay.remove(["drop"]);
+}
+
 bar.addEventListener("dragover", e => {
-  if (S.view !== "chat" || !e.dataTransfer?.types.includes("Files")) return;
+  const dt = e.dataTransfer;
+  if (S.view !== "chat" || !dt?.types.includes("Files")) return;
+
   e.preventDefault();
-  if (overlaid) return;
-  overlaid = true;
-  dropOverlay.set([{ slot: "drop", host: bar, content: createElement("div", { className: "ddrop", id: "ddrop" }, createElement("span", { style: { display: "contents" }, dangerouslySetInnerHTML: { __html: ICON.image } }), "Drop images or files to ask about them") }]);
+  dt.dropEffect = "copy";
+  const next: DropOverlayState = dropOverlayKind(dt) === "image-split"
+    ? { kind: "image-split", active: pickImageDropZone(e.clientY) }
+    : { kind: "files" };
+  if (sameDropOverlay(overlayState, next)) return;
+
+  overlayState = next;
+  dropOverlay.set([{ slot: "drop", host: bar, content: renderDropOverlay(next) }]);
 });
+
 bar.addEventListener("dragleave", e => {
   const into = e.relatedTarget instanceof Element ? e.relatedTarget : null;
   if (!into || !bar.contains(into)) hideDropOverlay();
 });
+
+document.addEventListener("dragend", hideDropOverlay);
+window.addEventListener("blur", hideDropOverlay);
+
 bar.addEventListener("drop", e => {
+  const dt = e.dataTransfer;
+  const editDirectly = dt ? dropOverlayKind(dt) === "image-split" && pickImageDropZone(e.clientY) === "edit" : false;
   hideDropOverlay();
-  if (S.view !== "chat" || !e.dataTransfer?.files.length) return;
+  if (S.view !== "chat" || !dt?.files.length) return;
+
   e.preventDefault();
-  attach(e.dataTransfer.files).then(() => focusAsk());
+  const beforePics = attached.pics.length;
+  void attach(dt.files).then(() => {
+    if (editDirectly && attached.pics.length > beforePics) {
+      const index = beforePics;
+      const url = attached.pics[index];
+      if (url && openPanel({ kind: "pictures", pictures: [{ url, name: "Attached image" }], at: 0, editing: true, attachedAt: index, attachedUrl: url })) {
+        return;
+      }
+    }
+
+    focusAsk();
+  });
 });

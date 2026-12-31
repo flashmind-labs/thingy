@@ -1058,8 +1058,22 @@ button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset:
   background: var(--fg); color: var(--ink); display: grid; place-items: center; cursor: pointer }
 .dthumb button svg { width: 9px; height: 9px }
 .dthumbs .derr { font-size: 12.5px; color: var(--err) }
-.ddrop { position: absolute; inset: 5px; z-index: 2; border: 2px dashed var(--accent); border-radius: var(--radius); background: color-mix(in srgb, var(--surface) 92%, transparent);
+.ddrop { position: absolute; inset: 5px; z-index: 20; border: 2px dashed var(--accent); border-radius: var(--radius); background: color-mix(in srgb, var(--surface) 92%, transparent);
   display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; color: var(--fg); pointer-events: none }
+.ddrop.ddrop-split { inset: 12px; padding: 16px; border: 0; background: color-mix(in srgb, var(--ink) 80%, transparent); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  display: grid; grid-template-rows: 1fr 1fr; gap: 14px; align-items: stretch; justify-items: center }
+.ddrop-zone { width: min(100%, 440px); border-radius: 16px; border: 1.5px dashed var(--border-hi); background: color-mix(in srgb, var(--surface) 88%, transparent);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 18px 24px; text-align: center;
+  transition: border-color .12s ease, background .12s ease, transform .12s ease, box-shadow .12s ease }
+.ddrop-icon { width: 44px; height: 44px; border-radius: 12px; background: var(--elev); border: 1px solid var(--border-hi); color: var(--muted);
+  display: grid; place-items: center; margin-bottom: 2px; transition: background .12s ease, color .12s ease, border-color .12s ease }
+.ddrop-title { font-size: 15px; font-weight: 600; line-height: 20px; color: var(--fg); letter-spacing: -.01em }
+.ddrop-desc { font-size: 12.5px; line-height: 18px; color: var(--muted); max-width: 290px }
+.ddrop-zone.active { border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .28), inset 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent); transform: scale(1.01) }
+.ddrop-zone.active .ddrop-icon { background: color-mix(in srgb, var(--accent) 20%, var(--elev)); border-color: color-mix(in srgb, var(--accent) 48%, var(--border-hi)); color: var(--accent) }
+.ddrop-zone.active .ddrop-desc { color: color-mix(in srgb, var(--fg) 78%, var(--muted)) }
+@media (prefers-reduced-motion: reduce) { .ddrop-zone, .ddrop-icon { transition: none } }
 
 /* Adding an MCP server in Apps. */
 .dform.dmcp { padding: 6px 10px 4px; gap: 10px }
