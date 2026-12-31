@@ -479,12 +479,20 @@ html[data-mobile="1"] .cc-set .dset-page {
   all: unset;
   box-sizing: border-box;
   width: 100%;
-  min-height: 48px;
+  min-height: 40px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 4px;
+  gap: 8px;
+  padding: 7px 12px;
   cursor: pointer;
+}
+.dprovider-mhead .dvendor {
+  width: 18px;
+  height: 18px;
+}
+.dprovider-mhead .dvendor :is(svg, img, i) {
+  width: 16px;
+  height: 16px;
 }
 .dprovider-mname {
   font-size: 14.5px;
@@ -528,7 +536,7 @@ html[data-mobile="1"] .cc-set .dset-page {
   transform: rotate(90deg);
 }
 .dprovider-mbody {
-  padding: 2px 4px 14px;
+  padding: 2px 12px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;

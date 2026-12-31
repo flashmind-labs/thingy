@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openDesktop, openSettings } from "./harness.ts";
+import { PHONE, openDesktop, openSettings } from "./harness.ts";
 
 const settings = { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false };
 const setting = (model: string, picked: boolean) => ({ model, default: "deepseek/deepseek-v4.1-flash-1214", picked, thinking: null, default_thinking: null });
@@ -135,4 +135,75 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
     window.__navigation.calls().filter(c => c.command === "set_server_key").map(c => c.args),
   )).toEqual([{ service: "eleven_labs", apiKey: "xi-secret-test" }]);
   await expect(elRow).toContainText("Saved on server");
+});
+
+test.describe("mobile", () => {
+  test.use(PHONE);
+
+  test("compact provider and service key rows align icons with card rows", async ({ page }) => {
+    const providerAuth = {
+      can_change: true,
+      needs_setup: false,
+      chatgpt_connected: true,
+      chatgpt_email: "user@example.com",
+      chatgpt_plan: "Plus",
+      chatgpt_usage_url: "https://chatgpt.com/settings/usage",
+      openrouter_connected: true,
+      openrouter_source: "config",
+      embeddings_enabled: true,
+      openrouter_chat: false,
+    };
+    const serverKeys = {
+      can_change: true,
+      keys: [
+        { service: "firecrawl", configured: true, source: "saved", last4: "1111" },
+        { service: "eleven_labs", configured: true, source: "saved", last4: "2222" },
+        { service: "mistral", configured: false, source: "none" },
+        { service: "open_ai", configured: false, source: "none" },
+        { service: "google", configured: true, source: "saved", last4: "3333" },
+        { service: "fal", configured: false, source: "none" },
+        { service: "venice", configured: false, source: "none" },
+        { service: "kling", configured: false, source: "none" },
+        { service: "zai", configured: false, source: "none" },
+      ],
+    };
+    await openDesktop(page, {
+      settings,
+      list_devices: { devices: [], server: "answered" },
+      owner_models: owner,
+      owner_model_choices: choices,
+      provider_auth: providerAuth,
+      server_keys: serverKeys,
+    });
+    await page.locator(".cc-menu-btn").click();
+    const sheet = await openSettings(page);
+    await sheet.locator('.dset-mrow[data-goto="models"]').click();
+
+    const chatgptHead = sheet.getByRole("group", { name: "ChatGPT plan" }).locator(".dprovider-mhead");
+    const firecrawlHead = sheet.getByRole("group", { name: "Firecrawl" }).locator(".dprovider-mhead");
+    const toggle = sheet.locator(".dproviders > .dtoggle");
+    await expect(chatgptHead).toBeVisible();
+    await expect(firecrawlHead).toBeVisible();
+    await expect(toggle).toBeVisible();
+
+    const metrics = await page.evaluate(() => {
+      const head = document.querySelector(".dprovider-mhead")!;
+      const logo = head.querySelector(".dvendor")!;
+      const name = head.querySelector(".dprovider-mname")!;
+      const toggleText = document.querySelector(".dproviders > .dtoggle > span")!;
+      const headBox = head.getBoundingClientRect();
+      const logoBox = logo.getBoundingClientRect();
+      const nameBox = name.getBoundingClientRect();
+      const toggleBox = toggleText.getBoundingClientRect();
+      return {
+        rowHeight: headBox.height,
+        iconToNameGap: nameBox.left - logoBox.right,
+        iconLeftDeltaFromToggle: Math.abs(logoBox.left - toggleBox.left),
+      };
+    });
+    expect(metrics.rowHeight).toBeLessThanOrEqual(42);
+    expect(metrics.iconToNameGap).toBeLessThanOrEqual(9);
+    expect(metrics.iconLeftDeltaFromToggle).toBeLessThanOrEqual(1);
+    if (shots) await sheet.screenshot({ path: `${shots}/models-mobile.png` });
+  });
 });
