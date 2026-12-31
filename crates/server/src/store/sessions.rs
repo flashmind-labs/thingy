@@ -1026,14 +1026,12 @@ impl Store {
     }
 
     /// Archives every chat idle since before `cutoff` and returns how many. Kept: pinned or
-    /// unread chats, alerts, and chats with a routine, a run or a card still asking.
-    pub(crate) async fn archive_idle(&self, cutoff: DateTime<Utc>) -> Result<usize> {
+    /// unread chats, alerts, and chats with a run or a card still asking.
+    pub async fn archive_idle(&self, cutoff: DateTime<Utc>) -> Result<usize> {
         const IDLE: &str = "c.id = m.chat_id AND c.kind = 'session'
             AND NOT m.archived AND NOT m.pinned AND NOT m.unread
             AND greatest(c.updated_at, m.kept_at) < $1
             AND NOT EXISTS (SELECT 1 FROM chat_alerts a WHERE a.chat_id = c.id)
-            AND NOT EXISTS (SELECT 1 FROM crons r WHERE r.chat_id = c.id)
-            AND NOT EXISTS (SELECT 1 FROM webhooks w WHERE w.chat_id = c.id::text)
             AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.chat_id = c.id
                 AND (r.status = 'running' OR r.resume_after IS NOT NULL))
             AND NOT EXISTS (SELECT 1 FROM messages a

@@ -96,7 +96,10 @@ impl LlmProvider for Scripted {
             *self.result.lock().unwrap() = result.content.to_string();
         }
 
-        let (action, rest) = asked.split_once(':').unwrap_or(("say", &asked));
+        let command = asked
+            .split_once("\n\nInstructions: ")
+            .map_or(asked.as_str(), |(_, instructions)| instructions);
+        let (action, rest) = command.split_once(':').unwrap_or(("say", command));
         let word = rest.split_whitespace().next().unwrap_or_default();
         let reply = format!("Result of {word}");
         let hangs = main && action == "hang" && last == Some(Role::Tool);
@@ -1057,4 +1060,120 @@ async fn a_webhook_reads_added_mcp_tools_and_waits_for_a_busy_chat() {
             "acting MCP tool must not be offered on a webhook turn"
         );
     }
+}
+
+#[tokio::test]
+async fn routine_and_webhook_chats_archive_when_idle_and_restore_on_new_events() {
+    let h = Harness::new().await;
+    h.user
+        .add_custom_mcp("Mail", &mail_server().await, None, None)
+        .await
+        .unwrap();
+    let local = Local::start(h.app.clone(), &h.key, Pulse::manual())
+        .await
+        .expect("local http starts");
+    let client =
+        thingy_server::protocol::client::Client::new(local.url(), h.key.clone()).expect("a client");
+
+    let routine_chat = Uuid::new_v4();
+    let hook_chat = Uuid::new_v4();
+    h.run(typed(
+        routine_chat,
+        r#"schedule:{"schedule":"0 8 * * *","task":"Check"}"#,
+    ))
+    .await;
+    h.run(typed(hook_chat, "say:ready")).await;
+    let routine_id: Uuid = h.user.list_crons().await.unwrap()[0].id.parse().unwrap();
+
+    let hook = client
+        .call(&thingy_server::protocol::CreateWebhook {
+            name: "Deploy".into(),
+            custom_domain: None,
+            secret: None,
+            generate_secret: false,
+            prompt: Some("news:deployed DEPLOY_DONE".into()),
+            chat_id: Some(hook_chat.to_string()),
+            bot_id: None,
+        })
+        .await
+        .expect("webhook created")
+        .webhook;
+
+    h.user.read_session(routine_chat).await.unwrap();
+    h.user.read_session(hook_chat).await.unwrap();
+
+    let cutoff = chrono::Utc::now() + chrono::Duration::hours(1);
+    assert_eq!(h.app.store.archive_idle(cutoff).await.unwrap(), 2);
+
+    let state = |id: Uuid| {
+        let user = h.user.clone();
+        async move {
+            let sessions = user.chats().await.unwrap();
+            let found = sessions
+                .into_iter()
+                .find(|s| s.id == id.to_string())
+                .unwrap();
+            (found.archived, found.unread)
+        }
+    };
+    assert_eq!(state(routine_chat).await, (true, false));
+    assert_eq!(state(hook_chat).await, (true, false));
+
+    // A quiet check leaves the archived chat archived and read.
+    h.run(routine(routine_chat, routine_id, "say:quiet nothing"))
+        .await;
+    assert_eq!(state(routine_chat).await, (true, false));
+
+    // A routine run that notifies the user restores the chat and marks it unread.
+    let cursor = client
+        .call(&thingy_server::protocol::GetUpdates {
+            after: 0,
+            slim: false,
+        })
+        .await
+        .unwrap()
+        .last;
+    h.run(routine(routine_chat, routine_id, "news:arrived NEW_ITEM"))
+        .await;
+    assert_eq!(state(routine_chat).await, (false, true));
+
+    let page = client
+        .call(&thingy_server::protocol::GetUpdates {
+            after: cursor,
+            slim: false,
+        })
+        .await
+        .unwrap();
+    let surfaced = page.updates.iter().find_map(|update| match update {
+        thingy_server::protocol::Update::Chat { chat, .. } if chat.id == routine_chat => {
+            Some((chat.archived, chat.unread))
+        }
+        _ => None,
+    });
+    assert_eq!(surfaced, Some((false, true)));
+
+    // Stopping on an approval card also restores an archived routine chat.
+    h.user.archive_session(routine_chat, true).await.unwrap();
+    h.user.read_session(routine_chat).await.unwrap();
+    assert_eq!(state(routine_chat).await, (true, false));
+    h.run(routine(routine_chat, routine_id, "mail:ask")).await;
+    assert_eq!(state(routine_chat).await, (false, true));
+
+    // An inbound webhook event that notifies restores its archived chat too.
+    let url = format!("{}{}", local.url(), hook.url);
+    let res = reqwest::Client::new()
+        .post(&url)
+        .json(&json!({"ok": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 202);
+    timeout(Duration::from_secs(4), async {
+        while state(hook_chat).await.0 {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("webhook event restores its archived chat");
+    assert_eq!(state(hook_chat).await, (false, true));
 }

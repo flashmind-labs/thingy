@@ -409,8 +409,9 @@ impl User {
         session: Uuid,
         turn: i64,
         sources: &[WebSource],
+        bump: bool,
     ) -> Result<()> {
-        self.store.save_sources(session, turn, sources).await
+        self.store.save_sources(session, turn, sources, bump).await
     }
 
     /// Only the owner can read the memories included in the session.

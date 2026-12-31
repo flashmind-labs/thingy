@@ -11,12 +11,13 @@ use sqlx::Row;
 use uuid::Uuid;
 
 impl Store {
-    /// Appends new `sources` to turn `turn` of `chat`, skipping known pages, up to `MAX_SOURCES`; marks the chat changed if any added.
+    /// Appends new `sources` to turn `turn` of `chat`, skipping known pages, up to `MAX_SOURCES`; marks the chat changed when `bump` is set and any were added.
     pub(crate) async fn save_sources(
         &self,
         chat: Uuid,
         turn: i64,
         sources: &[WebSource],
+        bump: bool,
     ) -> Result<()> {
         if sources.is_empty() {
             return Ok(());
@@ -68,9 +69,13 @@ impl Store {
         if !added {
             return Ok(());
         }
-        // The chat changed, so a device holding the turn without them
-        // fetches it again.
-        touch(&mut tx, chat).await?;
+
+        if bump {
+            // The chat changed, so a device holding the turn without them
+            // fetches it again. Quiet routine runs keep the chat's idle time.
+            touch(&mut tx, chat).await?;
+        }
+
         let bumped =
             log_messages(&mut tx, chat, &[turn], UpdateOp::Message, Readers::Members).await?;
         tx.commit().await?;

@@ -525,7 +525,7 @@ impl Store {
         }
 
         // Writing in a chat reads it, and brings an archived chat back to the
-        // lists. Routine runs, and runs that only resume the chat, do neither.
+        // lists. Background runs wait until they finish with something to show.
         let restored = matches!(opener, RunOpener::Prompt { .. })
             && sqlx::query(
                 "UPDATE chat_members SET unread = FALSE, archived = FALSE
@@ -634,8 +634,8 @@ impl Store {
 
         if replied && status != RunStatus::Cancelled {
             let marked = sqlx::query(
-                "UPDATE chat_members SET unread = TRUE
-                 WHERE chat_id = $1 AND user_id = $2 AND NOT unread",
+                "UPDATE chat_members SET unread = TRUE, archived = FALSE
+                 WHERE chat_id = $1 AND user_id = $2 AND (NOT unread OR archived)",
             )
             .bind(chat)
             .bind(user.as_ref())

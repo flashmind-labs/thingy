@@ -2212,7 +2212,7 @@ impl App {
         if let Some(turn) = finished.as_ref().and_then(|saved| saved.turn)
             && let Some(sources) = &sources
         {
-            match user.save_sources(chat, turn, sources).await {
+            match user.save_sources(chat, turn, sources, !silent).await {
                 Ok(()) => user.changed(&run.session_id),
                 Err(error) => log::warn!(
                     "unable to keep the reply's sources: {error:#}; run_id={}",

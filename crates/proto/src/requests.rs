@@ -1864,8 +1864,8 @@ requests! {
     522 GetMakerIcon { vendor: String } => Call<Option<String>>
     /// Archives a chat, or restores it. An archived chat keeps its messages
     /// and is still listed and found, with `Session::archived` set for the app
-    /// to leave it out of its chat lists. A message the user sends in it
-    /// restores it; a routine run does not.
+    /// to leave it out of its chat lists. A message the user sends in it, or a
+    /// reply that notifies them, restores it; a quiet routine run does not.
     523 ArchiveSession { id: Uuid, archived: bool } => Call<()>
     /// The caller's own instructions for the assistant; empty when none are
     /// saved. Servers from before it do not answer it, and the app shows no
