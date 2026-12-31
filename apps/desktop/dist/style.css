@@ -458,7 +458,9 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dpicwrap { position: relative; display: block; flex: none }
 .dpicbtn { display: block; flex: none; padding: 0; border: 0; background: transparent; border-radius: var(--radius); cursor: zoom-in }
 .dpicbtn:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 2px }
-.dpicwrap .edit-cta { position: absolute; bottom: 5px; right: 5px; height: 23px; padding: 0 8px; border-radius: 999px; display: inline-flex; align-items: center; gap: 4px; border: 1px solid color-mix(in srgb, var(--fg) 16%, transparent); background: color-mix(in srgb, var(--ink) 82%, transparent); color: var(--fg); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer }
+.dpicwrap .iter-badge { position: absolute; left: 5px; bottom: 5px; height: 22px; padding: 0 7px; border-radius: 999px; display: inline-flex; align-items: center; gap: 4px; border: 1px solid color-mix(in srgb, var(--fg) 16%, transparent); background: color-mix(in srgb, var(--ink) 82%, transparent); color: var(--fg); font: inherit; font-size: 10.5px; font-weight: 600; cursor: pointer }
+.dpicwrap .edit-cta { position: absolute; bottom: 5px; right: 5px; width: 24px; height: 24px; padding: 0; border-radius: 50%; display: grid; place-items: center; border: 1px solid color-mix(in srgb, var(--fg) 16%, transparent); background: color-mix(in srgb, var(--ink) 82%, transparent); color: var(--fg); opacity: 0; transition: opacity .15s; cursor: pointer }
+.dpicwrap:hover .edit-cta, .dpicwrap .edit-cta:focus-visible { opacity: 1 }
 .dpicwrap .edit-cta:hover { background: var(--accent); color: var(--on-accent); border-color: transparent }
 .dpicwrap .iter-badge { position: absolute; left: 5px; top: 5px; padding: 1px 6px; border-radius: 999px; border: 0; background: color-mix(in srgb, var(--ink) 80%, transparent); color: var(--fg); font: inherit; font-size: 10.5px; font-weight: 600; line-height: 15px; cursor: pointer }
 .dpicwrap .iter-badge:hover { background: var(--accent); color: var(--on-accent) }
@@ -837,10 +839,11 @@ button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset:
   border: 0; background: color-mix(in srgb, var(--ink) 74%, transparent); backdrop-filter: blur(6px); color: var(--fg); opacity: 0; transition: opacity .15s; cursor: pointer }
 .drpic:hover .save, .drpic .save:focus-visible { opacity: 1 }
 .drpic .save:hover { background: var(--accent); color: var(--on-accent) }
-.drpic .edit-cta { position: absolute; right: 8px; bottom: 8px; height: 26px; padding: 0 10px; border-radius: 999px; display: inline-flex; align-items: center; gap: 4px; border: 1px solid color-mix(in srgb, var(--fg) 16%, transparent); background: color-mix(in srgb, var(--ink) 82%, transparent); backdrop-filter: blur(6px); color: var(--fg); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer }
+.drpic .edit-cta { position: absolute; right: 8px; bottom: 8px; width: 28px; height: 28px; padding: 0; border-radius: 50%; display: grid; place-items: center; border: 1px solid color-mix(in srgb, var(--fg) 16%, transparent); background: color-mix(in srgb, var(--ink) 82%, transparent); backdrop-filter: blur(6px); color: var(--fg); opacity: 0; transition: opacity .15s; cursor: pointer }
+.drpic:hover .edit-cta, .drpic .edit-cta:focus-visible { opacity: 1 }
 .drpic .edit-cta:hover { background: var(--accent); color: var(--on-accent); border-color: transparent }
 .drpic-usage { position: absolute; left: 8px; top: 8px; z-index: 2; padding: 2px 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--fg) 14%, transparent); background: color-mix(in srgb, var(--ink) 80%, transparent); backdrop-filter: blur(6px); color: var(--fg); font-family: var(--mono); font-size: 10.5px; font-weight: 500; line-height: 18px; font-variant-numeric: tabular-nums; pointer-events: auto }
-.drpic .iter-badge { position: absolute; left: 8px; bottom: 8px; height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--fg) 14%, transparent); background: color-mix(in srgb, var(--ink) 80%, transparent); backdrop-filter: blur(6px); color: var(--fg); font: inherit; font-size: 11px; font-weight: 600; line-height: 24px; cursor: pointer; touch-action: none }
+.drpic .iter-badge { position: absolute; left: 8px; bottom: 8px; height: 26px; padding: 0 9px; border-radius: 999px; display: inline-flex; align-items: center; gap: 5px; border: 1px solid color-mix(in srgb, var(--fg) 14%, transparent); background: color-mix(in srgb, var(--ink) 80%, transparent); backdrop-filter: blur(6px); color: var(--fg); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; touch-action: none }
 .drpic .iter-badge:hover, .drpic .iter-badge.holding { background: var(--accent); color: var(--on-accent); border-color: transparent }
 .drpic.gone { width: 200px; height: 125px; border: 1px dashed var(--dim); background: none; color: var(--muted); display: grid; place-items: center; font-size: 12px; text-align: center; padding: 8px }
 
@@ -877,7 +880,7 @@ button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .cc-iedit-swatch i { display: block; width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .22) }
 .cc-iedit-swatch[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent) }
 .cc-iedit-dot { display: block; border-radius: 50%; background: currentColor }
-.cc-iedit-zoom { position: absolute; right: 12px; bottom: 10px; z-index: 9; height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; box-shadow: var(--shadow-card); cursor: pointer; pointer-events: auto }
+.cc-iedit-zoom { position: absolute; right: 12px; bottom: 10px; z-index: 9; height: 26px; padding: 0 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; gap: 5px; box-shadow: var(--shadow-card); cursor: pointer; pointer-events: auto }
 .cc-iedit-zoom:hover { border-color: var(--accent); color: var(--accent) }
 .cc-iedit-canvas { position: absolute; z-index: 7; cursor: crosshair; touch-action: none; pointer-events: auto }
 .cc-iedit-region { position: absolute; z-index: 8; border: 2px solid; border-radius: 6px; box-sizing: border-box; cursor: move; pointer-events: auto; touch-action: none }
@@ -933,21 +936,19 @@ button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .cc-iedit-color-chip.static { cursor: default }
 .cc-iedit-color-chip:not(.static):hover { filter: brightness(1.08) }
 .cc-iedit-region-input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--fg); font: inherit; font-size: 12.5px; outline: 0 }
-.cc-iedit-region-del { flex: none; border: 0; padding: 2px 4px; background: transparent; color: var(--muted); font-size: 14px; line-height: 1; cursor: pointer }
-.cc-iedit-region-del:hover { color: var(--fg) }
+.cc-iedit-region-del { flex: none; width: 22px; height: 22px; border: 0; border-radius: 50%; padding: 0; display: grid; place-items: center; background: transparent; color: var(--muted); cursor: pointer }
+.cc-iedit-region-del:hover { background: var(--hover); color: var(--fg) }
 .cc-iedit-row { display: flex; align-items: center; gap: 8px }
 .cc-iedit-input { flex: 1; min-width: 0; height: 34px; box-sizing: border-box; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg, var(--ink)); color: var(--fg); font: inherit; font-size: 13px; line-height: 18px; outline: 0 }
 .cc-iedit-input:focus { border-color: var(--accent) }
-.cc-iedit-apply { flex: none; height: 34px; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px; font-weight: 600 }
-.cc-iedit-apply kbd { display: inline-grid; place-items: center; min-height: 18px; padding: 0 4px; border-radius: 4px; background: rgba(0, 0, 0, .18); color: inherit; border: 0 }
+.cc-iedit-apply { flex: none; width: 34px; height: 34px; min-height: 34px; padding: 0; border-radius: 50%; display: grid; place-items: center }
 .cc-iters { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 12px; border-top: 1px solid var(--border) }
 .cc-iters-info { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0 }
 .cc-iters-prompt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted) }
 .cc-iters-prompt b { color: var(--fg); font-weight: 600 }
-.cc-iters-right { flex: none; display: flex; align-items: center; gap: 8px }
+.cc-iters-right { flex: none; display: flex; align-items: center; gap: 6px }
 .cc-iters-model { font-size: 11px; color: var(--muted); font-family: var(--mono) }
-.cc-iters-cmp { height: 26px; padding: 0 9px; font-size: 12px }
-.cc-iters-cmp[aria-pressed="true"] { border-color: var(--accent); color: var(--accent) }
+.cc-iters-cmp { width: 28px; height: 28px }
 .cc-iters-track { display: flex; align-items: center; gap: 8px; overflow-x: auto; padding: 2px; scrollbar-width: thin }
 .cc-iter-tile { position: relative; flex: none; width: 92px; height: 62px; padding: 0; border-radius: var(--radius-sm); border: 1.5px solid var(--border); background: var(--elev); overflow: hidden; cursor: pointer }
 .cc-iter-tile:hover { border-color: var(--border-hi) }
@@ -963,14 +964,22 @@ button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset:
 #main:has(> #image-studio:not([hidden])) > .cc-top > :is(h2, small, #context, #tools) { visibility: hidden }
 .cc-studio { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 0 16px 14px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); overflow: hidden; box-shadow: var(--shadow-card) }
 .cc-studio[hidden] { display: none }
-.cc-studio-head { flex: none; display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--panel, var(--surface)) }
-.cc-studio-back { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px; font-size: 12.5px; font-weight: 500 }
+.cc-studio-head { flex: none; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 5px 10px; border-bottom: 1px solid var(--border); background: var(--panel, var(--surface)) }
+.cc-studio-back { flex: none }
 .cc-studio-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; overflow: hidden }
 .cc-studio-title b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 600; color: var(--fg) }
 .cc-studio-title small { flex: none; font-size: 12px; color: var(--muted); white-space: nowrap }
-.cc-studio-acts { flex: none; display: flex; align-items: center; gap: 6px }
-.cc-studio-acts .dbtn { height: 30px; padding: 0 10px; font-size: 12.5px; display: inline-flex; align-items: center; gap: 5px }
-.cc-studio-acts .dbtn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)) }
+.cc-studio-acts { flex: none; display: flex; align-items: center; gap: 2px }
+.cc-beside-act { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); cursor: pointer }
+.cc-beside-act:hover:not(:disabled) { background: var(--hover); color: var(--fg) }
+.cc-beside-act[aria-pressed="true"] { background: var(--selected, var(--hover)); color: var(--accent) }
+.cc-beside-act:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.cc-beside-act:disabled { opacity: .38; cursor: default }
+.cc-beside-act.warn { color: var(--err) }
+.cc-beside-act.warn:hover:not(:disabled) { background: color-mix(in srgb, var(--err) 14%, var(--hover)); color: var(--err) }
+@media (hover: none) {
+  .drpic .edit-cta, .dpicwrap .edit-cta, .drpic .save { opacity: 1 }
+}
 .cc-studio-stage { position: relative; flex: 1; min-height: 220px; display: flex; align-items: stretch; justify-content: center; background: color-mix(in srgb, var(--ink) 70%, var(--surface)); overflow: hidden }
 .cc-studio-stage.sbs { padding: 10px; gap: 10px }
 .cc-studio-pane { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 16px; overflow: hidden }
@@ -979,8 +988,10 @@ button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .cc-studio-pane-tag { position: absolute; left: 10px; bottom: 10px; z-index: 9; max-width: calc(100% - 120px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 9px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--fg) 14%, var(--border)); background: color-mix(in srgb, var(--ink) 80%, var(--surface)); backdrop-filter: blur(6px); font-size: 11px; font-weight: 600; color: var(--fg); pointer-events: none }
 .cc-studio-pane-bar { position: absolute; top: 8px; left: 8px; right: 8px; z-index: 9; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 88%, var(--ink)); backdrop-filter: blur(6px) }
 .cc-studio-pane-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 600; color: var(--fg) }
-.cc-studio-pane-acts { flex: none; display: flex; align-items: center; gap: 4px }
-.cc-studio-pane-acts .dbtn { height: 24px; min-height: 24px; padding: 0 8px; font-size: 11.5px; border-radius: 999px }
+.cc-studio-pane-acts { flex: none; display: flex; align-items: center; gap: 2px }
+.cc-studio-icon-btn { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer }
+.cc-studio-icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--fg) }
+.cc-studio-icon-btn:disabled { opacity: .38; cursor: default }
 .cc-studio-nav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 9; width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--fg); display: grid; place-items: center; padding: 0; cursor: pointer; box-shadow: var(--shadow-card) }
 .cc-studio-nav:hover { border-color: var(--accent); color: var(--accent) }
 .cc-studio-nav.prev { left: 12px }
@@ -997,15 +1008,16 @@ button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset:
   .cc-studio .cc-iedit-regions:has(> :nth-child(2)) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px }
 }
 
-.cc-studio-mini { flex: none; display: flex; align-items: center; gap: 10px; margin: 2px 24px 8px; padding: 7px 10px; border-radius: 12px; border: 1px solid var(--border-hi); background: var(--surface); box-shadow: var(--shadow-card) }
+.cc-studio-mini { flex: none; display: flex; align-items: center; gap: 8px; margin: 2px 24px 8px; padding: 6px 8px 6px 6px; border-radius: 12px; border: 1px solid var(--border-hi); background: var(--surface); box-shadow: var(--shadow-card) }
 .cc-studio-mini.running { border-color: color-mix(in srgb, var(--accent) 45%, var(--border-hi)) }
-.cc-studio-mini-thumb { flex: none; width: 38px; height: 38px; border-radius: 7px; overflow: hidden; border: 1px solid var(--border); background: var(--elev) }
+.cc-studio-mini-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 1px 2px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer }
+.cc-studio-mini-main:hover .cc-studio-mini-copy b { color: var(--accent) }
+.cc-studio-mini-thumb { flex: none; width: 36px; height: 36px; border-radius: 7px; overflow: hidden; border: 1px solid var(--border); background: var(--elev) }
 .cc-studio-mini-thumb img { display: block; width: 100%; height: 100%; object-fit: cover }
 .cc-studio-mini-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px }
 .cc-studio-mini-copy b { font-size: 12.5px; font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .cc-studio-mini-copy small { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.cc-studio-mini-acts { flex: none; display: flex; align-items: center; gap: 6px }
-.cc-studio-mini-acts .dbtn { height: 28px; padding: 0 11px; font-size: 12px }
+.cc-studio-mini-acts { flex: none; display: flex; align-items: center; gap: 2px }
 
 .cc-iedit-veil { position: absolute; z-index: 6; pointer-events: none; border-radius: var(--radius-sm) }
 .cc-iedit-lock-pill { position: absolute; z-index: 9; padding: 3px 9px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 80%, transparent); border: 1px solid color-mix(in srgb, var(--fg) 16%, transparent); backdrop-filter: blur(6px); color: var(--fg); font-size: 11px; font-weight: 600; pointer-events: none }
@@ -1023,8 +1035,8 @@ button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .cc-iedit-flight-copy strong { font-size: 12px; font-weight: 600; color: var(--fg); white-space: nowrap }
 .cc-iedit-flight-copy span { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .cc-iedit-timer { flex: none; font-family: var(--mono); font-size: 11.5px; font-weight: 600; color: var(--fg); font-variant-numeric: tabular-nums }
-.cc-iedit-cancel { flex: none; height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--fg) 18%, var(--border)); background: var(--elev); color: var(--fg); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer }
-.cc-iedit-cancel:hover { border-color: var(--err); color: var(--err) }
+.cc-iedit-cancel { flex: none; width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--fg) 18%, var(--border)); background: var(--elev); color: var(--err); display: grid; place-items: center; cursor: pointer }
+.cc-iedit-cancel:hover { border-color: var(--err); background: color-mix(in srgb, var(--err) 14%, var(--elev)) }
 
 .cc-iedit-orbit { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent) 26%, transparent); border-top-color: var(--accent); box-sizing: border-box; animation: cc-iedit-spin .85s linear infinite }
 .cc-iedit-orbit.sm { width: 14px; height: 14px; border-width: 1.8px }
@@ -1037,7 +1049,7 @@ button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .cc-iedit-flight-chip i { flex: none; width: 8px; height: 8px; border-radius: 50% }
 .cc-iedit-flight-chip b { flex: none; font-weight: 600 }
 .cc-iedit-flight-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted) }
-.cc-iedit-cancel-btn { flex: none; height: 32px; padding: 0 12px; font-size: 12.5px }
+.cc-iedit-cancel-btn { flex: none; width: 32px; height: 32px }
 
 .cc-iter-tile.pending { position: relative; display: grid; place-items: center; border-style: dashed; border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 8%, var(--elev)); cursor: default }
 .cc-iter-pending-shimmer { position: absolute; inset: -40%; background: linear-gradient(115deg, transparent 36%, color-mix(in srgb, var(--accent) 22%, transparent) 50%, transparent 64%); animation: cc-iedit-sheen 1.7s ease-in-out infinite; pointer-events: none }

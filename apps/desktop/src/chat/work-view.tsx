@@ -34,7 +34,7 @@ import { isInteractivePage, pageTitle, playableAs } from "./panel-state.ts";
 import { copyPic, copyUrl, fileKind, fileSize, GONE, GONE_PIC, loadPic, openFile, openViewer, picMime, pictures, savePic, saveSentFile, saveUrl, type PicRef, type ProductCard, type SentFile, type SentImage, type ViewerPic } from "./media.ts";
 import { findIterationByKey, formatImageUsage, parseDisplayedImageEdit, parseGeneratedMeta, userPictureKey, type DisplayedEditItem } from "./image-edits-state.ts";
 import { cleanMediaDirectiveHtml } from "./model-state.ts";
-import { isTransientGuidePicture, openChatPicture, openChatPictureInSidePanel, openPictureInSidePanel, openPictureWithIterations, useIterationAnalysis, useIterationGroups } from "./image-edit-view.tsx";
+import { CompareSplitIcon, isTransientGuidePicture, openChatPicture, openChatPictureInSidePanel, openPictureInSidePanel, openPictureWithIterations, useIterationAnalysis, useIterationGroups } from "./image-edit-view.tsx";
 import { turnState } from "./turn-state.ts";
 import { VOICE_ICON } from "../bar/live.ts";
 import { windowHooks } from "../bar/core.ts";
@@ -777,9 +777,9 @@ function ReplyPicture({ image, images, index }: { image: SentImage; images: read
         if (event.key === " " || event.key === "Enter") setHoldingCompare(false);
       }}
       onBlur={() => setHoldingCompare(false)}
-    >{holdingCompare ? `Comparing ${compareIteration.badge}` : `${activeIteration.badge} · Hold to compare`}</button>
-      : totalVersions > 1 && <button type="button" className="iter-badge" aria-label={`${totalVersions} versions`} title="Open stored versions" onClick={open}>{activeIteration ? `${activeIteration.badge} · ${totalVersions} versions` : `${totalVersions} versions`}</button>}
-    {!held && <button type="button" className="edit edit-cta" aria-label={name ? `Edit ${name}` : "Edit picture"} title="Edit image" onClick={edit}><Icon name="edit" size={12} /><span>Edit</span></button>}
+    ><CompareSplitIcon /><span>{holdingCompare ? compareIteration.badge : activeIteration.badge}</span></button>
+      : totalVersions > 1 && <button type="button" className="iter-badge" aria-label={`${totalVersions} versions`} title="Open stored versions" onClick={open}>{activeIteration ? `${activeIteration.badge} · ${totalVersions}` : String(totalVersions)}</button>}
+    {!held && <button type="button" className="edit edit-cta" aria-label={name ? `Edit ${name}` : "Edit picture"} title="Edit image" onClick={edit}><Icon name="edit" size={13} /></button>}
     {file && <button className="save" aria-label={`Save ${name}`} title="Save to Downloads" onClick={() => void savePic(file)} dangerouslySetInnerHTML={{ __html: ICON.save }} />}
   </span>;
 }
@@ -882,8 +882,8 @@ function Picture({ image, versionCount, open, openSide, edit }: { image: PicRef;
       }}
     >
       <button className="dpicbtn" aria-label="Open picture" onClick={open}><img className="dpic" src={loaded} alt="" /></button>
-      {versionCount > 1 && <button type="button" className="iter-badge" aria-label={`${versionCount} versions`} title="Open stored versions" onClick={open}>{`${versionCount} versions`}</button>}
-      <button type="button" className="edit edit-cta" aria-label="Edit picture" title="Edit image" onClick={edit}><Icon name="edit" size={11} /><span>Edit</span></button>
+      {versionCount > 1 && <button type="button" className="iter-badge" aria-label={`${versionCount} versions`} title={`${versionCount} versions`} onClick={open}><CompareSplitIcon /><span>{versionCount}</span></button>}
+      <button type="button" className="edit edit-cta" aria-label="Edit picture" title="Edit image" onClick={edit}><Icon name="edit" size={12} /></button>
     </span>;
   }
   if (loaded === null) return <span className="dpic gone">{GONE_PIC}</span>;

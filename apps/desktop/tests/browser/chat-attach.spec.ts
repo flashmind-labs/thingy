@@ -1010,14 +1010,14 @@ test("iterative image editing displays every generated picture card with hold-to
 
   // Every generated edit reply renders its actual picture card (no picture-less .diter-update banner), while guide image stays hidden.
   await expect(page.locator(".dpicwrap")).toHaveCount(1);
-  await expect(page.locator(".dpicwrap .iter-badge")).toHaveText("3 versions");
+  await expect(page.locator(".dpicwrap .iter-badge")).toHaveText("3");
   await expect(page.locator(".diter-update")).toHaveCount(0);
   await expect(page.locator(".drpic")).toHaveCount(2);
-  await expect(page.locator(".drpic").nth(0).locator(".iter-badge")).toHaveText("v1 · Hold to compare");
+  await expect(page.locator(".drpic").nth(0).locator(".iter-badge")).toHaveText("v1");
   const v2Card = page.locator(".drpic").nth(1);
   await expect(v2Card.locator(".drpic-usage")).toHaveText("2.6k tok · $0.024");
   const v2Compare = v2Card.locator(".iter-badge");
-  await expect(v2Compare).toHaveText("v2 · Hold to compare");
+  await expect(v2Compare).toHaveText("v2");
   await expect(v2Card.locator("img")).toHaveAttribute("src", uriV2);
 
   // Holding the compare badge on v2 previews v1 in place, and releasing restores v2.
@@ -1025,7 +1025,7 @@ test("iterative image editing displays every generated picture card with hold-to
   if (!cmpBox) throw new Error("Missing v2 compare badge");
   await page.mouse.move(cmpBox.x + cmpBox.width / 2, cmpBox.y + cmpBox.height / 2);
   await page.mouse.down();
-  await expect(v2Compare).toHaveText("Comparing v1");
+  await expect(v2Compare).toHaveText("v1");
   await expect(v2Card.locator("img")).toHaveAttribute("src", uriV1);
   await page.mouse.up();
   await expect(v2Card.locator("img")).toHaveAttribute("src", uriV2);
@@ -1116,7 +1116,7 @@ test("iterative image editing displays every generated picture card with hold-to
   expect(String(succeededCall.prompt)).toContain("Add pine tree");
 
   await expect(page.locator(".drpic")).toHaveCount(3);
-  await expect(page.locator(".drpic").nth(2).locator(".iter-badge")).toHaveText("v3 · Hold to compare");
+  await expect(page.locator(".drpic").nth(2).locator(".iter-badge")).toHaveText("v3");
   const lastBubble = page.locator(".dcoderen.user .said").last();
   await expect(lastBubble.locator(".dedit-source-badge")).toHaveText("v2");
   await expect(lastBubble).toContainText("Add warm lantern glow");
@@ -1334,7 +1334,7 @@ test("generated image card expands into Image Studio with in-progress spotlight,
 
   await expect(studio.locator(".cc-iters-usage")).toHaveText("2,400 tok · $0.042");
   await expect(studio.getByRole("tab")).toHaveCount(2);
-  await expect(studio.locator(".cc-iters-cmp")).toHaveText("Compare v1");
+  await expect(studio.locator(".cc-iters-cmp")).toHaveAttribute("aria-label", "Compare with v1");
   expect(errors).toEqual([]);
 });
 

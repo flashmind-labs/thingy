@@ -83,9 +83,12 @@ export function Viewer({
   }}>
     <div className="vt">
       <span className="tt"><b>{name}</b><small>{about}</small></span>
-      <button type="button" className="dbtn" data-v="edit" aria-pressed={editing} onClick={() => { setComparing(false); setEditing(on => !on); }}><Icon name="highlight" size={14} />Edit</button>
-      {keeps ? <><button className="dbtn" data-v="copy" onClick={() => viewerAct("copy")}><span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: COPY_ICON }} />Copy<kbd>⌘C</kbd></button><button className="dbtn pri" data-v="save" onClick={() => viewerAct("save")}><span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: ICON.save }} />Save<kbd>⌘S</kbd></button></> : !picture.url.startsWith("data:") && <button className="dbtn" data-v="open" onClick={() => viewerAct("open")}>Open in browser</button>}
-      <button ref={close} className="dbtn" data-v="close" aria-label="Close" onClick={() => viewerAct("close")} dangerouslySetInnerHTML={{ __html: ICON.x }} />
+      <button type="button" className="cc-beside-act" data-v="edit" aria-label="Edit picture" title="Edit picture" aria-pressed={editing} onClick={() => { setComparing(false); setEditing(on => !on); }}><Icon name="highlight" size={14} /></button>
+      {keeps ? <>
+        <button type="button" className="cc-beside-act" data-v="copy" aria-label="Copy picture" title="Copy (⌘C)" onClick={() => viewerAct("copy")} dangerouslySetInnerHTML={{ __html: COPY_ICON }} />
+        <button type="button" className="cc-beside-act" data-v="save" aria-label="Save to Downloads" title="Save (⌘S)" onClick={() => viewerAct("save")} dangerouslySetInnerHTML={{ __html: ICON.save }} />
+      </> : !picture.url.startsWith("data:") && <button type="button" className="cc-beside-act" data-v="open" aria-label="Open in browser" title="Open in browser" onClick={() => viewerAct("open")}><Icon name="globe" size={14} /></button>}
+      <button ref={close} type="button" className="cc-beside-act" data-v="close" aria-label="Close" title="Close (Esc)" onClick={() => viewerAct("close")} dangerouslySetInnerHTML={{ __html: ICON.x }} />
     </div>
     <div ref={stage} className="vi">
       {many && !editing && <button className="nav prev" data-v="prev" aria-label="Previous" disabled={at === 0} onClick={() => live.selectIndex(at - 1)} dangerouslySetInnerHTML={{ __html: ICON.chev }} />}

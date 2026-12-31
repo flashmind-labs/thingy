@@ -930,28 +930,28 @@ export function ImageHighlightOverlay({
       <div className="cc-iedit-group" role="group" aria-label="Edit marking mode">
         <button
           type="button"
-          className="cc-iedit-mode"
+          className="cc-iedit-btn"
           aria-label="Point or drag a colored region box"
-          title="Click or drag a colored region box"
+          title="Box (click or drag)"
           aria-pressed={tool === "region"}
           onClick={() => setTool("region")}
-        ><PinBoxIcon /><span>Box</span></button>
+        ><PinBoxIcon /></button>
         <button
           type="button"
-          className="cc-iedit-mode"
+          className="cc-iedit-btn"
           aria-label="Brush highlight"
-          title="Paint over an irregular area"
+          title="Brush highlight"
           aria-pressed={tool === "brush"}
           onClick={() => setTool("brush")}
-        ><Icon name="highlight" size={13} /><span>Brush</span></button>
+        ><Icon name="highlight" size={14} /></button>
         <button
           type="button"
-          className="cc-iedit-mode"
+          className="cc-iedit-btn"
           aria-label="Erase marks"
-          title="Erase painted brush marks"
+          title="Erase marks"
           aria-pressed={tool === "eraser"}
           onClick={() => setTool("eraser")}
-        ><Icon name="eraser" size={13} /><span>Erase</span></button>
+        ><Icon name="eraser" size={14} /></button>
       </div>
 
       {tool === "brush" && <>
@@ -1020,7 +1020,7 @@ export function ImageHighlightOverlay({
       title="Reset zoom to 100%"
       onPointerDown={e => e.stopPropagation()}
       onClick={() => container.current?.dispatchEvent(new CustomEvent("thingy:zoom-reset"))}
-    >{`${zoomPct}% · Reset`}</button>}
+    ><span>{`${zoomPct}%`}</span><ResetZoomIcon /></button>}
 
     {imgRect && showSpotlight && flight && <>
       <svg
@@ -1250,8 +1250,9 @@ export function ImageHighlightOverlay({
         type="button"
         className="cc-iedit-cancel"
         aria-label="Cancel image edit"
+        title="Cancel edit (Esc)"
         onClick={flight.cancel}
-      >Cancel</button>
+      ><StopSquareIcon /></button>
     </div>}
 
     {!inFlight && !anyMarks && !draftMark && !draftBox && zoomPct === 100 && <div className="cc-iedit-hint" role="status">
@@ -1802,9 +1803,11 @@ export function ImageEditBar({
       <time className="cc-iedit-timer">{elapsed}</time>
       <button
         type="button"
-        className="dbtn warn cc-iedit-cancel-btn"
+        className="cc-beside-act warn cc-iedit-cancel-btn"
+        aria-label="Cancel image edit"
+        title="Cancel edit (Esc)"
         onClick={flightState.cancel}
-      >Cancel</button>
+      ><StopSquareIcon /></button>
     </div> : hasMarks ? <div className="cc-iedit-foot">
       <div className="cc-iedit-regions" role="list" aria-label="Marked region edits">
         {history.regions.map(region => <div key={region.id} className="cc-iedit-region-row" role="listitem">
@@ -1838,7 +1841,7 @@ export function ImageEditBar({
             aria-label={`Remove ${region.color.label.toLowerCase()} box`}
             title="Remove region"
             onClick={() => setHistory(prev => removeColorRegion(prev, region.id))}
-          >×</button>
+          ><Icon name="x" size={11} /></button>
         </div>)}
         {brushColors.map(color => <div key={`brush:${color.id}`} className="cc-iedit-region-row" role="listitem">
           <span className="cc-iedit-color-chip static" style={{ background: color.stroke }}>{`${color.label} brush`}</span>
@@ -1864,16 +1867,17 @@ export function ImageEditBar({
             aria-label={`Remove ${color.label.toLowerCase()} highlight`}
             title="Remove highlight"
             onClick={() => setHistory(prev => removeBrushColor(prev, color.id))}
-          >×</button>
+          ><Icon name="x" size={11} /></button>
         </div>)}
       </div>
       <button
         type="button"
         className="dbtn pri cc-iedit-apply"
         aria-label="Apply edit"
+        title="Apply edit (Enter)"
         disabled={!canSubmit || tooManyBoxes || applying}
         onClick={() => void commit()}
-      ><span>{applying ? "Applying…" : "Apply"}</span><kbd><Icon name="ret" size={11} /></kbd></button>
+      >{applying ? <span className="cc-iedit-orbit sm" aria-hidden="true" /> : <Icon name="send" size={15} />}</button>
     </div> : <div className="cc-iedit-row">
       <input
         type="text"
@@ -1891,9 +1895,10 @@ export function ImageEditBar({
         type="button"
         className="dbtn pri cc-iedit-apply"
         aria-label="Apply edit"
+        title="Apply edit (Enter)"
         disabled={!canSubmit || tooManyBoxes || applying}
         onClick={() => void commit()}
-      ><span>{applying ? "Applying…" : "Apply"}</span><kbd><Icon name="ret" size={11} /></kbd></button>
+      >{applying ? <span className="cc-iedit-orbit sm" aria-hidden="true" /> : <Icon name="send" size={15} />}</button>
     </div>}
   </div>;
 }
@@ -1937,12 +1942,13 @@ export function IterationsStrip({
         </small>}
         {compareTarget && <button
           type="button"
-          className="dbtn cc-iters-cmp"
+          className="cc-beside-act cc-iters-cmp"
+          aria-label={`Compare with ${compareTarget.badge}`}
           aria-pressed={comparing}
           disabled={flight !== null}
-          title={`Compare with ${compareTarget.badge}`}
+          title={comparing ? `Showing ${compareTarget.badge} (click to return)` : `Compare with ${compareTarget.badge}`}
           onClick={() => setComparing(!comparing)}
-        >{comparing ? `Showing ${compareTarget.badge}` : `Compare ${compareTarget.badge}`}</button>}
+        ><CompareSplitIcon /></button>}
       </span>
     </div>
     <div className="cc-iters-track" role="tablist" aria-label="Versions">
@@ -2311,39 +2317,51 @@ function ImageStudioView({
       role="region"
       aria-label="Minimized image editor"
     >
-      <StudioMiniThumb picture={picture} />
-      {flight && <span className="cc-iedit-orbit sm" aria-hidden="true" />}
-      <div className="cc-studio-mini-copy">
-        <b>{flight
-          ? `Generating ${flight.nextBadge}…`
-          : (justCompleted && live.activeIteration
-            ? `${live.activeIteration.badge} ready · ${name}`
-            : `Editing ${name}`)}</b>
-        <small>{flight
-          ? `${flight.modelLabel} · ${elapsed}`
-          : (hasAnyAnnotations(highlights)
-            ? "Marked changes paused in Image Studio"
-            : (live.activeIteration ? `${live.activeIteration.badge} paused in Image Studio` : "Paused in Image Studio"))}</small>
-      </div>
+      <button
+        type="button"
+        className="cc-studio-mini-main"
+        onClick={expandImageStudio}
+        title={flight ? "Expand Image Studio" : "Resume in Image Studio"}
+      >
+        <StudioMiniThumb picture={picture} />
+        {flight && <span className="cc-iedit-orbit sm" aria-hidden="true" />}
+        <span className="cc-studio-mini-copy">
+          <b>{flight
+            ? `Generating ${flight.nextBadge}…`
+            : (justCompleted && live.activeIteration
+              ? `${live.activeIteration.badge} ready · ${name}`
+              : `Editing ${name}`)}</b>
+          <small>{flight
+            ? `${flight.modelLabel} · ${elapsed}`
+            : (hasAnyAnnotations(highlights)
+              ? "Marked changes paused in Image Studio"
+              : (live.activeIteration ? `${live.activeIteration.badge} paused in Image Studio` : "Paused in Image Studio"))}</small>
+        </span>
+      </button>
       <div className="cc-studio-mini-acts">
         <button
           type="button"
-          className="dbtn pri"
+          className="cc-beside-act"
           data-studio="expand"
+          aria-label={flight ? "Expand image editor" : "Resume image editor"}
+          title={flight ? "Expand" : "Resume"}
           onClick={expandImageStudio}
-        >{flight ? "Expand" : "Resume"}</button>
+        ><ExpandStudioIcon /></button>
         {flight ? <button
           type="button"
-          className="dbtn warn"
+          className="cc-beside-act warn"
           data-studio="cancel-mini"
+          aria-label="Cancel edit"
+          title="Cancel edit"
           onClick={flight.cancel}
-        >Cancel</button> : <button
+        ><StopSquareIcon /></button> : <button
           type="button"
-          className="dbtn"
+          className="cc-beside-act"
           data-studio="close-mini"
           aria-label="Close minimized image editor"
+          title="Close"
           onClick={closeImageStudio}
-        >Close</button>}
+        ><Icon name="x" size={12} /></button>}
       </div>
     </div>}
 
@@ -2374,12 +2392,12 @@ function ImageStudioView({
       <header className="cc-studio-head">
         <button
           type="button"
-          className="dbtn cc-studio-back"
+          className="cc-beside-act cc-studio-back"
           data-studio="minimize"
           aria-label="Minimize to conversation"
-          title="Minimize editor and return to conversation"
+          title="Minimize to conversation"
           onClick={minimizeImageStudio}
-        ><BackArrowIcon /><span>Conversation</span></button>
+        ><MinimizeStudioIcon /></button>
         <div className="cc-studio-title">
           <b>{name}</b>
           {about && <small>{about}</small>}
@@ -2387,30 +2405,33 @@ function ImageStudioView({
         <div className="cc-studio-acts">
           <button
             type="button"
-            className="dbtn"
+            className="cc-beside-act"
             data-studio="sbs-toggle"
+            aria-label="Side by side"
             aria-pressed={sideBySide}
             disabled={flight !== null}
-            title="View two images side by side (or drag and drop 2 images onto Image Studio)"
+            title="Side by side (or drag and drop 2 images)"
             onClick={onToggleSideBySide}
-          ><SideBySideIcon /><span>Side by side</span></button>
+          ><SideBySideIcon /></button>
           {keeps && <>
-            <button type="button" className="dbtn" onClick={copy}><Icon name="copy" size={14} /><span>Copy</span></button>
-            <button type="button" className="dbtn" onClick={save}><Icon name="save" size={14} /><span>Save</span></button>
+            <button type="button" className="cc-beside-act" aria-label="Copy picture" title="Copy picture" onClick={copy}><Icon name="copy" size={15} /></button>
+            <button type="button" className="cc-beside-act" aria-label="Save to Downloads" title="Save to Downloads" onClick={save}><Icon name="save" size={15} /></button>
           </>}
           {flight ? <button
             type="button"
-            className="dbtn warn"
+            className="cc-beside-act warn"
             data-studio="cancel"
+            aria-label="Cancel edit"
+            title="Cancel edit (Esc)"
             onClick={flight.cancel}
-          >Cancel edit</button> : <button
+          ><StopSquareIcon /></button> : <button
             type="button"
-            className="dbtn"
+            className="cc-beside-act"
             data-studio="close"
             aria-label="Close image editor"
             title="Close (Esc)"
             onClick={closeImageStudio}
-          >Close</button>}
+          ><Icon name="x" size={13} /></button>}
         </div>
       </header>
 
@@ -2467,28 +2488,28 @@ function ImageStudioView({
             <div className="cc-studio-pane-acts">
               {companionPic && <button
                 type="button"
-                className="dbtn"
+                className="cc-studio-icon-btn"
                 data-studio="swap-sbs"
                 disabled={flight !== null}
                 aria-label="Swap left and right images"
-                title="Swap left and right images to edit the other picture"
+                title="Swap left and right images"
                 onClick={() => {
                   setHighlights(EMPTY_HIGHLIGHTS);
                   swapImageStudioCompanion(picture, studio.attachedUrl);
                 }}
-              >Swap</button>}
+              ><SwapPanesIcon /></button>}
               <button
                 type="button"
-                className="dbtn"
+                className="cc-studio-icon-btn"
                 data-studio="pick-sbs"
                 disabled={flight !== null}
                 aria-label="Choose second image"
-                title="Pick another image from disk"
+                title="Choose second image"
                 onClick={() => pickerInputRef.current?.click()}
-              >+ Image</button>
+              ><AddImageIcon /></button>
               <button
                 type="button"
-                className="dbtn"
+                className="cc-studio-icon-btn"
                 data-studio="close-sbs"
                 aria-label="Close side-by-side image"
                 title="Close side-by-side view"
@@ -2496,7 +2517,7 @@ function ImageStudioView({
                   if (companionPic) setImageStudioCompanion(null);
                   else setSbsCompare(false);
                 }}
-              >×</button>
+              ><Icon name="x" size={11} /></button>
             </div>
           </div>
           <div className="cc-studio-picture">
@@ -2509,8 +2530,9 @@ function ImageStudioView({
             type="button"
             className="cc-iedit-zoom"
             aria-label={`Reset reference zoom from ${secondaryZoomPct}%`}
+            title="Reset zoom to 100%"
             onClick={() => secondaryPaneRef.current?.dispatchEvent(new CustomEvent("thingy:zoom-reset"))}
-          >{`${secondaryZoomPct}% · Reset`}</button>}
+          ><span>{`${secondaryZoomPct}%`}</span><ResetZoomIcon /></button>}
         </div>}
 
         {dropHover && <div className="cc-studio-drop" data-studio-drop={dropHover.kind}>
@@ -2612,14 +2634,66 @@ function NextArrowIcon() {
 }
 
 function SideBySideIcon() {
-  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+  return <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <rect x="3" y="4" width="18" height="16" rx="2.5" />
     <path d="M12 4v16" />
   </svg>;
 }
 
-function PinBoxIcon() {
+function MinimizeStudioIcon() {
+  return <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="m7 9 5 5 5-5" />
+    <path d="M5 19h14" />
+  </svg>;
+}
+
+function ExpandStudioIcon() {
+  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7" />
+  </svg>;
+}
+
+function SwapPanesIcon() {
   return <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M17 4l4 4-4 4" />
+    <path d="M3 8h18" />
+    <path d="M7 20l-4-4 4-4" />
+    <path d="M21 16H3" />
+  </svg>;
+}
+
+function AddImageIcon() {
+  return <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7" />
+    <path d="M16 5h6M19 2v6" />
+    <circle cx="9" cy="9" r="1.8" />
+    <path d="m21 16-3.4-3.4a1.8 1.8 0 0 0-2.5 0L6 21" />
+  </svg>;
+}
+
+function StopSquareIcon() {
+  return <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <rect x="5" y="5" width="14" height="14" rx="2.5" />
+  </svg>;
+}
+
+function ResetZoomIcon() {
+  return <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+  </svg>;
+}
+
+export function CompareSplitIcon() {
+  return <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3" y="4" width="18" height="16" rx="2.5" />
+    <path d="M12 2v20" />
+    <path d="M8.5 10 6.5 12l2 2" />
+    <path d="m15.5 10 2 2-2 2" />
+  </svg>;
+}
+
+function PinBoxIcon() {
+  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <rect x="3" y="3" width="18" height="18" rx="3" strokeDasharray="4 2" />
     <circle cx="12" cy="12" r="3" />
   </svg>;
