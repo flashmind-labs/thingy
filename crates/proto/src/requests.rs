@@ -2217,6 +2217,10 @@ requests! {
         mentions: Vec<Mention>,
         #[serde(default)]
         bot_id: Option<String>,
+        #[serde(default)]
+        reference_file_id: Option<String>,
+        #[serde(default)]
+        reference_image: Option<String>,
     } => Call<EditImageReply>
     /// The icon the home page of `site` declares, for a link the user sent whose site has no
     /// `/favicon.ico`: an https URL, or a `data:` copy. `None` when there is none, or the site

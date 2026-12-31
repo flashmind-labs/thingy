@@ -684,6 +684,9 @@ async fn direct_edit_reports_safety_refusals_without_saving_files() {
             DirectImageEdit {
                 base_file_id: Some(base_id.clone()),
                 guide_attached: false,
+                reference_file_id: None,
+                reference_sent_place: None,
+                reference_user_place: None,
                 prompt: "Replace face".into(),
                 model: Some("google:gemini-nano-banana-3".into()),
                 size: None,
@@ -986,6 +989,9 @@ async fn direct_edit_captures_google_tokens_and_cost_and_preserves_jpeg_profile(
         DirectImageEdit {
             base_file_id: Some(base_id),
             guide_attached: false,
+            reference_file_id: None,
+            reference_sent_place: None,
+            reference_user_place: None,
             prompt: "Add gold embroidery in center".into(),
             model: Some("google:gemini-nano-banana-3".into()),
             size: None,

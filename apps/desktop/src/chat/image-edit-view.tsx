@@ -2,19 +2,20 @@
 // brush highlighting, model picker, and pixel-lock edit bar.
 import {
   useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
-  type KeyboardEvent, type PointerEvent, type RefObject,
+  type DragEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent, type RefObject,
 } from "react";
 import { useStore } from "zustand";
 import { changeListeners, current, S, type View } from "../bar/core.ts";
 import type { ProviderAuthStatus, ServerKeysStatus } from "../settings/models-state.ts";
 import { pushLayer } from "../ui/escape.ts";
 import { Icon } from "../ui/icons.tsx";
-import { commandKey } from "../ui/platform.ts";
+import { openMenu, type MenuItem } from "../ui/menu.ts";
+import { commandKey, MOBILE } from "../ui/platform.ts";
 import { invoke } from "../ui/tauri.ts";
 import { fitSize, type Rect } from "./annotate-state.ts";
 import {
   MAX_PIC_CHARS, MAX_TOTAL_PIC_CHARS, PIC_SIDE, TOTAL_PICS_LIMIT_ERROR,
-  attachError, attached, canvasJpeg, shrinkSource, unattach,
+  attachError, attached, canvasJpeg, readStudioImageFiles, shrinkSource, unattach, unattachPictureUrl,
 } from "./attach.ts";
 import { body } from "./chat.ts";
 import { touch } from "./chats.ts";
@@ -29,24 +30,25 @@ import {
   findIterationByKey, findIterationForPic, formatImageUsage, guideAttachmentPlace,
   hasAnyAnnotations, imageContainBox, imageStudio, minimizeImageStudio,
   nextRegionColor, normalizeUnitBox, openImageStudio, parseGeneratedMeta,
-  prepareDirectImageEdit, rebindImageStudioChatSession, recordHighlightSnapshot,
-  redoHighlight, removeBrushColor, removeColorRegion, resizeUnitBox, shortModelLabel,
-  snapshotOf, summarizeEditPrompt, trimMarksWithEraser, undoHighlight,
-  updateBrushNote, updateColorRegion, userPictureKey,
+  prepareDirectImageEdit, promoteImageStudioToFile, rebindImageStudioChatSession,
+  recordHighlightSnapshot, redoHighlight, removeBrushColor, removeColorRegion,
+  replaceImageStudioPictures, resizeUnitBox, setImageStudioCompanion, shortModelLabel,
+  snapshotOf, summarizeEditPrompt, swapImageStudioCompanion, trimMarksWithEraser,
+  undoHighlight, updateBrushNote, updateColorRegion, userPictureKey,
   type ChatPictureEntry, type ColorRegion, type EditImageReplyInfo, type EditMarkTool,
   type EditScope, type HighlightHistory, type HighlightMark, type HighlightPoint,
   type HighlightSnapshot, type ImageEditFailureInfo, type ImageEditModelOption,
   type ImageIteration, type ImageStudioSession, type IterationAnalysis,
-  type IterationGroup, type RegionColor, type ResizeDir,
+  type IterationGroup, type RegionColor, type ResizeDir, type StudioCompanion,
 } from "./image-edits-state.ts";
 import {
   copyPic, copyUrl, fileKind, fileSize, loadPic, openViewer,
-  savePic, saveUrl, type PicRef, type ViewerPic,
+  savePic, saveUrl, type PicFile, type PicRef, type ViewerPic,
 } from "./media.ts";
 import { mentionsIn, pickPictureMention } from "./mentions.tsx";
 import { chatModels, ensureChatModelsLoaded } from "./model.ts";
 import { ModelPicker } from "./model-picker.tsx";
-import { closePanel, panelKind } from "./panel.ts";
+import { closePanel, openPanel, panelKind } from "./panel.ts";
 import { setAsk } from "./queue.ts";
 import { peekTranscriptStore, type TurnView } from "./transcript.ts";
 import { turnState } from "./turn-state.ts";
@@ -234,13 +236,13 @@ export function chatPictureMentionItems(): { id: string; name: string; note: str
   return items;
 }
 
-/// Opens a kept picture from the active chat by `fileId`, loading its iteration history.
+/// Opens a kept picture from the active chat by `fileId`, loading its iteration history in Image Studio on desktop.
 export function openChatPicture(fileId: string, editing = false): void {
   const groups = currentIterationGroups();
   const hit = findIterationByKey(groups, `file:${fileId}`);
   if (hit) {
     const pics = hit.group.iterations.map(item => item.viewerPic);
-    if (editing && openImageStudio({ pictures: pics, at: hit.index, rootKey: hit.group.rootKey, chatSession: S.session })) {
+    if (openImageStudio({ pictures: pics, at: hit.index, rootKey: hit.group.rootKey, chatSession: S.session })) {
       if (panelKind.getState().kind === "pictures") closePanel();
       return;
     }
@@ -254,7 +256,7 @@ export function openChatPicture(fileId: string, editing = false): void {
   for (const view of store.getState().turns) {
     for (const pic of view.sent?.pictures ?? []) {
       if (pic.file?.id === fileId) {
-        if (editing && openImageStudio({ pictures: [pic], at: 0, chatSession: S.session })) {
+        if (openImageStudio({ pictures: [pic], at: 0, chatSession: S.session })) {
           if (panelKind.getState().kind === "pictures") closePanel();
           return;
         }
@@ -265,7 +267,38 @@ export function openChatPicture(fileId: string, editing = false): void {
   }
 }
 
-/// Opens `pics[at]`, expanding to its full iteration chain when it belongs to one.
+/// Opens a kept picture explicitly in `#side-panel` (for right-click "Open in side panel").
+export function openChatPictureInSidePanel(fileId: string): void {
+  const groups = currentIterationGroups();
+  const hit = findIterationByKey(groups, `file:${fileId}`);
+  if (hit) {
+    const pics = hit.group.iterations.map(item => item.viewerPic);
+    if (openPanel({ kind: "pictures", pictures: pics, at: hit.index, editing: false, rootKey: hit.group.rootKey })) {
+      closeImageStudio();
+      return;
+    }
+    openViewer(pics, hit.index, { editing: false, rootKey: hit.group.rootKey });
+    return;
+  }
+
+  const store = peekTranscriptStore(body());
+  if (!store) return;
+
+  for (const view of store.getState().turns) {
+    for (const pic of view.sent?.pictures ?? []) {
+      if (pic.file?.id === fileId) {
+        if (openPanel({ kind: "pictures", pictures: [pic], at: 0, editing: false })) {
+          closeImageStudio();
+          return;
+        }
+        openViewer([pic], 0, { editing: false });
+        return;
+      }
+    }
+  }
+}
+
+/// Opens `pics[at]` in Image Studio on desktop, expanding to its full iteration chain when it belongs to one.
 /// When `preferLatest` is true on a root image with newer edits, opens the newest version.
 export function openPictureWithIterations(
   pics: readonly ViewerPic[],
@@ -283,7 +316,7 @@ export function openPictureWithIterations(
       ? hit.group.iterations.length - 1
       : hit.index;
     const chainPics = hit.group.iterations.map(item => item.viewerPic);
-    if (editing && openImageStudio({ pictures: chainPics, at: targetIndex, rootKey: hit.group.rootKey, chatSession: S.session })) {
+    if (openImageStudio({ pictures: chainPics, at: targetIndex, rootKey: hit.group.rootKey, chatSession: S.session })) {
       if (panelKind.getState().kind === "pictures") closePanel();
       return;
     }
@@ -291,11 +324,42 @@ export function openPictureWithIterations(
     return;
   }
 
-  if (editing && openImageStudio({ pictures: [...pics], at, rootKey: hit?.group.rootKey ?? null, chatSession: S.session })) {
+  if (openImageStudio({ pictures: [...pics], at, rootKey: hit?.group.rootKey ?? null, chatSession: S.session })) {
     if (panelKind.getState().kind === "pictures") closePanel();
     return;
   }
   openViewer([...pics], at, { editing, rootKey: hit?.group.rootKey ?? null });
+}
+
+/// Opens `pics[at]` explicitly in `#side-panel` (for right-click "Open in side panel").
+export function openPictureInSidePanel(
+  pics: readonly ViewerPic[],
+  at: number,
+  preferLatest = false,
+): void {
+  const target = pics[at];
+  if (!target) return;
+  const groups = currentIterationGroups();
+  const hit = findIterationForPic(groups, target);
+
+  if (hit && hit.group.iterations.length > 1) {
+    const targetIndex = preferLatest && hit.index === 0
+      ? hit.group.iterations.length - 1
+      : hit.index;
+    const chainPics = hit.group.iterations.map(item => item.viewerPic);
+    if (openPanel({ kind: "pictures", pictures: chainPics, at: targetIndex, editing: false, rootKey: hit.group.rootKey })) {
+      closeImageStudio();
+      return;
+    }
+    openViewer(chainPics, targetIndex, { editing: false, rootKey: hit.group.rootKey });
+    return;
+  }
+
+  if (openPanel({ kind: "pictures", pictures: [...pics], at, editing: false, rootKey: hit?.group.rootKey ?? null })) {
+    closeImageStudio();
+    return;
+  }
+  openViewer([...pics], at, { editing: false, rootKey: hit?.group.rootKey ?? null });
 }
 
 /// Reactive subscription to the open chat's turns for live iteration updates.
@@ -324,6 +388,7 @@ export interface LiveIterationView {
   activeIteration: ImageIteration | null;
   compareIteration: ImageIteration | null;
   selectIndex(index: number): void;
+  selectFileId(fileId: string): void;
   markWaitingForNext(): void;
 }
 
@@ -337,22 +402,28 @@ export function useLiveIterations(
   const groups = useIterationGroups();
   const initialTarget = initialPics[initialAt] ?? initialPics[0];
 
+  const [selectedKey, setSelectedKey] = useState<string | null>(() => {
+    if (!initialTarget) return null;
+    if (initialTarget.file) return `file:${initialTarget.file.id}`;
+    return null;
+  });
+  const [waitingNext, setWaitingNext] = useState(false);
+
   const matchedGroup = useMemo(() => {
     if (rootKey) {
       const byRoot = groups.find(g => g.rootKey === rootKey);
       if (byRoot) return byRoot;
     }
 
+    if (selectedKey) {
+      const bySelected = findIterationByKey(groups, selectedKey);
+      if (bySelected) return bySelected.group;
+    }
+
     if (!initialTarget) return null;
     return findIterationForPic(groups, initialTarget)?.group ?? null;
-  }, [groups, rootKey, initialTarget]);
+  }, [groups, rootKey, selectedKey, initialTarget]);
 
-  const [selectedKey, setSelectedKey] = useState<string | null>(() => {
-    if (!matchedGroup || !initialTarget) return null;
-    const hit = findIterationForPic([matchedGroup], initialTarget);
-    return hit ? matchedGroup.iterations[hit.index].key : null;
-  });
-  const [waitingNext, setWaitingNext] = useState(false);
   const prevCount = useRef(matchedGroup?.iterations.length ?? 0);
 
   useEffect(() => {
@@ -371,6 +442,11 @@ export function useLiveIterations(
 
     prevCount.current = len;
   }, [matchedGroup, waitingNext]);
+
+  const selectFileId = (fileId: string) => {
+    setWaitingNext(false);
+    setSelectedKey(`file:${fileId}`);
+  };
 
   if (matchedGroup && matchedGroup.iterations.length > 1) {
     const found = selectedKey ? matchedGroup.iterations.findIndex(it => it.key === selectedKey) : -1;
@@ -393,6 +469,7 @@ export function useLiveIterations(
           setSelectedKey(chosen.key);
         }
       },
+      selectFileId,
       markWaitingForNext: () => setWaitingNext(true),
     };
   }
@@ -405,6 +482,7 @@ export function useLiveIterations(
     activeIteration: single,
     compareIteration: null,
     selectIndex: next => onTurn?.(next),
+    selectFileId,
     markWaitingForNext: () => setWaitingNext(true),
   };
 }
@@ -562,6 +640,7 @@ export function ImageHighlightOverlay({
   onFocusRegion,
   flight = null,
   justCompleted = false,
+  handleEscape = true,
   onClose,
 }: {
   container: RefObject<HTMLDivElement | null>;
@@ -570,6 +649,7 @@ export function ImageHighlightOverlay({
   onFocusRegion?: (regionId: string) => void;
   flight?: EditFlightState | null;
   justCompleted?: boolean;
+  handleEscape?: boolean;
   onClose(): void;
 }) {
   const veilMaskId = useId();
@@ -598,11 +678,14 @@ export function ImageHighlightOverlay({
 
   const anyMarks = hasAnyAnnotations(history);
 
-  useEffect(() => pushLayer(() => {
-    if (flight) flight.cancel();
-    else if (anyMarks) setHistory(clearHighlights);
-    else onClose();
-  }), [anyMarks, flight, onClose, setHistory]);
+  useEffect(() => {
+    if (!handleEscape) return;
+    return pushLayer(() => {
+      if (flight) flight.cancel();
+      else if (anyMarks) setHistory(clearHighlights);
+      else onClose();
+    });
+  }, [anyMarks, flight, handleEscape, onClose, setHistory]);
 
   useEffect(() => {
     const host = container.current;
@@ -1230,6 +1313,9 @@ const SIZE_HELP: Record<"auto" | EditResolution, { title: string; detail: string
 
 export function ImageEditBar({
   attachedAt = null,
+  attachedUrl = null,
+  companion = null,
+  companionContainer,
   container,
   picture,
   iteration,
@@ -1243,13 +1329,16 @@ export function ImageEditBar({
   container: RefObject<HTMLDivElement | null>;
   picture: ViewerPic;
   attachedAt?: number | null;
+  attachedUrl?: string | null;
+  companion?: StudioCompanion | null;
+  companionContainer?: RefObject<HTMLDivElement | null>;
   iteration: ImageIteration | null;
   nextBadge?: string;
   history: HighlightHistory;
   setHistory(next: HighlightHistory | ((prev: HighlightHistory) => HighlightHistory)): void;
   focusedRegionId?: string | null;
   onFlightChange?: (flight: EditFlightState | null) => void;
-  onSent(): void;
+  onSent(saved: { sessionId: string; file: PicFile }): void;
 }) {
   const { models, recent } = useImageEditModels();
   const mediaPrices = useStore(chatModels, state => state.mediaPrices);
@@ -1383,8 +1472,7 @@ export function ImageEditBar({
     const chosenModel = modelOverride !== undefined ? modelOverride : resolvedModel;
     const fileId = iteration?.fileId ?? picture.file?.id ?? null;
     const targetName = picture.file?.name ?? iteration?.name ?? pictureName(picture);
-    const inPlace = attachedAt !== null && fileId === null
-      && attachedAt >= 0 && attachedAt < attached.pics.length;
+    const inPlace = (attachedUrl !== null || attachedAt !== null) && fileId === null;
 
     let cleanUrl: string | null = null;
     if (fileId === null) {
@@ -1406,13 +1494,26 @@ export function ImageEditBar({
       }
     }
 
-    if ((cleanUrl?.length ?? 0) + (guideUrl?.length ?? 0) > MAX_TOTAL_PIC_CHARS) {
+    const referencePic = companion?.picture ?? null;
+    const referenceFileId = referencePic?.file?.id ?? null;
+    let referenceImage: string | null = null;
+    if (referencePic && referenceFileId === null) {
+      referenceImage = !referencePic.file && referencePic.url.startsWith("data:")
+        ? referencePic.url
+        : renderCleanPictureFromStage(companionContainer?.current ?? null);
+    }
+
+    if ((cleanUrl?.length ?? 0) + (guideUrl?.length ?? 0) + (referenceImage?.length ?? 0) > MAX_TOTAL_PIC_CHARS) {
       attachError(TOTAL_PICS_LIMIT_ERROR);
       setError(TOTAL_PICS_LIMIT_ERROR);
       return;
     }
 
     const mentionTag = fileId !== null ? pickPictureMention(fileId, targetName) : null;
+    const referenceMentionTag = referenceFileId !== null && referencePic
+      ? pickPictureMention(referenceFileId, referencePic.file?.name ?? pictureName(referencePic))
+      : null;
+    const hasReference = referenceFileId !== null || referenceImage !== null;
     const chosenSquares = Boolean(chosenModel?.startsWith("openai:"));
     const chosenSizes = chosenSquares ? EDIT_RESOLUTIONS.slice(0, 1) : EDIT_RESOLUTIONS;
     const chosenRes = !chosenModel?.startsWith("fal:") && resolution && chosenSizes.includes(resolution)
@@ -1420,6 +1521,8 @@ export function ImageEditBar({
       : null;
     const prepared = prepareDirectImageEdit({
       mentionTag,
+      referenceMentionTag,
+      hasReference,
       overallNote: hasMarks ? "" : wholeNote,
       history,
       model: chosenModel,
@@ -1503,6 +1606,8 @@ export function ImageEditBar({
         baseFileId: fileId,
         baseImage: cleanUrl,
         guideImage: guideUrl,
+        referenceFileId,
+        referenceImage,
         userMessage: prepared.userMessage,
         prompt: prepared.modelPrompt,
         model: prepared.model,
@@ -1530,19 +1635,27 @@ export function ImageEditBar({
       }
 
       rememberModel(chosenModel);
-      if (inPlace && attachedAt !== null) {
-        unattach(attachedAt);
+      const sessionId = reply.session_id;
+      const savedFile = reply.file;
+      const consumedPrimaryUrl = attachedUrl ?? (inPlace && attachedAt !== null ? (attached.pics[attachedAt] ?? null) : null);
+      const consumedCompanionUrl = companion?.attachedUrl ?? null;
+
+      rebindImageStudioChatSession(sessionId);
+      onSent({ sessionId, file: savedFile });
+
+      if (inPlace) {
+        if (consumedPrimaryUrl) unattachPictureUrl(consumedPrimaryUrl);
+        else if (attachedAt !== null && attachedAt >= 0 && attachedAt < attached.pics.length) unattach(attachedAt);
         if (chatAsk.current?.value.trim()) setAsk("");
+      }
+      if (consumedCompanionUrl) {
+        unattachPictureUrl(consumedCompanionUrl);
       }
       if (mountedRef.current) {
         setWholeNote("");
         setHistory(EMPTY_HIGHLIGHTS);
         updateFlight(null);
       }
-
-      const sessionId = reply.session_id;
-      rebindImageStudioChatSession(sessionId);
-      onSent();
 
       if (wasNewChat || S.session !== sessionId) {
         S.session = sessionId;
@@ -1766,7 +1879,9 @@ export function ImageEditBar({
         type="text"
         className="cc-iedit-input"
         aria-label="Describe image modification"
-        placeholder="Click or drag on the picture to mark a box, or describe a whole-image change…"
+        placeholder={companion
+          ? "Mark a box or describe how to edit Image 1 (you can reference Image 2)…"
+          : "Click or drag on the picture to mark a box, or describe a whole-image change…"}
         value={wholeNote}
         disabled={applying}
         onChange={e => setWholeNote(e.currentTarget.value)}
@@ -1909,6 +2024,19 @@ export function ImageStudioHost() {
   return <ImageStudioView key={session.key} studio={session} minimized={minimized} />;
 }
 
+type StudioDropHover =
+  | { kind: "pair" }
+  | { kind: "single"; side: "replace" | "beside" };
+
+function draggedItemCount(dt: DataTransfer): number {
+  if (!dt.items) return dt.files?.length ?? 0;
+  let count = 0;
+  for (const item of dt.items) {
+    if (item.kind === "file") count++;
+  }
+  return count;
+}
+
 function ImageStudioView({
   studio,
   minimized,
@@ -1927,21 +2055,74 @@ function ImageStudioView({
   );
 
   const [comparing, setComparing] = useState(false);
+  const [sbsCompare, setSbsCompare] = useState(false);
+  const [dropHover, setDropHover] = useState<StudioDropHover | null>(null);
+  const [secondaryZoomPct, setSecondaryZoomPct] = useState(100);
   const [highlights, setHighlights] = useState<HighlightHistory>(EMPTY_HIGHLIGHTS);
   const [focusedRegionId, setFocusedRegionId] = useState<string | null>(null);
   const [flight, setFlight] = useState<EditFlightState | null>(null);
   const [justCompleted, setJustCompleted] = useState(false);
   const [paneView, setPaneView] = useState<View>(() => current().view);
-  const stageRef = useRef<HTMLDivElement>(null);
+  const primaryPaneRef = useRef<HTMLDivElement>(null);
+  const secondaryPaneRef = useRef<HTMLDivElement>(null);
+  const pickerInputRef = useRef<HTMLInputElement>(null);
   const prevKeyRef = useRef<string | null>(live.activeIteration?.key ?? null);
   const flightRef = useRef<EditFlightState | null>(null);
   flightRef.current = flight;
+
+  const companionPic = studio.companion?.picture ?? null;
+  const secondPic = companionPic ?? (sbsCompare && live.compareIteration ? live.compareIteration.viewerPic : null);
+  const sideBySide = secondPic !== null;
 
   useEffect(() => {
     setComparing(false);
     setHighlights(EMPTY_HIGHLIGHTS);
     setFocusedRegionId(null);
   }, [at, live.activeIteration?.key]);
+
+  useEffect(() => {
+    if (minimized) return;
+    return pushLayer(() => {
+      if (flightRef.current) flightRef.current.cancel();
+      else closeImageStudio();
+    });
+  }, [minimized]);
+
+  useEffect(() => {
+    if (minimized) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (flightRef.current || pictures.length <= 1) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target;
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && target.isContentEditable)) {
+        return;
+      }
+      if (event.key === "ArrowLeft" && at > 0) {
+        event.preventDefault();
+        live.selectIndex(at - 1);
+      } else if (event.key === "ArrowRight" && at < pictures.length - 1) {
+        event.preventDefault();
+        live.selectIndex(at + 1);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [minimized, pictures.length, at, live]);
+
+  useEffect(() => {
+    const host = secondaryPaneRef.current;
+    if (!host || !sideBySide) {
+      setSecondaryZoomPct(100);
+      return;
+    }
+    const syncZoom = () => {
+      const pct = Number(host.dataset.zoomPct || "100");
+      setSecondaryZoomPct(Number.isFinite(pct) && pct > 0 ? pct : 100);
+    };
+    syncZoom();
+    host.addEventListener("thingy:zoom", syncZoom);
+    return () => host.removeEventListener("thingy:zoom", syncZoom);
+  }, [sideBySide, secondPic]);
 
   useEffect(() => {
     const nextKey = live.activeIteration?.key ?? null;
@@ -1974,13 +2155,14 @@ function ImageStudioView({
     };
   }, []);
 
-  const shownPic = comparing && live.compareIteration ? live.compareIteration.viewerPic : picture;
+  const shownPic = !sideBySide && comparing && live.compareIteration ? live.compareIteration.viewerPic : picture;
   const name = pictureName(picture);
   const versionPart = live.activeIteration && (live.group?.iterations.length ?? 0) > 1
     ? `${live.activeIteration.badge} (${at + 1} of ${pictures.length})`
     : (live.activeIteration?.badge && live.activeIteration.model ? live.activeIteration.badge : (many ? `${at + 1} of ${pictures.length}` : ""));
   const about = [
     versionPart,
+    sideBySide && companionPic ? `Side by side with ${pictureName(companionPic)}` : "",
     picture.file ? [fileKind(picture.file), picture.file.size ? fileSize(picture.file.size) : ""].filter(Boolean).join(", ") : "",
   ].filter(Boolean).join(" · ");
   const keeps = Boolean(picture.file || picture.saves);
@@ -1988,6 +2170,114 @@ function ImageStudioView({
   const copy = () => { if (picture.file) void copyPic(picture.file); else void copyUrl(picture.url); };
   const upcomingBadge = nextVersionBadge(live.group);
   const elapsed = useFlightElapsed(flight?.startedAt ?? null);
+
+  const openPicContextMenu = (event: ReactMouseEvent, targetPic: ViewerPic, inChain: boolean) => {
+    if (MOBILE) return;
+    const items: MenuItem[] = [];
+    if (studio.attachedUrl === null || targetPic.file) {
+      items.push({
+        label: "Open in side panel",
+        on: () => {
+          if (inChain) openPictureInSidePanel(pictures, at, false);
+          else openPictureInSidePanel([targetPic], 0, false);
+        },
+      });
+    }
+    if (targetPic.file || targetPic.saves) {
+      items.push({
+        label: "Copy picture",
+        on: () => { if (targetPic.file) void copyPic(targetPic.file); else void copyUrl(targetPic.url); },
+      });
+      items.push({
+        label: "Save to Downloads",
+        on: () => { if (targetPic.file) void savePic(targetPic.file); else void saveUrl(targetPic.url, targetPic.name || "image"); },
+      });
+    }
+    if (items.length > 0) {
+      openMenu(event.nativeEvent, pictureName(targetPic), items);
+    }
+  };
+
+  const applyStudioFiles = async (files: Iterable<File>, mode: "auto" | "replace" | "beside") => {
+    const { images, error } = await readStudioImageFiles(files, 2);
+    if (error && images.length === 0) {
+      attachError(error);
+      return;
+    }
+    if (images.length >= 2) {
+      setComparing(false);
+      setSbsCompare(false);
+      setHighlights(EMPTY_HIGHLIGHTS);
+      replaceImageStudioPictures(
+        [{ url: images[0].url, saves: true, name: images[0].name }],
+        0,
+        { picture: { url: images[1].url, saves: true, name: images[1].name }, attachedUrl: null },
+      );
+      return;
+    }
+    if (images.length === 1) {
+      const picked: ViewerPic = { url: images[0].url, saves: true, name: images[0].name };
+      if (mode === "replace") {
+        setComparing(false);
+        setHighlights(EMPTY_HIGHLIGHTS);
+        replaceImageStudioPictures([picked], 0);
+      } else {
+        setComparing(false);
+        setSbsCompare(false);
+        setImageStudioCompanion({ picture: picked, attachedUrl: null });
+      }
+    }
+  };
+
+  const onStudioDragOver = (event: DragEvent<HTMLElement>) => {
+    const dt = event.dataTransfer;
+    if (!dt?.types.includes("Files") || flight !== null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dt.dropEffect = "copy";
+    const count = draggedItemCount(dt);
+    if (count >= 2) {
+      if (dropHover?.kind !== "pair") setDropHover({ kind: "pair" });
+      return;
+    }
+    const box = event.currentTarget.getBoundingClientRect();
+    const side: "replace" | "beside" = event.clientX < box.left + box.width * 0.42 ? "replace" : "beside";
+    if (dropHover?.kind !== "single" || dropHover.side !== side) {
+      setDropHover({ kind: "single", side });
+    }
+  };
+
+  const onStudioDragLeave = (event: DragEvent<HTMLElement>) => {
+    event.stopPropagation();
+    const into = event.relatedTarget instanceof Node ? event.relatedTarget : null;
+    if (!into || !event.currentTarget.contains(into)) {
+      setDropHover(null);
+    }
+  };
+
+  const onStudioDrop = (event: DragEvent<HTMLElement>) => {
+    const dt = event.dataTransfer;
+    const hover = dropHover;
+    setDropHover(null);
+    if (!dt?.files.length || flight !== null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const mode = hover?.kind === "single" ? hover.side : "auto";
+    void applyStudioFiles(dt.files, mode);
+  };
+
+  const onToggleSideBySide = () => {
+    if (companionPic) {
+      setImageStudioCompanion(null);
+      return;
+    }
+    if (live.compareIteration) {
+      setComparing(false);
+      setSbsCompare(on => !on);
+      return;
+    }
+    pickerInputRef.current?.click();
+  };
 
   const syntheticGroup: IterationGroup | null = live.group ?? (flight ? {
     rootKey: "draft",
@@ -2009,6 +2299,10 @@ function ImageStudioView({
     }],
   } : null);
   const showStrip = (hasIterations || flight !== null) && syntheticGroup !== null;
+  const primaryLabel = live.activeIteration?.badge ?? name;
+  const secondaryLabel = companionPic
+    ? `Image 2 · ${pictureName(companionPic)}`
+    : (live.compareIteration ? `Compare · ${live.compareIteration.badge}` : "Second image");
 
   return <>
     {minimized && (paneView === "chat" || flight !== null) && <div
@@ -2058,7 +2352,25 @@ function ImageStudioView({
       className="cc-studio"
       aria-label={`Image editor: ${name}`}
       hidden={minimized}
+      onDragOver={onStudioDragOver}
+      onDragLeave={onStudioDragLeave}
+      onDrop={onStudioDrop}
     >
+      <input
+        ref={pickerInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        hidden
+        aria-hidden="true"
+        tabIndex={-1}
+        onChange={event => {
+          const files = event.currentTarget.files ? [...event.currentTarget.files] : [];
+          event.currentTarget.value = "";
+          if (files.length > 0) void applyStudioFiles(files, "beside");
+        }}
+      />
+
       <header className="cc-studio-head">
         <button
           type="button"
@@ -2073,6 +2385,15 @@ function ImageStudioView({
           {about && <small>{about}</small>}
         </div>
         <div className="cc-studio-acts">
+          <button
+            type="button"
+            className="dbtn"
+            data-studio="sbs-toggle"
+            aria-pressed={sideBySide}
+            disabled={flight !== null}
+            title="View two images side by side (or drag and drop 2 images onto Image Studio)"
+            onClick={onToggleSideBySide}
+          ><SideBySideIcon /><span>Side by side</span></button>
           {keeps && <>
             <button type="button" className="dbtn" onClick={copy}><Icon name="copy" size={14} /><span>Copy</span></button>
             <button type="button" className="dbtn" onClick={save}><Icon name="save" size={14} /><span>Save</span></button>
@@ -2087,33 +2408,143 @@ function ImageStudioView({
             className="dbtn"
             data-studio="close"
             aria-label="Close image editor"
+            title="Close (Esc)"
             onClick={closeImageStudio}
           >Close</button>}
         </div>
       </header>
 
-      <div ref={stageRef} className="cc-studio-stage">
-        <div className="cc-studio-picture">
-          <ViewerImage
-            key={comparing && live.compareIteration ? `cmp:${live.compareIteration.key}` : `${at}:${live.activeIteration?.key ?? ""}`}
-            picture={shownPic}
-          />
-          {comparing && live.compareIteration && <span className="cc-cmp-pill" role="status">{`Comparing: ${live.compareIteration.badge}`}</span>}
+      <div className={`cc-studio-stage${sideBySide ? " sbs" : ""}`}>
+        <div
+          ref={primaryPaneRef}
+          className="cc-studio-pane primary"
+          data-studio-pane="primary"
+          onContextMenu={event => openPicContextMenu(event, picture, true)}
+        >
+          <div className="cc-studio-picture">
+            <ViewerImage
+              key={!sideBySide && comparing && live.compareIteration ? `cmp:${live.compareIteration.key}` : `${at}:${live.activeIteration?.key ?? picture.file?.id ?? picture.url}`}
+              picture={shownPic}
+            />
+            {!sideBySide && comparing && live.compareIteration && <span className="cc-cmp-pill" role="status">{`Comparing: ${live.compareIteration.badge}`}</span>}
+          </div>
+          {sideBySide && <span className="cc-studio-pane-tag" aria-hidden="true">{`Editing · ${primaryLabel}`}</span>}
+          {(sideBySide || !comparing) && <ImageHighlightOverlay
+            container={primaryPaneRef}
+            history={highlights}
+            setHistory={setHighlights}
+            onFocusRegion={setFocusedRegionId}
+            flight={flight}
+            justCompleted={justCompleted}
+            handleEscape={false}
+            onClose={closeImageStudio}
+          />}
+          {!hasIterations && many && !flight && <>
+            {at > 0 && <button
+              type="button"
+              className="cc-studio-nav prev"
+              aria-label="Previous picture"
+              onClick={() => live.selectIndex(at - 1)}
+            ><BackArrowIcon /></button>}
+            {at < pictures.length - 1 && <button
+              type="button"
+              className="cc-studio-nav next"
+              aria-label="Next picture"
+              onClick={() => live.selectIndex(at + 1)}
+            ><NextArrowIcon /></button>}
+          </>}
         </div>
-        {!comparing && <ImageHighlightOverlay
-          container={stageRef}
-          history={highlights}
-          setHistory={setHighlights}
-          onFocusRegion={setFocusedRegionId}
-          flight={flight}
-          justCompleted={justCompleted}
-          onClose={closeImageStudio}
-        />}
+
+        {sideBySide && secondPic && <div
+          ref={secondaryPaneRef}
+          className="cc-studio-pane secondary"
+          data-studio-pane="secondary"
+          aria-label="Side-by-side reference image"
+          onContextMenu={event => openPicContextMenu(event, secondPic, false)}
+        >
+          <div className="cc-studio-pane-bar">
+            <span className="cc-studio-pane-name" title={secondaryLabel}>{secondaryLabel}</span>
+            <div className="cc-studio-pane-acts">
+              {companionPic && <button
+                type="button"
+                className="dbtn"
+                data-studio="swap-sbs"
+                disabled={flight !== null}
+                aria-label="Swap left and right images"
+                title="Swap left and right images to edit the other picture"
+                onClick={() => {
+                  setHighlights(EMPTY_HIGHLIGHTS);
+                  swapImageStudioCompanion(picture, studio.attachedUrl);
+                }}
+              >Swap</button>}
+              <button
+                type="button"
+                className="dbtn"
+                data-studio="pick-sbs"
+                disabled={flight !== null}
+                aria-label="Choose second image"
+                title="Pick another image from disk"
+                onClick={() => pickerInputRef.current?.click()}
+              >+ Image</button>
+              <button
+                type="button"
+                className="dbtn"
+                data-studio="close-sbs"
+                aria-label="Close side-by-side image"
+                title="Close side-by-side view"
+                onClick={() => {
+                  if (companionPic) setImageStudioCompanion(null);
+                  else setSbsCompare(false);
+                }}
+              >×</button>
+            </div>
+          </div>
+          <div className="cc-studio-picture">
+            <ViewerImage
+              key={`sbs:${secondPic.file?.id ?? secondPic.url}`}
+              picture={secondPic}
+            />
+          </div>
+          {secondaryZoomPct > 100 && <button
+            type="button"
+            className="cc-iedit-zoom"
+            aria-label={`Reset reference zoom from ${secondaryZoomPct}%`}
+            onClick={() => secondaryPaneRef.current?.dispatchEvent(new CustomEvent("thingy:zoom-reset"))}
+          >{`${secondaryZoomPct}% · Reset`}</button>}
+        </div>}
+
+        {dropHover && <div className="cc-studio-drop" data-studio-drop={dropHover.kind}>
+          {dropHover.kind === "pair" ? <div className="cc-studio-drop-zone active">
+            <SideBySideIcon />
+            <strong>View 2 images side by side</strong>
+            <span>Left image opens for editing · right image sits beside it for comparison or reference</span>
+          </div> : <>
+            <div
+              className={`cc-studio-drop-zone${dropHover.side === "replace" ? " active" : ""}`}
+              data-studio-drop-side="replace"
+            >
+              <Icon name="image" size={20} />
+              <strong>Replace main image</strong>
+              <span>Edit the dropped image on the main stage</span>
+            </div>
+            <div
+              className={`cc-studio-drop-zone${dropHover.side === "beside" ? " active" : ""}`}
+              data-studio-drop-side="beside"
+            >
+              <SideBySideIcon />
+              <strong>Open side by side</strong>
+              <span>Place beside the current image to compare or reference</span>
+            </div>
+          </>}
+        </div>}
       </div>
 
       <ImageEditBar
         attachedAt={studio.attachedAt}
-        container={stageRef}
+        attachedUrl={studio.attachedUrl}
+        companion={studio.companion}
+        companionContainer={secondaryPaneRef}
+        container={primaryPaneRef}
         picture={picture}
         iteration={live.activeIteration}
         nextBadge={upcomingBadge}
@@ -2121,10 +2552,10 @@ function ImageStudioView({
         setHistory={setHighlights}
         focusedRegionId={focusedRegionId}
         onFlightChange={setFlight}
-        onSent={() => {
+        onSent={({ sessionId, file }) => {
           setComparing(false);
-          if (studio.attachedAt !== null) closeImageStudio();
-          else live.markWaitingForNext();
+          promoteImageStudioToFile(sessionId, file);
+          live.selectFileId(file.id);
         }}
       />
 
@@ -2132,7 +2563,10 @@ function ImageStudioView({
         group={syntheticGroup}
         at={live.group ? at : 0}
         comparing={comparing}
-        setComparing={setComparing}
+        setComparing={on => {
+          if (on && sbsCompare) setSbsCompare(false);
+          setComparing(on);
+        }}
         compareTarget={live.compareIteration}
         flight={flight}
         onSelect={index => {
@@ -2168,6 +2602,19 @@ function StudioMiniThumb({ picture }: { picture: ViewerPic }) {
 function BackArrowIcon() {
   return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M15 18l-6-6 6-6" />
+  </svg>;
+}
+
+function NextArrowIcon() {
+  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M9 18l6-6-6-6" />
+  </svg>;
+}
+
+function SideBySideIcon() {
+  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3" y="4" width="18" height="16" rx="2.5" />
+    <path d="M12 4v16" />
   </svg>;
 }
 

@@ -4,7 +4,8 @@ import { Viewer, ViewerNotice } from "./viewer-view.tsx";
 import { IMAGE_TYPES } from "./compose-text.ts";
 import { focusAsk, toWindow } from "./chat.ts";
 import { $, bar, PANE, S } from "../bar/core.ts";
-import { openPanel, openPanelElement, showCode } from "./panel.ts";
+import { openImageStudio } from "./image-edits-state.ts";
+import { closePanel, openPanel, openPanelElement, panelKind, showCode } from "./panel.ts";
 import { HELD_FILE, heldPreviewOf, previewOf } from "./panel-state.ts";
 import { isHeldFile } from "../share/held-files.ts";
 import { invoke } from "../ui/tauri.ts";
@@ -173,10 +174,16 @@ export function viewerKeys(e: KeyboardEvent, cmd: boolean) {
   else if (cmd && key === "q") invoke("quit");
 }
 
-/// Opens `file` directly in this window's side panel; false where there is no side panel.
+/// Opens `file` inline in Image Studio (for own pictures on desktop) or in this window's side panel.
 export function openPanelFile(file: SentFile, held: boolean): boolean {
   const picture = picMime(file);
-  if (picture !== null) return openPanel({ kind: "pictures", pictures: [{ file: { ...file, mime: picture } }], at: 0 });
+  if (picture !== null) {
+    if (!held && openImageStudio({ pictures: [{ file: { ...file, mime: picture } }], at: 0, chatSession: S.session })) {
+      if (panelKind.getState().kind === "pictures") closePanel();
+      return true;
+    }
+    return openPanel({ kind: "pictures", pictures: [{ file: { ...file, mime: picture } }], at: 0 });
+  }
   if (held) return openPanel({ kind: "file", file, preview: heldPreviewOf(file), quiet: false, held: true });
   const preview = previewOf(file);
   return preview !== null && openPanel({ kind: "file", file, preview, quiet: false, held: false });

@@ -1248,6 +1248,8 @@ export async function webInvoke<T = unknown>(
         name: optStrArg(args, "name"),
         mentions: Array.isArray(args.mentions) ? args.mentions : [],
         bot_id: optStrArg(args, "botId"),
+        reference_file_id: optStrArg(args, "referenceFileId"),
+        reference_image: optStrArg(args, "referenceImage"),
       });
       const resolvedId = raw.session_id instanceof Uint8Array
         ? uuidText(raw.session_id)

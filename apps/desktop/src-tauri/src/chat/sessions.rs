@@ -81,6 +81,8 @@ pub async fn edit_image(
     base_file_id: Option<String>,
     base_image: Option<DataImage>,
     guide_image: Option<DataImage>,
+    reference_file_id: Option<String>,
+    reference_image: Option<DataImage>,
     user_message: String,
     prompt: String,
     model: Option<String>,
@@ -97,6 +99,10 @@ pub async fn edit_image(
         None => None,
     };
     let guide_image = match guide_image {
+        Some(image) => image_uris(vec![image])?.into_iter().next(),
+        None => None,
+    };
+    let reference_image = match reference_image {
         Some(image) => image_uris(vec![image])?.into_iter().next(),
         None => None,
     };
@@ -117,6 +123,8 @@ pub async fn edit_image(
                 name,
                 mentions,
                 bot_id,
+                reference_file_id,
+                reference_image,
             },
             IMAGE_EDIT_TIMEOUT,
         )

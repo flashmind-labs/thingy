@@ -29,12 +29,12 @@ import { MemoryTags, Sources, type Source } from "./sources-view.tsx";
 import { AgentsCard, useArrival, WorkStepRow, WorkStepsRow } from "./step-rows.tsx";
 import { ChartView } from "./chart-view.tsx";
 import { AudioPlayer, VideoPlayer } from "./player.tsx";
-import { panelKind } from "./panel.ts";
+import { panelKind, openPanel } from "./panel.ts";
 import { isInteractivePage, pageTitle, playableAs } from "./panel-state.ts";
-import { fileKind, fileSize, GONE, GONE_PIC, loadPic, openFile, openViewer, pictures, savePic, saveSentFile, type PicRef, type ProductCard, type SentFile, type SentImage, type ViewerPic } from "./media.ts";
+import { copyPic, copyUrl, fileKind, fileSize, GONE, GONE_PIC, loadPic, openFile, openViewer, picMime, pictures, savePic, saveSentFile, saveUrl, type PicRef, type ProductCard, type SentFile, type SentImage, type ViewerPic } from "./media.ts";
 import { findIterationByKey, formatImageUsage, parseDisplayedImageEdit, parseGeneratedMeta, userPictureKey, type DisplayedEditItem } from "./image-edits-state.ts";
 import { cleanMediaDirectiveHtml } from "./model-state.ts";
-import { isTransientGuidePicture, openChatPicture, openPictureWithIterations, useIterationAnalysis, useIterationGroups } from "./image-edit-view.tsx";
+import { isTransientGuidePicture, openChatPicture, openChatPictureInSidePanel, openPictureInSidePanel, openPictureWithIterations, useIterationAnalysis, useIterationGroups } from "./image-edit-view.tsx";
 import { turnState } from "./turn-state.ts";
 import { VOICE_ICON } from "../bar/live.ts";
 import { windowHooks } from "../bar/core.ts";
@@ -258,6 +258,13 @@ function EditSourceThumb({ fileId, fallbackName }: { fileId: string; fallbackNam
     onClick={event => {
       event.stopPropagation();
       openChatPicture(fileId, false);
+    }}
+    onContextMenu={event => {
+      if (MOBILE) return;
+      openMenu(event.nativeEvent, fallbackName || "Picture", [
+        { label: "Open", on: () => openChatPicture(fileId, false) },
+        { label: "Open in side panel", on: () => openChatPictureInSidePanel(fileId) },
+      ]);
     }}
   >
     {src ? <img src={src} alt="" /> : <span className="dedit-source-ph" />}
@@ -724,13 +731,31 @@ function ReplyPicture({ image, images, index }: { image: SentImage; images: read
     else if (file && hit) openChatPicture(file.id, false);
     else openPictureWithIterations(images, index, false, true);
   };
+  const openSide = () => {
+    if (held) openViewer([image], 0);
+    else if (file && hit) openChatPictureInSidePanel(file.id);
+    else openPictureInSidePanel(images, index, true);
+  };
   const edit = () => {
     if (file && hit) openChatPicture(file.id, true);
     else openPictureWithIterations(images, index, true, true);
   };
   const displayedSrc = holdingCompare && compareSrc ? compareSrc : src;
 
-  return <span className={`drpic${waiting ? " wait" : ""}`}>
+  return <span
+    className={`drpic${waiting ? " wait" : ""}`}
+    onContextMenu={event => {
+      if (MOBILE || held) return;
+      openMenu(event.nativeEvent, name || image.caption || "Picture", [
+        { label: "Open", on: open },
+        { label: "Open in side panel", on: openSide },
+        ...(file ? [
+          { label: "Copy picture", on: () => void copyPic(file) },
+          { label: "Save to Downloads", on: () => void savePic(file) },
+        ] : []),
+      ]);
+    }}
+  >
     <button className="pic" aria-label={image.caption || name || "Picture"} onClick={open}>{displayedSrc && <img alt="" src={displayedSrc} referrerPolicy={held ? "no-referrer" : undefined} onLoad={() => setWaiting(false)} onError={() => setGone(true)} />}</button>
     {usage && <span className="drpic-usage" title={usage.title}>{[usage.tokensText, usage.costText].filter(Boolean).join(" · ")}</span>}
     {!held && compareIteration && activeIteration ? <button
@@ -807,11 +832,20 @@ function DocumentCard({ file, held }: { file: SentFile; held: boolean }) {
     setStatus({ kind: "busy" });
     void openFile(file, held).then(() => setStatus({ kind: "idle" }), e => setStatus({ kind: "error", message: e instanceof Error ? e.message : String(e) })).finally(() => { busy.current = false; });
   };
-  const card = <button className={`dfile${gone ? " gone" : ""}`} onClick={open}><span className="ic" dangerouslySetInnerHTML={{ __html: ICON.doc }} /><span className="dcol"><span className="nm">{file.name}</span><span className="sz">{text}</span></span>{!gone && <span className="go">{status.kind === "busy" ? <span className="dspin" /> : <span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: ICON.chev }} />}</span>}</button>;
+  const pictureMime = !held ? picMime(file) : null;
+  const onFileMenu = (event: React.MouseEvent) => {
+    if (MOBILE || held || gone || !pictureMime) return;
+    openMenu(event.nativeEvent, file.name, [
+      { label: "Open", on: open },
+      { label: "Open in side panel", on: () => openPanel({ kind: "pictures", pictures: [{ file: { ...file, mime: pictureMime } }], at: 0 }) },
+      { label: "Save to Downloads", on: () => void saveSentFile(file) },
+    ]);
+  };
+  const card = <button className={`dfile${gone ? " gone" : ""}`} onClick={open} onContextMenu={onFileMenu}><span className="ic" dangerouslySetInnerHTML={{ __html: ICON.doc }} /><span className="dcol"><span className="nm">{file.name}</span><span className="sz">{text}</span></span>{!gone && <span className="go">{status.kind === "busy" ? <span className="dspin" /> : <span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: ICON.chev }} />}</span>}</button>;
   if (gone) return card;
-  return <span className="dfilerow">{card}<button className="dfsave" aria-label={`Save ${file.name}`} title="Save to Downloads" onClick={() => void saveSentFile(file)} dangerouslySetInnerHTML={{ __html: ICON.save }} /></span>;
+  return <span className="dfilerow" onContextMenu={onFileMenu}>{card}<button className="dfsave" aria-label={`Save ${file.name}`} title="Save to Downloads" onClick={() => void saveSentFile(file)} dangerouslySetInnerHTML={{ __html: ICON.save }} /></span>;
 }
-function Picture({ image, versionCount, open, edit }: { image: PicRef; versionCount: number; open: () => void; edit: () => void }) {
+function Picture({ image, versionCount, open, openSide, edit }: { image: PicRef; versionCount: number; open: () => void; openSide: () => void; edit: () => void }) {
   const id = "id" in image ? image.id : null;
   const mime = "id" in image ? image.mime : null;
   const cached = "url" in image ? image.url : pictures.get(image.id);
@@ -823,7 +857,30 @@ function Picture({ image, versionCount, open, edit }: { image: PicRef; versionCo
     return () => { active = false; };
   }, [id, mime]);
   if (typeof loaded === "string") {
-    return <span className="dpicwrap">
+    return <span
+      className="dpicwrap"
+      onContextMenu={event => {
+        if (MOBILE) return;
+        openMenu(event.nativeEvent, "Picture", [
+          { label: "Open", on: open },
+          { label: "Open in side panel", on: openSide },
+          {
+            label: "Copy picture",
+            on: () => {
+              if (id !== null && mime !== null) void copyPic({ id, name: "picture", mime });
+              else void copyUrl(loaded);
+            },
+          },
+          {
+            label: "Save to Downloads",
+            on: () => {
+              if (id !== null && mime !== null) void savePic({ id, name: "picture", mime });
+              else void saveUrl(loaded, "picture");
+            },
+          },
+        ]);
+      }}
+    >
       <button className="dpicbtn" aria-label="Open picture" onClick={open}><img className="dpic" src={loaded} alt="" /></button>
       {versionCount > 1 && <button type="button" className="iter-badge" aria-label={`${versionCount} versions`} title="Open stored versions" onClick={open}>{`${versionCount} versions`}</button>}
       <button type="button" className="edit edit-cta" aria-label="Edit picture" title="Edit image" onClick={edit}><Icon name="edit" size={11} /><span>Edit</span></button>
@@ -840,7 +897,7 @@ const PromptPictures = memo(function PromptPictures({ images, turnIndex, promptT
 
   if (visible.length === 0) return null;
 
-  const open = (place: number, editing: boolean) => {
+  const collectShown = () => {
     const shown: { viewerPic: ViewerPic; place: number }[] = [];
     for (const item of visible) {
       const image = item.image;
@@ -850,16 +907,26 @@ const PromptPictures = memo(function PromptPictures({ images, turnIndex, promptT
         shown.push({ viewerPic: { file: { id: image.id, name: `picture-${item.place}`, mime: image.mime } }, place: item.place });
       }
     }
+    return shown;
+  };
 
+  const open = (place: number, editing: boolean) => {
+    const shown = collectShown();
     const index = shown.findIndex(pic => pic.place === place);
     if (index >= 0) openPictureWithIterations(shown.map(pic => pic.viewerPic), index, editing, true);
+  };
+
+  const openSide = (place: number) => {
+    const shown = collectShown();
+    const index = shown.findIndex(pic => pic.place === place);
+    if (index >= 0) openPictureInSidePanel(shown.map(pic => pic.viewerPic), index, true);
   };
 
   return <div className="dpics">{visible.map(({ image, place }) => {
     const fileId = "id" in image ? image.id : null;
     const hit = findIterationByKey(groups, userPictureKey(fileId, turnIndex, place));
     const versionCount = hit ? hit.group.iterations.length : 0;
-    return <Picture key={place} image={image} versionCount={versionCount} open={() => open(place, false)} edit={() => open(place, true)} />;
+    return <Picture key={place} image={image} versionCount={versionCount} open={() => open(place, false)} openSide={() => openSide(place)} edit={() => open(place, true)} />;
   })}</div>;
 });
 const FileChip = memo(function FileChip({ file }: { file: AskFile }) {

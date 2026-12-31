@@ -16,7 +16,7 @@ export function usePinchZoom() {
   useLayoutEffect(() => {
     const img = image.current;
     if (!img) return;
-    const host = img.closest<HTMLElement>(".cc-studio-stage, .cc-beside-body, .vi, .ph-stage") ?? img.parentElement ?? img;
+    const host = img.closest<HTMLElement>(".cc-studio-pane, .cc-studio-stage, .cc-beside-body, .vi, .ph-stage") ?? img.parentElement ?? img;
     const touches: Touches = new Map();
     let view: ImageView = { scale: 1, x: 0, y: 0, fit: true };
     let panDrag: { pointer: number; x: number; y: number } | null = null;

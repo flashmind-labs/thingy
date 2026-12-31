@@ -174,6 +174,18 @@ impl App {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
+        let reference_file_id = req
+            .reference_file_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let reference_image = req
+            .reference_image
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
 
         let mut sent_uris = Vec::new();
         let mut user_images = Vec::new();
@@ -185,6 +197,17 @@ impl App {
         if let Some(guide) = guide_image {
             sent_uris.push(guide);
         }
+        let (reference_sent_place, reference_user_place) = if reference_file_id.is_none() {
+            if let Some(reference) = reference_image {
+                sent_uris.push(reference.clone());
+                user_images.push(reference);
+                (Some(sent_uris.len()), Some(user_images.len()))
+            } else {
+                (None, None)
+            }
+        } else {
+            (None, None)
+        };
 
         let sent = SentPictures::default();
         sent.sent(&sent_uris);
@@ -211,6 +234,9 @@ impl App {
             DirectImageEdit {
                 base_file_id,
                 guide_attached,
+                reference_file_id,
+                reference_sent_place,
+                reference_user_place,
                 prompt: req.prompt,
                 model: req.model,
                 size: req.size,

@@ -1013,6 +1013,8 @@ export interface PreparedEditInput {
   readonly resolution: EditResolution | null;
   readonly crop: boolean;
   readonly mentionTag: string | null;
+  readonly referenceMentionTag?: string | null;
+  readonly hasReference?: boolean;
   readonly overallNote: string;
   readonly history: HighlightHistory;
   readonly model: string | null;
@@ -1135,9 +1137,14 @@ export function prepareDirectImageEdit(input: PreparedEditInput): PreparedDirect
     ? (chosenModel?.startsWith("openai:") ? "1024x1024" : input.resolution)
     : null;
 
+  const hasReference = input.hasReference === true;
   const userLines: string[] = [];
-  if (input.mentionTag) {
+  if (input.mentionTag && input.referenceMentionTag) {
+    userLines.push(`Edit ${input.mentionTag} with ${input.referenceMentionTag}`);
+  } else if (input.mentionTag) {
     userLines.push(`Edit ${input.mentionTag}`);
+  } else if (input.referenceMentionTag) {
+    userLines.push(`Edit with ${input.referenceMentionTag}`);
   }
   if (!hasGuide && overall) {
     userLines.push(overall);
@@ -1163,11 +1170,15 @@ export function prepareDirectImageEdit(input: PreparedEditInput): PreparedDirect
 
   const modelPrompt = hasGuide
     ? [
-        "Use image 1 as the clean base image and image 2 only as a visual location guide showing colored boxes or highlights. Do not copy or draw any colored boxes, outlines, or highlights from image 2 into the output.",
+        hasReference
+          ? "Use image 1 as the clean base image, image 2 only as a visual location guide showing colored boxes or highlights, and image 3 as the side-by-side reference image (when an instruction refers to image 2, the second image, or the right image as a visual source, take that visual reference from image 3). Do not copy or draw any colored boxes, outlines, or highlights from image 2 into the output."
+          : "Use image 1 as the clean base image and image 2 only as a visual location guide showing colored boxes or highlights. Do not copy or draw any colored boxes, outlines, or highlights from image 2 into the output.",
         ...promptSteps,
         "Keep everything outside the marked regions identical to image 1.",
       ].join("\n")
-    : `Edit image 1: ${overall}\nKeep all unrequested details, composition, and subjects identical to image 1.`;
+    : (hasReference
+      ? `Edit image 1 (using image 2 as the side-by-side reference image when relevant): ${overall}\nKeep all unrequested details, composition, and subjects identical to image 1.`
+      : `Edit image 1: ${overall}\nKeep all unrequested details, composition, and subjects identical to image 1.`);
 
   return {
     userMessage: userLines.join("\n"),
@@ -1199,7 +1210,7 @@ export function parseDisplayedImageEdit(promptText: string): readonly DisplayedE
 
   const isLegacyDirective = /(?:Use image 1|Edit image 1) \(the (?:first attached image|(?:clean )?@picture file_id)\)/i.test(trimmed);
   const rawLines = trimmed.split("\n").map(line => line.trim()).filter(Boolean);
-  const startsWithEditMention = rawLines.length >= 2 && /^Edit\s+@\S+$/i.test(rawLines[0]);
+  const startsWithEditMention = rawLines.length >= 2 && /^Edit(?:\s+with)?\s+@\S+(?:\s+with\s+@\S+)?$/i.test(rawLines[0]);
   const allMarkedLines = rawLines.length >= 1 && rawLines.every(line => {
     const hit = MARKED_EDIT_LINE_RE.exec(line);
     return hit !== null && matchRegionColorName(hit[1]) !== null;
@@ -1221,7 +1232,7 @@ export function parseDisplayedImageEdit(promptText: string): readonly DisplayedE
     const line = rawLine.trim();
     if (!line) continue;
 
-    if (/^Edit\s+@\S+$/i.test(line)) continue;
+    if (/^Edit(?:\s+with)?\s+@\S+(?:\s+with\s+@\S+)?$/i.test(line)) continue;
 
     const mentionOverall = isLegacyDirective ? /^@\S+\s+(.+)$/.exec(line) : null;
     if (mentionOverall) {
@@ -1265,6 +1276,11 @@ export function parseDisplayedImageEdit(promptText: string): readonly DisplayedE
 
 // ---------- Main conversation Image Studio store ----------
 
+export interface StudioCompanion {
+  readonly picture: ViewerPic;
+  readonly attachedUrl: string | null;
+}
+
 export interface ImageStudioSession {
   readonly key: number;
   readonly pictures: ViewerPic[];
@@ -1272,6 +1288,7 @@ export interface ImageStudioSession {
   readonly rootKey: string | null;
   readonly attachedAt: number | null;
   readonly attachedUrl: string | null;
+  readonly companion: StudioCompanion | null;
   readonly chatSession: string | null;
 }
 
@@ -1286,6 +1303,7 @@ export interface OpenImageStudioInput {
   readonly rootKey?: string | null;
   readonly attachedAt?: number | null;
   readonly attachedUrl?: string | null;
+  readonly companion?: StudioCompanion | null;
   readonly chatSession: string | null;
 }
 
@@ -1310,6 +1328,7 @@ export function openImageStudio(input: OpenImageStudioInput): boolean {
       rootKey: input.rootKey ?? null,
       attachedAt: input.attachedAt ?? null,
       attachedUrl: input.attachedUrl ?? null,
+      companion: input.companion ?? null,
       chatSession: input.chatSession,
     },
     minimized: false,
@@ -1342,6 +1361,82 @@ export function rebindImageStudioChatSession(chatSession: string | null): void {
     session: {
       ...current.session,
       chatSession,
+    },
+  });
+}
+
+/// Promotes the active Image Studio session in place (keeping `session.key` unchanged so the editor
+/// stays mounted) to a newly saved server file after an edit completes.
+export function promoteImageStudioToFile(chatSession: string | null, file: PicFile): void {
+  const current = imageStudio.getState();
+  if (!current.session) return;
+  const companion = current.session.companion
+    ? { picture: current.session.companion.picture, attachedUrl: null }
+    : null;
+  imageStudio.setState({
+    session: {
+      ...current.session,
+      pictures: [{ file }],
+      at: 0,
+      rootKey: null,
+      attachedAt: null,
+      attachedUrl: null,
+      companion,
+      chatSession,
+    },
+  });
+}
+
+export function setImageStudioCompanion(companion: StudioCompanion | null): void {
+  const current = imageStudio.getState();
+  if (!current.session) return;
+  imageStudio.setState({
+    session: {
+      ...current.session,
+      companion,
+    },
+  });
+}
+
+export function replaceImageStudioPictures(
+  pictures: ViewerPic[],
+  at = 0,
+  companion: StudioCompanion | null | undefined = undefined,
+): void {
+  const current = imageStudio.getState();
+  if (!current.session || pictures.length === 0) return;
+  imageStudio.setState({
+    session: {
+      ...current.session,
+      pictures: [...pictures],
+      at: Math.min(Math.max(0, at), pictures.length - 1),
+      rootKey: null,
+      attachedAt: null,
+      attachedUrl: null,
+      companion: companion === undefined ? current.session.companion : companion,
+    },
+  });
+}
+
+export function swapImageStudioCompanion(
+  currentPrimary: ViewerPic,
+  currentPrimaryAttachedUrl: string | null,
+): void {
+  const current = imageStudio.getState();
+  const companion = current.session?.companion;
+  if (!current.session || !companion) return;
+  imageStudio.setState({
+    session: {
+      ...current.session,
+      pictures: [companion.picture],
+      at: 0,
+      rootKey: null,
+      attachedAt: null,
+      attachedUrl: companion.attachedUrl,
+      companion: {
+        picture: currentPrimary,
+        attachedUrl: currentPrimaryAttachedUrl,
+      },
     },
   });
 }

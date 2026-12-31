@@ -11,7 +11,9 @@ import { bar, here, live, type LinkState, PANE, S } from "./core.ts";
 import { learnedHotkey, refreshHints } from "./hints.ts";
 import { refreshSession } from "../chat/history.ts";
 import { drawLink, renderRevoked } from "./link.ts";
+import { openImageStudio } from "../chat/image-edits-state.ts";
 import { openViewer } from "../chat/media.ts";
+import { closePanel, panelKind } from "../chat/panel.ts";
 import { forgetHeight } from "./size.ts";
 import { show } from "./views.ts";
 import { copyCode } from "../chat/turnrows.ts";
@@ -96,7 +98,12 @@ bar.addEventListener("click", e => {
   const img = t.closest<HTMLImageElement>(".dcoderen.agent img");
 
   if (img && !img.closest("a, .dprods, .drecs, .oui-block")) {
-    return openViewer([{ url: img.currentSrc || img.src, caption: img.alt }], 0);
+    const pic = { url: img.currentSrc || img.src, caption: img.alt };
+    if (img.referrerPolicy !== "no-referrer" && !img.closest(".turn.copied") && openImageStudio({ pictures: [pic], at: 0, chatSession: S.session })) {
+      if (panelKind.getState().kind === "pictures") closePanel();
+      return;
+    }
+    return openViewer([pic], 0);
   }
 
   const a = t.closest<HTMLAnchorElement>("a[href]");

@@ -624,6 +624,11 @@ test("self-contained image editor keeps New chat layout steady and supports mode
   });
   expect(editCall.editBoxes).toHaveLength(1);
   expect(String(editCall.prompt)).toContain("Lighten this spot");
+  // Image Studio stays open after the generation completes; pressing Escape closes it cleanly.
+  await expect(studio).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(studio).toHaveCount(0);
+
   const bubble = page.locator(".dcoderen.user .said").last();
   await expect(bubble).toContainText("Lighten this spot");
   await expect(bubble).not.toContainText("Blue box");
@@ -733,7 +738,10 @@ test("draft and saved 4006x5333 crop edits preserve the original bytes and align
   expect(guideCheck.borderRedDominance).toBeGreaterThan(100);
   expect(guideCheck.outsideNavyBlueDominance).toBeGreaterThan(40);
 
-  // 2) Saved 4006x5333 picture crop workflow from chat card.
+  // 2) Saved 4006x5333 picture crop workflow from chat card (Escape closes the persistent draft Studio first).
+  await expect(studio).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(studio).toHaveCount(0);
   await page.locator(".dpicwrap .edit-cta").first().click();
   await expect(studio).toBeVisible();
   await expect(studio.locator(".cc-iedit-help")).toContainText("4006 × 5333 px");
@@ -1327,5 +1335,237 @@ test("generated image card expands into Image Studio with in-progress spotlight,
   await expect(studio.locator(".cc-iters-usage")).toHaveText("2,400 tok · $0.042");
   await expect(studio.getByRole("tab")).toHaveCount(2);
   await expect(studio.locator(".cc-iters-cmp")).toHaveText("Compare v1");
+  expect(errors).toEqual([]);
+});
+
+test("inline chat overlay opens on click, Esc closes, right-click opens side panel, draft edits stay open, and 2-image drop runs side by side", async ({ page }) => {
+  const errors = pageErrors(page);
+  const imgA = makeIndexedPng(800, 600, { patch: { x0: 100, y0: 100, x1: 260, y1: 260 } });
+  const imgB = makeIndexedPng(600, 800, { patch: { x0: 200, y0: 300, x1: 380, y1: 520 } });
+  const imgAB64 = imgA.toString("base64");
+  const imgBB64 = imgB.toString("base64");
+  const imgAUri = `data:image/png;base64,${imgAB64}`;
+  const imgBUri = `data:image/png;base64,${imgBB64}`;
+
+  await openDesktop(page, {
+    ...responses,
+    list_sessions: [{ id: "chat-sbs", title: "Photos", pinned: false, updated_at: 10 }],
+    open_session: [
+      {
+        role: "user",
+        text: "Here is my photo",
+        at: 1,
+        images: [{ id: "orig-photo", mime: "image/png", width: 800, height: 600 }],
+        model: "",
+        thinking: "",
+      },
+      {
+        role: "assistant",
+        at: 2,
+        steps: [{
+          kind: "tool",
+          name: "image_gen",
+          label: "Made an image",
+          success: true,
+          route: null,
+          shown: null,
+          file: null,
+          images: [{
+            file: { id: "gen-photo-v1", name: "sunset-v1.png", mime: "image/png", size: 4200 },
+            caption: "Warm sunset",
+            generated: {
+              prompt: "Edit image 1: Warm sunset",
+              model: "google:gemini-nano-banana-3",
+              locked_pixels: false,
+              cost_usd: "0.039",
+              total_tokens: 1900,
+              sources: [{ file_id: "orig-photo" }],
+            },
+          }],
+          products: null,
+          cards: null,
+          chart: null,
+          agent: null,
+          output: "",
+          arguments: null,
+        }],
+        replies: [],
+        model: "google:gemini-nano-banana-3",
+      },
+    ],
+  }, "full");
+
+  await page.evaluate(({ imgAUri, imgBUri }) => {
+    const baseInvoke = window.__TAURI__.core.invoke;
+    let draftTurns: unknown[] | null = null;
+    window.__TAURI__.core.invoke = async <T = unknown>(called: string, args?: Record<string, unknown>): Promise<T> => {
+      if (called === "picture") {
+        const id = String(args?.id ?? "");
+        return (id === "gen-photo-v1" || id === "draft-v1" ? imgBUri : imgAUri) as T;
+      }
+      if (called === "edit_image") {
+        await baseInvoke(called, args);
+        const sessionId = String(args?.session ?? "chat-draft");
+        draftTurns = [
+          {
+            role: "user",
+            text: String(args?.userMessage ?? ""),
+            at: 10,
+            images: [
+              ...(args?.baseImage ? [{ id: "draft-orig", mime: "image/png", width: 800, height: 600 }] : []),
+              ...(args?.referenceImage ? [{ id: "draft-ref", mime: "image/png", width: 600, height: 800 }] : []),
+            ],
+            model: "",
+            thinking: "",
+          },
+          {
+            role: "assistant",
+            at: 11,
+            steps: [{
+              kind: "tool",
+              name: "image_gen",
+              label: "Made an image",
+              success: true,
+              route: null,
+              shown: null,
+              file: null,
+              images: [{
+                file: { id: "draft-v1", name: "merged-sbs.png", mime: "image/png", size: 5100 },
+                caption: "",
+                generated: {
+                  prompt: String(args?.prompt ?? ""),
+                  model: "google:gemini-nano-banana-3",
+                  locked_pixels: false,
+                  cost_usd: "0.041",
+                  total_tokens: 2150,
+                  sources: [{ file_id: args?.baseFileId ?? "draft-orig" }],
+                },
+              }],
+              products: null,
+              cards: null,
+              chart: null,
+              agent: null,
+              output: "",
+              arguments: null,
+            }],
+            replies: [],
+            model: "google:gemini-nano-banana-3",
+          },
+        ];
+        return {
+          session_id: sessionId,
+          file: { id: "draft-v1", name: "merged-sbs.png", mime: "image/png", size: 5100 },
+          model: "google:gemini-nano-banana-3",
+          cost_usd: "0.041",
+          total_tokens: 2150,
+          failure: null,
+        } as T;
+      }
+      if (called === "open_session" && args?.id !== "chat-sbs" && draftTurns) {
+        return draftTurns as T;
+      }
+      return baseInvoke<T>(called, args);
+    };
+    window.__navigation.open({ chat: { session: "chat-sbs" } });
+  }, { imgAUri, imgBUri });
+
+  const studio = page.locator("#image-studio");
+  const sidePanel = page.locator("#side-panel");
+
+  // 1) Clicking a chat picture opens the inline Image Studio overlay (not #side-panel), and Escape closes it immediately.
+  await page.locator(".drpic .pic").first().click();
+  await expect(studio).toBeVisible();
+  await expect(sidePanel).toHaveCount(0);
+  await expect(studio.getByRole("tab")).toHaveCount(2);
+
+  // Even when a box mark exists on stage, Escape in inline Image Studio closes the overlay directly.
+  const canvas = studio.getByLabel("Highlight canvas");
+  const cbox = await canvas.boundingBox();
+  if (!cbox) throw new Error("Missing canvas box");
+  await page.mouse.click(cbox.x + cbox.width * 0.5, cbox.y + cbox.height * 0.5);
+  await expect(studio.locator(".cc-iedit-region")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(studio).toHaveCount(0);
+
+  // 2) Right-clicking a chat picture offers "Open in side panel" and opens #side-panel instead of #image-studio.
+  await page.locator(".drpic").first().click({ button: "right" });
+  const openInSide = page.getByRole("menuitem", { name: "Open in side panel" });
+  await expect(openInSide).toBeVisible();
+  await openInSide.click();
+  await expect(sidePanel).toBeVisible();
+  await expect(sidePanel.locator(".cc-beside-pictures")).toBeVisible();
+  await expect(studio).toHaveCount(0);
+  await sidePanel.getByRole("button", { name: "Close" }).click();
+  await expect(sidePanel).toHaveCount(0);
+
+  // 3) Dropping 2 images onto "Edit directly" in a new chat opens both side by side in Image Studio,
+  // supports swapping left/right and independent Cmd+scroll zoom, and stays open on v1 after editing.
+  await page.evaluate(() => window.__navigation.open({ chat: { session: null } }));
+  await expect(page.locator(".dwelcome > h1")).toBeVisible();
+
+  await page.evaluate(({ imgAB64, imgBB64 }) => {
+    const host = document.getElementById("bar")!;
+    const rect = host.getBoundingClientRect();
+    const dt = new DataTransfer();
+    const toBytes = (b64: string) => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+    dt.items.add(new File([toBytes(imgAB64)], "left-subject.png", { type: "image/png" }));
+    dt.items.add(new File([toBytes(imgBB64)], "right-style.png", { type: "image/png" }));
+    host.dispatchEvent(new DragEvent("drop", {
+      bubbles: true,
+      cancelable: true,
+      dataTransfer: dt,
+      clientX: rect.left + rect.width * 0.5,
+      clientY: rect.top + rect.height * 0.78,
+    }));
+  }, { imgAB64, imgBB64 });
+
+  await expect(studio).toBeVisible();
+  await expect(studio.locator(".cc-studio-stage.sbs")).toBeVisible();
+  await expect(studio.locator('[data-studio-pane="primary"]')).toBeVisible();
+  await expect(studio.locator('[data-studio-pane="secondary"]')).toContainText("right-style.png");
+  await expect(studio.locator(".cc-studio-head .cc-studio-title b")).toHaveText("left-subject.png");
+
+  // Swapping exchanges primary and secondary images.
+  await studio.locator('[data-studio="swap-sbs"]').click();
+  await expect(studio.locator(".cc-studio-head .cc-studio-title b")).toHaveText("right-style.png");
+  await expect(studio.locator('[data-studio-pane="secondary"]')).toContainText("left-subject.png");
+  await studio.locator('[data-studio="swap-sbs"]').click();
+  await expect(studio.locator(".cc-studio-head .cc-studio-title b")).toHaveText("left-subject.png");
+
+  // Independent Cmd+scroll zoom works on the right side-by-side pane without zooming the left pane.
+  await page.evaluate(() => {
+    const rightPane = document.querySelector<HTMLElement>('[data-studio-pane="secondary"]')!;
+    const box = rightPane.getBoundingClientRect();
+    rightPane.dispatchEvent(new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      metaKey: true,
+      deltaY: -120,
+      clientX: box.left + box.width * 0.5,
+      clientY: box.top + box.height * 0.5,
+    }));
+  });
+  await expect(studio.locator('[data-studio-pane="secondary"] .cc-iedit-zoom')).toBeVisible();
+  await expect(studio.locator('[data-studio-pane="primary"] .cc-iedit-zoom')).toHaveCount(0);
+
+  // Submitting an edit with a side-by-side reference sends referenceImage and keeps Image Studio open on v1!
+  await studio.locator(".cc-iedit-input").fill("Apply the color palette from image 2");
+  await studio.locator(".cc-iedit-input").press("Enter");
+
+  await expect.poll(async () => (await edits(page)).length).toBe(1);
+  const sbsEdit = (await edits(page))[0] as {
+    baseImage: string;
+    referenceImage: string;
+    prompt: string;
+  };
+  expect(sbsEdit.baseImage).toBe(imgAUri);
+  expect(sbsEdit.referenceImage).toBe(imgBUri);
+  expect(sbsEdit.prompt).toContain("side-by-side reference image");
+
+  // Studio remains open after generation completes, showing Original + v1 tabs and keeping the side-by-side pane!
+  await expect(studio).toBeVisible();
+  await expect(studio.locator(".cc-studio-stage.sbs")).toBeVisible();
+  await expect(studio.getByRole("tab")).toHaveCount(2);
+  await expect(studio.getByRole("tab", { name: /^v1\b/ })).toHaveAttribute("aria-selected", "true");
   expect(errors).toEqual([]);
 });

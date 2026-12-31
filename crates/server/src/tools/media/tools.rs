@@ -601,6 +601,9 @@ impl PostComposite {
 pub(crate) struct DirectImageEdit {
     pub(crate) base_file_id: Option<String>,
     pub(crate) guide_attached: bool,
+    pub(crate) reference_file_id: Option<String>,
+    pub(crate) reference_sent_place: Option<usize>,
+    pub(crate) reference_user_place: Option<usize>,
     pub(crate) prompt: String,
     pub(crate) model: Option<String>,
     pub(crate) size: Option<String>,
@@ -673,6 +676,17 @@ pub(crate) async fn run_direct_edit(
         }
     };
 
+    let reference_for_load = req
+        .reference_file_id
+        .as_ref()
+        .cloned()
+        .map(Picture::FileId)
+        .or_else(|| req.reference_sent_place.map(Picture::Attached));
+    let reference_for_args = req
+        .reference_file_id
+        .map(Picture::FileId)
+        .or_else(|| req.reference_user_place.map(Picture::Attached));
+
     let picked = media
         .services
         .pick(req.model.as_deref(), Making::Edit)
@@ -680,6 +694,10 @@ pub(crate) async fn run_direct_edit(
     let model_id = format!("{}:{}", picked.service.as_ref(), picked.model);
     let profile = ImageEditProfile::for_model(&picked.client.provider(), &picked.model);
     let loaded = media.load_all(&inputs).await?;
+    let reference_url = match &reference_for_load {
+        Some(pic) => Some(media.load(pic).await?),
+        None => None,
+    };
     let locked_pixels = !req.edit_boxes.is_empty();
     let images: Vec<String> = loaded.into_iter().map(|pic| pic.url).collect();
     let base_encoding = images
@@ -687,10 +705,14 @@ pub(crate) async fn run_direct_edit(
         .map(|url| crop::BaseEncoding::from_data_url(url))
         .unwrap_or_default();
 
+    let mut arg_images = vec![lineage_source.clone()];
+    if let Some(ref_pic) = reference_for_args {
+        arg_images.push(ref_pic);
+    }
     let mut tool_arguments = json!({
         "prompt": prompt,
         "model": model_id,
-        "images": [lineage_source],
+        "images": arg_images,
     });
     if let Some(size) = &req.size {
         tool_arguments["size"] = json!(size);
@@ -702,7 +724,7 @@ pub(crate) async fn run_direct_edit(
         tool_arguments["edit_boxes"] = json!(req.edit_boxes);
     }
 
-    let (images, post) = if req.crop_edit {
+    let (mut images, post) = if req.crop_edit {
         let model = crop::TileModel {
             provider: picked.client.provider(),
             model: picked.model.clone(),
@@ -729,6 +751,10 @@ pub(crate) async fn run_direct_edit(
     } else {
         (images, PostComposite::Normalize(base_encoding))
     };
+
+    if let Some(url) = reference_url {
+        images.push(url);
+    }
 
     let name = file_name(req.name.as_deref(), &prompt);
     let stream = picked.client.edit_image_with_options(

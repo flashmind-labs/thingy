@@ -71,6 +71,15 @@ export function unattach(i: number) {
   drawAttached();
 }
 
+/// Removes the first attached picture matching `url`, if still attached.
+export function unattachPictureUrl(url: string | null): boolean {
+  if (!url) return false;
+  const idx = attached.pics.indexOf(url);
+  if (idx < 0) return false;
+  unattach(idx);
+  return true;
+}
+
 /// Puts a queued prompt's pictures and files back before the attached ones.
 /// False when one message cannot carry them all: nothing changes then.
 export function reattach(prompt: QueuedPrompt) {
@@ -124,6 +133,105 @@ export function attachPicture(url: string): boolean {
   return true;
 }
 
+export interface DecodedImageFile {
+  readonly url: string;
+  readonly name: string;
+}
+
+async function decodeDroppedImageFile(
+  f: File,
+  usedChars: number,
+): Promise<{ kind: "picture"; image: DecodedImageFile } | { kind: "not-image" } | { kind: "rejected"; error: string }> {
+  const mime = f.type.split(";")[0].trim().toLowerCase();
+  const photoMime = mime === "image/jpg" ? "image/jpeg" : (ORIGINAL_PHOTO_TYPES.has(mime) ? mime : null);
+  const label = f.name || "That picture";
+
+  if (photoMime) {
+    const estimatedChars = `data:${photoMime};base64,`.length + Math.ceil(f.size / 3) * 4;
+    if (estimatedChars > MAX_TOTAL_PIC_CHARS) {
+      return { kind: "rejected", error: singlePicSizeError(label) };
+    }
+    if (usedChars + estimatedChars > MAX_TOTAL_PIC_CHARS) {
+      return { kind: "rejected", error: TOTAL_PICS_LIMIT_ERROR };
+    }
+
+    let width = 0;
+    let height = 0;
+    try {
+      const img = await createImageBitmap(f);
+      width = img.width;
+      height = img.height;
+      img.close();
+    } catch {
+      return { kind: "rejected", error: `${label} could not be read` };
+    }
+
+    if (width < 1 || height < 1) {
+      return { kind: "rejected", error: `${label} could not be read` };
+    }
+    if (width > MAX_PIC_SIDE || height > MAX_PIC_SIDE) {
+      return { kind: "rejected", error: `${label} is ${width} × ${height} px (max ${MAX_PIC_SIDE} px per side). Resize it first.` };
+    }
+    if (width * height > MAX_PIC_PIXELS) {
+      return { kind: "rejected", error: `${label} is ${width} × ${height} px (max 32 MP). Resize it first.` };
+    }
+
+    try {
+      const source = f.type === photoMime ? f : new Blob([f], { type: photoMime });
+      const url = await blobDataUrl(source);
+      if (url.length > MAX_TOTAL_PIC_CHARS) {
+        return { kind: "rejected", error: singlePicSizeError(label) };
+      }
+      if (usedChars + url.length > MAX_TOTAL_PIC_CHARS) {
+        return { kind: "rejected", error: TOTAL_PICS_LIMIT_ERROR };
+      }
+      return { kind: "picture", image: { url, name: f.name || "Image" } };
+    } catch {
+      return { kind: "rejected", error: `${label} could not be read` };
+    }
+  }
+
+  if (mime.startsWith("image/")) {
+    try {
+      const shrunk = await shrinkPic(f);
+      if (usedChars + shrunk.length > MAX_TOTAL_PIC_CHARS) {
+        return { kind: "rejected", error: TOTAL_PICS_LIMIT_ERROR };
+      }
+      return { kind: "picture", image: { url: shrunk, name: f.name || "Image" } };
+    } catch {
+      return { kind: "not-image" };
+    }
+  }
+
+  return { kind: "not-image" };
+}
+
+/// Reads up to `limit` dropped or picked image files for Image Studio without mutating `attached.pics`.
+export async function readStudioImageFiles(
+  files: Iterable<File>,
+  limit = 2,
+): Promise<{ images: DecodedImageFile[]; error: string | null }> {
+  const images: DecodedImageFile[] = [];
+  let usedChars = 0;
+  let error: string | null = null;
+
+  for (const file of files) {
+    if (images.length >= limit) break;
+    const outcome = await decodeDroppedImageFile(file, usedChars);
+    if (outcome.kind === "picture") {
+      images.push(outcome.image);
+      usedChars += outcome.image.url.length;
+    } else if (outcome.kind === "rejected") {
+      error = outcome.error;
+    }
+  }
+
+  if (images.length === 0 && error === null) {
+    error = "Drop a PNG, JPEG, or WebP picture.";
+  }
+  return { images, error };
+}
+
 /// Adds files from the picker, a paste or a drop: JPEG, PNG and WebP photos keep their original
 /// bytes within server limits; other decodable images shrink to `PIC_SIDE`; other files, or
 /// photos the browser cannot decode (such as HEIC), go as files.
@@ -133,67 +241,14 @@ export async function attach(files: Iterable<File>) {
 
   for (const f of all) {
     if (attachedCount() >= MAX_IMAGES) { attachError(`Up to ${MAX_IMAGES} attachments in one message`); break; }
-    const mime = f.type.split(";")[0].trim().toLowerCase();
-    const photoMime = mime === "image/jpg" ? "image/jpeg" : (ORIGINAL_PHOTO_TYPES.has(mime) ? mime : null);
-
-    if (photoMime) {
-      const label = f.name || "That picture";
-      const estimatedChars = `data:${photoMime};base64,`.length + Math.ceil(f.size / 3) * 4;
-      if (estimatedChars > MAX_TOTAL_PIC_CHARS) {
-        attachError(singlePicSizeError(label));
-        continue;
-      }
-
-      if (picsChars(attached.pics) + estimatedChars > MAX_TOTAL_PIC_CHARS) {
-        attachError(TOTAL_PICS_LIMIT_ERROR);
-        continue;
-      }
-
-      let width = 0;
-      let height = 0;
-      try {
-        const img = await createImageBitmap(f);
-        width = img.width;
-        height = img.height;
-        img.close();
-      } catch {
-        attachError(`${label} could not be read`);
-        continue;
-      }
-
-      if (width < 1 || height < 1) {
-        attachError(`${label} could not be read`);
-        continue;
-      }
-
-      if (width > MAX_PIC_SIDE || height > MAX_PIC_SIDE) {
-        attachError(`${label} is ${width} × ${height} px (max ${MAX_PIC_SIDE} px per side). Resize it first.`);
-        continue;
-      }
-
-      if (width * height > MAX_PIC_PIXELS) {
-        attachError(`${label} is ${width} × ${height} px (max 32 MP). Resize it first.`);
-        continue;
-      }
-
-      try {
-        const source = f.type === photoMime ? f : new Blob([f], { type: photoMime });
-        pushPicture(await blobDataUrl(source), label);
-      } catch {
-        attachError(`${label} could not be read`);
-      }
-
+    const decoded = await decodeDroppedImageFile(f, picsChars(attached.pics));
+    if (decoded.kind === "picture") {
+      pushPicture(decoded.image.url, f.name || "That picture");
       continue;
     }
-
-    if (mime.startsWith("image/")) {
-      let shrunk: string | null = null;
-      try { shrunk = await shrinkPic(f); } catch { /* sent as a file, such as a HEIC */ }
-
-      if (shrunk !== null) {
-        pushPicture(shrunk, f.name || "That picture");
-        continue;
-      }
+    if (decoded.kind === "rejected") {
+      attachError(decoded.error);
+      continue;
     }
 
     const used = attached.files.reduce((n, x) => n + x.size, 0);
@@ -352,7 +407,7 @@ function renderDropOverlay(state: DropOverlayState) {
     "div",
     { className: "ddrop ddrop-split", id: "ddrop" },
     zone("attach", "image", "Attach to chat", "Add to your message to ask questions or send with other files"),
-    zone("edit", "editFrame", "Edit directly", "Open the image editor to draw boxes, brush marks, or crop"),
+    zone("edit", "editFrame", "Edit directly", "Open Image Studio to mark regions, crop, or drop 2 images side by side"),
   );
 }
 
@@ -392,17 +447,32 @@ bar.addEventListener("drop", e => {
   if (S.view !== "chat" || !dt?.files.length) return;
 
   e.preventDefault();
+  const droppedNames = [...dt.files].map(f => f.name || "Attached image");
   const beforePics = attached.pics.length;
   void attach(dt.files).then(() => {
     if (editDirectly && attached.pics.length > beforePics) {
       const index = beforePics;
       const url = attached.pics[index];
+      const secondUrl = attached.pics[index + 1] ?? null;
       if (url) {
-        if (openImageStudio({ pictures: [{ url, name: "Attached image" }], at: 0, attachedAt: index, attachedUrl: url, chatSession: S.session })) {
+        const companion = secondUrl
+          ? {
+              picture: { url: secondUrl, saves: true, name: droppedNames[1] || "Second image" },
+              attachedUrl: secondUrl,
+            }
+          : null;
+        if (openImageStudio({
+          pictures: [{ url, saves: true, name: droppedNames[0] || "Attached image" }],
+          at: 0,
+          attachedAt: index,
+          attachedUrl: url,
+          companion,
+          chatSession: S.session,
+        })) {
           if (panelKind.getState().kind === "pictures") closePanel();
           return;
         }
-        if (openPanel({ kind: "pictures", pictures: [{ url, name: "Attached image" }], at: 0, editing: true, attachedAt: index, attachedUrl: url })) {
+        if (openPanel({ kind: "pictures", pictures: [{ url, name: droppedNames[0] || "Attached image" }], at: 0, editing: true, attachedAt: index, attachedUrl: url })) {
           return;
         }
       }
