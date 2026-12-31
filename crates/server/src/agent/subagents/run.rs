@@ -7,7 +7,7 @@ use super::{
 use crate::agent::metering::{ForJob, current_work};
 use flashmind::{
     core::{AgentHandle, AgentManager, AgentStatus, CancellationToken, SpawnBuilder},
-    types::{AgentEvent, ToolRegistry},
+    types::{AgentEvent, SessionId, ToolRegistry},
 };
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
@@ -124,7 +124,8 @@ impl Subagents {
             .llm
             .with_model(model.model.clone())
             .with_user(user)
-            .with_reasoning(model.thinking);
+            .with_reasoning(model.thinking)
+            .with_session_id(SessionId::new());
         llm.provider_preferences = routing;
         let task = match context {
             Some(context) => format!("{context}\n\n{task}"),

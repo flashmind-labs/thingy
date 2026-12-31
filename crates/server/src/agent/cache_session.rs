@@ -1,18 +1,20 @@
-//! One session per model for the whole server, so every chat's calls share the provider's prompt
-//! cache. OpenAI gets it as the prompt cache key.
+//! Derives a server-scoped provider cache session ID for each completion.
+//! Each chat and each spawned sub-agent keeps its own ID across steps and turns,
+//! while one-off background calls share an ID per job and agent.
 
-use super::forward::forward_llm;
-use flashmind::types::{
-    CompletionRequest, CompletionStream, LlmProvider, Model, ModelInfo, SessionId,
+use super::{
+    forward::forward_llm,
+    metering::{Work, current_work},
 };
+use flashmind::types::{CompletionRequest, CompletionStream, LlmProvider, ModelInfo, SessionId};
 use iroh::EndpointId;
 use std::sync::Arc;
 use uuid::Uuid;
 
-/// A provider that sends every completion with its model's session id.
+/// A provider that stamps each completion with a scoped cache session ID.
 pub struct SharedCacheSessions {
     inner: Arc<dyn LlmProvider>,
-    /// Namespace for the per-model ids, from the server's key.
+    /// Namespace for derived session IDs, from the server's key.
     server: Uuid,
 }
 
@@ -24,9 +26,40 @@ impl SharedCacheSessions {
         }
     }
 
-    /// The session every call to `model` on this server shares.
-    fn session(&self, model: &Model) -> SessionId {
-        Uuid::new_v5(&self.server, model.name().as_bytes()).into()
+    fn session(&self, request: &CompletionRequest, work: Work) -> SessionId {
+        let mut key = Vec::with_capacity(128);
+
+        if let Some(user) = &request.user {
+            key.extend_from_slice(user.as_bytes());
+        }
+
+        key.push(0);
+        key.extend_from_slice(request.model.name().as_bytes());
+        key.push(0);
+
+        match &request.session_id {
+            Some(conversation) => {
+                key.extend_from_slice(b"conversation");
+                key.push(0);
+                key.extend_from_slice(conversation.as_str().as_bytes());
+            }
+            None => {
+                key.extend_from_slice(b"work");
+                key.push(0);
+
+                if let Some(job) = work.job {
+                    key.extend_from_slice(Into::<&'static str>::into(job).as_bytes());
+                }
+
+                key.push(0);
+
+                if let Some(agent) = work.agent {
+                    key.extend_from_slice(Into::<&'static str>::into(agent).as_bytes());
+                }
+            }
+        }
+
+        Uuid::new_v5(&self.server, &key).into()
     }
 }
 
@@ -36,9 +69,9 @@ forward_llm!(SharedCacheSessions {
     }
 
     fn complete(&self, mut request: CompletionRequest) -> CompletionStream {
-        // Set here rather than by each caller, so it follows the model the
-        // request is finally sent with.
-        request.session_id = Some(self.session(&request.model));
+        // Set here rather than by each caller, so it follows the user and model
+        // the request is finally sent with.
+        request.session_id = Some(self.session(&request, current_work()));
         self.inner.complete(request)
     }
 });

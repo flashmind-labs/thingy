@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use flashmind::types::{
     AgentLlmConfig, CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider,
-    ReasoningLevel, Role, StreamEvent, TokenUsage,
+    ReasoningLevel, Role, SessionId, StreamEvent, TokenUsage,
 };
 use futures::StreamExt;
 use iroh::SecretKey;
@@ -16,10 +16,12 @@ use thingy_server::{
     account::credentials::CredentialKey,
     agent::{
         auth::chatgpt::{ChatGptTokens, StoredChatGptAuth},
+        cache_session::SharedCacheSessions,
         decision::DecisionTool,
         metering::Metered,
         models::ModelChoices,
         provider::MultiProvider,
+        routing::Routed,
     },
     api::http,
     app::{App, ConfigServiceKeys, ProviderAuthRuntime, ServerKeysRuntime, ServerTools},
@@ -45,10 +47,17 @@ const MODEL: &str = "openrouter:vendor/model";
 /// The prompt size the model reports with a tool call.
 const PROMPT_TOKENS: u32 = 50_000;
 
+#[derive(Clone, Debug)]
+struct RecordedCall {
+    user: String,
+    tools: Vec<String>,
+    session_id: Option<SessionId>,
+}
+
 /// The server's OpenRouter, noting who called it and with which tools.
 #[derive(Default)]
 struct OpenRouter {
-    calls: Mutex<Vec<(String, Vec<String>)>>,
+    calls: Mutex<Vec<RecordedCall>>,
     /// What `read_file` answered, by who asked.
     read: Mutex<Vec<(String, String)>>,
 }
@@ -56,13 +65,13 @@ struct OpenRouter {
 impl OpenRouter {
     fn calls_of(&self, user: &str) -> usize {
         let calls = self.calls.lock().unwrap();
-        calls.iter().filter(|(caller, _)| caller == user).count()
+        calls.iter().filter(|call| call.user == user).count()
     }
 
     /// Calls such as a compaction, which offer the model nothing to use.
     fn calls_without_tools(&self, user: &str) -> usize {
         let calls = self.calls.lock().unwrap();
-        let without = |(caller, tools): &&(String, Vec<String>)| caller == user && tools.is_empty();
+        let without = |call: &&RecordedCall| call.user == user && call.tools.is_empty();
         calls.iter().filter(without).count()
     }
 
@@ -72,9 +81,9 @@ impl OpenRouter {
         calls
             .iter()
             .rev()
-            .find(|(caller, tools)| caller == user && tools.iter().any(|name| name == "memory"))
+            .find(|call| call.user == user && call.tools.iter().any(|name| name == "memory"))
             .expect("a chat turn ran")
-            .1
+            .tools
             .iter()
             .any(|name| name == tool)
     }
@@ -91,10 +100,15 @@ impl LlmProvider for OpenRouter {
     fn complete(&self, request: CompletionRequest) -> CompletionStream {
         let tools = request.tools.iter().map(|tool| tool.name.to_string());
         let user = request.user.clone().expect("every call names its user");
-        self.calls
-            .lock()
-            .unwrap()
-            .push((user.clone(), tools.collect()));
+        self.calls.lock().unwrap().push(RecordedCall {
+            user: user.clone(),
+            tools: tools.collect(),
+            session_id: request.session_id.clone(),
+        });
+        let delegate = request
+            .messages
+            .iter()
+            .any(|message| message.role == Role::User && message.content == "delegate read");
         let check_markup = request.messages.iter().any(|message| {
             message.role == Role::User && message.content == "Edit with a mask and markup"
         });
@@ -103,6 +117,28 @@ impl LlmProvider for OpenRouter {
             (message.role == Role::User).then(|| path.to_owned())
         });
         let answer = request.messages.iter().rfind(|m| m.role == Role::Tool);
+
+        if delegate
+            && answer.is_none()
+            && request.tools.iter().any(|tool| tool.name == "spawn_agent")
+        {
+            return Box::pin(futures::stream::iter([
+                Ok(StreamEvent::ToolCallStart {
+                    index: 0,
+                    id: "call-sub".into(),
+                    name: "spawn_agent".into(),
+                }),
+                Ok(StreamEvent::ToolCallDelta {
+                    index: 0,
+                    arguments: serde_json::json!({
+                        "title": "Read hostname file",
+                        "task": "read /etc/hostname"
+                    })
+                    .to_string(),
+                }),
+                Ok(StreamEvent::Finished(FinishReason::ToolCalls)),
+            ]));
+        }
 
         if check_markup && answer.is_none() {
             return Box::pin(futures::stream::iter([
@@ -196,7 +232,10 @@ impl Server {
             EmbedderConfig::default(),
             None,
         );
-        let provider = Arc::new(Metered::new(multi, store.clone()).await);
+        let server_key = SecretKey::generate();
+        let cached = Arc::new(SharedCacheSessions::new(multi, &server_key.public()));
+        let metered = Arc::new(Metered::new(cached, store.clone()).await);
+        let provider = Arc::new(Routed::new(metered, store.clone(), Default::default()));
         let tools = ServerTools {
             search: Some(Arc::new(SearchTool::new("fc-key".into()).unwrap())),
             firecrawl_key: Some("fc-key".to_owned().into()),
@@ -883,4 +922,99 @@ async fn a_turn_that_outgrows_its_limit_compacts_and_goes_on() {
     assert_eq!(failed, None);
     assert!(server.openrouter.calls_without_tools(&server.admin_id) > before);
     assert_eq!(server.openrouter.read.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn cache_sessions_stick_per_chat_and_isolate_subagents_upkeep_and_users() {
+    let server = Server::new().await;
+    let settings = CompactionSettings {
+        enabled: true,
+        percent: 80,
+        cap_tokens: PROMPT_TOKENS / 2,
+    };
+    server
+        .admin
+        .call(&SetCompactionSettings { settings })
+        .await
+        .unwrap();
+
+    let chat_a = Uuid::new_v4();
+    let chat_b = Uuid::new_v4();
+
+    // Turn 1 in chat A runs a two-step tool loop, then turn 2 continues chat A.
+    let history = "context line ".repeat(10_000);
+    assert_eq!(say_in(&server.admin, chat_a, &history).await, None);
+    assert_eq!(
+        say_in(&server.admin, chat_a, "read /etc/hostname").await,
+        None
+    );
+
+    // Turn 3 in chat A spawns a sub-agent that itself runs a two-step tool loop.
+    assert_eq!(say_in(&server.admin, chat_a, "delegate read").await, None);
+
+    // Separate chat B for the same user gets its own cache session.
+    assert_eq!(say_in(&server.admin, chat_b, "hello").await, None);
+
+    // Another member on the same server gets an isolated cache session even for the same UUID.
+    server.share(SharedUse::ChatModels, true).await;
+    let member = server.join("Alex").await;
+    assert_eq!(say_in(&member.client, chat_a, "hello").await, None);
+
+    let recorded = server.openrouter.calls.lock().unwrap().clone();
+    assert!(recorded.iter().all(|call| call.session_id.is_some()));
+
+    // Main chat-turn calls offer `memory` (and `spawn_agent`), while sub-agents do not offer `spawn_agent`
+    // and one-shot upkeep/compaction calls offer no tools.
+    let admin_chat_calls: Vec<_> = recorded
+        .iter()
+        .filter(|call| {
+            call.user == server.admin_id && call.tools.iter().any(|name| name == "spawn_agent")
+        })
+        .collect();
+    // Chat A ran: 1 call (history) + 2 calls (read_file turn) + 2 calls (delegate turn) = 5 calls;
+    // Chat B ran: 1 call = 6 total main-chat calls.
+    assert_eq!(admin_chat_calls.len(), 6);
+    let chat_a_session = admin_chat_calls[0].session_id.clone().unwrap();
+    for call in &admin_chat_calls[..5] {
+        assert_eq!(call.session_id.as_ref(), Some(&chat_a_session));
+    }
+    let chat_b_session = admin_chat_calls[5].session_id.clone().unwrap();
+    assert_ne!(chat_b_session, chat_a_session);
+    assert_ne!(chat_a_session.as_str(), chat_a.to_string());
+
+    let subagent_calls: Vec<_> = recorded
+        .iter()
+        .filter(|call| {
+            call.user == server.admin_id
+                && !call.tools.is_empty()
+                && !call.tools.iter().any(|name| name == "spawn_agent")
+        })
+        .collect();
+    assert_eq!(subagent_calls.len(), 2);
+    let subagent_session = subagent_calls[0].session_id.clone().unwrap();
+    assert_eq!(
+        subagent_calls[1].session_id.as_ref(),
+        Some(&subagent_session)
+    );
+    assert_ne!(subagent_session, chat_a_session);
+    assert_ne!(subagent_session, chat_b_session);
+
+    let upkeep_sessions: Vec<_> = recorded
+        .iter()
+        .filter(|call| call.user == server.admin_id && call.tools.is_empty())
+        .filter_map(|call| call.session_id.clone())
+        .collect();
+    assert!(!upkeep_sessions.is_empty());
+    for session in &upkeep_sessions {
+        assert_ne!(session, &chat_a_session);
+        assert_ne!(session, &chat_b_session);
+        assert_ne!(session, &subagent_session);
+    }
+
+    let member_chat = recorded
+        .iter()
+        .find(|call| call.user == member.id && !call.tools.is_empty())
+        .and_then(|call| call.session_id.clone())
+        .expect("member chat call");
+    assert_ne!(member_chat, chat_a_session);
 }

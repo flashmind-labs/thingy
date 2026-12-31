@@ -308,11 +308,17 @@ impl App {
                     .map(|_| PickedIn::Settings)
             };
 
+        let cache_session = match chat_context.is_some() {
+            true => flashmind::types::SessionId::try_from(run.id.clone())
+                .unwrap_or_else(|_| chat.into()),
+            false => chat.into(),
+        };
         let mut llm = self
             .llm
             .with_model(model.clone())
             .with_user(user.id())
-            .with_reasoning(thinking);
+            .with_reasoning(thinking)
+            .with_session_id(cache_session);
         if let Some(routing) = self.models.routing(&model) {
             llm.provider_preferences = Some(routing.clone());
         }
