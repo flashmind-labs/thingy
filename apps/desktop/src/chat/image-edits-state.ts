@@ -289,7 +289,13 @@ export function shortModelLabel(model: string | null): string | null {
 
 // ---------- Color-coded region boxes & brush highlights ----------
 
-export type EditMarkTool = "region" | "brush";
+export type EditMarkTool = "region" | "brush" | "eraser";
+
+export type EditScope = "full" | "lock" | "crop";
+
+export type ResizeDir = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
+
+export const RESIZE_DIRS: readonly ResizeDir[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 
 export type RegionColorId = "red" | "blue" | "green" | "yellow";
 
@@ -329,8 +335,46 @@ export function nextRegionColor(regions: readonly ColorRegion[]): RegionColor {
   return REGION_COLORS[regions.length % REGION_COLORS.length];
 }
 
+export function cycleRegionColor(current: RegionColor): RegionColor {
+  const index = REGION_COLORS.findIndex(item => item.id === current.id);
+  return REGION_COLORS[(index + 1) % REGION_COLORS.length];
+}
+
 export function clampUnit(value: number): number {
   return Math.max(0, Math.min(1, value));
+}
+
+export function resizeUnitBox(
+  orig: { left: number; top: number; width: number; height: number },
+  dir: ResizeDir,
+  u: number,
+  v: number,
+  minSpan: number,
+): { left: number; top: number; width: number; height: number } {
+  const origRight = orig.left + orig.width;
+  const origBottom = orig.top + orig.height;
+  let left = orig.left;
+  let top = orig.top;
+  let width = orig.width;
+  let height = orig.height;
+
+  if (dir.includes("w")) {
+    left = clampUnit(Math.min(origRight - minSpan, u));
+    width = origRight - left;
+  } else if (dir.includes("e")) {
+    const right = clampUnit(Math.max(orig.left + minSpan, u));
+    width = right - orig.left;
+  }
+
+  if (dir.includes("n")) {
+    top = clampUnit(Math.min(origBottom - minSpan, v));
+    height = origBottom - top;
+  } else if (dir.includes("s")) {
+    const bottom = clampUnit(Math.max(orig.top + minSpan, v));
+    height = bottom - orig.top;
+  }
+
+  return { left, top, width, height };
 }
 
 /// Creates a default-sized region box centered on a single click `(u, v)` in `[0, 1]`.
@@ -381,28 +425,63 @@ export type HighlightMark =
       height: number;
     };
 
+export interface HighlightSnapshot {
+  readonly regions: readonly ColorRegion[];
+  readonly marks: readonly HighlightMark[];
+  readonly brushNotes: Partial<Record<RegionColorId, string>>;
+}
+
 export interface HighlightHistory {
   regions: readonly ColorRegion[];
   marks: readonly HighlightMark[];
-  past: readonly { regions: readonly ColorRegion[]; marks: readonly HighlightMark[] }[];
-  future: readonly { regions: readonly ColorRegion[]; marks: readonly HighlightMark[] }[];
+  brushNotes: Partial<Record<RegionColorId, string>>;
+  past: readonly HighlightSnapshot[];
+  future: readonly HighlightSnapshot[];
 }
 
 export const EMPTY_HIGHLIGHTS: HighlightHistory = {
   regions: [],
   marks: [],
+  brushNotes: {},
   past: [],
   future: [],
 };
 
-function pushSnapshot(history: HighlightHistory): HighlightHistory["past"] {
-  return [...history.past, { regions: history.regions, marks: history.marks }];
+export function snapshotOf(history: HighlightHistory): HighlightSnapshot {
+  return {
+    regions: history.regions,
+    marks: history.marks,
+    brushNotes: history.brushNotes,
+  };
+}
+
+function pushSnapshot(history: HighlightHistory): readonly HighlightSnapshot[] {
+  return [...history.past, snapshotOf(history)];
+}
+
+export function recordHighlightSnapshot(
+  history: HighlightHistory,
+  snapshot: HighlightSnapshot,
+): HighlightHistory {
+  if (
+    history.regions === snapshot.regions
+    && history.marks === snapshot.marks
+    && history.brushNotes === snapshot.brushNotes
+  ) {
+    return history;
+  }
+
+  return {
+    ...history,
+    past: [...history.past, snapshot],
+    future: [],
+  };
 }
 
 export function addColorRegion(history: HighlightHistory, region: ColorRegion): HighlightHistory {
   return {
+    ...history,
     regions: [...history.regions, region],
-    marks: history.marks,
     past: pushSnapshot(history),
     future: [],
   };
@@ -416,8 +495,8 @@ export function updateColorRegion(
 ): HighlightHistory {
   const next = history.regions.map(region => region.id === id ? { ...region, ...patch } : region);
   return {
+    ...history,
     regions: next,
-    marks: history.marks,
     past: recordUndo ? pushSnapshot(history) : history.past,
     future: recordUndo ? [] : history.future,
   };
@@ -426,8 +505,8 @@ export function updateColorRegion(
 export function removeColorRegion(history: HighlightHistory, id: string): HighlightHistory {
   if (!history.regions.some(region => region.id === id)) return history;
   return {
+    ...history,
     regions: history.regions.filter(region => region.id !== id),
-    marks: history.marks,
     past: pushSnapshot(history),
     future: [],
   };
@@ -435,11 +514,141 @@ export function removeColorRegion(history: HighlightHistory, id: string): Highli
 
 export function addHighlightMark(history: HighlightHistory, mark: HighlightMark): HighlightHistory {
   return {
-    regions: history.regions,
+    ...history,
     marks: [...history.marks, mark],
     past: pushSnapshot(history),
     future: [],
   };
+}
+
+export function distinctBrushColors(marks: readonly HighlightMark[]): RegionColor[] {
+  const seen = new Set<RegionColorId>();
+  const colors: RegionColor[] = [];
+
+  for (const mark of marks) {
+    if (mark.kind === "brush" && !seen.has(mark.color.id)) {
+      seen.add(mark.color.id);
+      colors.push(mark.color);
+    }
+  }
+
+  return colors;
+}
+
+export function updateBrushNote(
+  history: HighlightHistory,
+  colorId: RegionColorId,
+  note: string,
+): HighlightHistory {
+  return {
+    ...history,
+    brushNotes: { ...history.brushNotes, [colorId]: note },
+  };
+}
+
+export function removeBrushColor(
+  history: HighlightHistory,
+  colorId: RegionColorId,
+): HighlightHistory {
+  if (!history.marks.some(mark => mark.kind === "brush" && mark.color.id === colorId)) {
+    return history;
+  }
+
+  const nextNotes = { ...history.brushNotes };
+  delete nextNotes[colorId];
+  return {
+    ...history,
+    marks: history.marks.filter(mark => !(mark.kind === "brush" && mark.color.id === colorId)),
+    brushNotes: nextNotes,
+    past: pushSnapshot(history),
+    future: [],
+  };
+}
+
+function distSqToSegment(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 1e-9) return (px - ax) * (px - ax) + (py - ay) * (py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  const cx = ax + t * dx;
+  const cy = ay + t * dy;
+  return (px - cx) * (px - cx) + (py - cy) * (py - cy);
+}
+
+function densifyBrushPoints(points: readonly HighlightPoint[], maxStep = 0.01): HighlightPoint[] {
+  if (points.length <= 1) return [...points];
+  const out: HighlightPoint[] = [points[0]];
+
+  for (let i = 1; i < points.length; i++) {
+    const prev = points[i - 1];
+    const curr = points[i];
+    const dist = Math.hypot(curr[0] - prev[0], curr[1] - prev[1]);
+    const steps = Math.max(1, Math.ceil(dist / maxStep));
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
+      out.push([
+        prev[0] + (curr[0] - prev[0]) * t,
+        prev[1] + (curr[1] - prev[1]) * t,
+        prev[2] + (curr[2] - prev[2]) * t,
+      ]);
+    }
+  }
+
+  return out;
+}
+
+/// Erases brush stroke segments touched by `[from, to]` within `eraserRadius` in unit coordinates.
+export function trimMarksWithEraser(
+  marks: readonly HighlightMark[],
+  from: HighlightPoint,
+  to: HighlightPoint,
+  eraserRadius: number,
+): { marks: readonly HighlightMark[]; changed: boolean } {
+  let changed = false;
+  const nextMarks: HighlightMark[] = [];
+
+  for (const mark of marks) {
+    if (mark.kind !== "brush") {
+      nextMarks.push(mark);
+      continue;
+    }
+
+    const radius = eraserRadius + mark.sizeRatio * 0.45;
+    const radiusSq = radius * radius;
+    const dense = densifyBrushPoints(mark.points);
+    const hits = dense.map(([u, v]) => distSqToSegment(u, v, from[0], from[1], to[0], to[1]) <= radiusSq);
+
+    if (!hits.some(Boolean)) {
+      nextMarks.push(mark);
+      continue;
+    }
+
+    changed = true;
+    const minRun = dense.length > 1 ? 2 : 1;
+    let run: HighlightPoint[] = [];
+    for (let i = 0; i < dense.length; i++) {
+      if (!hits[i]) {
+        run.push(dense[i]);
+      } else if (run.length > 0) {
+        if (run.length >= minRun) nextMarks.push({ ...mark, points: run });
+        run = [];
+      }
+    }
+
+    if (run.length >= minRun) {
+      nextMarks.push({ ...mark, points: run });
+    }
+  }
+
+  return { marks: changed ? nextMarks : marks, changed };
 }
 
 export function undoHighlight(history: HighlightHistory): HighlightHistory {
@@ -448,8 +657,9 @@ export function undoHighlight(history: HighlightHistory): HighlightHistory {
   return {
     regions: previous.regions,
     marks: previous.marks,
+    brushNotes: previous.brushNotes,
     past: history.past.slice(0, -1),
-    future: [{ regions: history.regions, marks: history.marks }, ...history.future],
+    future: [snapshotOf(history), ...history.future],
   };
 }
 
@@ -459,6 +669,7 @@ export function redoHighlight(history: HighlightHistory): HighlightHistory {
   return {
     regions: next.regions,
     marks: next.marks,
+    brushNotes: next.brushNotes,
     past: pushSnapshot(history),
     future: rest,
   };
@@ -469,6 +680,7 @@ export function clearHighlights(history: HighlightHistory): HighlightHistory {
   return {
     regions: [],
     marks: [],
+    brushNotes: {},
     past: pushSnapshot(history),
     future: [],
   };
@@ -666,8 +878,10 @@ export interface PreparedEditInput {
 /// aligned with Qwen-Image-Edit, FLUX.2, and Gemini Nano Banana prompt guides.
 export function prepareImageEditPrompt(input: PreparedEditInput): string {
   const overall = input.overallNote.trim();
+  const brushColors = distinctBrushColors(input.history.marks);
+  const totalTargets = input.history.regions.length + brushColors.length;
   const filledRegions = input.history.regions.filter(
-    r => r.note.trim().length > 0 || input.history.regions.length === 1,
+    r => r.note.trim().length > 0 || totalTargets === 1 || overall.length > 0,
   );
   const hasGuide = input.history.regions.length > 0 || input.history.marks.length > 0;
   const boxes = input.lockPixels && hasGuide ? collectEditBoxes(input.history) : [];
@@ -680,7 +894,7 @@ export function prepareImageEditPrompt(input: PreparedEditInput): string {
   const summaryLines: string[] = [];
   if (input.mentionTag) {
     summaryLines.push(overall ? `${input.mentionTag} ${overall}` : `Edit ${input.mentionTag}`);
-  } else if (overall) {
+  } else if (overall && totalTargets === 0) {
     summaryLines.push(overall);
   }
 
@@ -691,13 +905,10 @@ export function prepareImageEditPrompt(input: PreparedEditInput): string {
     summaryLines.push(`- ${region.color.label} box${boxTag}: ${change}`);
   }
 
-  if (input.history.marks.length > 0) {
-    const colors = [...new Set(input.history.marks.map(m => m.color.promptWord))].join(" and ");
-    if (!overall && filledRegions.length === 0) {
-      summaryLines.push(`- Edit the ${colors} highlighted region`);
-    } else if (overall && filledRegions.length === 0) {
-      summaryLines.push(`- In the ${colors} highlighted region: ${overall}`);
-    }
+  for (const color of brushColors) {
+    const note = (input.history.brushNotes[color.id] ?? "").trim();
+    const change = note || overall || `edit the ${color.promptWord} highlighted area`;
+    summaryLines.push(`- ${color.label} highlight: ${change}`);
   }
 
   const directives: string[] = [];
@@ -730,4 +941,73 @@ export function prepareImageEditPrompt(input: PreparedEditInput): string {
   }
 
   return [...summaryLines, directives.join(" ")].filter(line => line.length > 0).join("\n");
+}
+
+export interface DisplayedEditItem {
+  readonly color: RegionColor | null;
+  readonly text: string;
+}
+
+function matchRegionColorName(raw: string): RegionColor | null {
+  const lower = raw.trim().toLowerCase();
+  return REGION_COLORS.find(c => c.label.toLowerCase() === lower || c.promptWord === lower) ?? null;
+}
+
+/// Extracts structured human-readable edit lines from a prepared `image_gen` edit prompt
+/// so user chat bubbles show colored edit targets instead of `@use-image-1` or `Red box:` boilerplate.
+export function parseDisplayedImageEdit(promptText: string): readonly DisplayedEditItem[] | null {
+  if (!/(?:Use image 1|Edit image 1) \(the (?:first attached image|(?:clean )?@picture file_id)\)/i.test(promptText)) {
+    return null;
+  }
+
+  const withoutDirectives = promptText
+    .replace(/\n?(?:Use image 1|Edit image 1) \(the (?:first attached image|(?:clean )?@picture file_id)\)[\s\S]*$/i, "")
+    .trim();
+  if (!withoutDirectives) return null;
+
+  const edits: DisplayedEditItem[] = [];
+  for (const rawLine of withoutDirectives.split("\n")) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    if (/^Edit\s+@\S+$/i.test(line)) continue;
+
+    const mentionOverall = /^@\S+\s+(.+)$/.exec(line);
+    if (mentionOverall) {
+      edits.push({ color: null, text: mentionOverall[1].trim() });
+      continue;
+    }
+
+    const boxOrHighlight = /^-\s+([A-Za-z]+)\s+(?:box(?:\s*\[\d{1,4},\s*\d{1,4},\s*\d{1,4},\s*\d{1,4}\])?|highlight):\s*(.+)$/i.exec(line);
+    if (boxOrHighlight) {
+      edits.push({
+        color: matchRegionColorName(boxOrHighlight[1]),
+        text: boxOrHighlight[2].trim(),
+      });
+      continue;
+    }
+
+    const legacyHighlight = /^-\s+In the\s+([A-Za-z]+)(?:\s+and\s+[A-Za-z]+)*\s+highlighted region:\s*(.+)$/i.exec(line);
+    if (legacyHighlight) {
+      edits.push({
+        color: matchRegionColorName(legacyHighlight[1]),
+        text: legacyHighlight[2].trim(),
+      });
+      continue;
+    }
+
+    const legacyBareHighlight = /^-\s+Edit the\s+([A-Za-z]+)(?:\s+and\s+[A-Za-z]+)*\s+highlighted region$/i.exec(line);
+    if (legacyBareHighlight) {
+      const color = matchRegionColorName(legacyBareHighlight[1]);
+      edits.push({
+        color,
+        text: `Edit ${color?.label.toLowerCase() ?? legacyBareHighlight[1].toLowerCase()} highlighted area`,
+      });
+      continue;
+    }
+
+    edits.push({ color: null, text: line.replace(/^-\s+/, "") });
+  }
+
+  return edits.length > 0 ? edits : null;
 }

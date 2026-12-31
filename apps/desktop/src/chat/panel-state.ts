@@ -5,11 +5,6 @@ import type { SentFile, ViewerPic } from "./media.ts";
 /// How the panel shows a file.
 export type FilePreview = "pdf" | "text" | "markdown" | "page" | "sheet" | "model";
 
-export interface AttachmentEdit {
-  url: string;
-  prepare: ((text: string, model: string | null) => { text: string; guide: string | null } | null) | null;
-}
-
 /// What the panel shows.
 export type PanelContent =
   /// `quiet` leaves the focus where it is, for one that opens by itself.
@@ -17,7 +12,7 @@ export type PanelContent =
   /// `preview` is null for a held file that the panel cannot draw.
   | { kind: "file"; file: SentFile; preview: FilePreview; quiet: boolean; held: false }
   | { kind: "file"; file: SentFile; preview: FilePreview | null; quiet: boolean; held: true }
-  | { kind: "pictures"; pictures: ViewerPic[]; at: number; editing?: boolean; draft?: AttachmentEdit; attachedAt?: number; rootKey?: string | null }
+  | { kind: "pictures"; pictures: ViewerPic[]; at: number; editing?: boolean; attachedAt?: number; attachedUrl?: string; rootKey?: string | null }
   | { kind: "email"; email: EmailRef; title: string }
   /// The server's browser, live.
   | { kind: "browser"; quiet: boolean };
@@ -95,7 +90,7 @@ const untyped = (mime: string) => mime === "" || mime === "application/octet-str
 export function panelIdentity(content: PanelContent): string {
   switch (content.kind) {
     case "file": return `file:${content.file.id}${content.held ? ":held" : ""}`;
-    case "pictures": return content.draft ? `draft:${content.draft.url}` : content.attachedAt !== undefined ? `attached:${content.attachedAt}:${content.pictures[content.at]?.url ?? ""}` : content.rootKey ? `pictures:group:${content.rootKey}` : `pictures:${content.pictures.map(picture => picture.file ? picture.file.id : picture.url).join(" ")}`;
+    case "pictures": return content.attachedUrl ? `attached:${content.attachedUrl}` : content.attachedAt !== undefined ? `attached:${content.attachedAt}:${content.pictures[content.at]?.url ?? ""}` : content.rootKey ? `pictures:group:${content.rootKey}` : `pictures:${content.pictures.map(picture => picture.file ? picture.file.id : picture.url).join(" ")}`;
     case "browser": return "browser";
     case "email": return `email:${content.email.app}:${content.email.id}:${content.email.account ?? ""}`;
   }

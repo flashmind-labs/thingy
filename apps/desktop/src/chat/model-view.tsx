@@ -7,27 +7,8 @@ import { invoke } from "../ui/tauri.ts";
 import { useEffect } from "react";
 import { overrideOf } from "./thinking-state.ts";
 import { ModelPicker, bare } from "./model-picker.tsx";
-import { panelKind } from "./panel.ts";
-import { useImageEditModels } from "./image-edit-view.tsx";
-
-function AttachmentModelPicker() {
-  const { models: images, recent } = useImageEditModels();
-  const mediaPrices = useStore(chatModels, state => state.mediaPrices);
-  const model = useStore(panelKind, state => state.imageModel);
-  useEffect(() => { ensureChatModelsLoaded(); }, []);
-  useEffect(() => {
-    if (recent && !panelKind.getState().imageModel) panelKind.setState({ imageModel: recent });
-  }, [recent]);
-  return <ModelPicker images={images} mediaPrices={mediaPrices} modelOverride={model}
-    setModelPick={imageModel => panelKind.setState({ imageModel })} />;
-}
 
 export function ChatModelPicker({ allowVideo = false }: { allowVideo?: boolean }) {
-  const editing = useStore(panelKind, state => state.draft !== null);
-  return editing ? <AttachmentModelPicker /> : <ConversationModelPicker allowVideo={allowVideo} />;
-}
-
-function ConversationModelPicker({ allowVideo }: { allowVideo: boolean }) {
   const state = useStore(chatModels);
   const levels = useStore(picks);
   useEffect(() => { ensureChatModelsLoaded(); }, []);

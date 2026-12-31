@@ -31,7 +31,7 @@ import { ChartView } from "./chart-view.tsx";
 import { AudioPlayer, VideoPlayer } from "./player.tsx";
 import { playableAs } from "./panel-state.ts";
 import { fileKind, fileSize, GONE, GONE_PIC, loadPic, openFile, openViewer, pictures, savePic, saveSentFile, type PicRef, type ProductCard, type SentFile, type SentImage, type ViewerPic } from "./media.ts";
-import { findIterationByKey, shortModelLabel, userPictureKey } from "./image-edits-state.ts";
+import { findIterationByKey, parseDisplayedImageEdit, userPictureKey, type DisplayedEditItem } from "./image-edits-state.ts";
 import { cleanMediaDirectiveHtml } from "./model-state.ts";
 import { isTransientGuidePicture, openChatPicture, openPictureWithIterations, useIterationAnalysis, useIterationGroups } from "./image-edit-view.tsx";
 import { turnState } from "./turn-state.ts";
@@ -227,10 +227,78 @@ function cleanEditDirectivesHtml(html: string): string {
   return visible.replace(/(box) \[\d{1,4},\s*\d{1,4},\s*\d{1,4},\s*\d{1,4}\](?=:)/g, "$1");
 }
 
+function EditSourceThumb({ fileId, fallbackName }: { fileId: string; fallbackName: string }) {
+  const groups = useIterationGroups();
+  const hit = findIterationByKey(groups, `file:${fileId}`);
+  const iter = hit ? hit.group.iterations[hit.index] : null;
+  const mime = iter?.viewerPic.file?.mime ?? "image/png";
+  const badge = iter?.badge ?? null;
+  const cached = pictures.get(fileId);
+  const [src, setSrc] = useState<string | null>(typeof cached === "string" ? cached : null);
+
+  useEffect(() => {
+    if (typeof cached === "string") {
+      setSrc(cached);
+      return;
+    }
+    let active = true;
+    void loadPic(fileId, mime).then(url => {
+      if (active) setSrc(url);
+    });
+    return () => { active = false; };
+  }, [fileId, mime, cached]);
+
+  return <button
+    type="button"
+    className="dedit-source"
+    aria-label={badge ? `Open edited picture (${badge})` : `Open ${fallbackName}`}
+    title={badge ? `Edited ${badge} (click to view)` : `Open ${fallbackName}`}
+    onClick={event => {
+      event.stopPropagation();
+      openChatPicture(fileId, false);
+    }}
+  >
+    {src ? <img src={src} alt="" /> : <span className="dedit-source-ph" />}
+    {badge && <span className="dedit-source-badge">{badge}</span>}
+  </button>;
+}
+
+function StructuredEditPrompt({
+  edits,
+  pictureMention,
+}: {
+  edits: readonly DisplayedEditItem[];
+  pictureMention: Mention | null;
+}) {
+  return <div className="dedit-prompt">
+    {pictureMention && <EditSourceThumb fileId={pictureMention.id} fallbackName={pictureMention.name} />}
+    <div className="dedit-lines">
+      {edits.map((item, index) => <div key={index} className="dedit-line">
+        {item.color && <i
+          className="dedit-dot"
+          style={{ background: item.color.stroke }}
+          title={`${item.color.label} mark`}
+          aria-hidden="true"
+        />}
+        <span>{item.text}</span>
+      </div>)}
+    </div>
+  </div>;
+}
+
 /// What the user said, or the person who shared the chat. A prompt sent just now fades in once.
 /// Edit opens the user's own as a field in its place.
 function Prompt({ sources, turn, html, mentions, origin, fresh, locked, onShown }: { sources: readonly Source[]; turn: Turn; html: string; mentions: readonly Mention[]; origin: TextOrigin; fresh: boolean; locked: boolean; onShown(): void }) {
   const box = useArrival<HTMLDivElement>(fresh);
+  const rawQuestion = turnState(turn).question ?? "";
+  const structuredEdits = useMemo(
+    () => (origin === "shared" ? null : parseDisplayedImageEdit(rawQuestion)),
+    [origin, rawQuestion],
+  );
+  const pictureMention = useMemo(
+    () => mentions.find(m => m.kind === "picture") ?? null,
+    [mentions],
+  );
   const safe = useMemo(
     () => {
       const content = cleanEditDirectivesHtml(drawnHtml(html, origin));
@@ -247,10 +315,12 @@ function Prompt({ sources, turn, html, mentions, origin, fresh, locked, onShown 
     if (!ref) return;
     const mention = mentions[Number(ref.dataset.mention)];
     if (mention) openMention(mention);
-  }}><b>{theirs ? "Them" : "You"}</b><div className="said" onErrorCapture={event => {
-    const image = event.target;
-    if (image instanceof HTMLImageElement && image.matches(".dlink-icon img")) image.hidden = true;
-  }} dangerouslySetInnerHTML={{ __html: shown }} />{!locked && !theirs && <button type="button" className="dcopy dprompt-edit-open" data-act="editPrompt" aria-label="Edit message" title="Edit" onClick={() => setEditing(true)}><Icon name="edit" /></button>}</div>;
+  }}><b>{theirs ? "Them" : "You"}</b>{structuredEdits
+    ? <div className="said"><StructuredEditPrompt edits={structuredEdits} pictureMention={pictureMention} /></div>
+    : <div className="said" onErrorCapture={event => {
+      const image = event.target;
+      if (image instanceof HTMLImageElement && image.matches(".dlink-icon img")) image.hidden = true;
+    }} dangerouslySetInnerHTML={{ __html: shown }} />}{!locked && !theirs && <button type="button" className="dcopy dprompt-edit-open" data-act="editPrompt" aria-label="Edit message" title="Edit" onClick={() => setEditing(true)}><Icon name="edit" /></button>}</div>;
 }
 
 /// What the turn did and wrote, in order: boxes of thoughts and tool calls
@@ -605,41 +675,80 @@ function ReplyPicture({ image, images, index }: { image: SentImage; images: read
   const groups = useIterationGroups();
   const hit = file && !held ? findIterationByKey(groups, `file:${file.id}`) : null;
   const activeIteration = hit ? hit.group.iterations[hit.index] : null;
-  const isFollowupIteration = hit !== null && hit.index > 0;
+  const compareIteration = hit && activeIteration && activeIteration.step > 0
+    ? ((activeIteration.parentKey
+      ? hit.group.iterations.find(it => it.key === activeIteration.parentKey)
+      : null) ?? (hit.index > 0 ? hit.group.iterations[hit.index - 1] : null))
+    : null;
   const totalVersions = hit && hit.group.iterations.length > 1 ? hit.group.iterations.length : 0;
 
   const [src, setSrc] = useState<string | null>(file ? null : image.url);
+  const [compareSrc, setCompareSrc] = useState<string | null>(null);
+  const [holdingCompare, setHoldingCompare] = useState(false);
   const [gone, setGone] = useState(false), [waiting, setWaiting] = useState(true);
+
   useEffect(() => {
-    if (!file || isFollowupIteration) return;
+    if (!file) return;
     let active = true;
     void loadPic(file.id, file.mime).then(url => { if (active) { if (url) setSrc(url); else setGone(true); } });
     return () => { active = false; };
-  }, [file?.id, file?.mime, isFollowupIteration]);
+  }, [file?.id, file?.mime]);
 
-  // Follow-up edits update the right-panel studio instead of repeating full image cards in chat.
-  if (isFollowupIteration && file && activeIteration) {
-    const model = shortModelLabel(activeIteration.model);
-    return <span className="diter-update">
-      <i className="diter-dot" aria-hidden="true" />
-      <span>
-        Updated image to <b>{activeIteration.badge}</b>
-        {model ? ` · ${model}` : ""}
-        {activeIteration.lockedPixels ? " · Locked pixels" : ""}
-      </span>
-      <button type="button" className="diter-link" onClick={() => openChatPicture(file.id, false)}>{`View ${activeIteration.badge}`}</button>
-      <button type="button" className="diter-link" onClick={() => openChatPicture(file.id, true)}>Edit</button>
-    </span>;
-  }
+  const compareFile = compareIteration?.viewerPic.file ?? null;
+  const compareDirectUrl = compareFile ? null : (compareIteration?.viewerPic.url ?? null);
+  useEffect(() => {
+    if (!compareIteration || held) {
+      setCompareSrc(null);
+      return;
+    }
+    if (!compareFile) {
+      setCompareSrc(compareDirectUrl);
+      return;
+    }
+    let active = true;
+    void loadPic(compareFile.id, compareFile.mime).then(url => {
+      if (active) setCompareSrc(url);
+    });
+    return () => { active = false; };
+  }, [compareIteration?.key, compareFile?.id, compareFile?.mime, compareDirectUrl, held]);
 
   if (place) return place;
   if (gone) return <span className="drpic gone">{GONE_PIC}</span>;
   const name = file?.name ?? "";
-  const open = () => held ? openViewer([image], 0) : openPictureWithIterations(images, index, false, true);
-  const edit = () => openPictureWithIterations(images, index, true, true);
+  const open = () => {
+    if (held) openViewer([image], 0);
+    else if (file && hit) openChatPicture(file.id, false);
+    else openPictureWithIterations(images, index, false, true);
+  };
+  const edit = () => {
+    if (file && hit) openChatPicture(file.id, true);
+    else openPictureWithIterations(images, index, true, true);
+  };
+  const displayedSrc = holdingCompare && compareSrc ? compareSrc : src;
+
   return <span className={`drpic${waiting ? " wait" : ""}`}>
-    <button className="pic" aria-label={image.caption || name || "Picture"} onClick={open}>{src && <img alt="" src={src} referrerPolicy={held ? "no-referrer" : undefined} onLoad={() => setWaiting(false)} onError={() => setGone(true)} />}</button>
-    {totalVersions > 1 && <button type="button" className="iter-badge" aria-label={`${totalVersions} versions`} title="Open stored versions" onClick={open}>{`${totalVersions} versions`}</button>}
+    <button className="pic" aria-label={image.caption || name || "Picture"} onClick={open}>{displayedSrc && <img alt="" src={displayedSrc} referrerPolicy={held ? "no-referrer" : undefined} onLoad={() => setWaiting(false)} onError={() => setGone(true)} />}</button>
+    {!held && compareIteration && activeIteration ? <button
+      type="button"
+      className={`iter-badge${holdingCompare ? " holding" : ""}`}
+      aria-label={`${activeIteration.badge}, hold to compare with ${compareIteration.badge}`}
+      title={`Hold to compare with ${compareIteration.badge}`}
+      onPointerDown={event => {
+        if (event.button !== 0) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setHoldingCompare(true);
+      }}
+      onPointerUp={() => setHoldingCompare(false)}
+      onPointerCancel={() => setHoldingCompare(false)}
+      onKeyDown={event => {
+        if (event.key === " " || event.key === "Enter") setHoldingCompare(true);
+      }}
+      onKeyUp={event => {
+        if (event.key === " " || event.key === "Enter") setHoldingCompare(false);
+      }}
+      onBlur={() => setHoldingCompare(false)}
+    >{holdingCompare ? `Comparing ${compareIteration.badge}` : `${activeIteration.badge} · Hold to compare`}</button>
+      : totalVersions > 1 && <button type="button" className="iter-badge" aria-label={`${totalVersions} versions`} title="Open stored versions" onClick={open}>{activeIteration ? `${activeIteration.badge} · ${totalVersions} versions` : `${totalVersions} versions`}</button>}
     {!held && <button type="button" className="edit edit-cta" aria-label={name ? `Edit ${name}` : "Edit picture"} title="Edit in side panel" onClick={edit}><Icon name="edit" size={12} /><span>Edit</span></button>}
     {file && <button className="save" aria-label={`Save ${name}`} title="Save to Downloads" onClick={() => void savePic(file)} dangerouslySetInnerHTML={{ __html: ICON.save }} />}
   </span>;

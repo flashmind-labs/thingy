@@ -5,37 +5,39 @@ import {
   type KeyboardEvent, type PointerEvent, type RefObject,
 } from "react";
 import { useStore } from "zustand";
-import { panelKind } from "./panel.ts";
 import type { ProviderAuthStatus, ServerKeysStatus } from "../settings/models-state.ts";
 import { pushLayer } from "../ui/escape.ts";
 import { Icon } from "../ui/icons.tsx";
 import { commandKey } from "../ui/platform.ts";
 import { invoke } from "../ui/tauri.ts";
 import { fitSize, type Rect } from "./annotate-state.ts";
-import type { AttachmentEdit } from "./panel-state.ts";
 import {
   MAX_IMAGES, MAX_PIC_CHARS, MAX_TOTAL_PIC_CHARS, PIC_SIDE, TOTAL_PICS_LIMIT_ERROR,
   attachError, attached, attachPicture, attachedCount, canvasJpeg, drawAttached, picsChars,
   shrinkSource,
 } from "./attach.ts";
-import { body, focusAsk } from "./chat.ts";
+import { body } from "./chat.ts";
 import { chatAsk } from "./chat-shell.tsx";
 import {
-  CUSTOM_MODEL_PICK, EDIT_RESOLUTIONS, type EditResolution, EMPTY_HIGHLIGHTS, HIGHLIGHT_SIZES,
-  MAX_EDIT_BOXES, REGION_COLORS,
+  EDIT_RESOLUTIONS, type EditResolution, EMPTY_HIGHLIGHTS, HIGHLIGHT_SIZES,
+  MAX_EDIT_BOXES, REGION_COLORS, RESIZE_DIRS,
   addColorRegion, addHighlightMark, analyzeIterations, availableEditModels,
   brushOutline, clampUnit, clearHighlights, collectEditBoxes, createPointRegion,
-  findIterationByKey, findIterationForPic, guideAttachmentPlace, hasAnyAnnotations,
-  imageContainBox, nextRegionColor, normalizeUnitBox, parseGeneratedMeta, prepareImageEditPrompt,
-  redoHighlight, removeColorRegion, shortModelLabel, undoHighlight, updateColorRegion,
+  cycleRegionColor, distinctBrushColors, findIterationByKey, findIterationForPic,
+  guideAttachmentPlace, hasAnyAnnotations, imageContainBox, nextRegionColor,
+  normalizeUnitBox, parseGeneratedMeta, prepareImageEditPrompt, recordHighlightSnapshot,
+  redoHighlight, removeBrushColor, removeColorRegion, resizeUnitBox, shortModelLabel,
+  snapshotOf, trimMarksWithEraser, undoHighlight, updateBrushNote, updateColorRegion,
   userPictureKey,
-  type ChatPictureEntry, type ColorRegion, type EditMarkTool, type HighlightHistory,
-  type HighlightMark, type HighlightPoint, type ImageEditModelOption, type ImageIteration,
-  type IterationAnalysis, type IterationGroup, type RegionColor,
+  type ChatPictureEntry, type ColorRegion, type EditMarkTool, type EditScope,
+  type HighlightHistory, type HighlightMark, type HighlightPoint, type HighlightSnapshot,
+  type ImageEditModelOption, type ImageIteration, type IterationAnalysis,
+  type IterationGroup, type RegionColor, type ResizeDir,
 } from "./image-edits-state.ts";
 import { loadPic, openViewer, type PicRef, type ViewerPic } from "./media.ts";
 import { pickPictureMention } from "./mentions.tsx";
-import { setAsk } from "./queue.ts";
+import { chatModels, ensureChatModelsLoaded } from "./model.ts";
+import { ModelPicker } from "./model-picker.tsx";
 import { send as sendMessage } from "./runs.ts";
 import { peekTranscriptStore, type TurnView } from "./transcript.ts";
 import { turnState } from "./turn-state.ts";
@@ -504,18 +506,22 @@ export function ImageHighlightOverlay({
 }) {
   const layer = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const historyRef = useRef(history);
+  historyRef.current = history;
   const [tool, setTool] = useState<EditMarkTool>("region");
   const [brushColor, setBrushColor] = useState<RegionColor>(REGION_COLORS[3]);
   const [sizeRatio, setSizeRatio] = useState<number>(HIGHLIGHT_SIZES[1].ratio);
   const [imgRect, setImgRect] = useState<Rect | null>(null);
+  const [zoomPct, setZoomPct] = useState(100);
   const [draftMark, setDraftMark] = useState<HighlightMark | null>(null);
   const [draftBox, setDraftBox] = useState<{ color: RegionColor; left: number; top: number; width: number; height: number } | null>(null);
 
   const activeDrag = useRef<
     | { kind: "brush"; pointer: number; pressed: boolean; points: HighlightPoint[] }
+    | { kind: "eraser"; pointer: number; lastPt: HighlightPoint; startSnapshot: HighlightSnapshot; erased: boolean }
     | { kind: "new-region"; pointer: number; color: RegionColor; start: readonly [number, number] }
-    | { kind: "move-region"; pointer: number; id: string; startU: number; startV: number; origLeft: number; origTop: number; width: number; height: number }
-    | { kind: "resize-region"; pointer: number; id: string; origLeft: number; origTop: number }
+    | { kind: "move-region"; pointer: number; id: string; startU: number; startV: number; origLeft: number; origTop: number; width: number; height: number; startSnapshot: HighlightSnapshot; moved: boolean }
+    | { kind: "resize-region"; pointer: number; id: string; dir: ResizeDir; orig: { left: number; top: number; width: number; height: number }; startSnapshot: HighlightSnapshot; moved: boolean }
     | null
   >(null);
 
@@ -541,6 +547,8 @@ export function ImageHighlightOverlay({
     };
 
     const measure = () => {
+      const pct = Number(host.dataset.zoomPct || "100");
+      setZoomPct(Number.isFinite(pct) && pct > 0 ? pct : 100);
       const img = stageImageElement(host);
       syncObservedImg(img);
       const layerBox = overlay.getBoundingClientRect();
@@ -567,6 +575,7 @@ export function ImageHighlightOverlay({
     measure();
     ro.observe(overlay);
     host.addEventListener("load", measure, true);
+    host.addEventListener("thingy:zoom", measure);
 
     const mo = new MutationObserver(measure);
     mo.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
@@ -575,6 +584,7 @@ export function ImageHighlightOverlay({
       ro.disconnect();
       mo.disconnect();
       host.removeEventListener("load", measure, true);
+      host.removeEventListener("thingy:zoom", measure);
     };
   }, [container]);
 
@@ -582,15 +592,17 @@ export function ImageHighlightOverlay({
     const canvas = canvasRef.current;
     if (!canvas || !imgRect) return;
     const dpr = window.devicePixelRatio || 1;
-    const w = Math.max(1, Math.round(imgRect.width * dpr));
-    const h = Math.max(1, Math.round(imgRect.height * dpr));
+    const maxSide = Math.max(1, imgRect.width, imgRect.height);
+    const scale = Math.min(dpr, 4096 / maxSide);
+    const w = Math.max(1, Math.round(imgRect.width * scale));
+    const h = Math.max(1, Math.round(imgRect.height * scale));
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
     const cx = canvas.getContext("2d");
     if (!cx) return;
     cx.setTransform(1, 0, 0, 1, 0, 0);
     cx.clearRect(0, 0, w, h);
-    cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    cx.setTransform(scale, 0, 0, scale, 0, 0);
     for (const mark of history.marks) paintMark(cx, mark, imgRect.width, imgRect.height);
     if (draftMark) paintMark(cx, draftMark, imgRect.width, imgRect.height);
     if (draftBox && draftBox.width >= MIN_DRAG_UNIT && draftBox.height >= MIN_DRAG_UNIT) {
@@ -607,8 +619,25 @@ export function ImageHighlightOverlay({
     return [u, v, pressure];
   };
 
+  const applyEraseStep = (from: HighlightPoint, to: HighlightPoint) => {
+    const drag = activeDrag.current;
+    if (!drag || drag.kind !== "eraser") return;
+    setHistory(prev => {
+      const trimmed = trimMarksWithEraser(prev.marks, from, to, sizeRatio * 0.65);
+      if (!trimmed.changed) return prev;
+      drag.erased = true;
+      const stillUsed = new Set(trimmed.marks.flatMap(m => m.kind === "brush" ? [m.color.id] : []));
+      const nextNotes = { ...prev.brushNotes };
+      for (const key of Object.keys(nextNotes) as (keyof typeof nextNotes)[]) {
+        if (!stillUsed.has(key)) delete nextNotes[key];
+      }
+      return { ...prev, marks: trimmed.marks, brushNotes: nextNotes };
+    });
+  };
+
   const onCanvasDown = (event: PointerEvent<HTMLCanvasElement>) => {
     if (event.button !== 0 || activeDrag.current) return;
+    if (event.nativeEvent.getModifierState?.("Space")) return;
     const pt = toUnit(event.clientX, event.clientY, event.pressure);
     if (!pt) return;
     event.preventDefault();
@@ -620,6 +649,15 @@ export function ImageHighlightOverlay({
       const points: HighlightPoint[] = [pt];
       activeDrag.current = { kind: "brush", pointer: event.pointerId, pressed, points };
       setDraftMark({ kind: "brush", color: brushColor, sizeRatio, pressed, points });
+    } else if (tool === "eraser") {
+      activeDrag.current = {
+        kind: "eraser",
+        pointer: event.pointerId,
+        lastPt: pt,
+        startSnapshot: snapshotOf(historyRef.current),
+        erased: false,
+      };
+      applyEraseStep(pt, pt);
     } else {
       const color = nextRegionColor(history.regions);
       const start: readonly [number, number] = [pt[0], pt[1]];
@@ -641,6 +679,11 @@ export function ImageHighlightOverlay({
       }
 
       setDraftMark({ kind: "brush", color: brushColor, sizeRatio, pressed: drag.pressed, points: [...drag.points] });
+    } else if (drag.kind === "eraser") {
+      const pt = toUnit(event.clientX, event.clientY, event.pressure);
+      if (!pt) return;
+      applyEraseStep(drag.lastPt, pt);
+      drag.lastPt = pt;
     } else if (drag.kind === "new-region") {
       const pt = toUnit(event.clientX, event.clientY, event.pressure);
       if (!pt) return;
@@ -667,6 +710,11 @@ export function ImageHighlightOverlay({
       }
 
       setDraftMark(null);
+    } else if (drag.kind === "eraser") {
+      if (drag.erased) {
+        const snap = drag.startSnapshot;
+        setHistory(prev => recordHighlightSnapshot(prev, snap));
+      }
     } else if (drag.kind === "new-region") {
       const pt = toUnit(event.clientX, event.clientY, event.pressure) ?? [drag.start[0], drag.start[1], 0.5];
       const box = normalizeUnitBox(drag.start, [pt[0], pt[1]]);
@@ -692,10 +740,13 @@ export function ImageHighlightOverlay({
       if (!commandKey(event) || event.altKey || event.key.toLowerCase() !== "z") return;
       const overlay = layer.current;
       if (!overlay || overlay.closest("[inert]")) return;
+      const scope = overlay.closest(".cc-beside-pictures, #viewer") ?? overlay;
       const target = event.target;
-      const note = target instanceof HTMLInputElement && target.classList.contains("cc-iedit-region-input");
-      if (note && target.value) return;
-      if (!(target instanceof Node && overlay.contains(target)) && !note) return;
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+        if (!scope.contains(target) || target.value.length > 0) return;
+      } else if (!(target instanceof Node && scope.contains(target))) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       overlay.focus({ preventScroll: true });
@@ -718,10 +769,10 @@ export function ImageHighlightOverlay({
           type="button"
           className="cc-iedit-mode"
           aria-label="Point or drag a colored region box"
-          title="Click to point or drag a colored region box"
+          title="Click or drag a colored region box"
           aria-pressed={tool === "region"}
           onClick={() => setTool("region")}
-        ><PinBoxIcon /><span>Point / Box</span></button>
+        ><PinBoxIcon /><span>Box</span></button>
         <button
           type="button"
           className="cc-iedit-mode"
@@ -730,6 +781,14 @@ export function ImageHighlightOverlay({
           aria-pressed={tool === "brush"}
           onClick={() => setTool("brush")}
         ><Icon name="highlight" size={13} /><span>Brush</span></button>
+        <button
+          type="button"
+          className="cc-iedit-mode"
+          aria-label="Erase marks"
+          title="Erase painted brush marks"
+          aria-pressed={tool === "eraser"}
+          onClick={() => setTool("eraser")}
+        ><Icon name="eraser" size={13} /><span>Erase</span></button>
       </div>
 
       {tool === "brush" && <>
@@ -745,8 +804,11 @@ export function ImageHighlightOverlay({
             onClick={() => setBrushColor(swatch)}
           ><i style={{ background: swatch.stroke }} /></button>)}
         </div>
+      </>}
+
+      {(tool === "brush" || tool === "eraser") && <>
         <span className="cc-iedit-sep" aria-hidden="true" />
-        <div className="cc-iedit-group" role="group" aria-label="Brush size">
+        <div className="cc-iedit-group" role="group" aria-label={tool === "eraser" ? "Eraser size" : "Brush size"}>
           {HIGHLIGHT_SIZES.map(s => <button
             key={s.name}
             type="button"
@@ -765,7 +827,7 @@ export function ImageHighlightOverlay({
           type="button"
           className="cc-iedit-btn"
           aria-label="Undo mark"
-          title="Undo"
+          title="Undo (⌘Z)"
           disabled={history.past.length === 0}
           onClick={() => setHistory(undoHighlight)}
         ><Icon name="undo" size={14} /></button>
@@ -773,7 +835,7 @@ export function ImageHighlightOverlay({
           type="button"
           className="cc-iedit-btn"
           aria-label="Redo mark"
-          title="Redo"
+          title="Redo (⇧⌘Z)"
           disabled={history.future.length === 0}
           onClick={() => setHistory(redoHighlight)}
         ><Icon name="redo" size={14} /></button>
@@ -787,6 +849,15 @@ export function ImageHighlightOverlay({
         ><Icon name="remove" size={13} /></button>
       </div>
     </div>
+
+    {zoomPct > 100 && <button
+      type="button"
+      className="cc-iedit-zoom"
+      aria-label={`Reset zoom from ${zoomPct}%`}
+      title="Reset zoom to 100%"
+      onPointerDown={e => e.stopPropagation()}
+      onClick={() => container.current?.dispatchEvent(new CustomEvent("thingy:zoom-reset"))}
+    >{`${zoomPct}% · Reset`}</button>}
 
     {imgRect && <canvas
       ref={canvasRef}
@@ -816,10 +887,10 @@ export function ImageHighlightOverlay({
         height: region.height * imgRect.height,
         borderColor: region.color.stroke,
         backgroundColor: region.color.fill,
-        pointerEvents: tool === "brush" ? "none" : undefined,
+        pointerEvents: tool === "region" ? undefined : "none",
       }}
       onPointerDown={event => {
-        if (event.button !== 0 || (event.target as Element).closest("button, .cc-iedit-resize")) return;
+        if (event.button !== 0 || (event.target as Element).closest("button, .cc-iedit-rh")) return;
         const pt = toUnit(event.clientX, event.clientY, event.pressure);
         if (!pt) return;
         event.preventDefault();
@@ -835,6 +906,8 @@ export function ImageHighlightOverlay({
           origTop: region.top,
           width: region.width,
           height: region.height,
+          startSnapshot: snapshotOf(historyRef.current),
+          moved: false,
         };
         onFocusRegion?.(region.id);
       }}
@@ -849,22 +922,42 @@ export function ImageHighlightOverlay({
         if (drag.kind === "move-region") {
           const nextLeft = clampUnit(Math.min(1 - drag.width, Math.max(0, drag.origLeft + (pt[0] - drag.startU))));
           const nextTop = clampUnit(Math.min(1 - drag.height, Math.max(0, drag.origTop + (pt[1] - drag.startV))));
-          setHistory(prev => updateColorRegion(prev, region.id, { left: nextLeft, top: nextTop }));
+          if (nextLeft !== region.left || nextTop !== region.top) {
+            drag.moved = true;
+            setHistory(prev => updateColorRegion(prev, region.id, { left: nextLeft, top: nextTop }));
+          }
         } else if (drag.kind === "resize-region") {
-          const nextWidth = Math.max(MIN_RESIZE_UNIT, Math.min(1 - drag.origLeft, pt[0] - drag.origLeft));
-          const nextHeight = Math.max(MIN_RESIZE_UNIT, Math.min(1 - drag.origTop, pt[1] - drag.origTop));
-          setHistory(prev => updateColorRegion(prev, region.id, { width: nextWidth, height: nextHeight }));
+          const next = resizeUnitBox(drag.orig, drag.dir, pt[0], pt[1], MIN_RESIZE_UNIT);
+          if (next.left !== region.left || next.top !== region.top || next.width !== region.width || next.height !== region.height) {
+            drag.moved = true;
+            setHistory(prev => updateColorRegion(prev, region.id, next));
+          }
         }
       }}
       onPointerUp={event => {
-        if (activeDrag.current?.pointer === event.pointerId) activeDrag.current = null;
+        const drag = activeDrag.current;
+        if (!drag || drag.pointer !== event.pointerId) return;
+        activeDrag.current = null;
+        if ((drag.kind === "move-region" || drag.kind === "resize-region") && drag.moved) {
+          const snap = drag.startSnapshot;
+          setHistory(prev => recordHighlightSnapshot(prev, snap));
+        }
       }}
       onPointerCancel={event => {
         if (activeDrag.current?.pointer === event.pointerId) activeDrag.current = null;
       }}
     >
       <span className="cc-iedit-region-tag" style={{ background: region.color.stroke }}>
-        <span>{region.color.label}</span>
+        <button
+          type="button"
+          className="cc-iedit-tag-cycle"
+          aria-label={`Change ${region.color.label.toLowerCase()} box color`}
+          title="Click to cycle box color"
+          onClick={event => {
+            event.stopPropagation();
+            setHistory(prev => updateColorRegion(prev, region.id, { color: cycleRegionColor(region.color) }, true));
+          }}
+        >{region.color.label}</button>
         <button
           type="button"
           aria-label={`Remove ${region.color.label.toLowerCase()} region`}
@@ -872,10 +965,13 @@ export function ImageHighlightOverlay({
             event.stopPropagation();
             setHistory(prev => removeColorRegion(prev, region.id));
           }}
-        >✕</button>
+        >×</button>
       </span>
-      <span
-        className="cc-iedit-resize"
+      {RESIZE_DIRS.map(dir => <span
+        key={dir}
+        data-dir={dir}
+        aria-label={`Resize ${region.color.label.toLowerCase()} box ${dir}`}
+        className={`cc-iedit-rh cc-iedit-rh-${dir}`}
         style={{ borderColor: region.color.stroke }}
         onPointerDown={event => {
           if (event.button !== 0) return;
@@ -887,23 +983,73 @@ export function ImageHighlightOverlay({
             kind: "resize-region",
             pointer: event.pointerId,
             id: region.id,
-            origLeft: region.left,
-            origTop: region.top,
+            dir,
+            orig: { left: region.left, top: region.top, width: region.width, height: region.height },
+            startSnapshot: snapshotOf(historyRef.current),
+            moved: false,
           };
         }}
-      />
+      />)}
     </div>)}
 
-    {!anyMarks && !draftMark && !draftBox && <div className="cc-iedit-hint" role="status">
-      Tap or drag to mark an area.
+    {!anyMarks && !draftMark && !draftBox && zoomPct === 100 && <div className="cc-iedit-hint" role="status">
+      Click or drag to mark a box · ⌘+scroll to zoom
     </div>}
   </div>;
 }
 
 // ---------- Multi-modification edit bar + model picker + pixel lock ----------
 
+const SCOPE_OPTIONS: readonly {
+  id: EditScope;
+  label: string;
+  needsMarks: boolean;
+  title: string;
+  detail: string;
+}[] = [
+  {
+    id: "full",
+    label: "Whole",
+    needsMarks: false,
+    title: "Whole image",
+    detail: "Sends the full picture. Unmarked areas can subtly shift to match lighting or style.",
+  },
+  {
+    id: "lock",
+    label: "Lock rest",
+    needsMarks: true,
+    title: "Lock unmarked pixels",
+    detail: "Composites only your marked areas onto the original pixels so everything outside stays untouched.",
+  },
+  {
+    id: "crop",
+    label: "Crop",
+    needsMarks: true,
+    title: "Crop to marked area",
+    detail: "Sends a tight crop around your marks for fine detail work, then stitches it back into the full picture.",
+  },
+];
+
+const SIZE_HELP: Record<"auto" | EditResolution, { title: string; detail: string }> = {
+  auto: {
+    title: "Auto resolution",
+    detail: "Uses the model's native resolution (and preserves exact base dimensions when unmarked pixels are locked).",
+  },
+  "1K": {
+    title: "1K (~1000 px)",
+    detail: "Fastest generation around 1000 px on the longest side.",
+  },
+  "2K": {
+    title: "2K (~2000 px)",
+    detail: "Sharp standard output around 2000 px on the longest side.",
+  },
+  "4K": {
+    title: "4K (~4000 px)",
+    detail: "High-detail output around 4000 px on the longest side.",
+  },
+};
+
 export function ImageEditBar({
-  draft = null,
   attachedAt = null,
   container,
   picture,
@@ -912,35 +1058,31 @@ export function ImageEditBar({
   setHistory,
   focusedRegionId,
   onSent,
-  onAdded,
 }: {
   container: RefObject<HTMLDivElement | null>;
   picture: ViewerPic;
-  draft?: AttachmentEdit | null;
   attachedAt?: number | null;
   iteration: ImageIteration | null;
   history: HighlightHistory;
   setHistory(next: HighlightHistory | ((prev: HighlightHistory) => HighlightHistory)): void;
   focusedRegionId?: string | null;
   onSent(): void;
-  onAdded(): void;
 }) {
   const { models, recent } = useImageEditModels();
-  const [pickedModel, setSelectedModel] = useState<string | null>(null);
-  const selectedModel = pickedModel ?? recent ?? "";
-  const [customModel, setCustomModel] = useState<string>("");
-  const [lockPixels, setLockPixels] = useState(true);
-  const [cropRequested, setCropRequested] = useState(false);
+  const mediaPrices = useStore(chatModels, state => state.mediaPrices);
+  useEffect(() => { ensureChatModelsLoaded(); }, []);
+
+  const [pickedModel, setSelectedModel] = useState<string | null | undefined>(undefined);
+  const resolvedModel = pickedModel === undefined ? recent : pickedModel;
+  const [userScope, setUserScope] = useState<EditScope | null>(null);
   const [resolution, setResolution] = useState<EditResolution | null>(null);
-  const draftModel = useStore(panelKind, state => state.imageModel);
-  const resolvedModel = selectedModel === CUSTOM_MODEL_PICK
-    ? (customModel.trim() || null)
-    : (selectedModel || null);
-  const modelId = draft ? draftModel : resolvedModel;
-  const autoSize = modelId?.startsWith("fal:");
-  const squareSize = modelId?.startsWith("openai:");
+  const [helpOpen, setHelpOpen] = useState(false);
+
+  const autoSize = Boolean(resolvedModel?.startsWith("fal:"));
+  const squareSize = Boolean(resolvedModel?.startsWith("openai:"));
   const sizes = squareSize ? EDIT_RESOLUTIONS.slice(0, 1) : EDIT_RESOLUTIONS;
   const size = !autoSize && resolution && sizes.includes(resolution) ? resolution : null;
+
   const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
   useLayoutEffect(() => {
     const host = container.current;
@@ -962,27 +1104,53 @@ export function ImageEditBar({
       mo.disconnect();
     };
   }, [container, picture]);
+
   const preservesOriginal = Boolean(iteration?.fileId ?? picture.file?.id)
     || (!picture.file && picture.url.startsWith("data:"));
   const baseSize = useMemo(() => {
     if (!naturalSize) return null;
     return preservesOriginal ? naturalSize : fitSize(naturalSize.width, naturalSize.height, PIC_SIDE);
   }, [naturalSize, preservesOriginal]);
-  const dimensions = baseSize ? `${baseSize.width} × ${baseSize.height}` : "";
-  const [overallNote, setOverallNote] = useState<string>(() => attachedAt !== null ? (chatAsk.current?.value ?? "") : "");
+  const dimensions = baseSize ? `${baseSize.width} × ${baseSize.height} px` : null;
+
+  const [wholeNote, setWholeNote] = useState<string>(() => attachedAt !== null ? (chatAsk.current?.value ?? "") : "");
   const [error, setError] = useState<string | null>(null);
-  const overallRef = useRef<HTMLInputElement>(null);
   const regionInputs = useRef<Map<string, HTMLInputElement>>(new Map());
+  const brushInputs = useRef<Map<string, HTMLInputElement>>(new Map());
 
   const hasMarks = hasAnyAnnotations(history);
+  const brushColors = useMemo(() => distinctBrushColors(history.marks), [history.marks]);
+
+  // If the user typed in the unmarked input first and then marked a box or brush stroke, carry their text into that mark.
+  const prevHadMarks = useRef(hasMarks);
+  useEffect(() => {
+    const wasEmpty = !prevHadMarks.current;
+    prevHadMarks.current = hasMarks;
+    if (!wasEmpty || !hasMarks || !wholeNote.trim()) return;
+    const text = wholeNote.trim();
+    if (history.regions.length === 1 && !history.regions[0].note.trim()) {
+      const id = history.regions[0].id;
+      setHistory(prev => updateColorRegion(prev, id, { note: text }));
+      setWholeNote("");
+    } else if (history.regions.length === 0 && brushColors.length === 1 && !(history.brushNotes[brushColors[0].id] ?? "").trim()) {
+      const colorId = brushColors[0].id;
+      setHistory(prev => updateBrushNote(prev, colorId, text));
+      setWholeNote("");
+    }
+  }, [hasMarks, history.regions, brushColors, history.brushNotes, wholeNote, setHistory]);
+
+  const effectiveScope: EditScope = hasMarks ? (userScope ?? "lock") : "full";
   const editBoxes = useMemo(() => collectEditBoxes(history), [history]);
-  const locked = lockPixels && editBoxes.length > 0;
+  const locked = hasMarks && (effectiveScope === "lock" || effectiveScope === "crop") && editBoxes.length > 0;
   const tooManyBoxes = locked && editBoxes.length > MAX_EDIT_BOXES;
-  const crop = locked && cropRequested;
+  const crop = locked && effectiveScope === "crop";
   const hasRegionText = history.regions.some(r => r.note.trim().length > 0);
-  const canSubmit = overallNote.trim().length > 0 || hasRegionText || history.marks.length > 0;
+  const hasBrushText = brushColors.some(c => (history.brushNotes[c.id] ?? "").trim().length > 0);
+  const canSubmit = hasMarks
+    ? (hasRegionText || hasBrushText || (history.regions.length === 0 && brushColors.length > 0))
+    : wholeNote.trim().length > 0;
   const limitError = tooManyBoxes
-    ? `Lock unmarked pixels supports up to ${MAX_EDIT_BOXES} marked boxes (${editBoxes.length} marked). Remove ${editBoxes.length - MAX_EDIT_BOXES} or unlock pixels.`
+    ? `Lock unmarked pixels supports up to ${MAX_EDIT_BOXES} marked boxes (${editBoxes.length} marked). Remove ${editBoxes.length - MAX_EDIT_BOXES} or switch to Whole.`
     : null;
 
   useLayoutEffect(() => {
@@ -990,46 +1158,13 @@ export function ImageEditBar({
       const target = regionInputs.current.get(focusedRegionId);
       if (target) {
         target.focus();
-        return;
       }
     }
   }, [focusedRegionId, history.regions.length]);
 
-  useEffect(() => { setError(null); }, [history, lockPixels, overallNote]);
+  useEffect(() => { setError(null); }, [history, effectiveScope, wholeNote]);
 
-  useLayoutEffect(() => {
-    if (!draft) return;
-    draft.prepare = (text, model) => {
-      if (!text && !hasRegionText && !history.marks.length) {
-        setError("Describe what to change in the chat or a marked region.");
-        return null;
-      }
-      if (tooManyBoxes) return null;
-      if (hasMarks && attachedCount() >= MAX_IMAGES) {
-        setError("Remove an attachment to make room for the guide.");
-        return null;
-      }
-      const guide = hasMarks ? renderGuideFromStage(container.current, history) : null;
-      if (hasMarks && !guide) {
-        setError("Could not capture the marked regions.");
-        return null;
-      }
-      if (picsChars(attached.pics) + (guide?.length ?? 0) > MAX_TOTAL_PIC_CHARS) {
-        setError(TOTAL_PICS_LIMIT_ERROR);
-        attachError(TOTAL_PICS_LIMIT_ERROR);
-        return null;
-      }
-      setError(null);
-      if (guide) sentGuideUrls.add(guide);
-      rememberModel(model);
-      return { guide, text: prepareImageEditPrompt({
-        mentionTag: null, overallNote: text, history, model, lockPixels: locked, crop, resolution: size,
-      }) };
-    };
-    return () => { draft.prepare = null; };
-  }, [draft, container, history, hasMarks, hasRegionText, locked, tooManyBoxes, limitError, crop, size]);
-
-  const commit = (mode: "add" | "send") => {
+  const commit = () => {
     if (!canSubmit || tooManyBoxes) return;
     setError(null);
 
@@ -1080,7 +1215,7 @@ export function ImageEditBar({
     const mentionTag = fileId !== null ? pickPictureMention(fileId, targetName) : null;
     const formatted = prepareImageEditPrompt({
       mentionTag,
-      overallNote,
+      overallNote: hasMarks ? "" : wholeNote,
       history,
       model: resolvedModel,
       lockPixels: locked,
@@ -1099,143 +1234,195 @@ export function ImageEditBar({
     const existing = inPlace ? "" : (chatAsk.current?.value ?? "");
     const combined = [existing, formatted].filter(part => part.trim().length > 0).join("\n\n");
 
-    setOverallNote("");
+    setWholeNote("");
     setHistory(EMPTY_HIGHLIGHTS);
-
-    if (mode === "send") {
-      rememberModel(resolvedModel);
-      onSent();
-      void sendMessage(combined);
-    } else {
-      setAsk(combined);
-      onAdded();
-      focusAsk();
-    }
+    rememberModel(resolvedModel);
+    onSent();
+    void sendMessage(combined);
   };
 
   const onEnterSubmit = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (!draft && event.key === "Enter" && !event.shiftKey) {
+    if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       event.stopPropagation();
-      commit("send");
+      commit();
     }
   };
 
-  const targetBadge = iteration ? iteration.badge : "Picture";
-
   return <div className="cc-iedit-bar">
     <div className="cc-iedit-meta">
-      <span className="cc-iedit-target">{`Editing ${targetBadge}`}</span>
+      <ModelPicker
+        pillId="imageEditModel"
+        images={models}
+        mediaPrices={mediaPrices}
+        modelOverride={resolvedModel}
+        setModelPick={next => setSelectedModel(next)}
+      />
 
-      {!draft && <select
-        className="cc-iedit-model"
-        aria-label="Image editing model"
-        value={selectedModel}
-        onChange={e => setSelectedModel(e.currentTarget.value)}
-      >
-        <option value="">Auto (Default model)</option>
-        {models.map(m => <option key={m.id} value={m.id}>{`${m.label} · ${m.service}`}</option>)}
-        <option value={CUSTOM_MODEL_PICK}>Custom service:model...</option>
-      </select>}
+      <div className="cc-iedit-seg" role="group" aria-label="Edit area">
+        {SCOPE_OPTIONS.map(opt => {
+          const disabled = opt.needsMarks && !hasMarks;
+          const active = effectiveScope === opt.id;
+          return <span key={opt.id} className="cc-iedit-seg-wrap">
+            <button
+              type="button"
+              className="cc-iedit-seg-btn"
+              aria-pressed={active}
+              disabled={disabled}
+              onClick={() => setUserScope(opt.id)}
+            >{opt.label}</button>
+            <span className="cc-iedit-tip" role="tooltip">
+              <strong>{opt.title}</strong>
+              <span>{opt.detail}</span>
+              {disabled && <em>Mark a box or brush stroke on the picture first.</em>}
+            </span>
+          </span>;
+        })}
+      </div>
 
-      <label className="cc-iedit-lock">
-        {crop ? "Crop resolution" : locked ? "Edit resolution" : "Output resolution"}
-        <select className="cc-iedit-model" aria-label="Output resolution"
-          disabled={autoSize} value={size ?? ""}
-          onChange={event => setResolution(EDIT_RESOLUTIONS.find(item => item === event.currentTarget.value) ?? null)}
-        >
-          <option value="">{autoSize ? "Model default" : "Auto"}</option>
-          {!autoSize && sizes.map(item => <option key={item} value={item}>{squareSize ? "1024 × 1024" : item}</option>)}
-        </select>
-      </label>
+      <div className="cc-iedit-seg" role="group" aria-label="Output resolution">
+        <span className="cc-iedit-seg-wrap">
+          <button
+            type="button"
+            className="cc-iedit-seg-btn"
+            aria-pressed={size === null}
+            onClick={() => setResolution(null)}
+          >Auto</button>
+          <span className="cc-iedit-tip" role="tooltip">
+            <strong>{SIZE_HELP.auto.title}</strong>
+            <span>{SIZE_HELP.auto.detail}</span>
+            {dimensions && <em>{`Base picture: ${dimensions}.`}</em>}
+          </span>
+        </span>
+        {sizes.map(item => {
+          const label = squareSize ? "1024" : item;
+          const help = SIZE_HELP[item];
+          return <span key={item} className="cc-iedit-seg-wrap">
+            <button
+              type="button"
+              className="cc-iedit-seg-btn"
+              aria-pressed={size === item}
+              disabled={autoSize}
+              onClick={() => setResolution(item)}
+            >{label}</button>
+            <span className="cc-iedit-tip" role="tooltip">
+              <strong>{squareSize ? "1024 × 1024 px" : help.title}</strong>
+              <span>{autoSize ? "This model chooses its output resolution automatically." : help.detail}</span>
+            </span>
+          </span>;
+        })}
+      </div>
 
-      {hasMarks && <label className="cc-iedit-lock" title="Composite only the marked boxes onto the base image so untouched pixels never drift">
-        <input
-          type="checkbox"
-          checked={lockPixels}
-          onChange={e => setLockPixels(e.currentTarget.checked)}
-        />
-        <span>Lock unmarked pixels</span>
-      </label>}
+      {hasMarks && <span className="cc-iedit-count" title={dimensions ? `Base ${dimensions}` : undefined}>
+        {`${editBoxes.length}/${MAX_EDIT_BOXES}`}
+      </span>}
 
-      {locked && <label className="cc-iedit-lock">
-        <input type="checkbox" checked={crop} onChange={event => setCropRequested(event.currentTarget.checked)} />
-        <span>Edit cropped area only</span>
-      </label>}
-
-      {(limitError ?? error) && <span className="cc-iedit-err" role="alert">{limitError ?? error}</span>}
-    </div>
-
-    <small className="dmuted">
-      {locked
-        ? <>
-            {crop && "Only the crop goes to the image editor. "}
-            {dimensions ? `Output stays ${dimensions} px.` : "Output stays at the base size."}
-            {` ${editBoxes.length}/${MAX_EDIT_BOXES} boxes.`}
-            {history.marks.length > 0 && " Brush edits use bounding boxes."}
-          </>
-        : <>
-            {dimensions ? `Base ${dimensions} px · ` : ""}
-            {hasMarks
-              ? `Unmarked pixels unlocked${size ? ` (${squareSize ? "1024 × 1024" : size} output)` : ""}.`
-              : `Up to ${MAX_EDIT_BOXES} locked boxes.`}
-          </>}
-    </small>
-
-    {selectedModel === CUSTOM_MODEL_PICK && <input
-      type="text"
-      className="cc-iedit-custom-model"
-      aria-label="Custom service:model ID"
-      placeholder="e.g. fal:alibaba/qwen-image-3.5/edit"
-      value={customModel}
-      onChange={e => setCustomModel(e.currentTarget.value)}
-      onKeyDown={onEnterSubmit}
-    />}
-
-    {history.regions.length > 0 && <div className="cc-iedit-regions" role="list" aria-label="Marked region edits">
-      {history.regions.map(region => <div key={region.id} className="cc-iedit-region-row" role="listitem">
-        <span className="cc-iedit-color-chip" style={{ background: region.color.stroke }}>{region.color.label}</span>
-        <input
-          ref={el => {
-            if (el) regionInputs.current.set(region.id, el);
-            else regionInputs.current.delete(region.id);
-          }}
-          type="text"
-          className="cc-iedit-region-input"
-          aria-label={`${region.color.label} box modification`}
-          placeholder={`What should change inside the ${region.color.label.toLowerCase()} box?`}
-          value={region.note}
-          onChange={e => {
-            const val = e.currentTarget.value;
-            setHistory(prev => updateColorRegion(prev, region.id, { note: val }));
-          }}
-          onKeyDown={onEnterSubmit}
-        />
+      <div className={`cc-iedit-help-wrap${helpOpen ? " open" : ""}`}>
         <button
           type="button"
-          className="cc-iedit-region-del"
-          aria-label={`Remove ${region.color.label.toLowerCase()} box`}
-          title="Remove region"
-          onClick={() => setHistory(prev => removeColorRegion(prev, region.id))}
-        >✕</button>
-      </div>)}
-    </div>}
+          className="cc-iedit-help-btn"
+          aria-label="Image editing help"
+          aria-expanded={helpOpen}
+          onClick={() => setHelpOpen(open => !open)}
+        >?</button>
+        <div className="cc-iedit-help" role="note">
+          <strong>Editing guide</strong>
+          <p><b>Mark &amp; describe:</b> Click or drag boxes (or paint with Brush), type what changes for each color, and press Enter.</p>
+          <p><b>Whole / Lock rest / Crop:</b> Lock rest keeps outside pixels untouched. Crop zooms into small details. Whole lets the full scene adapt.</p>
+          <p><b>Zoom:</b> Hold ⌘ (or Ctrl) and scroll to zoom in or out. Drag with Space or two-finger scroll to pan.</p>
+          {dimensions && <p><b>Base size:</b> {dimensions}</p>}
+        </div>
+      </div>
+    </div>
 
-    {!draft && <div className="cc-iedit-row">
+    {(limitError ?? error) && <div className="cc-iedit-err" role="alert">{limitError ?? error}</div>}
+
+    {hasMarks ? <div className="cc-iedit-foot">
+      <div className="cc-iedit-regions" role="list" aria-label="Marked region edits">
+        {history.regions.map(region => <div key={region.id} className="cc-iedit-region-row" role="listitem">
+          <button
+            type="button"
+            className="cc-iedit-color-chip"
+            style={{ background: region.color.stroke }}
+            aria-label={`Change ${region.color.label.toLowerCase()} box color`}
+            title="Click to cycle box color"
+            onClick={() => setHistory(prev => updateColorRegion(prev, region.id, { color: cycleRegionColor(region.color) }, true))}
+          >{region.color.label}</button>
+          <input
+            ref={el => {
+              if (el) regionInputs.current.set(region.id, el);
+              else regionInputs.current.delete(region.id);
+            }}
+            type="text"
+            className="cc-iedit-region-input"
+            aria-label={`${region.color.label} box modification`}
+            placeholder={`What should change in the ${region.color.label.toLowerCase()} box?`}
+            value={region.note}
+            onChange={e => {
+              const val = e.currentTarget.value;
+              setHistory(prev => updateColorRegion(prev, region.id, { note: val }));
+            }}
+            onKeyDown={onEnterSubmit}
+          />
+          <button
+            type="button"
+            className="cc-iedit-region-del"
+            aria-label={`Remove ${region.color.label.toLowerCase()} box`}
+            title="Remove region"
+            onClick={() => setHistory(prev => removeColorRegion(prev, region.id))}
+          >×</button>
+        </div>)}
+        {brushColors.map(color => <div key={`brush:${color.id}`} className="cc-iedit-region-row" role="listitem">
+          <span className="cc-iedit-color-chip static" style={{ background: color.stroke }}>{`${color.label} brush`}</span>
+          <input
+            ref={el => {
+              if (el) brushInputs.current.set(color.id, el);
+              else brushInputs.current.delete(color.id);
+            }}
+            type="text"
+            className="cc-iedit-region-input"
+            aria-label={`${color.label} highlight modification`}
+            placeholder={`What should change in the ${color.label.toLowerCase()} highlight?`}
+            value={history.brushNotes[color.id] ?? ""}
+            onChange={e => {
+              const val = e.currentTarget.value;
+              setHistory(prev => updateBrushNote(prev, color.id, val));
+            }}
+            onKeyDown={onEnterSubmit}
+          />
+          <button
+            type="button"
+            className="cc-iedit-region-del"
+            aria-label={`Remove ${color.label.toLowerCase()} highlight`}
+            title="Remove highlight"
+            onClick={() => setHistory(prev => removeBrushColor(prev, color.id))}
+          >×</button>
+        </div>)}
+      </div>
+      <button
+        type="button"
+        className="dbtn pri cc-iedit-apply"
+        aria-label="Apply edit"
+        disabled={!canSubmit || tooManyBoxes}
+        onClick={commit}
+      ><span>Apply</span><kbd><Icon name="ret" size={11} /></kbd></button>
+    </div> : <div className="cc-iedit-row">
       <input
-        ref={overallRef}
         type="text"
         className="cc-iedit-input"
         aria-label="Describe image modification"
-        placeholder={history.regions.length > 0
-          ? "Optional overall note (or add more points on the picture)..."
-          : (history.marks.length > 0 ? "What should change in the highlighted area?" : "Describe what to change, or click the picture to point...")}
-        value={overallNote}
-        onChange={e => setOverallNote(e.currentTarget.value)}
+        placeholder="Click or drag on the picture to mark a box, or describe a whole-image change…"
+        value={wholeNote}
+        onChange={e => setWholeNote(e.currentTarget.value)}
         onKeyDown={onEnterSubmit}
       />
-      <button type="button" className="dbtn" disabled={!canSubmit || tooManyBoxes} onClick={() => commit("add")}>Add</button>
-      <button type="button" className="dbtn pri" disabled={!canSubmit || tooManyBoxes} onClick={() => commit("send")}>Apply edit</button>
+      <button
+        type="button"
+        className="dbtn pri cc-iedit-apply"
+        aria-label="Apply edit"
+        disabled={!canSubmit || tooManyBoxes}
+        onClick={commit}
+      ><span>Apply</span><kbd><Icon name="ret" size={11} /></kbd></button>
     </div>}
   </div>;
 }

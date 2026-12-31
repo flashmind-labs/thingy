@@ -235,7 +235,7 @@ test("rejects oversized picture dimensions and 16 MiB single or total limits wit
   await expect(page.locator(".derr")).toContainText("Attached pictures exceed the 16 MiB encoded message limit. Send current pictures first or remove one.");
   await expect(page.locator(".dthumb")).toHaveCount(1);
 
-  // Near-16 MiB attachment leaves no room for a marked guide: draft edit refuses clearly instead of sending >16 MiB.
+  // Near-16 MiB attachment leaves no room for a marked guide: editor refuses clearly instead of sending >16 MiB.
   await page.getByRole("button", { name: "Remove image 1" }).click();
   await expect(page.locator(".dthumb")).toHaveCount(0);
   const padLen = 12_582_500 - smallPng.length - 20;
@@ -243,8 +243,9 @@ test("rejects oversized picture dimensions and 16 MiB single or total limits wit
   await expect(page.locator(".dthumb")).toHaveCount(1);
   await page.getByRole("button", { name: "Edit image 1" }).click();
   await page.getByLabel("Highlight canvas").click();
-  await page.getByLabel("Red box modification").fill("Try over-budget guide");
-  await page.locator("#ask").press("Enter");
+  const redInput = page.getByLabel("Red box modification");
+  await redInput.fill("Try over-budget guide");
+  await redInput.press("Enter");
   await expect(page.locator(".cc-iedit-err")).toContainText("Attached pictures exceed the 16 MiB encoded message limit.");
   expect(await sent(page)).toEqual([]);
   expect(errors).toEqual([]);
@@ -304,7 +305,7 @@ test.describe("on a phone", () => {
     await expect(sheet).toHaveCount(0);
     await expect(page.locator(".dreplytext").first()).toBeVisible();
 
-    // Tapping the pencil on an attached photo opens the full-screen editor and sends the untouched original in place.
+    // Tapping the pencil on an attached photo opens the full-screen editor and carries pre-typed text into the first marked box.
     await page.locator("#ask").fill("Make this warmer");
     await page.getByRole("button", { name: "Edit image 1" }).tap();
     const side = page.locator("#side-panel");
@@ -313,6 +314,8 @@ test.describe("on a phone", () => {
     const canvas = side.getByLabel("Highlight canvas");
     await expect(canvas).toBeVisible();
     await canvas.tap();
+    await expect(side.locator(".cc-iedit-input")).toHaveCount(0);
+    await expect(side.getByLabel("Red box modification")).toHaveValue("Make this warmer");
     await side.getByLabel("Red box modification").fill("Brighten the center");
     await side.getByRole("button", { name: "Apply edit" }).tap();
 
@@ -322,100 +325,185 @@ test.describe("on a phone", () => {
     expect(mobilePayload.images[0]).toBe(`data:image/png;base64,${PNG.toString("base64")}`);
     expect(mobilePayload.images[1]).toMatch(/^data:image\/jpeg;base64,/);
     expect(mobilePayload.images[1].length).toBeLessThanOrEqual(2 * 1024 * 1024);
-    expect(String(mobilePayload.message)).toContain("Make this warmer");
     expect(String(mobilePayload.message)).toContain("Brighten the center");
     expect(String(mobilePayload.message)).toContain("edit_boxes");
   });
 });
 
-test("edit an unsent image with the composer and the image provider picker", async ({ page }) => {
+test("self-contained image editor keeps New chat layout steady and supports model picker, scope pills, resize, eraser and zoom", async ({ page }) => {
   const errors = pageErrors(page);
-  await openChat(page);
-  await page.evaluate(() => window.__navigation.respond("owner_model_choices", {
-    models: [],
-    decision_models: [],
-    media_prices: [{ id: "openrouter:qwen/qwen-image-3", usd: 0.03, unit: "image" }],
-  }));
+  await openDesktop(page, {
+    ...responses,
+    owner_model_choices: {
+      models: [],
+      decision_models: [],
+      media_prices: [{ id: "openrouter:qwen/qwen-image-3", usd: 0.03, unit: "image" }],
+    },
+    provider_auth: {
+      can_change: true,
+      needs_setup: false,
+      chatgpt_connected: false,
+      chatgpt_email: null,
+      chatgpt_plan: null,
+      chatgpt_usage_url: "",
+      openrouter_connected: true,
+      openrouter_source: "oauth",
+      embeddings_enabled: false,
+      openrouter_chat: true,
+      can_connect_chatgpt: true,
+    },
+    server_keys: {
+      can_change: true,
+      keys: [
+        { service: "fal", configured: true, source: "saved", last4: "1234" },
+        { service: "venice", configured: true, source: "saved", last4: "2222" },
+      ],
+    },
+  }, "simple");
+
+  // Start in a fresh New chat so `.dwelcome` is visible and the composer stays centered instead of jumping to the top.
+  await expect(page.locator(".dwelcome > h1")).toBeVisible();
+  const ask = page.locator("#ask");
+
+  const samplePng = makeIndexedPng(240, 180, { patch: { x0: 80, y0: 60, x1: 160, y1: 120 } });
   const chooser = page.waitForEvent("filechooser");
   await choose(page, "Files…");
-  await (await chooser).setFiles({ name: "dot.png", mimeType: "image/png", buffer: PNG });
-  const ask = page.locator("#ask");
-  await ask.fill("Make this blue");
+  await (await chooser).setFiles({ name: "sample.png", mimeType: "image/png", buffer: samplePng });
+  await expect(page.locator(".dthumb")).toHaveCount(1);
+  const askAfterAttach = await ask.boundingBox();
+  if (!askAfterAttach) throw new Error("Missing #ask after attachment");
+
+  await page.evaluate(() => localStorage.setItem("thingy.imageEdits.recent", JSON.stringify(["venice:qwen-image-3-5-edit"])));
   const pencil = page.getByRole("button", { name: "Edit image 1" });
   await pencil.click();
-  await expect(page.getByLabel("Highlight canvas")).toBeVisible();
-  await pencil.click();
-  await expect(ask).toHaveValue("Make this blue");
-  await page.evaluate(() => localStorage.setItem("thingy.imageEdits.recent", JSON.stringify(["venice:qwen-image-3-5-edit"])));
-  await pencil.click();
-  await expect(ask).toHaveAttribute("placeholder", "Describe your changes…");
-  await expect(page.locator("#modelAsk")).toContainText("Qwen-Image-3.5");
-  await expect(page.locator("#modelAsk")).not.toContainText("(Venice)");
+
+  const side = page.locator("#side-panel");
+  await expect(side.getByLabel("Highlight canvas")).toBeVisible();
+
+  // Opening the image editor must NOT unmount `.dwelcome`, jump `#ask` to the top, or hijack `#ask` / `#modelAsk`.
+  await expect(page.locator(".dwelcome > h1")).toBeVisible();
+  await expect(ask).not.toHaveAttribute("placeholder", "Describe your changes…");
+  const askDuring = await ask.boundingBox();
+  expect(askDuring !== null && askDuring.y > 220 && Math.abs(askDuring.y - askAfterAttach.y) < 60).toBe(true);
+
   for (const selector of [".cc-iedit-tools", ".cc-iedit-hint"]) {
-    await expect(page.locator(selector)).toHaveCSS("background-color", /^rgb\(/);
+    await expect(side.locator(selector)).toHaveCSS("background-color", /^rgb\(/);
   }
-  await expect(page.locator("#side-panel .cc-iedit-input")).toHaveCount(0);
-  await page.locator("#modelAsk").click();
+
+  // Editor's own searchable ModelPicker pill shows recent model, pricing, Auto option, and custom IDs.
+  const editModelPill = side.locator("#imageEditModel");
+  await expect(editModelPill).toContainText("Qwen-Image-3.5");
+  await editModelPill.click();
   const picker = page.getByRole("dialog", { name: "Image editing model" });
   await expect(picker.getByRole("radiogroup")).toHaveCount(0);
   await picker.getByRole("button", { name: "OpenRouter" }).click();
-  await expect(picker.getByRole("option", { name: /\(OpenRouter\)/ })).toHaveCount(0);
-  await expect(picker.getByRole("option").first()).toContainText("Qwen-Image-3");
-  await expect(picker.getByRole("option").first()).toContainText("$0.03");
+  await expect(picker.getByRole("option", { name: /Qwen-Image-3\b/ }).first()).toContainText("$0.03");
   await picker.getByRole("combobox").fill("Qwen-Image-3");
   await picker.getByRole("combobox").press("Enter");
-  await expect(page.locator("#modelAsk")).toContainText("Qwen-Image-3");
-  await expect(page.locator("#modelAsk")).not.toContainText("(OpenRouter)");
-  await expect(page.locator(".cc-iedit-bar")).toContainText("Base 1 × 1 px · Up to 16 locked boxes.");
-  await expect(page.locator(".cc-iedit-bar")).not.toContainText("4096");
-  await expect(page.locator(".cc-iedit-bar")).not.toContainText("2 MB");
-  await page.getByLabel("Output resolution").selectOption("2K");
-  await expect(page.getByLabel("Edit cropped area only")).toHaveCount(0);
-  await page.getByLabel("Highlight canvas").click();
-  await page.getByLabel("Edit cropped area only").check();
-  await expect(page.locator(".cc-iedit-bar")).toContainText("Only the crop goes to the image editor.");
-  await expect(page.locator(".cc-iedit-bar")).toContainText("Output stays 1 × 1 px.");
-  await expect(page.locator(".cc-iedit-bar")).toContainText("1/16 boxes.");
+  await expect(editModelPill).toContainText("Qwen-Image-3");
 
-  // Exceeding 16 marked boxes shows a clear limit and refuses hidden truncation.
-  await page.getByRole("button", { name: "Brush highlight" }).click();
-  for (let i = 0; i < 16; i++) {
-    await page.getByLabel("Highlight canvas").click();
+  // Unmarked scope starts on Whole; Lock rest and Crop require a mark; hover tips explain each option.
+  const scopeGroup = side.getByRole("group", { name: "Edit area" });
+  await expect(scopeGroup.getByRole("button", { name: "Whole" })).toHaveAttribute("aria-pressed", "true");
+  await expect(scopeGroup.getByRole("button", { name: "Lock rest" })).toBeDisabled();
+  await expect(scopeGroup.getByRole("button", { name: "Crop" })).toBeDisabled();
+  await expect(side.locator(".cc-iedit-help")).toContainText("Lock rest keeps outside pixels untouched");
+
+  const sizeGroup = side.getByRole("group", { name: "Output resolution" });
+  await sizeGroup.getByRole("button", { name: "2K" }).click();
+  await expect(sizeGroup.getByRole("button", { name: "2K" })).toHaveAttribute("aria-pressed", "true");
+
+  // Cmd+scroll zooms around cursor and shows the floating zoom reset pill; clicking it resets to 100%.
+  const canvas = side.getByLabel("Highlight canvas");
+  const baseCanvasBox = await canvas.boundingBox();
+  if (!baseCanvasBox) throw new Error("Missing highlight canvas");
+  await page.mouse.move(baseCanvasBox.x + baseCanvasBox.width * 0.5, baseCanvasBox.y + baseCanvasBox.height * 0.5);
+  await canvas.dispatchEvent("wheel", {
+    deltaY: -120,
+    ctrlKey: true,
+    clientX: baseCanvasBox.x + baseCanvasBox.width * 0.5,
+    clientY: baseCanvasBox.y + baseCanvasBox.height * 0.5,
+    bubbles: true,
+    cancelable: true,
+  });
+  const zoomBtn = side.locator(".cc-iedit-zoom");
+  await expect(zoomBtn).toBeVisible();
+  await zoomBtn.click();
+  await expect(zoomBtn).toHaveCount(0);
+
+  // Brush + Eraser trims painted marks cleanly.
+  await side.getByRole("button", { name: "Brush highlight" }).click();
+  await page.mouse.move(baseCanvasBox.x + baseCanvasBox.width * 0.25, baseCanvasBox.y + baseCanvasBox.height * 0.5);
+  await page.mouse.down();
+  await page.mouse.move(baseCanvasBox.x + baseCanvasBox.width * 0.75, baseCanvasBox.y + baseCanvasBox.height * 0.5, { steps: 8 });
+  await page.mouse.up();
+  await expect(side.getByLabel("Amber highlight modification")).toBeVisible();
+  await side.getByRole("button", { name: "Erase marks" }).click();
+  const eraseCanvasBox = await canvas.boundingBox();
+  if (!eraseCanvasBox) throw new Error("Missing canvas for eraser");
+  await page.mouse.move(eraseCanvasBox.x + eraseCanvasBox.width * 0.15, eraseCanvasBox.y + eraseCanvasBox.height * 0.5);
+  await page.mouse.down();
+  await page.mouse.move(eraseCanvasBox.x + eraseCanvasBox.width * 0.85, eraseCanvasBox.y + eraseCanvasBox.height * 0.5, { steps: 12 });
+  await page.mouse.up();
+  await expect(side.getByLabel("Amber highlight modification")).toHaveCount(0);
+
+  // Exceeding 16 marked boxes shows a clear limit and blocks Apply.
+  await side.getByRole("button", { name: "Brush highlight" }).click();
+  for (let i = 0; i < 17; i++) {
+    await page.mouse.click(baseCanvasBox.x + baseCanvasBox.width * (0.1 + (i % 8) * 0.1), baseCanvasBox.y + baseCanvasBox.height * (i < 8 ? 0.3 : 0.7));
   }
-  await expect(page.locator(".cc-iedit-err")).toContainText("Lock unmarked pixels supports up to 16 marked boxes (17 marked).");
-  await ask.press("Enter");
-  expect(await sent(page)).toEqual([]);
-  await page.getByRole("button", { name: "Clear marks" }).click();
-  await page.getByRole("button", { name: "Point or drag a colored region box" }).click();
-  await page.getByLabel("Highlight canvas").click();
-  await expect(page.locator(".cc-iedit-err")).toHaveCount(0);
+  await expect(side.locator(".cc-iedit-err")).toContainText("Lock unmarked pixels supports up to 16 marked boxes (17 marked).");
+  await expect(side.getByRole("button", { name: "Apply edit" })).toBeDisabled();
+  await side.getByRole("button", { name: "Clear marks" }).click();
 
-  await page.getByLabel("Red box modification").focus();
-  await expect(page.getByLabel("Red box modification")).toBeFocused();
+  // Drawing a box auto-switches Edit area to Lock rest, hides the general input, and supports 8-way resize + undo + color cycling.
+  await side.getByRole("button", { name: "Point or drag a colored region box" }).click();
+  await page.mouse.click(baseCanvasBox.x + baseCanvasBox.width * 0.5, baseCanvasBox.y + baseCanvasBox.height * 0.5);
+  await expect(scopeGroup.getByRole("button", { name: "Lock rest" })).toHaveAttribute("aria-pressed", "true");
+  await expect(side.locator(".cc-iedit-input")).toHaveCount(0);
+  await expect(side.locator(".cc-iedit-rh")).toHaveCount(8);
+
+  const regionEl = side.locator(".cc-iedit-region").first();
+  const beforeResize = await regionEl.boundingBox();
+  const nwHandle = side.locator(".cc-iedit-rh-nw").first();
+  const nwBox = await nwHandle.boundingBox();
+  if (!beforeResize || !nwBox) throw new Error("Missing region or nw handle");
+  await page.mouse.move(nwBox.x + nwBox.width / 2, nwBox.y + nwBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(nwBox.x - 24, nwBox.y - 20, { steps: 4 });
+  await page.mouse.up();
+  const afterResize = await regionEl.boundingBox();
+  expect(afterResize && afterResize.width > beforeResize.width + 12).toBe(true);
+
+  // Meta+Z undoes the 8-way resize before undoing the box itself.
+  await side.getByLabel("Red box modification").focus();
   await page.keyboard.press("Meta+z");
-  await expect(page.getByLabel("Red box modification")).toHaveCount(0);
-  await page.keyboard.press("Meta+Shift+z");
-  await page.getByLabel("Red box modification").fill("Lighten this spot");
-  await ask.press("Enter");
+  const undoneResize = await regionEl.boundingBox();
+  expect(undoneResize && Math.abs(undoneResize.width - beforeResize.width) < 3).toBe(true);
+
+  // Color chip cycles Red -> Blue, and Enter inside the box input submits directly.
+  await side.getByRole("button", { name: "Change red box color" }).last().click();
+  const blueInput = side.getByLabel("Blue box modification");
+  await expect(blueInput).toBeVisible();
+  await scopeGroup.getByRole("button", { name: "Crop" }).click();
+  await blueInput.fill("Lighten this spot");
+  await blueInput.press("Enter");
+
   await expect.poll(async () => (await sent(page)).length).toBe(1);
   expect((await sent(page))[0]).toMatchObject({
     message: expect.stringContaining("openrouter:qwen/qwen-image-3"),
-    images: [`data:image/png;base64,${PNG.toString("base64")}`, expect.stringMatching(/^data:image\/jpeg;base64,/)],
+    images: [`data:image/png;base64,${samplePng.toString("base64")}`, expect.stringMatching(/^data:image\/jpeg;base64,/)],
   });
   const message = String((await sent(page))[0].message);
-  expect(message).toContain("Make this blue");
-  expect(message).toContain("Lighten this spot");
+  expect(message).toContain("- Blue box: Lighten this spot");
   expect(message).toContain("edit_boxes");
   expect(message).toContain("`crop_edit`: true");
   expect(message).toContain('`size`: "2K"');
-  expect(message).not.toContain("Red box [");
   const bubble = page.locator(".dcoderen.user .said").last();
   await expect(bubble).toContainText("Lighten this spot");
+  await expect(bubble).not.toContainText("Blue box");
   await expect(bubble).not.toContainText("Use image 1");
   await expect(bubble).not.toContainText("edit_boxes");
-  await expect(bubble).not.toContainText("crop_edit");
-  await expect(bubble).not.toContainText("2K");
-  await expect(bubble).not.toContainText("image_gen");
   await expect(page.locator(".dpicwrap")).toHaveCount(1);
   expect(errors).toEqual([]);
 });
@@ -456,7 +544,7 @@ test("draft and saved 4006x5333 crop edits preserve the original bytes and align
   await page.getByRole("button", { name: "Edit image 1" }).click();
 
   const side = page.locator("#side-panel");
-  await expect(side.locator(".cc-iedit-bar")).toContainText("Base 4006 × 5333 px · Up to 16 locked boxes.");
+  await expect(side.locator(".cc-iedit-help")).toContainText("4006 × 5333 px");
   await expect(side.locator(".cc-iedit-bar")).not.toContainText("4096");
   await expect(side.locator(".cc-iedit-bar")).not.toContainText("2 MB");
 
@@ -468,11 +556,12 @@ test("draft and saved 4006x5333 crop edits preserve the original bytes and align
   expect(Math.abs(canvasBox.width / canvasBox.height - 4006 / 5333)).toBeLessThan(0.01);
 
   await page.mouse.click(canvasBox.x + canvasBox.width * 0.6, canvasBox.y + canvasBox.height * 0.7);
-  await side.getByLabel("Red box modification").fill("Clean up the teal patch");
-  await side.getByLabel("Edit cropped area only").check();
-  await expect(side.locator(".cc-iedit-bar")).toContainText("Only the crop goes to the image editor. Output stays 4006 × 5333 px. 1/16 boxes.");
+  const draftRed = side.getByLabel("Red box modification");
+  await draftRed.fill("Clean up the teal patch");
+  await side.getByRole("group", { name: "Edit area" }).getByRole("button", { name: "Crop" }).click();
+  await expect(side.locator(".cc-iedit-count")).toHaveText("1/16");
 
-  await page.locator("#ask").press("Enter");
+  await draftRed.press("Enter");
   await expect.poll(async () => (await sent(page)).length).toBe(1);
   const draftSent = (await sent(page))[0] as { message: string; images: string[] };
   expect(draftSent.images).toHaveLength(2);
@@ -516,7 +605,7 @@ test("draft and saved 4006x5333 crop edits preserve the original bytes and align
   // 2) Saved 4006x5333 picture crop workflow from chat card.
   await page.locator(".dpicwrap .edit-cta").first().click();
   await expect(side).toBeVisible();
-  await expect(side.locator(".cc-iedit-bar")).toContainText("Base 4006 × 5333 px · Up to 16 locked boxes.");
+  await expect(side.locator(".cc-iedit-help")).toContainText("4006 × 5333 px");
   const savedCanvas = side.getByLabel("Highlight canvas");
   const savedBox = await savedCanvas.boundingBox();
   if (!savedBox) throw new Error("Missing saved highlight canvas box");
@@ -524,8 +613,8 @@ test("draft and saved 4006x5333 crop edits preserve the original bytes and align
 
   await page.mouse.click(savedBox.x + savedBox.width * 0.6, savedBox.y + savedBox.height * 0.7);
   await side.getByLabel("Red box modification").fill("Polish the saved patch");
-  await side.getByLabel("Edit cropped area only").check();
-  await expect(side.locator(".cc-iedit-bar")).toContainText("Only the crop goes to the image editor. Output stays 4006 × 5333 px. 1/16 boxes.");
+  await side.getByRole("group", { name: "Edit area" }).getByRole("button", { name: "Crop" }).click();
+  await expect(side.locator(".cc-iedit-count")).toHaveText("1/16");
   await side.getByRole("button", { name: "Apply edit" }).click();
 
   await expect.poll(async () => (await sent(page)).length).toBe(2);
@@ -538,10 +627,14 @@ test("draft and saved 4006x5333 crop edits preserve the original bytes and align
   expect(errors).toEqual([]);
 });
 
-test("iterative image editing shows only the first image card in chat and sends multi-region edits from the side panel", async ({ page }) => {
+test("iterative image editing displays every generated picture card with hold-to-compare and compact edit bubbles", async ({ page }) => {
   const errors = pageErrors(page);
-  const svg320 = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#4f7754"/></svg>`;
-  const dataPng = `data:image/svg+xml;base64,${Buffer.from(svg320).toString("base64")}`;
+  const svgOrig = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#2b3d4f"/></svg>`;
+  const svgV1 = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#4f7754"/></svg>`;
+  const svgV2 = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#8b5e3c"/></svg>`;
+  const uriOrig = `data:image/svg+xml;base64,${Buffer.from(svgOrig).toString("base64")}`;
+  const uriV1 = `data:image/svg+xml;base64,${Buffer.from(svgV1).toString("base64")}`;
+  const uriV2 = `data:image/svg+xml;base64,${Buffer.from(svgV2).toString("base64")}`;
   const history = [
     {
       role: "user",
@@ -643,7 +736,7 @@ test("iterative image editing shows only the first image card in chat and sends 
   await openDesktop(page, {
     ...responses,
     open_session: history,
-    picture: dataPng,
+    picture: uriOrig,
     provider_auth: {
       can_change: true,
       needs_setup: false,
@@ -665,19 +758,46 @@ test("iterative image editing shows only the first image card in chat and sends 
       ],
     },
   }, "simple");
-  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-one" } }));
+  await page.evaluate(({ uriOrig, uriV1, uriV2 }) => {
+    const baseInvoke = window.__TAURI__.core.invoke;
+    window.__TAURI__.core.invoke = async <T>(called: string, args?: Record<string, unknown>) => {
+      if (called === "picture") {
+        const id = args?.id;
+        return (id === "pic-orig" ? uriOrig : id === "pic-v1" ? uriV1 : uriV2) as T;
+      }
+      return baseInvoke<T>(called, args);
+    };
+    window.__navigation.open({ chat: { session: "chat-one" } });
+  }, { uriOrig, uriV1, uriV2 });
 
+  // User edit bubble shows compact source thumbnail chip (v1) + colored edit line without @cabin-sunset.png or Red box: boilerplate.
   const note = page.locator(".dcoderen.user .said").last();
-  await expect(note).toContainText("Red box: Warm golden light inside the windows");
+  await expect(note.locator(".dedit-source-badge")).toHaveText("v1");
+  await expect(note).toContainText("Warm golden light inside the windows");
+  await expect(note).not.toContainText("Edit @");
+  await expect(note).not.toContainText("Red box");
   await expect(note).not.toContainText("Use image 1");
 
-  // Only the first user picture card shows in chat (guide image and duplicate v1/v2 cards do not).
+  // Every generated edit reply renders its actual picture card (no picture-less .diter-update banner), while guide image stays hidden.
   await expect(page.locator(".dpicwrap")).toHaveCount(1);
-  await expect(page.locator(".drpic")).toHaveCount(0);
   await expect(page.locator(".dpicwrap .iter-badge")).toHaveText("3 versions");
-  await expect(page.locator(".diter-update")).toHaveCount(2);
-  await expect(page.locator(".diter-update").nth(1)).toContainText("v2");
-  await expect(page.locator(".diter-update").nth(1)).toContainText("Locked pixels");
+  await expect(page.locator(".diter-update")).toHaveCount(0);
+  await expect(page.locator(".drpic")).toHaveCount(2);
+  await expect(page.locator(".drpic").nth(0).locator(".iter-badge")).toHaveText("v1 · Hold to compare");
+  const v2Card = page.locator(".drpic").nth(1);
+  const v2Compare = v2Card.locator(".iter-badge");
+  await expect(v2Compare).toHaveText("v2 · Hold to compare");
+  await expect(v2Card.locator("img")).toHaveAttribute("src", uriV2);
+
+  // Holding the compare badge on v2 previews v1 in place, and releasing restores v2.
+  const cmpBox = await v2Compare.boundingBox();
+  if (!cmpBox) throw new Error("Missing v2 compare badge");
+  await page.mouse.move(cmpBox.x + cmpBox.width / 2, cmpBox.y + cmpBox.height / 2);
+  await page.mouse.down();
+  await expect(v2Compare).toHaveText("Comparing v1");
+  await expect(v2Card.locator("img")).toHaveAttribute("src", uriV1);
+  await page.mouse.up();
+  await expect(v2Card.locator("img")).toHaveAttribute("src", uriV2);
 
   // Clicking Edit on the first image opens the side panel on the newest version (v2).
   await page.locator(".dpicwrap .edit-cta").click();
@@ -687,16 +807,23 @@ test("iterative image editing shows only the first image card in chat and sends 
   await expect(side.getByRole("tab")).toHaveCount(3);
   await expect(side.getByRole("tab").last()).toContainText("$0.024");
   await expect(side.locator(".cc-iters-info")).toContainText("$0.024");
+  await expect(side.locator(".cc-iedit-help")).toContainText("320 × 200 px");
 
-  // Check model-dependent resolution options, dimensions, >16 box limit, and crop edit on saved pictures.
-  await expect(side.locator(".cc-iedit-bar")).toContainText("Base 320 × 200 px · Up to 16 locked boxes.");
-  await expect(side.locator(".cc-iedit-bar")).not.toContainText("4096");
-  await side.getByLabel("Image editing model").selectOption("fal:alibaba/qwen-image-3.5/edit");
-  await expect(side.getByLabel("Output resolution")).toBeDisabled();
-  await side.getByLabel("Image editing model").selectOption("openai:gpt-image-2.6-flare");
-  await expect(side.getByLabel("Output resolution").locator("option")).toHaveText(["Auto", "1024 × 1024"]);
-  await side.getByLabel("Image editing model").selectOption("openrouter:qwen/qwen-image-3");
-  await side.getByLabel("Output resolution").selectOption("4K");
+  // Check model-dependent resolution pills via ModelPicker (fal disables fixed sizes, OpenAI shows 1024, OpenRouter enables 4K).
+  const pickModelInEditor = async (serviceName: string, modelLabel: string) => {
+    await side.locator("#imageEditModel").click();
+    const dlg = page.getByRole("dialog", { name: "Image editing model" });
+    await dlg.getByRole("button", { name: serviceName, exact: true }).click();
+    await dlg.getByRole("option", { name: new RegExp(modelLabel) }).first().click();
+  };
+
+  const sizeGroup = side.getByRole("group", { name: "Output resolution" });
+  await pickModelInEditor("fal", "Qwen-Image-3.5");
+  await expect(sizeGroup.getByRole("button", { name: "1K" })).toBeDisabled();
+  await pickModelInEditor("OpenAI", "GPT-Image 2.6");
+  await expect(sizeGroup.locator("button")).toHaveText(["Auto", "1024"]);
+  await pickModelInEditor("OpenRouter", "Qwen-Image-3");
+  await sizeGroup.getByRole("button", { name: "4K" }).click();
 
   const canvas = side.getByLabel("Highlight canvas");
   await expect(canvas).toBeVisible();
@@ -710,9 +837,10 @@ test("iterative image editing shows only the first image card in chat and sends 
   await page.mouse.click(box2.x + box2.width * 0.75, box2.y + box2.height * 0.65);
   await side.getByLabel("Blue box modification").fill("Add pine tree");
 
-  await expect(side.getByLabel("Lock unmarked pixels")).toBeChecked();
-  await side.getByLabel("Edit cropped area only").check();
-  await expect(side.locator(".cc-iedit-bar")).toContainText("Only the crop goes to the image editor. Output stays 320 × 200 px. 2/16 boxes.");
+  const scopeGroup = side.getByRole("group", { name: "Edit area" });
+  await expect(scopeGroup.getByRole("button", { name: "Lock rest" })).toHaveAttribute("aria-pressed", "true");
+  await scopeGroup.getByRole("button", { name: "Crop" }).click();
+  await expect(side.locator(".cc-iedit-count")).toHaveText("2/16");
   await side.getByRole("button", { name: "Apply edit" }).click();
 
   await expect.poll(async () => (await sent(page)).length).toBe(1);
@@ -730,6 +858,7 @@ test("iterative image editing shows only the first image card in chat and sends 
   expect(String(payload.message)).not.toContain("Red box [");
   const lastBubble = page.locator(".dcoderen.user .said").last();
   await expect(lastBubble).toContainText("Add warm lantern glow");
+  await expect(lastBubble).not.toContainText("Red box");
   await expect(lastBubble).not.toContainText("crop_edit");
   await expect(lastBubble).not.toContainText("4K");
   expect(errors).toEqual([]);

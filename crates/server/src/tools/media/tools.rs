@@ -163,13 +163,50 @@ pub(super) fn field(label: &str, value: String) -> ApprovalField {
     }
 }
 
+/// Strips Set-of-Mark grounding preambles so generated file names describe the edit.
+fn strip_edit_preamble(prompt: &str) -> &str {
+    let mut rest = prompt.trim();
+
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        if (lower.starts_with("use image 1") || lower.starts_with("edit image 1"))
+            && let Some(pos) = rest.find([';', '.', '\n', ','])
+        {
+            let tail = rest[pos + 1..].trim_start();
+            if !tail.is_empty() {
+                rest = tail;
+                continue;
+            }
+        }
+
+        if (lower.starts_with("inside the ")
+            || lower.starts_with("in the ")
+            || lower.starts_with("in image "))
+            && let Some(pos) = rest.find([',', ':', ';'])
+            && pos <= 48
+        {
+            let tail = rest[pos + 1..].trim_start();
+            if !tail.is_empty() {
+                rest = tail;
+                continue;
+            }
+        }
+
+        break;
+    }
+
+    rest
+}
+
 /// A file name from what the call gave, else the prompt's first words.
 pub(super) fn file_name(name: Option<&str>, prompt: &str) -> String {
     if let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) {
         return name.to_owned();
     }
 
-    let words: Vec<String> = prompt
+    let cleaned = strip_edit_preamble(prompt);
+    let source = if cleaned.is_empty() { prompt } else { cleaned };
+    let words: Vec<String> = source
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .take(NAME_WORDS)

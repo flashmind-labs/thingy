@@ -279,9 +279,9 @@ html[data-mobile="1"] .dthumb button { width: 24px; height: 24px }
 html[data-mobile="1"] .dthumb button svg { width: 11px; height: 11px }
 html[data-mobile="1"] .cc-iedit-mode { height: 34px; padding: 0 12px; font-size: 13px }
 html[data-mobile="1"] .cc-iedit-btn, html[data-mobile="1"] .cc-iedit-swatch { width: 34px; height: 34px }
-html[data-mobile="1"] .cc-iedit-resize { right: -9px; bottom: -9px; width: 18px; height: 18px; border-radius: 5px }
-html[data-mobile="1"] .cc-iedit-model { height: 34px; max-width: none; flex: 1 1 150px; font-size: 13px }
-html[data-mobile="1"] .cc-iedit-input { height: 38px; font-size: 15px }
+html[data-mobile="1"] .cc-iedit-rh { width: 14px; height: 14px; border-radius: 4px }
+html[data-mobile="1"] .cc-iedit-seg-btn { height: 28px; padding: 0 10px; font-size: 12.5px }
+html[data-mobile="1"] .cc-iedit-input, html[data-mobile="1"] .cc-iedit-apply { height: 38px; font-size: 15px }
 html[data-mobile="1"] .cc-iedit-region-input { font-size: 15px; min-height: 28px }
 
 html[data-mobile="1"] .dstarters .dbtn { transition: transform 160ms var(--ease), background 160ms ease; -webkit-tap-highlight-color: transparent }

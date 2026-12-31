@@ -6,9 +6,8 @@ import { createDocumentScope } from "../ui/document-root.tsx";
 import { pushLayer } from "../ui/escape.ts";
 import { MOBILE } from "../ui/platform.ts";
 import type { SentFile } from "./media.ts";
-import { setMediaPick } from "./model.ts";
 import { giveRoomBack, makeRoom, roomDone } from "./panel-room.ts";
-import { panelIdentity, type AttachmentEdit, type PanelContent } from "./panel-state.ts";
+import { panelIdentity, type PanelContent } from "./panel-state.ts";
 import { SidePanel } from "./panel-view.tsx";
 
 /// How long the panel slides, as `--panel-ms` in `window.css`.
@@ -17,9 +16,8 @@ const SLIDE_MS = 200;
 /// What kind of thing the panel shows, for the buttons that open it.
 export const panelKind = createStore<{
   kind: PanelContent["kind"] | null;
-  draft: AttachmentEdit | null;
-  imageModel: string | null;
-}>(() => ({ kind: null, draft: null, imageModel: null }));
+  attachedUrl: string | null;
+}>(() => ({ kind: null, attachedUrl: null }));
 
 const overlays = createDocumentScope<"panel">();
 /// What shows, until it has slid out.
@@ -49,9 +47,10 @@ export function openPanel(content: PanelContent): boolean {
   }
 
   shown = content;
-  const draft = content.kind === "pictures" ? content.draft ?? null : null;
-  if (draft !== null) setMediaPick(null);
-  panelKind.setState({ kind: content.kind, draft, imageModel: null });
+  const attachedUrl = content.kind === "pictures"
+    ? (content.attachedUrl ?? (content.attachedAt !== undefined ? content.pictures[content.at]?.url ?? null : null))
+    : null;
+  panelKind.setState({ kind: content.kind, attachedUrl });
   leaveLayer ??= pushLayer(() => closePanel());
   draw(host);
   return true;
@@ -83,7 +82,7 @@ export function closePanel() {
   leaveLayer = null;
   if (focused && focusBack?.isConnected) focusBack.focus({ preventScroll: true });
   focusBack = null;
-  panelKind.setState({ kind: null, draft: null, imageModel: null });
+  panelKind.setState({ kind: null, attachedUrl: null });
 
   const closing = leaving = { off: false };
   draw(host);

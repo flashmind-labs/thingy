@@ -3,7 +3,6 @@
 import { turnState } from "./turn-state.ts";
 import { invalidateTranscript, repeatsShared, setSession, setView, shownTurn, turnsOf, viewOf, type Turn } from "./transcript.ts";
 import { isHeldFile } from "../share/held-files.ts";
-import { closePanel, panelKind } from "./panel.ts";
 import { attachError, attached, drawAttached } from "./attach.ts";
 import { drawChats, loadChats, touch } from "./chats.ts";
 import { changed, entry, here, live, newId, queued, S, stopping } from "../bar/core.ts";
@@ -432,18 +431,7 @@ export async function runTurn(id: string | null, first: Turn, run: Promise<unkno
 export async function send(message: string, spoken = false) {
   const clear = () => { if (!spoken) setAsk(""); };
   const prompt: QueuedPrompt = { text: message.trim(), pics: attached.pics.slice(), files: attached.files.slice() };
-  const { draft, imageModel } = panelKind.getState();
-  if (draft) {
-    const pictures = attached.pics.slice();
-    const index = pictures.indexOf(draft.url);
-    if (index < 0) return;
-    const edit = draft.prepare?.(prompt.text, imageModel);
-    if (!edit) return;
-    pictures.splice(index, 1);
-    prompt.text = edit.text;
-    prompt.pics = [draft.url, ...(edit.guide ? [edit.guide] : []), ...pictures];
-    closePanel();
-  } else if (!spoken) {
+  if (!spoken) {
     const { mediaPick } = chatModels.getState();
     if (mediaPick && (prompt.text || carries(prompt))) {
       const prepared = prepareMediaPrompt({

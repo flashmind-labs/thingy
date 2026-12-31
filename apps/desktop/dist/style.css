@@ -800,25 +800,32 @@ button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .dkeys .dsec { padding: 0 0 4px; border: 0 }
 .dkeys .kr { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; line-height: 22px }
 
-/* Pictures in a reply: a row of thumbnails; hover shows Save, a click opens the viewer. */
-.drpics { display: flex; flex-wrap: wrap; gap: 8px }
-.drpic { position: relative; width: 200px; height: 125px; border-radius: var(--radius); overflow: hidden; flex: none; background: var(--elev); -webkit-user-select: none; user-select: none }
-.drpic .pic { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in }
-.drpic img { display: block; width: 100%; height: 100%; object-fit: cover }
-.drpic .save { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; padding: 0;
-  border: 0; background: color-mix(in srgb, var(--ink) 72%, transparent); color: var(--fg); opacity: 0; transition: opacity .15s; cursor: pointer }
+/* Pictures in a reply: natural-aspect cards; hover shows Save, Hold to compare previews the parent version, Edit opens the side panel. */
+.drpics { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px }
+.drpic { position: relative; display: inline-block; max-width: min(380px, 100%); border-radius: var(--radius); overflow: hidden; flex: none; background: var(--elev); border: 1px solid var(--border); -webkit-user-select: none; user-select: none }
+.drpic.wait { width: 260px; height: 180px }
+.drpic .pic { display: block; max-width: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in; line-height: 0 }
+.drpic img { display: block; width: auto; height: auto; max-width: min(380px, 100%); max-height: 360px; object-fit: contain }
+.drpic .save { position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; padding: 0;
+  border: 0; background: color-mix(in srgb, var(--ink) 74%, transparent); backdrop-filter: blur(6px); color: var(--fg); opacity: 0; transition: opacity .15s; cursor: pointer }
 .drpic:hover .save, .drpic .save:focus-visible { opacity: 1 }
 .drpic .save:hover { background: var(--accent); color: var(--on-accent) }
-.drpic .edit-cta { position: absolute; right: 6px; bottom: 6px; height: 25px; padding: 0 10px; border-radius: 999px; display: inline-flex; align-items: center; gap: 4px; border: 1px solid color-mix(in srgb, var(--fg) 16%, transparent); background: color-mix(in srgb, var(--ink) 82%, transparent); color: var(--fg); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer }
+.drpic .edit-cta { position: absolute; right: 8px; bottom: 8px; height: 26px; padding: 0 10px; border-radius: 999px; display: inline-flex; align-items: center; gap: 4px; border: 1px solid color-mix(in srgb, var(--fg) 16%, transparent); background: color-mix(in srgb, var(--ink) 82%, transparent); backdrop-filter: blur(6px); color: var(--fg); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer }
 .drpic .edit-cta:hover { background: var(--accent); color: var(--on-accent); border-color: transparent }
-.drpic .iter-badge { position: absolute; left: 6px; bottom: 6px; padding: 2px 8px; border-radius: 999px; border: 0; background: color-mix(in srgb, var(--ink) 78%, transparent); color: var(--fg); font: inherit; font-size: 11px; font-weight: 600; line-height: 17px; cursor: pointer }
-.drpic .iter-badge:hover { background: var(--accent); color: var(--on-accent) }
-.diter-update { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 7px; padding: 6px 11px; border-radius: var(--radius-sm); background: var(--elev); border: 1px solid var(--border); font-size: 12.5px; color: var(--muted) }
-.diter-update b { color: var(--fg); font-weight: 600 }
-.diter-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok, #8fd3b0); flex: none }
-.diter-link { border: 0; padding: 0 2px; background: transparent; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer }
-.diter-link:hover { text-decoration: underline }
-.drpic.gone { border: 1px dashed var(--dim); background: none; color: var(--muted); display: grid; place-items: center; font-size: 12px; text-align: center; padding: 8px }
+.drpic .iter-badge { position: absolute; left: 8px; bottom: 8px; height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--fg) 14%, transparent); background: color-mix(in srgb, var(--ink) 80%, transparent); backdrop-filter: blur(6px); color: var(--fg); font: inherit; font-size: 11px; font-weight: 600; line-height: 24px; cursor: pointer; touch-action: none }
+.drpic .iter-badge:hover, .drpic .iter-badge.holding { background: var(--accent); color: var(--on-accent); border-color: transparent }
+.drpic.gone { width: 200px; height: 125px; border: 1px dashed var(--dim); background: none; color: var(--muted); display: grid; place-items: center; font-size: 12px; text-align: center; padding: 8px }
+
+/* Compact user image-edit bubble: source thumbnail chip + color-dot edit lines. */
+.dedit-prompt { display: flex; align-items: center; gap: 10px; min-width: 0 }
+.dedit-source { position: relative; flex: none; width: 38px; height: 38px; padding: 0; border-radius: 8px; border: 1px solid var(--border-hi); background: var(--surface); overflow: hidden; cursor: pointer }
+.dedit-source:hover { border-color: var(--accent) }
+.dedit-source img, .dedit-source-ph { display: block; width: 100%; height: 100%; object-fit: cover }
+.dedit-source-ph { background: var(--elev) }
+.dedit-source-badge { position: absolute; right: 2px; bottom: 2px; padding: 0 4px; border-radius: 4px; background: color-mix(in srgb, var(--ink) 84%, transparent); color: var(--fg); font-size: 9.5px; font-weight: 700; line-height: 13px }
+.dedit-lines { display: flex; flex-direction: column; gap: 3px; min-width: 0 }
+.dedit-line { display: flex; align-items: baseline; gap: 7px; min-width: 0; line-height: 1.4 }
+.dedit-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; transform: translateY(-0.5px) }
 .dviewer .vi { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; gap: 10px; padding: 14px }
 .dviewer .vi { overflow: hidden }
 .dviewer .vi img { flex: 1; min-width: 0; height: 100%; object-fit: contain; border-radius: var(--radius-sm); touch-action: none; transform-origin: 0 0; -webkit-user-select: none; user-select: none; -webkit-user-drag: none }
@@ -830,8 +837,8 @@ button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset:
 
 /* Image highlight editor, before/after badge, and stored iterations filmstrip. */
 .cc-cmp-pill { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 5; padding: 4px 10px; border-radius: 999px; background: var(--panel); border: 1px solid var(--border); font-size: 12px; font-weight: 600; color: var(--fg); pointer-events: none }
-.cc-iedit-layer { position: absolute; inset: 0; z-index: 6; pointer-events: none; user-select: none; -webkit-user-select: none }
-.cc-iedit-tools { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 8; display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-sm, 0 2px 10px rgba(0, 0, 0, .22)); pointer-events: auto; max-width: calc(100% - 16px); overflow-x: auto; scrollbar-width: none }
+.cc-iedit-layer { position: absolute; inset: 0; z-index: 6; overflow: hidden; pointer-events: none; user-select: none; -webkit-user-select: none }
+.cc-iedit-tools { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 9; display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-sm, 0 2px 10px rgba(0, 0, 0, .22)); pointer-events: auto; max-width: calc(100% - 16px); overflow-x: auto; scrollbar-width: none }
 .cc-iedit-group { display: flex; align-items: center; gap: 2px; flex: none }
 .cc-iedit-sep { width: 1px; height: 16px; background: var(--border); margin: 0 2px; flex: none }
 .cc-iedit-btn, .cc-iedit-swatch { width: 28px; height: 28px; border-radius: 50%; border: 0; padding: 0; display: grid; place-items: center; background: transparent; color: var(--muted); cursor: pointer; flex: none }
@@ -842,33 +849,64 @@ button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .cc-iedit-swatch i { display: block; width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .22) }
 .cc-iedit-swatch[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent) }
 .cc-iedit-dot { display: block; border-radius: 50%; background: currentColor }
+.cc-iedit-zoom { position: absolute; right: 12px; bottom: 10px; z-index: 9; height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; box-shadow: var(--shadow-card); cursor: pointer; pointer-events: auto }
+.cc-iedit-zoom:hover { border-color: var(--accent); color: var(--accent) }
 .cc-iedit-canvas { position: absolute; z-index: 7; cursor: crosshair; touch-action: none; pointer-events: auto }
 .cc-iedit-region { position: absolute; z-index: 8; border: 2px solid; border-radius: 6px; box-sizing: border-box; cursor: move; pointer-events: auto; touch-action: none }
-.cc-iedit-region-tag { position: absolute; top: -1px; left: -1px; display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 4px 0 5px 0; color: #fff; font-size: 10.5px; font-weight: 700; line-height: 15px; text-shadow: 0 1px 2px rgba(0, 0, 0, .35) }
-.cc-iedit-region-tag button { border: 0; padding: 0 1px; background: transparent; color: inherit; font: inherit; font-size: 11px; cursor: pointer; opacity: .88 }
+.cc-iedit-region-tag { position: absolute; top: 4px; left: 4px; z-index: 2; display: inline-flex; align-items: center; gap: 2px; padding: 1px 5px 1px 6px; border-radius: 4px; color: #fff; font-size: 10.5px; font-weight: 700; line-height: 15px; text-shadow: 0 1px 2px rgba(0, 0, 0, .35) }
+.cc-iedit-region-tag button { border: 0; padding: 0 2px; background: transparent; color: inherit; font: inherit; cursor: pointer; opacity: .92 }
 .cc-iedit-region-tag button:hover { opacity: 1 }
-.cc-iedit-resize { position: absolute; right: -5px; bottom: -5px; width: 11px; height: 11px; border-radius: 3px; background: var(--surface); border: 2px solid; cursor: nwse-resize }
+.cc-iedit-tag-cycle { font-size: 10.5px !important; font-weight: 700 !important }
+.cc-iedit-rh { position: absolute; z-index: 3; width: 9px; height: 9px; border-radius: 2.5px; background: var(--surface); border: 2px solid; box-sizing: border-box }
+.cc-iedit-rh-nw { top: -5px; left: -5px; cursor: nwse-resize }
+.cc-iedit-rh-n { top: -5px; left: calc(50% - 4.5px); cursor: ns-resize }
+.cc-iedit-rh-ne { top: -5px; right: -5px; cursor: nesw-resize }
+.cc-iedit-rh-e { top: calc(50% - 4.5px); right: -5px; cursor: ew-resize }
+.cc-iedit-rh-se { bottom: -5px; right: -5px; cursor: nwse-resize }
+.cc-iedit-rh-s { bottom: -5px; left: calc(50% - 4.5px); cursor: ns-resize }
+.cc-iedit-rh-sw { bottom: -5px; left: -5px; cursor: nesw-resize }
+.cc-iedit-rh-w { top: calc(50% - 4.5px); left: -5px; cursor: ew-resize }
 .cc-iedit-hint { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); z-index: 8; padding: 4px 12px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); font-size: 12px; color: var(--fg); width: max-content; text-align: center; max-width: calc(100% - 20px); box-sizing: border-box }
-.cc-iedit-bar { flex: none; display: flex; flex-direction: column; gap: 7px; padding: 10px 14px; border-top: 1px solid var(--border); background: var(--panel) }
-.cc-iedit-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; min-height: 24px }
-.cc-iedit-target { font-weight: 600; color: var(--fg) }
-.cc-iedit-model { height: 26px; max-width: 210px; padding: 0 7px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--elev); color: var(--fg); font: inherit; font-size: 11.5px; font-weight: 500; outline: 0; cursor: pointer }
-.cc-iedit-model:hover, .cc-iedit-model:focus { border-color: var(--border-hi) }
-.cc-iedit-custom-model { height: 30px; padding: 4px 9px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: inherit; font-family: var(--mono); font-size: 12px; outline: 0 }
-.cc-iedit-custom-model:focus { border-color: var(--accent) }
-.cc-iedit-lock { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); cursor: pointer; user-select: none }
-.cc-iedit-lock input { margin: 0; accent-color: var(--accent) }
-.cc-iedit-err { color: var(--err); margin-left: auto }
-.cc-iedit-regions { display: flex; flex-direction: column; gap: 5px; max-height: 148px; overflow-y: auto }
-.cc-iedit-region-row { display: flex; align-items: center; gap: 7px; padding: 4px 7px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg) }
+.cc-iedit-bar { position: relative; z-index: 10; flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); background: var(--panel, var(--surface)) }
+.cc-iedit-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; min-height: 28px }
+.cc-iedit-meta > .dmodel { margin-left: 0 }
+.cc-iedit-meta .dmodel-pill { height: 26px; padding: 0 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--elev); color: var(--fg); font-size: 11.5px; font-weight: 500 }
+.cc-iedit-meta .dmodel-pill:hover, .cc-iedit-meta .dmodel-pill[aria-expanded="true"] { border-color: var(--border-hi) }
+.cc-iedit-seg { display: inline-flex; align-items: center; gap: 1px; padding: 2px; border-radius: 7px; border: 1px solid var(--border); background: var(--ink) }
+.cc-iedit-seg-wrap { position: relative; display: inline-flex }
+.cc-iedit-seg-btn { height: 22px; padding: 0 8px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); font: inherit; font-size: 11.5px; font-weight: 500; cursor: pointer; white-space: nowrap }
+.cc-iedit-seg-btn:hover:not(:disabled) { color: var(--fg) }
+.cc-iedit-seg-btn[aria-pressed="true"] { background: var(--elev); color: var(--fg); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, .18) }
+.cc-iedit-seg-btn:disabled { opacity: .38; cursor: default }
+.cc-iedit-tip { position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%) translateY(4px); z-index: 30; width: 220px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border-hi); background: var(--surface); box-shadow: var(--shadow-pop); display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; line-height: 1.38; color: var(--muted); text-align: left; white-space: normal; opacity: 0; pointer-events: none; transition: opacity .12s ease, transform .12s ease }
+.cc-iedit-tip strong { color: var(--fg); font-weight: 600; font-size: 12px }
+.cc-iedit-tip em { font-style: normal; color: var(--accent); font-size: 11px }
+.cc-iedit-seg-wrap:hover .cc-iedit-tip, .cc-iedit-seg-wrap:focus-within .cc-iedit-tip { opacity: 1; transform: translateX(-50%) translateY(0) }
+.cc-iedit-count { font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; margin-left: 2px }
+.cc-iedit-help-wrap { position: relative; margin-left: auto; display: inline-flex }
+.cc-iedit-help-btn { width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 1px solid var(--border); background: var(--elev); color: var(--muted); font: 600 12px/1 var(--body); display: grid; place-items: center; cursor: pointer }
+.cc-iedit-help-btn:hover, .cc-iedit-help-wrap.open .cc-iedit-help-btn { color: var(--fg); border-color: var(--border-hi) }
+.cc-iedit-help { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 30; width: 268px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-hi); background: var(--surface); box-shadow: var(--shadow-pop); display: flex; flex-direction: column; gap: 6px; font-size: 11.5px; line-height: 1.42; color: var(--muted); opacity: 0; pointer-events: none; transform: translateY(4px); transition: opacity .12s ease, transform .12s ease }
+.cc-iedit-help strong { color: var(--fg); font-size: 12px; font-weight: 600 }
+.cc-iedit-help p { margin: 0 }
+.cc-iedit-help b { color: var(--fg); font-weight: 600 }
+.cc-iedit-help-wrap:hover .cc-iedit-help, .cc-iedit-help-wrap:focus-within .cc-iedit-help, .cc-iedit-help-wrap.open .cc-iedit-help { opacity: 1; pointer-events: auto; transform: translateY(0) }
+.cc-iedit-err { font-size: 12px; color: var(--err) }
+.cc-iedit-foot { display: flex; align-items: flex-end; gap: 8px }
+.cc-iedit-regions { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; max-height: 152px; overflow-y: auto }
+.cc-iedit-region-row { display: flex; align-items: center; gap: 7px; min-height: 34px; padding: 3px 7px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg, var(--ink)); box-sizing: border-box }
 .cc-iedit-region-row:focus-within { border-color: var(--accent) }
-.cc-iedit-color-chip { flex: none; padding: 1px 7px; border-radius: 999px; color: #fff; font-size: 10.5px; font-weight: 700; line-height: 16px; text-shadow: 0 1px 2px rgba(0, 0, 0, .3) }
+.cc-iedit-color-chip { flex: none; border: 0; padding: 2px 8px; border-radius: 999px; color: #fff; font: inherit; font-size: 10.5px; font-weight: 700; line-height: 16px; text-shadow: 0 1px 2px rgba(0, 0, 0, .3); cursor: pointer }
+.cc-iedit-color-chip.static { cursor: default }
+.cc-iedit-color-chip:not(.static):hover { filter: brightness(1.08) }
 .cc-iedit-region-input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--fg); font: inherit; font-size: 12.5px; outline: 0 }
-.cc-iedit-region-del { flex: none; border: 0; padding: 2px 4px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer }
+.cc-iedit-region-del { flex: none; border: 0; padding: 2px 4px; background: transparent; color: var(--muted); font-size: 14px; line-height: 1; cursor: pointer }
 .cc-iedit-region-del:hover { color: var(--fg) }
 .cc-iedit-row { display: flex; align-items: center; gap: 8px }
-.cc-iedit-input { flex: 1; min-width: 0; height: 34px; box-sizing: border-box; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; line-height: 18px; outline: 0 }
+.cc-iedit-input { flex: 1; min-width: 0; height: 34px; box-sizing: border-box; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg, var(--ink)); color: var(--fg); font: inherit; font-size: 13px; line-height: 18px; outline: 0 }
 .cc-iedit-input:focus { border-color: var(--accent) }
+.cc-iedit-apply { flex: none; height: 34px; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px; font-weight: 600 }
+.cc-iedit-apply kbd { display: inline-grid; place-items: center; min-height: 18px; padding: 0 4px; border-radius: 4px; background: rgba(0, 0, 0, .18); color: inherit; border: 0 }
 .cc-iters { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 12px; border-top: 1px solid var(--border) }
 .cc-iters-info { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0 }
 .cc-iters-prompt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted) }
@@ -1218,7 +1256,7 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dbar[data-mode="window"] { --col: max(16px, calc((100% - clamp(720px, 60%, 960px)) / 2)) }
 .dbar[data-mode="window"] > .dbody { padding: 16px calc(var(--col) + 10px) 10px calc(var(--col) + 6px) }
 /* The window keeps an empty chat's body as the space that holds the prompt at the bottom. */
-.dbar[data-mode="window"] > .dbody:empty { display: flex }
+.dbar[data-mode="window"] .dbody:empty { display: flex }
 /* Prose keeps a readable line in a wide column; code, tables and cards use all of it. */
 .dbar[data-mode="window"] > .dbody :is(p, li, blockquote, h1, h2, h3, h4) { max-width: 52em }
 .dbar[data-mode="window"] > .dthumbs { order: 1; padding: 0 calc(var(--col) + 1px) 8px }

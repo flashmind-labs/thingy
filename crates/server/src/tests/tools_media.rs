@@ -239,7 +239,7 @@ async fn crop_edit_sends_aligned_square_crops_and_preserves_unmarked_rgba_pixels
 
     let result = setup
         .call(json!({
-            "prompt": "Paint the two marked signs green. Keep everything else identical to image 1.",
+            "prompt": "Use image 1 as the base image and image 2 to locate the marked signs; inside the red box, paint the two marked signs green. Keep everything else identical to image 1.",
             "images": [{"file_id": base_id}, {"attached": 1}],
             "crop_edit": true,
             "size": "2K",
@@ -280,6 +280,10 @@ async fn crop_edit_sends_aligned_square_crops_and_preserves_unmarked_rgba_pixels
     // Inspect tool result metadata & saved PNG pixels.
     let output: Value = serde_json::from_str(&result.output()).unwrap();
     assert_eq!(output["file"]["mime"], "image/png");
+    assert_eq!(
+        output["file"]["name"],
+        "paint-the-two-marked-signs-green.png"
+    );
     assert_eq!(output["locked_pixels"], true);
     assert_eq!(
         output["sources"],

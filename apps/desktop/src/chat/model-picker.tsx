@@ -2,7 +2,7 @@
 // compact pill opening a three-column popover with providers on the left,
 // searchable single-line models in the middle and thinking levels on the right.
 
-import type { ImageEditModelOption } from "./image-edits-state.ts";
+import { shortModelLabel, type ImageEditModelOption } from "./image-edits-state.ts";
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Icon, providerMark } from "../ui/icons.tsx";
 import { PANE } from "../bar/core.ts";
@@ -74,6 +74,7 @@ interface Lit {
 }
 
 interface PickerSelection {
+  pillId?: string;
   modelOverride: string | null;
   setModelPick: (model: string | null) => void;
 }
@@ -101,7 +102,7 @@ interface ImagePicker extends PickerSelection {
 }
 
 export function ModelPicker(props: ConversationPicker | ImagePicker) {
-  const { images, modelOverride, setModelPick } = props;
+  const { images, modelOverride, setModelPick, pillId = "modelAsk" } = props;
   const mediaPrices = props.mediaPrices ?? [];
   const chat = props.images ? null : props;
   const all = chat?.all ?? [];
@@ -128,7 +129,9 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
   const listId = useId();
 
   const activeId = modelOverride ?? defaultId ?? "";
-  const isDefaultModel = modelOverride === null || modelOverride === defaultId;
+  const isDefaultModel = images
+    ? modelOverride === null || modelOverride === ""
+    : modelOverride === null || modelOverride === defaultId;
   const activeListed = useMemo(() => all.find(model => model.id === activeId) ?? bare(activeId), [all, activeId]);
   const defaultListed = useMemo(() => all.find(model => model.id === (defaultId ?? "")) ?? bare(defaultId ?? ""), [all, defaultId]);
 
@@ -153,25 +156,38 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
       : { rows: [] as readonly ChatModelRow[], more: 0 }),
     [open, images, defaultId, videoModels, imageModels, mediaPrices, all, defaultListed, query, scope, activeChatShort],
   );
-  const trimmedImageQuery = query.trim().toLowerCase();
-  const rows: readonly ChatModelRow[] = images ? [...images]
-    .filter(item => trimmedImageQuery
-      ? `${item.label} ${item.service} ${item.id}`.toLowerCase().includes(trimmedImageQuery)
-      : item.service === service)
-    .sort((a, b) => {
-      if (!trimmedImageQuery) return 0;
-      const aExact = a.label.toLowerCase() === trimmedImageQuery ? 0 : 1;
-      const bExact = b.label.toLowerCase() === trimmedImageQuery ? 0 : 1;
-      if (aExact !== bExact) return aExact - bExact;
-      const aService = a.service === service ? 0 : 1;
-      const bService = b.service === service ? 0 : 1;
-      return aService - bService;
-    })
-    .map(item => {
-      const cost = formatMediaPrice(findMediaPrice(mediaPrices, item.id, "image"));
-      const note = trimmedImageQuery ? [cost, item.service].filter(Boolean).join(" · ") : cost;
-      return { kind: "typed", id: item.id, label: item.label, thinking: null, note };
-    }) : chatRows;
+  const rawImageQuery = query.trim();
+  const trimmedImageQuery = rawImageQuery.toLowerCase();
+  const rows: readonly ChatModelRow[] = useMemo(() => {
+    if (!images) return chatRows;
+    const autoMatches = !trimmedImageQuery || "auto default".includes(trimmedImageQuery);
+    const autoRow: ChatModelRow[] = autoMatches
+      ? [{ kind: "default", model: "", label: "Auto", thinking: null, note: "Default" }]
+      : [];
+    const listed: ChatModelRow[] = [...images]
+      .filter(item => trimmedImageQuery
+        ? `${item.label} ${item.service} ${item.id}`.toLowerCase().includes(trimmedImageQuery)
+        : item.service === service)
+      .sort((a, b) => {
+        if (!trimmedImageQuery) return 0;
+        const aExact = a.label.toLowerCase() === trimmedImageQuery ? 0 : 1;
+        const bExact = b.label.toLowerCase() === trimmedImageQuery ? 0 : 1;
+        if (aExact !== bExact) return aExact - bExact;
+        const aService = a.service === service ? 0 : 1;
+        const bService = b.service === service ? 0 : 1;
+        return aService - bService;
+      })
+      .map(item => {
+        const cost = formatMediaPrice(findMediaPrice(mediaPrices, item.id, "image"));
+        const note = trimmedImageQuery ? [cost, item.service].filter(Boolean).join(" · ") : cost;
+        return { kind: "typed", id: item.id, label: item.label, thinking: null, note };
+      });
+    const hasExactCustom = rawImageQuery.includes(":") && !images.some(item => item.id.toLowerCase() === trimmedImageQuery);
+    const customRow: ChatModelRow[] = hasExactCustom
+      ? [{ kind: "typed", id: rawImageQuery, label: rawImageQuery, thinking: null, note: "Custom" }]
+      : [];
+    return [...autoRow, ...listed, ...customRow];
+  }, [images, chatRows, trimmedImageQuery, rawImageQuery, service, mediaPrices]);
   const highlight = lit === null ? -1 : rows.findIndex(row => chatModelRowKey(row) === lit.key);
   const previewThinking = (rows[highlight] ?? rows[0])?.thinking ?? null;
 
@@ -192,7 +208,7 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
     setQuery("");
     setLit(null);
     setPlace(null);
-    if (refocus === "pill") button.current?.focus();
+    if (refocus === "pill" || (images && refocus === "ask")) button.current?.focus();
     else if (refocus === "ask" && !MOBILE) {
       const ask = document.getElementById("ask");
       if (ask instanceof HTMLElement) ask.focus();
@@ -226,6 +242,7 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
 
   // ⇧⌘M opens and closes the picker from anywhere the composer shows.
   useEffect(() => {
+    if (images) return;
     const shortcut = (event: globalThis.KeyboardEvent) => {
       if (!commandKey(event) || !event.shiftKey || event.altKey || event.isComposing || event.key.toLowerCase() !== "m") return;
       if (dialogOpen() || !button.current?.getClientRects().length) return;
@@ -235,7 +252,7 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
     };
     document.addEventListener("keydown", shortcut);
     return () => document.removeEventListener("keydown", shortcut);
-  }, []);
+  }, [Boolean(images)]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -387,7 +404,15 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
         ? `${mediaPick.label} video generation selected for this prompt`
         : `${mediaPick.label} image generation selected for this prompt`,
     }
-    : modelPillView(images ? activeImage?.label ?? "Auto image model" : activeChatShort, !isDefaultModel, activeThinking, !isDefaultThinking, reasons);
+    : modelPillView(
+      images
+        ? (isDefaultModel ? "Auto" : (activeImage?.label ?? shortModelLabel(modelOverride) ?? modelOverride ?? "Auto"))
+        : activeChatShort,
+      !isDefaultModel,
+      activeThinking,
+      !isDefaultThinking,
+      reasons,
+    );
   const pillBadgeId = mediaPick ? mediaPick.id : activeId;
   const thinkingChoices = THINKING_PICKS.filter(choice => takesThinking(activeListed, choice.pick) || choice.pick === activeThinking);
   const dialogStyle: CSSProperties | undefined = place
@@ -403,7 +428,7 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
     <button
       ref={button}
       type="button"
-      id="modelAsk"
+      id={pillId}
       className="dmodel-pill"
       aria-haspopup="dialog"
       aria-expanded={open}
@@ -524,7 +549,7 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
             </Fragment>;
           })}
           {!rows.length && <p className="dmodel-none" role="status">
-            {images ? "No matching image models." : provider === "images"
+            {images ? "No image model matches. Type service:model to use it anyway." : provider === "images"
               ? "No image model matches. Type service:model to use it anyway."
               : provider === "video"
                 ? "No video model matches. Type service:model to use it anyway."

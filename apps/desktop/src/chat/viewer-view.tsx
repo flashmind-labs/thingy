@@ -101,7 +101,6 @@ export function Viewer({
       setHistory={setHighlights}
       focusedRegionId={focusedRegionId}
       onSent={() => closeViewer()}
-      onAdded={() => closeViewer()}
     />}
     {!hasIterations && <div className="cap">{picture.caption}</div>}
     {hasIterations && live.group && <IterationsStrip
