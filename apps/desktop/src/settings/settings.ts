@@ -1182,32 +1182,44 @@ async function changeProviders(
     const status = await invoke<ProviderAuthStatus>(command, args, 310_000);
     SET.providerAuth = status;
     syncProviderAuth(status);
-    await readServedModels();
-    refreshChatModels();
-    readVoiceModels(setShown);
-    window.dispatchEvent(new CustomEvent("thingy:credits-refresh"));
   } catch (error) {
     providerAuthError = String(error);
+    return;
   } finally {
     providerAuthBusy = null;
     redrawSettings();
   }
+
+  // The providers list their models again, which takes seconds: the switches do not wait.
+  await readServedModels();
+  refreshChatModels();
+  readVoiceModels(setShown);
+  window.dispatchEvent(new CustomEvent("thingy:credits-refresh"));
+  redrawSettings();
 }
 
+// A later change, or a pick, makes a read before or during it stale.
+const choicesRead = latest();
+
 /// Reads the models, their choices and the embeddings again, after what serves them changed.
+/// Each applies as it answers: one held for the others could overwrite a newer pick.
 async function readServedModels() {
-  const [models, choices, embedding] = await Promise.all([
-    invoke<OwnerModels | null>("owner_models").catch(() => null),
-    invoke<OwnerModelChoices | null>("owner_model_choices").catch(() => null),
-    invoke<EmbeddingSettings | null>("embedding_settings").catch(() => null),
+  await Promise.all([
+    modelsRead.run(invoke<OwnerModels | null>("owner_models")).then(models => {
+      if (models === STALE || !models) return;
+      SET.models = models;
+      syncOwnerModels(models);
+    }, e => { console.warn(e); }),
+    choicesRead.run(invoke<OwnerModelChoices | null>("owner_model_choices")).then(choices => {
+      if (choices === STALE || !choices) return;
+      SET.modelChoices = choices.models;
+      SET.decisionChoices = choices.decision_models ?? null;
+      syncModelChoices(SET.modelChoices, choices.media_prices ?? [], choices.media_models ?? []);
+    }, e => { console.warn(e); }),
+    embeddingRead.run(invoke<EmbeddingSettings | null>("embedding_settings")).then(embedding => {
+      if (embedding !== STALE && embedding) SET.embedding = embedding;
+    }, e => { console.warn(e); }),
   ]);
-  if (models) { SET.models = models; syncOwnerModels(models); }
-  if (choices) {
-    SET.modelChoices = choices.models;
-    SET.decisionChoices = choices.decision_models ?? null;
-    syncModelChoices(SET.modelChoices, choices.media_prices ?? [], choices.media_models ?? []);
-  }
-  if (embedding) SET.embedding = embedding;
 }
 
 let serverKeyBusy: ServerServiceKey | null = null;

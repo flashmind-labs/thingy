@@ -164,11 +164,15 @@ test("owner can disconnect config-managed OpenRouter and manage service API keys
   const veniceVideoSwitch = venice.getByRole("switch", { name: "Allow Venice for video" });
   await expect(veniceImagesSwitch).toBeChecked();
   await expect(veniceVideoSwitch).toBeChecked();
+  // The switch flips once the change is saved, however long the model lists take to read again.
+  await page.evaluate(() => window.__navigation.hold("owner_model_choices"));
   await veniceImagesSwitch.click();
   await expect.poll(() => page.evaluate(() =>
     window.__navigation.calls().filter(c => c.command === "set_provider_media").map(c => c.args),
   )).toEqual([{ service: "venice", kind: "image", allowed: false }]);
   await expect(veniceImagesSwitch).not.toBeChecked();
+  await expect(veniceVideoSwitch).toBeEnabled();
+  await page.evaluate(() => window.__navigation.release("owner_model_choices"));
   await page.evaluate(keys => window.__navigation.respond("set_server_key", keys), savedKeys);
 
   await expect(sheet).toContainText("Your key ••••test");
