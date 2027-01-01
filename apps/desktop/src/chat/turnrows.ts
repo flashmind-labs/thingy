@@ -7,6 +7,7 @@ import { contentMarkdown } from "./copy-markdown.ts";
 import { copy, writeClipboard } from "../ui/parts.ts";
 import { COPY_ICON, ICON } from "../ui/icons.tsx";
 import { invoke } from "../ui/tauri.ts";
+import { ICON_SHOWN } from "../ui/patch-html.ts";
 
 /// The content width, in pixels, from which a table may leave the reply's 680px of text. One a little
 /// wider than the text wraps a cell or two instead, and stays in line with the text.
@@ -91,21 +92,17 @@ export function messageLinks(html: string, sources: readonly Source[], author: "
     link.classList.add("dlink-mention");
     link.title = text;
     link.textContent = title && title !== text && title.length <= 100 ? title : linkLabel(url);
-    const icon = document.createElement("span");
+    const icon = document.createElement("link-icon");
     icon.className = "dlink-icon";
     icon.setAttribute("aria-hidden", "true");
     icon.dataset.initial = sourceSite(url.href).charAt(0).toUpperCase();
 
-    // A reply must not contact a site just because the assistant linked it.
+    const { domain, isIcann } = parse(url.hostname);
     if (url.hostname === "github.com") {
       icon.classList.add("github");
-    } else if (author === "user" && url.protocol === "https:" && !url.port && parse(url.hostname).isIcann) {
-      const image = document.createElement("img");
-      image.alt = "";
-      image.loading = "lazy";
-      image.referrerPolicy = "no-referrer";
-      image.src = new URL("/favicon.ico?size=16", url.origin).href;
-      icon.append(image);
+    } else if (url.protocol === "https:" && !url.port && domain && isIcann) {
+      // A reply's link is asked about by its domain only: a subdomain it made up could carry text out.
+      icon.dataset.site = author === "user" ? url.origin : `https://${domain}`;
     }
 
     link.prepend(icon);
@@ -114,39 +111,54 @@ export function messageLinks(html: string, sources: readonly Source[], author: "
   return message.innerHTML;
 }
 
-/// The most sites whose declared icon is remembered.
-const MAX_DECLARED_ICONS = 200;
-/// What each linked site's page declares, so a site is asked about once.
-const declaredIcons = new Map<string, Promise<string | null>>();
+/// The most sites whose icon is remembered.
+const MAX_SITE_ICONS = 200;
+/// The copy of each linked site's icon that the server gave, so a site is asked about once.
+const siteIcons = new Map<string, Promise<string | null>>();
 
-function declaredIcon(site: string): Promise<string | null> {
-  const known = declaredIcons.get(site);
+function siteIcon(site: string): Promise<string | null> {
+  const known = siteIcons.get(site);
   if (known) return known;
 
-  const oldest = declaredIcons.keys().next();
-  if (declaredIcons.size >= MAX_DECLARED_ICONS && !oldest.done) declaredIcons.delete(oldest.value);
+  const oldest = siteIcons.keys().next();
+  if (siteIcons.size >= MAX_SITE_ICONS && !oldest.done) siteIcons.delete(oldest.value);
 
-  const found = invoke<string | null>("find_site_icon", { site }).catch(error => {
-    console.warn("no declared icon", { site, error });
-    declaredIcons.delete(site);
-    return null;
-  });
-  declaredIcons.set(site, found);
+  const found = invoke<string | null>("find_site_icon", { site })
+    // Only a copy: an older server answers a URL, which would have the app ask the site.
+    .then(icon => icon?.startsWith("data:image/") ? icon : null)
+    .catch(error => {
+      console.warn("no site icon", { site, error });
+      siteIcons.delete(site);
+      return null;
+    });
+  siteIcons.set(site, found);
   return found;
 }
 
-/// Hides a link's icon that did not load, then shows the one the site's page declares, if any.
-export async function replaceBrokenIcon(image: HTMLImageElement) {
-  image.hidden = true;
-  if (image.dataset.replaced) return;
+/// A link's icon. The picture is drawn in a shadow root, so the text around it stays as it was
+/// written and `patchHtml` keeps it.
+class LinkIcon extends HTMLElement {
+  connectedCallback() {
+    const site = this.dataset.site;
+    if (site && !this.shadowRoot) void this.draw(this.attachShadow({ mode: "open" }), site);
+  }
 
-  image.dataset.replaced = "true";
-  const icon = await declaredIcon(new URL(image.src).origin);
-  if (!icon) return;
+  private async draw(shadow: ShadowRoot, site: string) {
+    const icon = await siteIcon(site);
+    if (!icon) return;
 
-  image.src = icon;
-  image.hidden = false;
+    const image = document.createElement("img");
+    image.alt = "";
+    image.width = image.height = 16;
+    image.style.gridArea = "1 / 1";
+    image.addEventListener("load", () => this.toggleAttribute(ICON_SHOWN, true));
+    image.addEventListener("error", () => image.remove());
+    image.src = icon;
+    shadow.append(image);
+  }
 }
+
+customElements.define("link-icon", LinkIcon);
 
 /// Copies the code block or quote containing the button.
 export function copyCode(btn: HTMLElement) {

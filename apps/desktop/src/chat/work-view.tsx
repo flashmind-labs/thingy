@@ -13,7 +13,7 @@ import { COPY_ICON, ICON, Icon } from "../ui/icons.tsx";
 import { AvatarFace } from "../ui/avatar.tsx";
 import { invoke } from "../ui/tauri.ts";
 import { contentMarkdown } from "./copy-markdown.ts";
-import { messageLinks, replaceBrokenIcon } from "./turnrows.ts";
+import { messageLinks } from "./turnrows.ts";
 import { openMenu } from "../ui/menu.ts";
 import { MOBILE } from "../ui/platform.ts";
 import { writeClipboard } from "../ui/parts.ts";
@@ -329,10 +329,7 @@ function Prompt({ sources, turn, html, mentions, origin, fresh, locked, onShown 
     if (mention) openMention(mention);
   }}><b>{theirs ? "Them" : "You"}</b>{structuredEdits
     ? <div className="said"><StructuredEditPrompt edits={structuredEdits} pictureMention={pictureMention} /></div>
-    : <div className="said" onErrorCapture={event => {
-      const image = event.target;
-      if (image instanceof HTMLImageElement && image.matches(".dlink-icon img")) void replaceBrokenIcon(image);
-    }} dangerouslySetInnerHTML={{ __html: shown }} />}{!locked && !theirs && <button type="button" className="dcopy dprompt-edit-open" data-act="editPrompt" aria-label="Edit message" title="Edit" onClick={() => setEditing(true)}><Icon name="edit" /></button>}</div>;
+    : <div className="said" dangerouslySetInnerHTML={{ __html: shown }} />}{!locked && !theirs && <button type="button" className="dcopy dprompt-edit-open" data-act="editPrompt" aria-label="Edit message" title="Edit" onClick={() => setEditing(true)}><Icon name="edit" /></button>}</div>;
 }
 
 /// What the turn did and wrote, in order: boxes of thoughts and tool calls

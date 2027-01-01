@@ -3,11 +3,15 @@
 //! checked first. The app cannot load an image whose site keeps it from other sites, so the
 //! server keeps a copy of those as a `data:` URL.
 //!
-//! A link in a chat gets the icon its page declares too, from public sites only.
+//! A link in a chat gets its site's icon from here too, from public sites only, always as a
+//! copy: the app never asks a site that a reply linked.
 
-use crate::tools::{
-    fetch::{content_type, fetch_up_to, follow_public, is_public},
-    image_mime,
+use crate::{
+    lock,
+    tools::{
+        fetch::{content_type, fetch_up_to, follow_public, is_public},
+        image_mime,
+    },
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use html5ever::{
@@ -39,6 +43,18 @@ const RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
 
 /// When each server URL was last searched, so listing servers does not search every time.
 static SEARCHED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+
+/// How long a linked site's icon is kept, in memory.
+const LINKED_KEPT_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// Most linked sites kept. The one fetched longest ago makes room.
+const MAX_LINKED_KEPT: usize = 512;
+
+static LINKED: LazyLock<Mutex<HashMap<Url, Kept>>> = LazyLock::new(Default::default);
+
+struct Kept {
+    at: Instant,
+    icon: Option<String>,
+}
 
 /// Whether `server_url` was not searched lately, and marks it searched.
 pub(crate) fn due(server_url: &str) -> bool {
@@ -80,25 +96,75 @@ pub(crate) async fn find(server_url: &str) -> Option<String> {
     loaded(&client, &favicon).await
 }
 
-/// The icon the home page of `site` declares, for a link the user sent. Unlike `find`, whose
-/// server the user added, every request here goes only to public addresses.
-pub(crate) async fn declared(site: &str) -> Option<String> {
-    let site = https(site).filter(|site| site.port().is_none())?;
+/// The icon of the site a chat links, as a `data:` URL: the one its home page declares, else
+/// its `/favicon.ico`. Unlike `find`, whose server the user added, every request here goes
+/// only to public addresses. A site with no icon is asked again after `RETRY_AFTER`.
+pub(crate) async fn linked(site: &str) -> Option<String> {
+    let home = https(site)
+        .filter(|site| site.port().is_none())?
+        .join("/")
+        .ok()?;
 
-    let search = async {
-        let home = site.join("/").ok()?;
-        let page = follow_public(home.as_str()).await.ok()?;
+    if let Some(kept) = lock(&LINKED).get(&home) {
+        let lasts = if kept.icon.is_some() {
+            LINKED_KEPT_FOR
+        } else {
+            RETRY_AFTER
+        };
 
-        if !page.response.status().is_success() {
-            return None;
+        if kept.at.elapsed() < lasts {
+            return kept.icon.clone();
         }
+    }
 
-        let body = read_capped(page.response, MAX_PAGE_BYTES).await;
-        let icon = icon_in(&body, &page.url)?;
-        check(icon.as_str()).await.ok()
+    let icon = match timeout(TIMEOUT * 2, declared_copy(&home)).await {
+        Ok(Some(icon)) => Some(icon),
+        _ => {
+            let favicon = home.join("/favicon.ico").ok()?;
+            timeout(TIMEOUT, public_copy(&favicon)).await.ok().flatten()
+        }
     };
+    let mut kept = lock(&LINKED);
 
-    timeout(TIMEOUT * 2, search).await.ok().flatten()
+    if kept.len() >= MAX_LINKED_KEPT
+        && !kept.contains_key(&home)
+        && let Some(oldest) = kept
+            .iter()
+            .min_by_key(|(_, kept)| kept.at)
+            .map(|(site, _)| site.clone())
+    {
+        kept.remove(&oldest);
+    }
+
+    kept.insert(
+        home,
+        Kept {
+            at: Instant::now(),
+            icon: icon.clone(),
+        },
+    );
+    icon
+}
+
+/// A copy of the icon that the page at `home` links.
+async fn declared_copy(home: &Url) -> Option<String> {
+    let page = follow_public(home.as_str()).await.ok()?;
+
+    if !page.response.status().is_success() {
+        return None;
+    }
+
+    let body = read_capped(page.response, MAX_PAGE_BYTES).await;
+    public_copy(&icon_in(&body, &page.url)?).await
+}
+
+/// A copy of the image at `url`, fetched from a public address over https.
+async fn public_copy(url: &Url) -> Option<String> {
+    let url = https(url.as_str())?;
+    let fetched = fetch_up_to(url.as_str(), MAX_COPY_BYTES as u64)
+        .await
+        .ok()?;
+    copy_of(fetched.content_type.as_deref(), &fetched.data).ok()
 }
 
 /// `url` when it answers, or a copy of its image when only its own site may show it.

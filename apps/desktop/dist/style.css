@@ -1705,10 +1705,10 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
   display: inline-grid; vertical-align: -.1em; margin-right: 7px; width: 16px; height: 16px;
   pointer-events: none; border-radius: 4px; overflow: hidden;
 }
-.dlink-icon::before, .dlink-icon img { grid-area: 1 / 1; width: 16px; height: 16px }
+.dlink-icon::before { grid-area: 1 / 1; width: 16px; height: 16px }
 .dlink-icon::before { content: attr(data-initial); background: #eedfc4; color: #30261e; text-align: center; font: bold 12px/16px Georgia, serif }
 .dlink-icon.github::before { content: ""; background: url(github.svg) center / contain no-repeat }
-.dlink-icon:has(img:not([hidden]))::before { visibility: hidden }
+.dlink-icon[data-shown]::before { visibility: hidden }
 .cx-code { position: absolute; left: 2px; right: 2px; border: 1px dashed color-mix(in srgb, var(--fg) 16%, transparent); border-radius: var(--radius-sm) }
 .cx-code::after { content: "sends as code"; position: absolute; right: 8px; top: -8px; padding: 0 4px; background: var(--surface); color: var(--dim); font-size: 10.5px; line-height: 14px }
 .cx-pop { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 20; width: min(480px, 100%); border: 1px solid var(--border); border-radius: var(--radius); background: var(--elev); box-shadow: 0 10px 30px color-mix(in srgb, var(--shade) 35%, transparent); font-size: 12.5px; line-height: 18px; color: var(--muted) }

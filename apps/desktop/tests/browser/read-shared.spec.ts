@@ -91,19 +91,15 @@ test("a chat opened from history holds the turns that read one, and no others", 
 test("sent links show the source title or a readable path and keep the destination", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   const url = "https://example.com/blog/one-week-with-tools?view=full#details";
-  await page.route("https://example.com/favicon.ico?size=16", route => route.abort());
-  await page.route("https://example.org/favicon.ico?size=16", route => route.fulfill({
-    contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="8"/></svg>',
-  }));
+  const icon = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="8"/></svg>')}`;
   const message = { ...user(url, 1), html: `<p>read this<br><a href="${url}">${url}</a><br>could it be useful for me?</p>` };
-  await open(page, { open_session: [message, reply('<p><a href="https://example.test/guide">Guide</a></p>', false), { ...message, at: 2, html: message.html.replaceAll("example.com", "example.org") }],
+  await open(page, { find_site_icon: icon, open_session: [message, reply('<p><a href="https://example.test/guide">Guide</a></p>', false), { ...message, at: 2, html: message.html.replaceAll("example.com", "example.org") }],
     session_sources: [{ message: 1, sources: [{ url, title: "One week with Tools" }] }] });
 
   const links = page.locator(".said a");
   await expect(links).toHaveText(["One week with Tools", "One week with tools"]);
   await expect(links.first()).toHaveAttribute("href", url);
   await expect(links.first()).toHaveAttribute("title", url);
-  await expect(links.first().locator("img")).toHaveAttribute("hidden", "");
   await expect(links.first().locator(".dlink-icon")).toHaveAttribute("data-initial", "E");
   await expect(links.last().locator("img")).toHaveJSProperty("naturalWidth", 16);
 
@@ -116,18 +112,38 @@ test("sent links show the source title or a readable path and keep the destinati
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("https://example.test/guide");
 });
 
-test("a sent link to a site with no favicon.ico shows the icon its page declares", async ({ page }) => {
-  await page.route("https://example.com/favicon.ico?size=16", route => route.abort());
+test("a reply's link shows the server's copy of its site's icon, and the app asks no site", async ({ page }) => {
   const icon = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="12"/></svg>')}`;
-  const message = { ...user("check", 1), html: '<p><a href="https://example.com/docs">https://example.com/docs</a></p>' };
-  await open(page, { open_session: [message], find_site_icon: icon });
+  const asked = outside(page);
+  const link = (href: string) => `<a href="${href}">${href}</a>`;
+  await open(page, { open_session: [user("check", 1), reply(`<p>${link("https://secret.example.com/docs")} ${link("https://example.org/b")}</p>`, false)], find_site_icon: icon });
 
-  const image = page.locator(".said .dlink-icon img");
-  await expect(image).toHaveJSProperty("naturalWidth", 24);
-  await expect(image).toBeVisible();
-  expect(await image.boundingBox()).toMatchObject({ width: 16, height: 16 });
-  const asked = await page.evaluate(() => window.__navigation.calls().filter(call => call.command === "find_site_icon").map(call => call.args));
-  expect(asked).toEqual([{ site: "https://example.com" }]);
+  const images = page.locator(".dcoderen.agent .dlink-icon img");
+  await expect(images).toHaveCount(2);
+  await expect(images.first()).toHaveJSProperty("naturalWidth", 24);
+  expect(await images.first().boundingBox()).toMatchObject({ width: 16, height: 16 });
+  const sites = await page.evaluate(() => window.__navigation.calls().filter(call => call.command === "find_site_icon").map(call => call.args));
+  expect(sites).toEqual([{ site: "https://example.com" }, { site: "https://example.org" }]);
+  expect(asked).toEqual([]);
+});
+
+test("a signed webhook post shows its link's icon, an unsigned one asks for none", async ({ page }) => {
+  const icon = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="8"/></svg>')}`;
+  const link = (href: string) => `<p><a href="${href}">${href}</a></p>`;
+  await open(page, { open_session: [user("One", 1), reply(link("https://example.org/a"), false, { posted: true, copied: true }), user("Two", 2), reply(link("https://example.com/b"), false, { posted: true })], find_site_icon: icon });
+
+  await expect(page.locator(".turn.posted .dlink-icon img")).toHaveCount(1);
+  expect(await calls(page, "find_site_icon")).toEqual([{ site: "https://example.com" }]);
+});
+
+test("a link keeps its letter when the server answers an address, not a copy", async ({ page }) => {
+  const asked = outside(page);
+  await open(page, { open_session: [user("check", 1), reply('<p><a href="https://example.com/docs">https://example.com/docs</a></p>', false)], find_site_icon: "https://example.com/icon.png" });
+
+  await expect.poll(() => calls(page, "find_site_icon")).toHaveLength(1);
+  await expect(page.locator(".dcoderen.agent .dlink-icon")).toHaveAttribute("data-initial", "E");
+  await expect(page.locator(".dcoderen.agent .dlink-icon img")).toHaveCount(0);
+  expect(asked).toEqual([]);
 });
 
 test("a link with a host in other letters shows its real address", async ({ page }) => {

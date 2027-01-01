@@ -51,6 +51,8 @@ function grow(live: Node, next: Node) {
 export const OFF_PAGE = "data-off-page";
 /// Marks an `<h3>` heading that names one item in an inline item dropdown.
 export const ITEM_HEAD = "data-item-head";
+/// Marks a link's icon that shows its picture, also set by the page only.
+export const ICON_SHOWN = "data-shown";
 
 /// A node without what it holds or its page mark.
 function shell(node: Node): Node {
@@ -58,6 +60,7 @@ function shell(node: Node): Node {
   if (isElement(copy)) {
     copy.removeAttribute(OFF_PAGE);
     copy.removeAttribute(ITEM_HEAD);
+    copy.removeAttribute(ICON_SHOWN);
   }
   return copy;
 }

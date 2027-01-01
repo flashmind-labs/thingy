@@ -203,12 +203,12 @@ pub(super) async fn get_maker_icon(
     Ok(cx.app.maker_icons.get(&vendor).await)
 }
 
-/// The icon a linked site's page declares, for a site with no `/favicon.ico`.
+/// A copy of a linked site's icon.
 pub(super) async fn find_site_icon(
     _: Cx,
     FindSiteIcon { site }: FindSiteIcon,
 ) -> Reply<Option<String>> {
-    Ok(icon::declared(&site).await)
+    Ok(icon::linked(&site).await)
 }
 
 /// The owner picks what hears them, or what speaks and its voice.

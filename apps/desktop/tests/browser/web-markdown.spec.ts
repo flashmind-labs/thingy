@@ -86,6 +86,7 @@ test("while a reply streams an inline link or image URL, only the link label sho
     ListSessions: [{ id: sessionId, title: "Example chat", pinned: false, updated_at: Date.now() }],
     GetSession: [],
     SyncSession: { more: false, turns: [] },
+    FindSiteIcon: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="8"/></svg>')}`,
   };
   let chatStream: { id: number; send: (frame: unknown) => void } | null = null;
 
@@ -148,6 +149,16 @@ test("while a reply streams an inline link or image URL, only the link label sho
   await expect(link).toHaveText("example/project#79");
   await expect(link).toHaveCSS("box-shadow", "none");
   await expect(link.locator(".dlink-icon.github")).toBeVisible();
+
+  // A link's icon stays as the text after it streams in, and is not drawn again.
+  emitDelta("\n\nDocs: https://example.com/docs and");
+  const icon = reply.locator(".dlink-icon[data-shown] img");
+  await expect(icon).toHaveCount(1);
+  const drawn = await icon.elementHandle();
+  emitDelta(" more words after it.");
+  await expect(reply).toContainText("more words after it.");
+  expect(await drawn?.evaluate(image => image.isConnected)).toBe(true);
+  await expect(reply.locator(".dlink-icon[data-shown]")).toHaveCount(1);
   await expect(reply.getByText("Sign in to Example")).toBeVisible();
 
   chatStream!.send({ type: "frame", id: chatStream!.id, body: encode([5, "completed"]) });

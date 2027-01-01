@@ -2243,9 +2243,9 @@ requests! {
         #[serde(default)]
         extra_models: Vec<String>,
     } => Call<EditImageReply>
-    /// The icon the home page of `site` declares, for a link the user sent whose site has no
-    /// `/favicon.ico`: an https URL, or a `data:` copy. `None` when there is none, or the site
-    /// is not public. Servers from before it do not answer it.
+    /// The icon of a site that a chat links, as a `data:` copy: the one its home page declares,
+    /// else its `/favicon.ico`. `None` when there is none, or the site is not public. Servers
+    /// from before the copy could answer an https URL, and older ones do not answer.
     700 FindSiteIcon { site: String } => Call<Option<String>>
     /// The server's owner lets chats run on a direct service, such as Venice, or keeps them
     /// off it. Servers from before it do not answer it.
