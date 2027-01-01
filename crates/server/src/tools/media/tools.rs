@@ -903,9 +903,8 @@ pub(crate) async fn run_direct_edit(
         Some(pic) => Some(media.load(pic).await?),
         None => None,
     };
-    let locked_pixels = !req.edit_boxes.is_empty()
-        || !req.edit_polygons.is_empty()
-        || req.expand_padding.is_some();
+    let locked_pixels =
+        !req.edit_boxes.is_empty() || !req.edit_polygons.is_empty() || req.expand_padding.is_some();
     let saved_crop = req.crop_edit;
     let saved_boxes = req.edit_boxes.clone();
     let saved_polygons = req.edit_polygons.clone();
