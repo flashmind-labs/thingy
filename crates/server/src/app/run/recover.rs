@@ -253,18 +253,31 @@ impl App {
 
         let subagents = match &stranded.checkpoint {
             Some(checkpoint) => {
-                if !checkpoint.subagents.is_empty() {
-                    user.save_subagents(&stranded.run, &checkpoint.subagents)
-                        .await?;
+                if !checkpoint.subagents.is_empty()
+                    && let Err(error) = user
+                        .save_subagents(&stranded.run, &checkpoint.subagents)
+                        .await
+                {
+                    log::warn!(
+                        "unable to keep agents: {error:#}; run_id={}",
+                        stranded.run.id
+                    );
                 }
 
                 checkpoint.subagents.clone()
             }
             // A pick-up that died before its first checkpoint still has the agents it was to
             // resume.
-            None if stranded.chat_turn && stranded.prompt.is_none() => {
-                user.claim_subagents(&stranded.run).await?
-            }
+            None if stranded.chat_turn && stranded.prompt.is_none() => user
+                .claim_subagents(&stranded.run)
+                .await
+                .unwrap_or_else(|error| {
+                    log::warn!(
+                        "unable to read agents: {error:#}; run_id={}",
+                        stranded.run.id
+                    );
+                    Vec::new()
+                }),
             None => Vec::new(),
         };
         let notices = agents::hand_over(&mut context, &subagents);
@@ -333,6 +346,25 @@ impl App {
         };
         user.finish(&stranded.run, Some(turn), RunStatus::Interrupted)
             .await?;
+
+        // A finished agent's card can sit in an earlier turn, one it was resumed from.
+        for agent in subagents.iter().filter(|agent| agent.finished.is_some()) {
+            let Some(shown) = agents::shown_saved(agent) else {
+                continue;
+            };
+            let success = matches!(agent.finished, Some(Ok(_)));
+
+            if let Err(error) = self
+                .store
+                .update_tool_result(chat, &agent.call_id, &shown, success)
+                .await
+            {
+                log::warn!(
+                    "unable to update an agent's card: {error:#}; run_id={}",
+                    stranded.run.id
+                );
+            }
+        }
 
         if stranded.chat_turn {
             // It may be what took the server down, so it always counts.

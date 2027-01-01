@@ -815,6 +815,17 @@ impl Store {
         .bind(saved.is_some())
         .execute(&mut *tx)
         .await?;
+
+        // A turn that ended any other way leaves no agents to resume.
+        if status != RunStatus::Interrupted {
+            sqlx::query(
+                "UPDATE runs SET subagents = NULL WHERE chat_id = $1 AND subagents IS NOT NULL",
+            )
+            .bind(chat)
+            .execute(&mut *tx)
+            .await?;
+        }
+
         // A first run that failed or was stopped takes its chat along. A
         // completed one that showed nothing, like a quiet routine's, is left
         // to its caller, and one a restart cut off is sent again.

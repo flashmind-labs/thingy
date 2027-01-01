@@ -1432,6 +1432,32 @@ impl App {
                 resumed_agents = agent_turn.resume(&handed);
             }
 
+            // The turn's model was told these go on, so it hears that they do not.
+            for agent in handed.iter().filter(|agent| {
+                agent.finished.is_none()
+                    && !resumed_agents
+                        .iter()
+                        .any(|(call_id, _)| *call_id == agent.call_id)
+            }) {
+                conversation.add(ConversationEntry::system_message(format!(
+                    "Agent \"{}\" (id: {}) could not be started again after the restart. Do its \
+                     task again if it is still needed.",
+                    agent.title, agent.call_id
+                )));
+
+                if let Some(shown) = agents::shown_abandoned(agent)
+                    && let Err(error) = self
+                        .store
+                        .update_tool_result(chat, &agent.call_id, &shown, false)
+                        .await
+                {
+                    log::warn!(
+                        "unable to update an agent's card: {error:#}; run_id={}",
+                        run.id
+                    );
+                }
+            }
+
             if !resumed_agents.is_empty() {
                 let named: Vec<String> = resumed_agents
                     .iter()

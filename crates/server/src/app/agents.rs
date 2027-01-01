@@ -295,6 +295,7 @@ struct AgentSlot {
 struct Transcript {
     /// What it was resumed from, which stands until its loop saves.
     seed: Vec<ConversationEntry>,
+    /// The active context: compactions and rewinds drop what they replace.
     saved: Mutex<Vec<ConversationEntry>>,
     stepped: Arc<Notify>,
 }
@@ -1738,6 +1739,13 @@ pub(super) fn hand_over(
 /// What the chat shows of the agent `saved` keeps the record of.
 pub(super) fn shown_saved(saved: &SubagentCheckpoint) -> Option<String> {
     let record: Record = serde_json::from_value(saved.record.clone()).ok()?;
+    Some(record.shown())
+}
+
+/// [`shown_saved`] for an agent that could not be started again.
+pub(super) fn shown_abandoned(saved: &SubagentCheckpoint) -> Option<String> {
+    let mut record: Record = serde_json::from_value(saved.record.clone()).ok()?;
+    record.status = Status::Stopped;
     Some(record.shown())
 }
 

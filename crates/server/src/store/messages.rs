@@ -837,7 +837,10 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         let updated: Vec<i64> = sqlx::query_scalar(
             "UPDATE tool_calls c SET output = $3, success = $4 FROM messages m
-             WHERE m.id = c.message_id AND m.chat_id = $1 AND c.call_id = $2
+             WHERE m.id = c.message_id AND c.call_id = $2 AND m.id = (
+                 SELECT l.id FROM messages l JOIN tool_calls t ON t.message_id = l.id
+                 WHERE l.chat_id = $1 AND t.call_id = $2 ORDER BY l.id DESC LIMIT 1
+             )
              RETURNING c.message_id",
         )
         .bind(chat)
