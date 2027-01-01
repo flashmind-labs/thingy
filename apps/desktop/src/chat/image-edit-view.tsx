@@ -937,6 +937,7 @@ export function ImageHighlightOverlay({
   modelConstraint = null,
   flight = null,
   justCompleted = false,
+  showIdleHint = true,
   handleEscape = true,
   onClose,
 }: {
@@ -947,6 +948,7 @@ export function ImageHighlightOverlay({
   modelConstraint?: ModelCanvasConstraint | null;
   flight?: EditFlightState | null;
   justCompleted?: boolean;
+  showIdleHint?: boolean;
   handleEscape?: boolean;
   onClose(): void;
 }) {
@@ -1778,12 +1780,12 @@ export function ImageHighlightOverlay({
         type="button"
         className="cc-iedit-cancel"
         aria-label="Cancel image edit"
-        title="Cancel edit (Esc)"
+        title="Cancel edit"
         onClick={flight.cancel}
       ><StopSquareIcon /></button>
     </div>}
 
-    {!inFlight && !anyMarks && !draftMark && !draftLasso && !draftBox && zoomPct === 100 && <div className="cc-iedit-hint" role="status">
+    {showIdleHint && !inFlight && !anyMarks && !draftMark && !draftLasso && !draftBox && zoomPct === 100 && <div className="cc-iedit-hint" role="status">
       Click or drag to mark a box · ⌘+scroll to zoom
     </div>}
   </div>;
@@ -1863,6 +1865,7 @@ export interface ReusedEditDraft {
 }
 
 export function ImageEditBar({
+  layout = "bottom",
   allowMultiCompare = false,
   attachedAt = null,
   attachedUrl = null,
@@ -1885,6 +1888,7 @@ export function ImageEditBar({
   onFlightChange,
   onSent,
 }: {
+  layout?: "bottom" | "sidebar";
   allowMultiCompare?: boolean;
   container: RefObject<HTMLDivElement | null>;
   group?: IterationGroup | null;
@@ -2006,7 +2010,7 @@ export function ImageEditBar({
   }, []);
   const regionInputs = useRef<Map<string, HTMLInputElement>>(new Map());
   const brushInputs = useRef<Map<string, HTMLInputElement>>(new Map());
-  const wholeInputRef = useRef<HTMLInputElement>(null);
+  const wholeInputRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
 
   useLayoutEffect(() => {
     if (reusedDraft && !reusedDraft.hasMarks && reusedDraft.wholeNote.length > 0) {
@@ -2733,7 +2737,7 @@ export function ImageEditBar({
     }
   };
 
-  const onEnterSubmit = (event: KeyboardEvent<HTMLInputElement>) => {
+  const onEnterSubmit = (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       event.stopPropagation();
@@ -2741,9 +2745,44 @@ export function ImageEditBar({
     }
   };
 
-  return <div className={`cc-iedit-bar${applying ? " in-flight" : ""}`}>
+  const isSidebar = layout === "sidebar";
+  const showSpecPill = Boolean(
+    modelConstraint
+    && (modelConstraint.frame.kind === "padded" || modelConstraint.frame.kind === "crop" || modelConstraint.frame.kind === "expand"),
+  );
+  const shortDims = baseSize ? `${baseSize.width} × ${baseSize.height}` : null;
+
+  const helpControl = <div className={`cc-iedit-help-wrap${helpOpen ? " open" : ""}`}>
+    <button
+      type="button"
+      className="cc-iedit-help-btn"
+      aria-label="Image editing help"
+      aria-expanded={helpOpen}
+      onClick={() => setHelpOpen(open => !open)}
+    >?</button>
+    <div className="cc-iedit-help" role="note">
+      <strong>Editing guide</strong>
+      <p><b>Mark &amp; describe:</b> Click or drag boxes (or paint with Brush), type what changes for each color, and press Enter.</p>
+      <p><b>Whole / Lock rest / Crop:</b> Lock rest keeps outside pixels untouched. Crop zooms into small details. Whole lets the full scene adapt.</p>
+      <p><b>Zoom:</b> Hold ⌘ (or Ctrl) and scroll to zoom in or out. Drag with Space or two-finger scroll to pan.</p>
+      {dimensions && <p><b>Base size:</b> {dimensions}</p>}
+    </div>
+  </div>;
+
+  return <div className={`cc-iedit-bar${isSidebar ? " sidebar" : ""}${applying ? " in-flight" : ""}`}>
     {applying && <div className="cc-iedit-hairline" aria-hidden="true" />}
     <div className="cc-iedit-meta" inert={applying}>
+      {isSidebar && <div className="cc-iedit-side-row">
+        <span className="cc-iedit-side-lbl">Model</span>
+        <span className="cc-iedit-side-right">
+          {hasMarks && <span className="cc-iedit-count" title={dimensions ? `Base ${dimensions}` : undefined}>
+            {`${markCount}/${MAX_EDIT_BOXES}`}
+          </span>}
+          {!hasMarks && shortDims && <span className="cc-iedit-side-dim" title={`Base ${dimensions}`}>{shortDims}</span>}
+          {helpControl}
+        </span>
+      </div>}
+
       <ModelPicker
         pillId="imageEditModel"
         images={models}
@@ -2772,6 +2811,7 @@ export function ImageEditBar({
         onCancelRetry={retryTarget ? onClearRetryTarget : undefined}
       />
 
+      {isSidebar && <span className="cc-iedit-side-lbl">Area</span>}
       <div className="cc-iedit-seg" role="group" aria-label="Edit area">
         {SCOPE_OPTIONS.map(opt => {
           const disabled = opt.needsMarks && !hasMarks;
@@ -2798,7 +2838,8 @@ export function ImageEditBar({
         })}
       </div>
 
-      <div className="cc-iedit-seg" role="group" aria-label="Output resolution">
+      {isSidebar && <span className="cc-iedit-side-lbl">Resolution</span>}
+      <div className="cc-iedit-seg res" role="group" aria-label="Output resolution">
         <span className="cc-iedit-seg-wrap">
           <button
             type="button"
@@ -2836,7 +2877,7 @@ export function ImageEditBar({
         })}
       </div>
 
-      {modelConstraint && <span className="cc-iedit-seg-wrap cc-iedit-mspec-wrap">
+      {showSpecPill && modelConstraint && <span className="cc-iedit-seg-wrap cc-iedit-mspec-wrap">
         <span className={`cc-iedit-mspec ${modelConstraint.frame.kind}`} data-model-spec={modelConstraint.frame.kind}>
           {modelConstraint.frame.badge}
         </span>
@@ -2847,26 +2888,11 @@ export function ImageEditBar({
         </span>
       </span>}
 
-      {hasMarks && <span className="cc-iedit-count" title={dimensions ? `Base ${dimensions}` : undefined}>
+      {!isSidebar && hasMarks && <span className="cc-iedit-count" title={dimensions ? `Base ${dimensions}` : undefined}>
         {`${markCount}/${MAX_EDIT_BOXES}`}
       </span>}
 
-      <div className={`cc-iedit-help-wrap${helpOpen ? " open" : ""}`}>
-        <button
-          type="button"
-          className="cc-iedit-help-btn"
-          aria-label="Image editing help"
-          aria-expanded={helpOpen}
-          onClick={() => setHelpOpen(open => !open)}
-        >?</button>
-        <div className="cc-iedit-help" role="note">
-          <strong>Editing guide</strong>
-          <p><b>Mark &amp; describe:</b> Click or drag boxes (or paint with Brush), type what changes for each color, and press Enter.</p>
-          <p><b>Whole / Lock rest / Crop:</b> Lock rest keeps outside pixels untouched. Crop zooms into small details. Whole lets the full scene adapt.</p>
-          <p><b>Zoom:</b> Hold ⌘ (or Ctrl) and scroll to zoom in or out. Drag with Space or two-finger scroll to pan.</p>
-          {dimensions && <p><b>Base size:</b> {dimensions}</p>}
-        </div>
-      </div>
+      {!isSidebar && helpControl}
     </div>
 
     {(limitError ?? error ?? failure?.message) && <div className="cc-iedit-err" role="alert">
@@ -2905,7 +2931,7 @@ export function ImageEditBar({
         type="button"
         className="cc-beside-act warn cc-iedit-cancel-btn"
         aria-label="Cancel image edit"
-        title="Cancel edit (Esc)"
+        title="Cancel edit"
         onClick={flightState.cancel}
       ><StopSquareIcon /></button>
     </div> : (hasMarks && !isExpand) ? <div className="cc-iedit-foot">
@@ -2982,9 +3008,23 @@ export function ImageEditBar({
         disabled={!canSubmit || tooManyBoxes || applying}
         onClick={() => void commit()}
       >{applying ? <span className="cc-iedit-orbit sm" aria-hidden="true" /> : <Icon name="send" size={15} />}</button>
-    </div> : <div className="cc-iedit-row">
-      <input
-        ref={wholeInputRef}
+    </div> : <div className={`cc-iedit-row${isSidebar ? " sidebar" : ""}`}>
+      {isSidebar ? <textarea
+        ref={wholeInputRef as RefObject<HTMLTextAreaElement | null>}
+        rows={2}
+        className="cc-iedit-input"
+        aria-label="Describe image modification"
+        placeholder={isExpand
+          ? "Describe expanded margins, or press Enter…"
+          : (companion
+            ? "Mark on picture or describe edit (can reference Image 2)…"
+            : "Mark on picture or describe edit…")}
+        value={wholeNote}
+        disabled={applying}
+        onChange={e => setWholeNote(e.currentTarget.value)}
+        onKeyDown={onEnterSubmit}
+      /> : <input
+        ref={wholeInputRef as RefObject<HTMLInputElement | null>}
         type="text"
         className="cc-iedit-input"
         aria-label="Describe image modification"
@@ -2997,7 +3037,7 @@ export function ImageEditBar({
         disabled={applying}
         onChange={e => setWholeNote(e.currentTarget.value)}
         onKeyDown={onEnterSubmit}
-      />
+      />}
       <button
         type="button"
         className="dbtn pri cc-iedit-apply"
@@ -3012,12 +3052,23 @@ export function ImageEditBar({
 
 // ---------- Iterations filmstrip & comparison ----------
 
+function compactIterationSummary(summary: string): string {
+  const clean = summary.trim();
+  if (!clean) return "";
+  const firstClause = clean.split(/(?:\.\s+|\n+|;\s+)/)[0]?.trim().replace(/\.$/, "") ?? clean;
+  if (firstClause.length <= 54) return firstClause;
+  return `${firstClause.slice(0, 53).trimEnd()}…`;
+}
+
 export function IterationsStrip({
+  layout = "bottom",
   group,
   at,
   comparing,
   setComparing,
   compareTarget,
+  sideBySide = false,
+  onToggleSideBySide,
   multiCompareCount = 0,
   multiComparing = false,
   onToggleMultiCompare,
@@ -3026,11 +3077,14 @@ export function IterationsStrip({
   onRequestRetry,
   onReuseIteration,
 }: {
+  layout?: "bottom" | "sidebar";
   group: IterationGroup;
   at: number;
   comparing: boolean;
   setComparing(on: boolean): void;
   compareTarget: ImageIteration | null;
+  sideBySide?: boolean;
+  onToggleSideBySide?: () => void;
   multiCompareCount?: number;
   multiComparing?: boolean;
   onToggleMultiCompare?: () => void;
@@ -3039,6 +3093,7 @@ export function IterationsStrip({
   onRequestRetry?: (item: ImageIteration) => void;
   onReuseIteration?: (item: ImageIteration) => void;
 }) {
+  const isSidebar = layout === "sidebar";
   const { starred, hidden, toggleStarVersion, hideVersion, unhideGroupVersions: unhideVersions } = useIterationPrefs(group);
   const { visible, hiddenKeys } = useMemo(() => visibleGroupIterations(group, hidden), [group, hidden]);
   const active = group.iterations[at] ?? group.iterations[0];
@@ -3049,6 +3104,7 @@ export function IterationsStrip({
   const activeDraft = useMemo(() => reconstructIterationDraft(active), [active]);
   const modelLabel = shortModelLabel(active.model);
   const summary = active.prompt ? summarizeEditPrompt(active.prompt) : "";
+  const shortSummary = useMemo(() => compactIterationSummary(summary), [summary]);
   const usage = useMemo(() => formatImageUsage(active, false), [active]);
   const elapsed = useFlightElapsed(flight?.startedAt ?? null);
 
@@ -3063,54 +3119,78 @@ export function IterationsStrip({
     }
   };
 
-  return <div className="cc-iters" aria-label="Image iterations">
+  const compareButtons = <>
+    {onReuseIteration && activeDraft && <button
+      type="button"
+      className="cc-beside-act cc-iters-reuse"
+      aria-label="Reuse marks and prompt"
+      disabled={flight !== null}
+      title={activeParent
+        ? `Reuse ${active.badge} marks and prompt on ${activeParent.badge}`
+        : `Reuse ${active.badge} marks and prompt`}
+      onClick={() => onReuseIteration(active)}
+    ><ReuseMarksIcon /></button>}
+    {onToggleMultiCompare && multiCompareCount >= 2 && <button
+      type="button"
+      className="cc-beside-act cc-iters-cmp"
+      data-studio="multi-toggle"
+      aria-label={`Compare ${multiCompareCount} models`}
+      aria-pressed={multiComparing}
+      disabled={flight !== null}
+      title={multiComparing
+        ? "Return to single-stage editor"
+        : `Compare ${multiCompareCount} sibling versions side by side`}
+      onClick={onToggleMultiCompare}
+    ><MultiCompareIcon /></button>}
+    {compareTarget && <button
+      type="button"
+      className="cc-beside-act cc-iters-cmp"
+      aria-label={`Compare with ${compareTarget.badge}`}
+      aria-pressed={comparing}
+      disabled={flight !== null}
+      title={comparing ? `Exit before/after wipe (${compareTarget.badge})` : `Compare with ${compareTarget.badge} (hold \\ to peek)`}
+      onClick={() => setComparing(!comparing)}
+    ><CompareSplitIcon /></button>}
+    {isSidebar && onToggleSideBySide && (compareTarget !== null || sideBySide) && <button
+      type="button"
+      className="cc-beside-act cc-iters-cmp"
+      aria-label="1:1 side-by-side compare"
+      aria-pressed={sideBySide}
+      disabled={flight !== null}
+      title={sideBySide ? "Exit 1:1 side-by-side compare" : "1:1 side-by-side compare"}
+      onClick={onToggleSideBySide}
+    ><SideBySideIcon /></button>}
+  </>;
+
+  return <div className={`cc-iters${isSidebar ? " sidebar" : ""}`} aria-label="Image iterations">
+    {isSidebar && <div className="cc-iters-side-head">
+      <span className="cc-iters-side-title">
+        <span>Versions</span>
+        <small>{visible.length}</small>
+      </span>
+      <span className="cc-iters-side-acts">{compareButtons}</span>
+    </div>}
+
     <div className="cc-iters-info">
       <span className="cc-iters-prompt" title={summary || active.name}>
         <b>{active.badge}</b>
         {activeParentBadge && <span className="cc-iter-parent inline">{`from ${activeParentBadge}`}</span>}
-        {summary ? ` · ${summary}` : (active.step > 0 ? ` · ${active.name}` : "")}
+        {shortSummary ? ` · ${shortSummary}` : (active.step > 0 ? ` · ${active.name}` : "")}
       </span>
       <span className="cc-iters-right">
-        {modelLabel && <small className="cc-iters-model">{modelLabel}</small>}
+        {!isSidebar && modelLabel && <small className="cc-iters-model">{modelLabel}</small>}
         {usage && <small className="cc-iters-usage" title={usage.title}>
-          {[usage.tokensText, usage.costText].filter(Boolean).join(" · ")}
+          {isSidebar
+            ? (usage.costText ?? usage.tokensText)
+            : [usage.tokensText, usage.costText].filter(Boolean).join(" · ")}
         </small>}
-        {onReuseIteration && activeDraft && <button
-          type="button"
-          className="cc-beside-act cc-iters-reuse"
-          aria-label="Reuse marks and prompt"
-          disabled={flight !== null}
-          title={activeParent
-            ? `Reuse ${active.badge} marks and prompt on ${activeParent.badge}`
-            : `Reuse ${active.badge} marks and prompt`}
-          onClick={() => onReuseIteration(active)}
-        ><ReuseMarksIcon /></button>}
-        {onToggleMultiCompare && multiCompareCount >= 2 && <button
-          type="button"
-          className="cc-beside-act cc-iters-cmp"
-          data-studio="multi-toggle"
-          aria-label={`Compare ${multiCompareCount} models`}
-          aria-pressed={multiComparing}
-          disabled={flight !== null}
-          title={multiComparing
-            ? "Return to single-stage editor"
-            : `Compare ${multiCompareCount} sibling versions side by side`}
-          onClick={onToggleMultiCompare}
-        ><MultiCompareIcon /></button>}
-        {compareTarget && <button
-          type="button"
-          className="cc-beside-act cc-iters-cmp"
-          aria-label={`Compare with ${compareTarget.badge}`}
-          aria-pressed={comparing}
-          disabled={flight !== null}
-          title={comparing ? `Exit before/after wipe (${compareTarget.badge})` : `Compare with ${compareTarget.badge} (hold \\ to peek)`}
-          onClick={() => setComparing(!comparing)}
-        ><CompareSplitIcon /></button>}
+        {!isSidebar && compareButtons}
       </span>
     </div>
     <div className="cc-iters-track" role="tablist" aria-label="Versions">
       {visible.map(({ item, index }) => <IterationTile
         key={item.key}
+        layout={layout}
         group={group}
         item={item}
         index={index}
@@ -3125,13 +3205,21 @@ export function IterationsStrip({
         onReuseIteration={onReuseIteration}
       />)}
       {flight && <div
-        className="cc-iter-tile pending"
+        className={`cc-iter-tile pending${isSidebar ? " row" : ""}`}
         role="status"
         aria-label={`Generating ${flight.nextBadge}`}
       >
         <span className="cc-iter-pending-shimmer" aria-hidden="true" />
-        <span className="cc-iedit-orbit sm" aria-hidden="true" />
-        <span className="cc-iter-badge">{`${flight.nextBadge} · ${elapsed}`}</span>
+        {isSidebar ? <>
+          <span className="cc-iter-row-thumb pending"><span className="cc-iedit-orbit sm" aria-hidden="true" /></span>
+          <span className="cc-iter-row-copy">
+            <span className="cc-iter-row-top"><b>{flight.nextBadge}</b></span>
+            <span className="cc-iter-row-sub">{`${flight.modelLabel} · ${elapsed}`}</span>
+          </span>
+        </> : <>
+          <span className="cc-iedit-orbit sm" aria-hidden="true" />
+          <span className="cc-iter-badge">{`${flight.nextBadge} · ${elapsed}`}</span>
+        </>}
       </div>}
       {hiddenKeys.length > 0 && <button
         type="button"
@@ -3146,6 +3234,7 @@ export function IterationsStrip({
 }
 
 function IterationTile({
+  layout = "bottom",
   group,
   item,
   index,
@@ -3159,6 +3248,7 @@ function IterationTile({
   onRequestRetry,
   onReuseIteration,
 }: {
+  layout?: "bottom" | "sidebar";
   group: IterationGroup;
   item: ImageIteration;
   index: number;
@@ -3202,13 +3292,17 @@ function IterationTile({
     };
   }, [file?.id, file?.mime, file ? "" : item.viewerPic.url]);
 
+  const isSidebar = layout === "sidebar";
   const parentBadge = branchParentBadge(group, index);
   const tileSummary = item.prompt ? summarizeEditPrompt(item.prompt) : "";
+  const compactTileSummary = useMemo(() => compactIterationSummary(tileSummary), [tileSummary]);
+  const itemModelLabel = shortModelLabel(item.model);
   const tileUsage = useMemo(() => formatImageUsage(item, true), [item]);
   const badgeExtra = tileUsage?.costText ?? tileUsage?.tokensText ?? null;
   const headLabel = parentBadge ? `${item.badge} (from ${parentBadge})` : item.badge;
   const titleParts = [
     tileSummary ? `${headLabel}: ${tileSummary}` : headLabel,
+    itemModelLabel ?? "",
     tileUsage?.title ?? "",
   ].filter(Boolean);
 
@@ -3262,8 +3356,12 @@ function IterationTile({
     openMenu(event.nativeEvent, item.badge, items);
   };
 
+  const rowSubtitle = item.step === 0
+    ? "Source photo"
+    : [compactTileSummary, itemModelLabel].filter(Boolean).join(" · ") || item.name;
+
   return <div
-    className={`cc-iter-tile${active ? " active" : ""}${starred ? " starred" : ""}${disabled ? " disabled" : ""}`}
+    className={`cc-iter-tile${isSidebar ? " row" : ""}${active ? " active" : ""}${starred ? " starred" : ""}${disabled ? " disabled" : ""}`}
     title={titleParts.join(" · ")}
     onContextMenu={onTileContextMenu}
   >
@@ -3275,9 +3373,23 @@ function IterationTile({
       className="cc-iter-main"
       onClick={onClick}
     >
-      {src ? <img src={src} alt={item.badge} /> : <span className="cc-iter-wait" />}
-      <span className="cc-iter-badge">{item.badge}{badgeExtra && ` · ${badgeExtra}`}</span>
-      {parentBadge && <span className="cc-iter-parent">{`from ${parentBadge}`}</span>}
+      {isSidebar ? <>
+        <span className="cc-iter-row-thumb">
+          {src ? <img src={src} alt={item.badge} decoding="async" /> : <span className="cc-iter-wait" />}
+        </span>
+        <span className="cc-iter-row-copy">
+          <span className="cc-iter-row-top">
+            <b>{item.badge}</b>
+            {parentBadge && <span className="cc-iter-parent row">{`from ${parentBadge}`}</span>}
+          </span>
+          <span className="cc-iter-row-sub">{rowSubtitle}</span>
+        </span>
+        {badgeExtra && <span className="cc-iter-row-cost">{badgeExtra}</span>}
+      </> : <>
+        {src ? <img src={src} alt={item.badge} decoding="async" /> : <span className="cc-iter-wait" />}
+        <span className="cc-iter-badge">{item.badge}{badgeExtra && ` · ${badgeExtra}`}</span>
+        {parentBadge && <span className="cc-iter-parent">{`from ${parentBadge}`}</span>}
+      </>}
     </button>
     <span className="cc-iter-acts">
       <button
@@ -3314,11 +3426,13 @@ function ImageUsedRegionsOverlay({
   iteration,
   canAdjust,
   onAdjust,
+  onHide,
 }: {
   container: RefObject<HTMLDivElement | null>;
   iteration: ImageIteration;
   canAdjust: boolean;
   onAdjust(target: ImageIteration): void;
+  onHide?: () => void;
 }) {
   const layer = useRef<HTMLDivElement>(null);
   const [imgRect, setImgRect] = useState<Rect | null>(null);
@@ -3421,7 +3535,7 @@ function ImageUsedRegionsOverlay({
     const targetBottom = targetTop + anchorBounds.height * imgRect.height;
     const maxW = layerSize?.width ?? (imgRect.left * 2 + imgRect.width);
     const maxH = layerSize?.height ?? (imgRect.top * 2 + imgRect.height);
-    const left = Math.max(8, Math.min(Math.max(8, maxW - 150), targetLeft));
+    const left = Math.max(8, Math.min(Math.max(8, maxW - 176), targetLeft));
     const top = targetBottom + 32 <= maxH - 36
       ? targetBottom + 6
       : (targetTop >= 72 ? targetTop - 28 : Math.max(46, targetTop + 6));
@@ -3475,6 +3589,18 @@ function ImageUsedRegionsOverlay({
           onAdjust(iteration);
         }}
       >Adjust</button>}
+      {onHide && <button
+        type="button"
+        className="cc-used-hide"
+        data-studio="hide-used-box"
+        aria-label="Hide edit area"
+        title="Hide edit area (H)"
+        onPointerDown={event => event.stopPropagation()}
+        onClick={event => {
+          event.stopPropagation();
+          onHide();
+        }}
+      >×</button>}
     </div>}
   </div>;
 }
@@ -3658,6 +3784,7 @@ function ImageStudioView({
   );
 
   const { models: editModels } = useImageEditModels();
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [showUsedRegions, setShowUsedRegions] = useState(true);
   const [comparing, setComparing] = useState(false);
   const [sbsCompare, setSbsCompare] = useState(false);
@@ -3764,7 +3891,7 @@ function ImageStudioView({
   useEffect(() => {
     if (minimized) return;
     return pushLayer(() => {
-      if (flightRef.current) flightRef.current.cancel();
+      if (flightRef.current) minimizeImageStudio();
       else closeImageStudio();
     });
   }, [minimized]);
@@ -3772,7 +3899,7 @@ function ImageStudioView({
   useEffect(() => {
     if (minimized) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented || flightRef.current || pictures.length <= 1) return;
+      if (event.defaultPrevented) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target;
       if (
@@ -3782,6 +3909,17 @@ function ImageStudioView({
       ) {
         return;
       }
+      if (event.key === "]" || event.key === "[") {
+        event.preventDefault();
+        setSidebarOpen(on => !on);
+        return;
+      }
+      if ((event.key === "h" || event.key === "H") && hasUsedRegions && !flightRef.current) {
+        event.preventDefault();
+        setShowUsedRegions(on => !on);
+        return;
+      }
+      if (flightRef.current || pictures.length <= 1) return;
       if (live.group) {
         const { visible } = visibleGroupIterations(live.group, iterationPrefs.getState().hidden);
         if (event.key === "ArrowLeft") {
@@ -3809,7 +3947,7 @@ function ImageStudioView({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [minimized, pictures.length, at, live]);
+  }, [minimized, pictures.length, at, live, hasUsedRegions]);
 
   useEffect(() => {
     const host = secondaryPaneRef.current;
@@ -4054,11 +4192,16 @@ function ImageStudioView({
     }
     if (companionPic) {
       setImageStudioCompanion(null);
+      setShowUsedRegions(true);
       return;
     }
     if (live.compareIteration) {
       setComparing(false);
-      setSbsCompare(on => !on);
+      setSbsCompare(on => {
+        const next = !on;
+        setShowUsedRegions(!next);
+        return next;
+      });
       return;
     }
     pickerInputRef.current?.click();
@@ -4179,7 +4322,7 @@ function ImageStudioView({
           className="cc-beside-act cc-studio-back"
           data-studio="minimize"
           aria-label="Minimize to conversation"
-          title="Minimize to conversation"
+          title={flight ? "Minimize to conversation (Esc)" : "Minimize to conversation"}
           onClick={minimizeImageStudio}
         ><MinimizeStudioIcon /></button>
         <div className="cc-studio-title">
@@ -4194,7 +4337,7 @@ function ImageStudioView({
             aria-label="Show edit area"
             aria-pressed={showUsedRegions}
             disabled={flight !== null}
-            title="Show the area edited in this version"
+            title={showUsedRegions ? "Hide edited area outline (H)" : "Show edited area outline (H)"}
             onClick={() => setShowUsedRegions(on => !on)}
           ><UsedRegionFrameIcon /></button>}
           {compareTarget && <button
@@ -4219,6 +4362,15 @@ function ImageStudioView({
             title="Side by side (or drag and drop 2 images)"
             onClick={onToggleSideBySide}
           ><SideBySideIcon /></button>
+          <button
+            type="button"
+            className="cc-beside-act"
+            data-studio="panel-toggle"
+            aria-label={sidebarOpen ? "Hide edit panel" : "Show edit panel"}
+            aria-pressed={sidebarOpen}
+            title={sidebarOpen ? "Hide right edit panel (])" : "Show right edit panel (])"}
+            onClick={() => setSidebarOpen(on => !on)}
+          ><SidebarPanelIcon /></button>
           {keeps && <>
             <button type="button" className="cc-beside-act" aria-label="Copy picture" title="Copy picture" onClick={copy}><Icon name="copy" size={15} /></button>
             <button type="button" className="cc-beside-act" aria-label="Save to Downloads" title="Save to Downloads" onClick={save}><Icon name="save" size={15} /></button>
@@ -4228,7 +4380,7 @@ function ImageStudioView({
             className="cc-beside-act warn"
             data-studio="cancel"
             aria-label="Cancel edit"
-            title="Cancel edit (Esc)"
+            title="Cancel edit"
             onClick={flight.cancel}
           ><StopSquareIcon /></button> : <button
             type="button"
@@ -4248,6 +4400,7 @@ function ImageStudioView({
         onSelectSlot={selectAlbumSlot}
       />}
 
+      <div className="cc-studio-workspace">
       <div
         className={`cc-studio-stage${showingMultiCompare ? " multi" : `${sideBySide ? " sbs" : ""}${wipeActive || peekOnly ? " wipe" : ""}`}`}
         data-zoom-sync={wipeActive || peekOnly || syncZoom ? "1" : "0"}
@@ -4318,6 +4471,7 @@ function ImageStudioView({
                   modelConstraint={modelConstraint}
                   flight={flight}
                   justCompleted={justCompleted}
+                  showIdleHint={!hasIterations && !hasUsedRegions && !sideBySide}
                   handleEscape={false}
                   onClose={closeImageStudio}
                 />
@@ -4335,6 +4489,7 @@ function ImageStudioView({
               iteration={live.activeIteration}
               canAdjust={canAdjustUsedRegions}
               onAdjust={reuseIterationMarks}
+              onHide={() => setShowUsedRegions(false)}
             />}
           {!hasIterations && many && !flight && <>
             {at > 0 && <button
@@ -4401,6 +4556,7 @@ function ImageStudioView({
                 onClick={() => {
                   if (companionPic) setImageStudioCompanion(null);
                   else setSbsCompare(false);
+                  setShowUsedRegions(true);
                 }}
               ><Icon name="x" size={11} /></button>
             </div>
@@ -4446,93 +4602,108 @@ function ImageStudioView({
         </div>}
       </div>
 
-      <ImageEditBar
-        allowMultiCompare
-        attachedAt={studio.attachedAt}
-        attachedUrl={studio.attachedUrl}
-        companion={studio.companion}
-        companionContainer={secondaryPaneRef}
-        container={primaryPaneRef}
-        group={live.group}
-        picture={picture}
-        iteration={live.activeIteration}
-        nextBadge={upcomingBadge}
-        stageKey={showingMultiCompare ? "multi" : "single"}
-        history={highlights}
-        setHistory={setHighlights}
-        focusedRegionId={focusedRegionId}
-        reusedDraft={reusedDraft}
-        retryTarget={retryTarget}
-        retryOpenSeq={retryOpenSeq}
-        onClearRetryTarget={() => setRetryTarget(null)}
-        onModelConstraintChange={setModelConstraint}
-        onFlightChange={nextFlight => {
-          if (nextFlight) {
+      <aside
+        className="cc-studio-sidebar"
+        data-studio="sidebar"
+        aria-label="Image edit inspector"
+        hidden={!sidebarOpen}
+      >
+        <ImageEditBar
+          layout="sidebar"
+          allowMultiCompare
+          attachedAt={studio.attachedAt}
+          attachedUrl={studio.attachedUrl}
+          companion={studio.companion}
+          companionContainer={secondaryPaneRef}
+          container={primaryPaneRef}
+          group={live.group}
+          picture={picture}
+          iteration={live.activeIteration}
+          nextBadge={upcomingBadge}
+          stageKey={showingMultiCompare ? "multi" : "single"}
+          history={highlights}
+          setHistory={setHighlights}
+          focusedRegionId={focusedRegionId}
+          reusedDraft={reusedDraft}
+          retryTarget={retryTarget}
+          retryOpenSeq={retryOpenSeq}
+          onClearRetryTarget={() => setRetryTarget(null)}
+          onModelConstraintChange={setModelConstraint}
+          onFlightChange={nextFlight => {
+            if (nextFlight) {
+              setComparing(false);
+              setMultiCompareOpen(false);
+              setMultiBatch(null);
+            }
+            setFlight(nextFlight);
+          }}
+          onSent={({ sessionId, file, extraFiles, models: batchModels }) => {
             setComparing(false);
-            setMultiCompareOpen(false);
-            setMultiBatch(null);
-          }
-          setFlight(nextFlight);
-        }}
-        onSent={({ sessionId, file, extraFiles, models: batchModels }) => {
-          setComparing(false);
-          promoteImageStudioToFile(sessionId, file);
-          live.selectFileId(file.id);
-          if (extraFiles.length > 0) {
-            const allFiles = [file, ...extraFiles];
-            setSbsCompare(false);
-            setSyncZoom(true);
-            setMultiBatch(allFiles.map((saved, idx) => ({
-              file: saved,
-              modelId: batchModels[idx] ?? null,
-            })));
-            setMultiCompareOpen(true);
-          } else {
-            setMultiBatch(null);
-            setMultiCompareOpen(false);
-          }
-        }}
-      />
+            promoteImageStudioToFile(sessionId, file);
+            live.selectFileId(file.id);
+            if (extraFiles.length > 0) {
+              const allFiles = [file, ...extraFiles];
+              setSbsCompare(false);
+              setSyncZoom(true);
+              setMultiBatch(allFiles.map((saved, idx) => ({
+                file: saved,
+                modelId: batchModels[idx] ?? null,
+              })));
+              setMultiCompareOpen(true);
+            } else {
+              setMultiBatch(null);
+              setMultiCompareOpen(false);
+            }
+          }}
+        />
 
-      {showStrip && syntheticGroup && <IterationsStrip
-        group={syntheticGroup}
-        at={live.group ? at : 0}
-        comparing={comparing}
-        setComparing={on => {
-          if (on) {
-            if (sbsCompare) setSbsCompare(false);
-            setMultiCompareOpen(false);
-            setMultiBatch(null);
-          }
-          setComparing(on);
-        }}
-        compareTarget={live.compareIteration}
-        multiCompareCount={multiBatch && multiBatch.length >= 2 ? multiBatch.length : siblingCandidates.length}
-        multiComparing={showingMultiCompare}
-        onToggleMultiCompare={() => {
-          setComparing(false);
-          setSbsCompare(false);
-          if (showingMultiCompare) {
-            setMultiCompareOpen(false);
-            setMultiBatch(null);
-          } else {
-            setSyncZoom(true);
-            setMultiCompareOpen(true);
-          }
-        }}
-        flight={flight}
-        onSelect={index => {
-          setComparing(false);
-          const target = syntheticGroup.iterations[index];
-          if (showingMultiCompare && target && !multiItems.some(item => item.key === target.key)) {
-            setMultiCompareOpen(false);
-            setMultiBatch(null);
-          }
-          live.selectIndex(index);
-        }}
-        onRequestRetry={beginRetryFor}
-        onReuseIteration={reuseIterationMarks}
-      />}
+        {showStrip && syntheticGroup && <IterationsStrip
+          layout="sidebar"
+          group={syntheticGroup}
+          at={live.group ? at : 0}
+          comparing={comparing}
+          setComparing={on => {
+            if (on) {
+              if (sbsCompare) {
+                setSbsCompare(false);
+                setShowUsedRegions(true);
+              }
+              setMultiCompareOpen(false);
+              setMultiBatch(null);
+            }
+            setComparing(on);
+          }}
+          compareTarget={live.compareIteration}
+          sideBySide={sideBySide}
+          onToggleSideBySide={onToggleSideBySide}
+          multiCompareCount={multiBatch && multiBatch.length >= 2 ? multiBatch.length : siblingCandidates.length}
+          multiComparing={showingMultiCompare}
+          onToggleMultiCompare={() => {
+            setComparing(false);
+            setSbsCompare(false);
+            if (showingMultiCompare) {
+              setMultiCompareOpen(false);
+              setMultiBatch(null);
+            } else {
+              setSyncZoom(true);
+              setMultiCompareOpen(true);
+            }
+          }}
+          flight={flight}
+          onSelect={index => {
+            setComparing(false);
+            const target = syntheticGroup.iterations[index];
+            if (showingMultiCompare && target && !multiItems.some(item => item.key === target.key)) {
+              setMultiCompareOpen(false);
+              setMultiBatch(null);
+            }
+            live.selectIndex(index);
+          }}
+          onRequestRetry={beginRetryFor}
+          onReuseIteration={reuseIterationMarks}
+        />}
+      </aside>
+      </div>
     </section>
   </>;
 }
@@ -4687,5 +4858,12 @@ function UsedRegionFrameIcon() {
   return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <rect x="4" y="4" width="16" height="16" rx="2.5" strokeDasharray="4 2.5" />
     <path d="M9 12h6M12 9v6" />
+  </svg>;
+}
+
+function SidebarPanelIcon() {
+  return <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3" y="4" width="18" height="16" rx="2.5" />
+    <path d="M15 4v16" />
   </svg>;
 }

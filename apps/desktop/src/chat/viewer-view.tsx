@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePinchZoom } from "./pinch-zoom.ts";
 import { commandKey } from "../ui/platform.ts";
 import { hostOf } from "../settings/apps.ts";
@@ -16,7 +16,7 @@ import {
 } from "./image-edit-view.tsx";
 import { ImagePeekLayer, ImageWipeCurtain, useHoldToPeek } from "./image-wipe-curtain.tsx";
 
-export function ViewerImage({ picture }: { picture: ViewerPic }) {
+export const ViewerImage = memo(function ViewerImage({ picture }: { picture: ViewerPic }) {
   const file = picture.file;
   const cachedFull = file ? pictures.get(file.id) : undefined;
   const cachedThumb = file ? pictureThumbs.get(file.id) : undefined;
@@ -90,10 +90,11 @@ export function ViewerImage({ picture }: { picture: ViewerPic }) {
         ref={zoom}
         alt={picture.caption ?? ""}
         src={displayUrl ?? undefined}
+        decoding="async"
         data-preview={isPreview ? "" : undefined}
         onError={() => { if (!isPreview) setGone(true); }}
       />;
-}
+});
 
 /// What a picture is called: its file's name, or the site it is on.
 export const pictureName = (picture: ViewerPic) => picture.file ? picture.file.name : picture.name || hostOf(picture.url);

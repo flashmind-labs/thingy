@@ -108,8 +108,15 @@ export function ImageWipeCurtain({
   const [dragging, setDragging] = useState(false);
   const [zoomPct, setZoomPct] = useState(100);
   const stageRef = useRef<HTMLDivElement>(null);
+  const afterLayerRef = useRef<HTMLDivElement>(null);
+  const curtainRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<HTMLDivElement>(null);
   const dragPointerRef = useRef<number | null>(null);
+  const stageBoundsRef = useRef<{ left: number; width: number } | null>(null);
+  const livePctRef = useRef(DEFAULT_WIPE_PCT);
+  const rafRef = useRef<number | null>(null);
+  const peekingRef = useRef(peeking);
+  peekingRef.current = peeking;
 
   useEffect(() => {
     const host = stageRef.current?.closest<HTMLElement>(".cc-studio-pane, .vi") ?? null;
@@ -125,14 +132,65 @@ export function ImageWipeCurtain({
     return () => host.removeEventListener("thingy:zoom", readZoom);
   }, []);
 
-  const updateFromClientX = (clientX: number) => {
+  useEffect(() => () => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
+
+  const paintDomPct = (pct: number) => {
+    const shown = peekingRef.current ? 100 : pct;
+    if (afterLayerRef.current) {
+      afterLayerRef.current.style.clipPath = `inset(0 0 0 ${shown}%)`;
+    }
+    if (curtainRef.current) {
+      curtainRef.current.style.left = `${pct}%`;
+    }
+    if (handleRef.current) {
+      const rounded = Math.round(pct);
+      handleRef.current.setAttribute("aria-valuenow", String(rounded));
+      handleRef.current.setAttribute("aria-valuetext", `${rounded}% ${beforeBadge}, ${100 - rounded}% ${afterBadge}`);
+    }
+  };
+
+  useLayoutEffect(() => {
+    livePctRef.current = wipePct;
+    paintDomPct(wipePct);
+  }, [wipePct, peeking, beforeBadge, afterBadge]);
+
+  const measureStageBounds = () => {
     const stage = stageRef.current;
-    if (!stage) return;
-
+    if (!stage) return null;
     const rect = stage.getBoundingClientRect();
-    if (rect.width <= 0) return;
+    if (rect.width <= 0) return null;
+    const bounds = { left: rect.left, width: rect.width };
+    stageBoundsRef.current = bounds;
+    return bounds;
+  };
 
-    setWipePct(clampPct(((clientX - rect.left) / rect.width) * 100));
+  const scheduleDragPct = (clientX: number, immediate: boolean) => {
+    const bounds = stageBoundsRef.current ?? measureStageBounds();
+    if (!bounds) return;
+
+    const next = clampPct(((clientX - bounds.left) / bounds.width) * 100);
+    livePctRef.current = next;
+
+    if (immediate) {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      paintDomPct(next);
+      return;
+    }
+
+    if (rafRef.current === null) {
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = null;
+        paintDomPct(livePctRef.current);
+      });
+    }
   };
 
   const onCurtainPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -141,6 +199,7 @@ export function ImageWipeCurtain({
     event.preventDefault();
     event.stopPropagation();
     dragPointerRef.current = event.pointerId;
+    measureStageBounds();
     setDragging(true);
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -148,21 +207,28 @@ export function ImageWipeCurtain({
       // Synthetic pointer events in headless tests may not have an active pointer id.
     }
     handleRef.current?.focus({ preventScroll: true });
-    updateFromClientX(event.clientX);
+    scheduleDragPct(event.clientX, true);
   };
 
   const onCurtainPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (dragPointerRef.current !== event.pointerId) return;
 
     event.preventDefault();
-    updateFromClientX(event.clientX);
+    scheduleDragPct(event.clientX, false);
   };
 
   const onCurtainPointerEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (dragPointerRef.current !== event.pointerId) return;
 
     dragPointerRef.current = null;
+    stageBoundsRef.current = null;
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    paintDomPct(livePctRef.current);
     setDragging(false);
+    setWipePct(livePctRef.current);
   };
 
   const onHandleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -204,6 +270,7 @@ export function ImageWipeCurtain({
       <ViewerImage key={beforeKey} picture={beforePic} />
     </div>
     <div
+      ref={afterLayerRef}
       className="cc-wipe-layer after"
       data-wipe-role="after"
       style={{ clipPath: `inset(0 0 0 ${effectivePct}%)` }}
@@ -215,6 +282,7 @@ export function ImageWipeCurtain({
     {!peeking && <span className="cc-wipe-pill after">{`After · ${afterBadge}`}</span>}
 
     {!peeking && <div
+      ref={curtainRef}
       className={`cc-wipe-curtain${dragging ? " dragging" : ""}`}
       style={{ left: `${wipePct}%` }}
       onPointerDown={onCurtainPointerDown}

@@ -36,6 +36,8 @@ use crate::{
 const MAX_SIDE: u32 = 8192;
 const MAX_TILE_PIXELS: u32 = 4096 * 4096;
 const MAX_SOURCE_PIXELS: u32 = 64 * 1024 * 1024;
+const MAX_REFERENCE_DATA_URI_BYTES: usize = 5 * 1024 * 1024;
+const REFERENCE_FALLBACK_SIDES_PX: [u32; 4] = [3200, 2560, 2048, 1600];
 const JPEG_QUALITY: u8 = 92;
 
 pub(crate) const MAX_EDIT_POLYGONS: usize = 16;
@@ -754,7 +756,10 @@ fn adapt_single_reference(
     let bytes = STANDARD.decode(encoded.trim())?;
     let is_png = mime.trim().eq_ignore_ascii_case("image/png");
 
-    if let Some((width, height)) = dimensions(&bytes)
+    let within_uri_budget = requires_png || url.len() <= MAX_REFERENCE_DATA_URI_BYTES;
+
+    if within_uri_budget
+        && let Some((width, height)) = dimensions(&bytes)
         && safe_dimensions(width, height, MAX_SOURCE_PIXELS)
     {
         let geom = compute_adapted_geometry(width, height, spec);
@@ -771,7 +776,9 @@ fn adapt_single_reference(
     let rgba = decode(&bytes, MAX_SOURCE_PIXELS).context("input reference image")?;
     let (width, height) = rgba.dimensions();
     let geom = compute_adapted_geometry(width, height, spec);
-    if geom.content_width == width
+    let transparent = !within_uri_budget && has_transparency(&rgba);
+    if (within_uri_budget || transparent)
+        && geom.content_width == width
         && geom.content_height == height
         && geom.canvas_width == width
         && geom.canvas_height == height
@@ -814,10 +821,27 @@ fn adapt_single_reference(
         JpegInputColor::Rgb,
         None,
     )?;
-    Ok((
-        format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg)),
-        Some(geom),
-    ))
+    let mut encoded_uri = format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg));
+    if encoded_uri.len() > MAX_REFERENCE_DATA_URI_BYTES {
+        let longest = geom.canvas_width.max(geom.canvas_height);
+        for max_side in REFERENCE_FALLBACK_SIDES_PX
+            .into_iter()
+            .filter(|&side| side < longest)
+        {
+            let scale = f64::from(max_side) / f64::from(longest);
+            let sw = ((f64::from(geom.canvas_width) * scale).round() as u32).max(1);
+            let sh = ((f64::from(geom.canvas_height) * scale).round() as u32).max(1);
+            let shrunk = resize(&rgb, sw, sh, FilterType::Triangle);
+            let shrunk_jpeg =
+                encode_jpeg_buffer(shrunk.as_raw(), sw, sh, JpegInputColor::Rgb, None)?;
+            encoded_uri = format!("data:image/jpeg;base64,{}", STANDARD.encode(shrunk_jpeg));
+            if encoded_uri.len() <= MAX_REFERENCE_DATA_URI_BYTES {
+                break;
+            }
+        }
+    }
+
+    Ok((encoded_uri, Some(geom)))
 }
 
 impl AdaptedPad {

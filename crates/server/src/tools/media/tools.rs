@@ -829,11 +829,13 @@ impl Tool for ImageEditTool {
         "Edit an existing picture: remove or replace objects, retouch local regions, crop-edit, \
          or outpaint margins while locking untouched pixels. For local edits, call `image_locate` \
          first to find normalized `0..1000` `edit_boxes`, then pass `image` and `edit_boxes` \
-         here. When `edit_boxes` or `edit_polygons` are passed without `guide_image`, the server \
-         renders the red Set-of-Mark guide overlay (`image 2`) and grounds the edit prompt \
-         automatically, so write `prompt` as a direct human-readable instruction. The user sees \
-         the result in the chat, so do not send it again; its file id lets you chain further \
-         edits."
+         here: `crop_edit: false` (default, \"Lock rest\" in the editor) sends the full frame \
+         while locking unmarked pixels, and `crop_edit: true` (\"Crop\" in the editor) zooms \
+         into a tight local patch for fine details. When `edit_boxes` or `edit_polygons` are \
+         passed without `guide_image`, the server renders the red Set-of-Mark guide overlay \
+         (`image 2`) and grounds the edit prompt automatically, so write `prompt` as a direct \
+         human-readable instruction. The user sees the result in the chat, so do not send it \
+         again; its file id lets you chain further edits."
     }
 
     fn parameters(&self) -> Value {
@@ -851,7 +853,7 @@ impl Tool for ImageEditTool {
                 "crop_edit": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Crop tightly around `edit_boxes` so the edit model only sees the local patch and every outside pixel stays bit-exact. Requires `edit_boxes`; omit `expand_padding`, `mask` and `markup`."
+                    "description": "Set `false` (default, \"Lock rest\") to send the full picture for scene context while locking outside pixels; set `true` (\"Crop\") to crop tightly around `edit_boxes` so the edit model zooms into small details and outside pixels stay bit-exact. Requires `edit_boxes`; omit `expand_padding`, `mask` and `markup`."
                 },
                 "expand_padding": expand_padding_schema(),
                 "guide_image": input::schema("Optional color-marked guide copy aligned with `image` when already drawn; omit to let the server draw red outlines from `edit_boxes` and `edit_polygons`"),
