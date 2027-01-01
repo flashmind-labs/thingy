@@ -23,20 +23,20 @@ use std::{
     fs::{self, File},
     io::Write,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, LazyLock, Mutex, PoisonError},
     time::Duration,
 };
 use thingy_proto::{
-    ApiError, AppEvent, Call, Dictate, Dictation, Duplex, GetFile, ListChats, ListDevices,
-    ListSessions, Notice, RemoveDevice, SearchChats, SearchSessions, Session, SessionMatch,
-    SetTimezone, Stream, TRANSCRIBE_RATE, Transcribe, Transcription,
+    ApiError, AppEvent, Call, Dictate, Dictation, Duplex, GetFile, GetPictureThumb, ListChats,
+    ListDevices, ListSessions, Notice, PictureThumb, RemoveDevice, SearchChats, SearchSessions,
+    Session, SessionMatch, SetTimezone, Stream, TRANSCRIBE_RATE, Transcribe, Transcription,
     client::{Client, Replies, Uplink, refusal},
     desktop::Access,
     follow::{Follow, OnEvent},
     http::Refusal,
 };
 use tokio::{
-    sync::{mpsc, watch},
+    sync::{Semaphore, mpsc, watch},
     time::timeout,
 };
 use uuid::Uuid;
@@ -881,8 +881,16 @@ impl Thingy {
 
     /// Downloads a sent file to `dest`, part by part. It lands under a
     /// unique `.part` name first, so concurrent downloads never collide and a
-    /// cut-off download is never opened.
+    /// cut-off download is never opened. Full-file transfers share a small
+    /// concurrency lane so multi-photo albums never starve a throttled relay.
     pub async fn download(&self, id: &str, dest: &Path) -> Result<()> {
+        static FULL_DOWNLOADS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(2));
+        // `FULL_DOWNLOADS` is private and never closed.
+        let _permit = FULL_DOWNLOADS
+            .acquire()
+            .await
+            .expect("FULL_DOWNLOADS is never closed");
+
         let mut partial = dest.as_os_str().to_owned();
         partial.push(format!(".{}.part", Uuid::new_v4()));
         let partial = PathBuf::from(partial);
@@ -898,6 +906,18 @@ impl Thingy {
         }
 
         result
+    }
+
+    /// Fetches a compact 480 px server thumbnail on its own concurrency lane,
+    /// independent of full-resolution `download` transfers.
+    pub async fn picture_thumb(&self, id: &str) -> Result<PictureThumb> {
+        static THUMB_DOWNLOADS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(4));
+        // `THUMB_DOWNLOADS` is private and never closed.
+        let _permit = THUMB_DOWNLOADS
+            .acquire()
+            .await
+            .expect("THUMB_DOWNLOADS is never closed");
+        self.call(GetPictureThumb { id: id.to_owned() }).await
     }
 
     /// Writes every part of file `id` to `path`.

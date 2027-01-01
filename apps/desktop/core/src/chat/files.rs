@@ -184,11 +184,6 @@ pub async fn picture_thumb(thingy: &Thingy, cache: &Path, id: &str, mime: &str) 
         return Err(DesktopError::BadRequest("bad picture".into()));
     }
 
-    let pictures_dir = cache.join("pictures");
-    fs::create_dir_all(&pictures_dir).map_err(anyhow::Error::from)?;
-    let path = pictures_dir.join(id);
-    cached(thingy, id, &path).await?;
-
     let thumbs_dir = cache.join("picture-thumbs");
     let thumb_path = thumbs_dir.join(format!("{id}.jpg"));
     if let Ok(bytes) = fs::read(&thumb_path)
@@ -196,6 +191,50 @@ pub async fn picture_thumb(thingy: &Thingy, cache: &Path, id: &str, mime: &str) 
     {
         return Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes)));
     }
+
+    let pictures_dir = cache.join("pictures");
+    let path = pictures_dir.join(id);
+    if !path.exists() {
+        let gate = download_gate(&thumb_path);
+        let remote_result = {
+            let _guard = gate.lock().await;
+            if let Ok(bytes) = fs::read(&thumb_path)
+                && !bytes.is_empty()
+            {
+                Some(Ok(format!(
+                    "data:image/jpeg;base64,{}",
+                    STANDARD.encode(bytes)
+                )))
+            } else if path.exists() {
+                None
+            } else {
+                match thingy.picture_thumb(id).await {
+                    Ok(thumb) if !thumb.data.is_empty() && image_mime(&thumb.mime) => {
+                        if thumb.mime == "image/jpeg" {
+                            let _ = write_atomic_thumb(&thumbs_dir, &thumb_path, id, &thumb.data);
+                        }
+                        Some(Ok(format!(
+                            "data:{};base64,{}",
+                            thumb.mime,
+                            STANDARD.encode(&thumb.data)
+                        )))
+                    }
+                    Err(DesktopError::Api(ApiError::NotFound {})) => {
+                        Some(Err(DesktopError::BadRequest(GONE.into())))
+                    }
+                    Ok(_) | Err(_) => None,
+                }
+            }
+        };
+        release_download_gate(&thumb_path, &gate);
+
+        if let Some(done) = remote_result {
+            return done;
+        }
+    }
+
+    fs::create_dir_all(&pictures_dir).map_err(anyhow::Error::from)?;
+    cached(thingy, id, &path).await?;
 
     let id = id.to_owned();
     let mime = mime.to_owned();

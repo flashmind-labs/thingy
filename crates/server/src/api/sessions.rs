@@ -181,6 +181,132 @@ pub(super) async fn get_file(cx: Cx, GetFile { id, offset }: GetFile) -> Reply<F
         .ok_or(ApiError::NotFound {})
 }
 
+const THUMB_MAX_SIDE_PX: u32 = 480;
+const THUMB_PASSTHROUGH_MAX_BYTES: usize = 120_000;
+const THUMB_MAX_SOURCE_BYTES: u64 = 80 * 1024 * 1024;
+const THUMB_MAX_DECODE_ALLOC_BYTES: u64 = 256 * 1024 * 1024;
+const THUMB_CACHE_MAX_ENTRIES: usize = 256;
+
+static PICTURE_THUMB_CACHE: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::VecDeque<(String, PictureThumb)>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::VecDeque::new()));
+
+fn cached_server_thumb(id: &str) -> Option<PictureThumb> {
+    let mut cache = PICTURE_THUMB_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let pos = cache.iter().position(|(key, _)| key == id)?;
+    let (key, thumb) = cache.remove(pos)?;
+    cache.push_back((key, thumb.clone()));
+    Some(thumb)
+}
+
+fn store_server_thumb(id: String, thumb: PictureThumb) {
+    let mut cache = PICTURE_THUMB_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(pos) = cache.iter().position(|(key, _)| key == &id) {
+        cache.remove(pos);
+    }
+    while cache.len() >= THUMB_CACHE_MAX_ENTRIES {
+        cache.pop_front();
+    }
+    cache.push_back((id, thumb));
+}
+
+pub(super) async fn get_picture_thumb(
+    cx: Cx,
+    GetPictureThumb { id }: GetPictureThumb,
+) -> Reply<PictureThumb> {
+    let (mime, size) = cx
+        .user
+        .readable_file_meta(&id)
+        .await?
+        .ok_or(ApiError::NotFound {})?;
+
+    if !matches!(
+        mime.as_str(),
+        "image/jpeg" | "image/png" | "image/webp" | "image/gif"
+    ) || size == 0
+        || size > THUMB_MAX_SOURCE_BYTES
+    {
+        return Err(ApiError::bad_request("picture cannot be thumbnailed"));
+    }
+
+    if let Some(cached) = cached_server_thumb(&id) {
+        return Ok(cached);
+    }
+
+    let part = cx
+        .user
+        .file_part(&id, 0, THUMB_MAX_SOURCE_BYTES)
+        .await?
+        .ok_or(ApiError::NotFound {})?;
+    if u64::try_from(part.data.len()).unwrap_or(u64::MAX) < part.size {
+        return Err(ApiError::bad_request("picture exceeds thumbnail limit"));
+    }
+
+    let bytes = part.data;
+    let thumb = crate::agent::images::run_image_work(move || encode_server_thumb(&mime, bytes))
+        .await
+        .map_err(anyhow::Error::from)?
+        .ok_or_else(|| ApiError::bad_request("picture cannot be decoded for thumbnail"))?;
+
+    store_server_thumb(id, thumb.clone());
+    Ok(thumb)
+}
+
+fn encode_server_thumb(mime: &str, bytes: Vec<u8>) -> Option<PictureThumb> {
+    use image::{
+        DynamicImage, ImageDecoder, ImageReader, Limits, imageops::FilterType,
+        metadata::Orientation,
+    };
+    use std::io::Cursor;
+
+    let mut reader = ImageReader::new(Cursor::new(&bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(crate::agent::images::MAX_IMAGE_SIDE);
+    limits.max_image_height = Some(crate::agent::images::MAX_IMAGE_SIDE);
+    limits.max_alloc = Some(THUMB_MAX_DECODE_ALLOC_BYTES);
+    reader.limits(limits);
+
+    let mut decoder = reader.into_decoder().ok()?;
+    let (width, height) = decoder.dimensions();
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+
+    if width <= THUMB_MAX_SIDE_PX
+        && height <= THUMB_MAX_SIDE_PX
+        && bytes.len() <= THUMB_PASSTHROUGH_MAX_BYTES
+        && orientation == Orientation::NoTransforms
+    {
+        drop(decoder);
+        return Some(PictureThumb {
+            data: bytes,
+            mime: mime.to_owned(),
+        });
+    }
+
+    let icc = decoder.icc_profile().ok().flatten();
+    let mut decoded = DynamicImage::from_decoder(decoder).ok()?;
+    decoded.apply_orientation(orientation);
+
+    let resized = if decoded.width() > THUMB_MAX_SIDE_PX || decoded.height() > THUMB_MAX_SIDE_PX {
+        decoded.resize(THUMB_MAX_SIDE_PX, THUMB_MAX_SIDE_PX, FilterType::Triangle)
+    } else {
+        decoded
+    };
+    let rgb = DynamicImage::ImageRgb8(crate::apps::kept::opaque(resized));
+    let jpeg =
+        crate::apps::kept::jpeg(&rgb, icc).or_else(|| crate::apps::kept::jpeg(&rgb, None))?;
+
+    Some(PictureThumb {
+        data: jpeg,
+        mime: "image/jpeg".to_owned(),
+    })
+}
+
 /// Sessions the database may hand over for a search, before tool-only matches are dropped.
 const SEARCH_CANDIDATES: i64 = 100;
 /// Sessions a search returns.

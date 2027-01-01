@@ -56,7 +56,7 @@ impl Tool for ShowTool {
         NAME
     }
     fn description(&self) -> &str {
-        "Show emails or files kept in this chat to the user as a card they click to open and read in full. Use it when the user asks to see, open or show emails or documents, instead of pasting or summarizing them. Give each email's app and message id as the mail tool returned them, with its from, subject, date and a short snippet. Returns only what was shown."
+        "Show emails or files kept in this chat to the user as a card they click to open and read in full. Use it when the user asks to see, open or show emails or documents, instead of pasting or summarizing them. Do not pass pictures just created in this turn by image_gen or image_edit, since they are already shown in the chat as a photo or album. Give each email's app and message id as the mail tool returned them, with its from, subject, date and a short snippet. Returns only what was shown."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -82,7 +82,7 @@ impl Tool for ShowTool {
                 },
                 "file_ids": {
                     "type": "array",
-                    "description": "Ids of files kept in this chat, such as ones the user sent or a tool returned.",
+                    "description": "Ids of files kept in this chat, such as documents or earlier files the user asked to see. Omit pictures created in this turn by image_gen or image_edit.",
                     "items": { "type": "string" }
                 }
             },

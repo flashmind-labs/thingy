@@ -2288,4 +2288,8 @@ requests! {
         kind: MediaModelKind,
         allowed: bool,
     } => Call<ProviderAuthStatus>
+    /// A compact 480 px thumbnail of a kept picture `id`, so albums and
+    /// version strips load over throttled or relay links without downloading
+    /// full-resolution originals first.
+    720 GetPictureThumb { id: String } => Call<PictureThumb>
 }

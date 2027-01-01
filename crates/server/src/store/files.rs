@@ -382,6 +382,30 @@ impl Store {
 
         self.blobs.part(id, offset, len).await
     }
+
+    /// MIME type and byte size of file `id` if it exists, has not expired, and belongs to `user`.
+    pub(crate) async fn readable_file_meta(
+        &self,
+        user: &UserKey,
+        id: &str,
+    ) -> Result<Option<(String, u64)>> {
+        let row = sqlx::query(
+            "SELECT f.mime, f.size FROM files f WHERE f.id = $2 AND f.user_id = $1
+             AND (f.message_id IS NOT NULL OR f.created_at >= now() - make_interval(secs => $3))",
+        )
+        .bind(user.as_ref())
+        .bind(id)
+        .bind(FILE_KEEP.as_secs_f64())
+        .fetch_optional(&self.pool)
+        .await?;
+
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let mime: String = row.try_get("mime")?;
+        let size: i64 = row.try_get("size")?;
+        Ok(Some((mime, u64::try_from(size.max(0))?)))
+    }
 }
 
 /// Rows of `message, id, mime, width, height`, sorted by message, grouped.

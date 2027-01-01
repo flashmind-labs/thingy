@@ -353,6 +353,11 @@ impl User {
         self.store.file_part(&self.key, id, offset, len).await
     }
 
+    /// MIME type and byte size of a kept file; `None` when gone or not the user's.
+    pub(crate) async fn readable_file_meta(&self, id: &str) -> Result<Option<(String, u64)>> {
+        self.store.readable_file_meta(&self.key, id).await
+    }
+
     /// Tells the user's phones `session_id` changed, or the chat list when it is empty.
     pub fn changed(&self, session_id: &str) {
         // Nobody listening just means no phone is online; it syncs on connect.

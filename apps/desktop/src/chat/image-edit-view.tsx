@@ -62,7 +62,7 @@ import {
   type MultiBatchEntry,
 } from "./image-multi-compare.tsx";
 import {
-  copyPic, copyUrl, fileKind, fileSize, loadPic, loadPicThumb, openViewer,
+  copyPic, copyUrl, fileKind, fileSize, isPicGone, loadPic, loadPicThumb, openViewer,
   savePic, savePicturesZip, saveUrl, type PicFile, type PicRef, type SentImage, type ViewerPic,
 } from "./media.ts";
 import { mentionsIn, pickPictureMention } from "./mentions.tsx";
@@ -1952,7 +1952,7 @@ export function ImageEditBar({
     const measure = () => {
       const img = stageImageElement(host);
       setNaturalSize(
-        img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0
+        img && !img.hasAttribute("data-preview") && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0
           ? { width: img.naturalWidth, height: img.naturalHeight }
           : null,
       );
@@ -1960,7 +1960,7 @@ export function ImageEditBar({
     measure();
     host.addEventListener("load", measure, true);
     const mo = new MutationObserver(measure);
-    mo.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
+    mo.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "data-preview"] });
     return () => {
       host.removeEventListener("load", measure, true);
       mo.disconnect();
@@ -3182,10 +3182,24 @@ function IterationTile({
     }
 
     let alive = true;
-    void loadPicThumb(file.id, file.mime).then(url => {
-      if (alive) setSrc(url);
-    });
-    return () => { alive = false; };
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const attempt = (retriesLeft: number) => {
+      void loadPicThumb(file.id, file.mime).then(url => {
+        if (!alive) return;
+        if (url || isPicGone(file.id) || retriesLeft <= 0) {
+          setSrc(url);
+        } else {
+          retryTimer = setTimeout(() => attempt(retriesLeft - 1), 1200);
+        }
+      });
+    };
+
+    attempt(2);
+    return () => {
+      alive = false;
+      if (retryTimer !== null) clearTimeout(retryTimer);
+    };
   }, [file?.id, file?.mime, file ? "" : item.viewerPic.url]);
 
   const parentBadge = branchParentBadge(group, index);
@@ -3491,10 +3505,24 @@ function StudioAlbumThumb({
       return;
     }
     let alive = true;
-    void loadPicThumb(file.id, file.mime).then(url => {
-      if (alive) setSrc(url);
-    });
-    return () => { alive = false; };
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const attempt = (retriesLeft: number) => {
+      void loadPicThumb(file.id, file.mime).then(url => {
+        if (!alive) return;
+        if (url || isPicGone(file.id) || retriesLeft <= 0) {
+          setSrc(url);
+        } else {
+          retryTimer = setTimeout(() => attempt(retriesLeft - 1), 1200);
+        }
+      });
+    };
+
+    attempt(2);
+    return () => {
+      alive = false;
+      if (retryTimer !== null) clearTimeout(retryTimer);
+    };
   }, [file?.id, file?.mime, file ? "" : picture.url]);
 
   return <button
@@ -4519,10 +4547,24 @@ function StudioMiniThumb({ picture }: { picture: ViewerPic }) {
       return;
     }
     let alive = true;
-    void loadPicThumb(file.id, file.mime).then(url => {
-      if (alive) setSrc(url);
-    });
-    return () => { alive = false; };
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const attempt = (retriesLeft: number) => {
+      void loadPicThumb(file.id, file.mime).then(url => {
+        if (!alive) return;
+        if (url || isPicGone(file.id) || retriesLeft <= 0) {
+          setSrc(url);
+        } else {
+          retryTimer = setTimeout(() => attempt(retriesLeft - 1), 1200);
+        }
+      });
+    };
+
+    attempt(2);
+    return () => {
+      alive = false;
+      if (retryTimer !== null) clearTimeout(retryTimer);
+    };
   }, [file?.id, file?.mime, file ? "" : picture.url]);
 
   return <span className="cc-studio-mini-thumb">

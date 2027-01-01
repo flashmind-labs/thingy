@@ -345,4 +345,11 @@ wire_structs! {
         /// The whole file's size, so the caller knows when it has it all.
         pub size: u64,
     }
+
+    /// A compact thumbnail of a kept picture.
+    pub struct PictureThumb {
+        #[serde(with = "serde_bytes")]
+        pub data: Vec<u8>,
+        pub mime: String,
+    }
 }

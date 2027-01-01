@@ -533,16 +533,28 @@ function WorkBox({ work, box: name, ...value }: WorkBoxValue & { work: WorkView;
 
 function SentBox({ sent, live }: { sent: Sent; live: boolean }) {
   const box = useRef<HTMLDivElement>(null), seen = useRef(new WeakSet<Element>());
+  const shownPictureIds = useMemo(
+    () => new Set(sent.pictures.flatMap(pic => pic.file ? [pic.file.id] : [])),
+    [sent.pictures],
+  );
+  const items = useMemo(
+    () => sent.items.filter(item => item.kind !== "file" || !shownPictureIds.has(item.file.id)),
+    [sent.items, shownPictureIds],
+  );
   useLayoutEffect(() => {
     for (const item of box.current?.children ?? []) {
       if (live && !seen.current.has(item) && item instanceof HTMLElement) fadeIn(item);
       seen.current.add(item);
     }
   }, [sent]);
-  return <div className="files dgrid6" ref={box}>{sent.pictures.length > 0 && <div className="drpics"><ReplyPictures images={sent.pictures} /></div>}{sent.items.map((item, index) => <SentPart key={`${item.kind}:${index}`} item={item} live={live} />)}</div>;
+  if (sent.pictures.length === 0 && items.length === 0) return null;
+  return <div className="files dgrid6" ref={box}>
+    {sent.pictures.length > 0 && <div className="drpics"><ReplyPictures images={sent.pictures} /></div>}
+    {items.map((item, index) => <SentPart key={`${item.kind}:${index}`} item={item} live={live} shownPictureIds={shownPictureIds} />)}
+  </div>;
 }
 
-function SentPart({ item, live }: { item: SentItem; live: boolean }) {
+function SentPart({ item, live, shownPictureIds }: { item: SentItem; live: boolean; shownPictureIds: ReadonlySet<string> }) {
   switch (item.kind) {
     case "products": return item.cards.kind === "products" ? <ProductCards cards={item.cards.cards} /> : <Html html={item.cards.html} />;
     case "file": return <SentFileCard file={item.file} video={item.video} preload={live && item.video !== null} />;
@@ -551,7 +563,7 @@ function SentPart({ item, live }: { item: SentItem; live: boolean }) {
     case "trip": return <TripView trip={item.trip} />;
     case "location": return <LocationAsk />;
     case "route": return <div className="dchart droute"><RouteView callId={item.callId} /></div>;
-    case "shown": return <ShownView callId={item.callId} File={SentFileCard} />;
+    case "shown": return <ShownView callId={item.callId} File={SentFileCard} Pictures={ReplyPictures} skipFileIds={shownPictureIds} />;
   }
 }
 

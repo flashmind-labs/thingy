@@ -6,7 +6,7 @@ import { hintModel } from "../bar/hints.ts";
 import { HintView } from "../bar/hints-view.tsx";
 import { invoke } from "../ui/tauri.ts";
 import { COPY_ICON, ICON, Icon } from "../ui/icons.tsx";
-import { closeViewer, drawViewer, fileKind, fileSize, GONE_PIC, loadPic, savePicturesZip, V, viewerAct, viewerKeys, type ViewerPic } from "./media.ts";
+import { closeViewer, drawViewer, fileKind, fileSize, GONE_PIC, isPicGone, loadPic, loadPicThumb, pictures, pictureThumbs, savePicturesZip, V, viewerAct, viewerKeys, type ViewerPic } from "./media.ts";
 import { useDialogRef } from "../ui/parts.ts";
 import { EMPTY_HIGHLIGHTS, type HighlightHistory } from "./image-edits-state.ts";
 import type { ModelCanvasConstraint } from "./image-edits-state.ts";
@@ -18,16 +18,81 @@ import { ImagePeekLayer, ImageWipeCurtain, useHoldToPeek } from "./image-wipe-cu
 
 export function ViewerImage({ picture }: { picture: ViewerPic }) {
   const file = picture.file;
-  const [url, setUrl] = useState<string | null>(file ? null : picture.url);
+  const cachedFull = file ? pictures.get(file.id) : undefined;
+  const cachedThumb = file ? pictureThumbs.get(file.id) : undefined;
+  const [fullUrl, setFullUrl] = useState<string | null>(() => (
+    file ? (typeof cachedFull === "string" ? cachedFull : null) : picture.url
+  ));
+  const [previewUrl, setPreviewUrl] = useState<string | null>(() => (
+    file && typeof cachedThumb === "string" ? cachedThumb : null
+  ));
   const [gone, setGone] = useState(false);
+
   useEffect(() => {
-    if (!file) return;
+    if (!file) {
+      setFullUrl(picture.url);
+      setPreviewUrl(null);
+      setGone(false);
+      return;
+    }
+
     let active = true;
-    void loadPic(file.id, file.mime).then(value => { if (active) { if (value) setUrl(value); else setGone(true); } });
-    return () => { active = false; };
-  }, [file?.id, file?.mime]);
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    const hitFull = pictures.get(file.id);
+    if (typeof hitFull === "string") {
+      setFullUrl(hitFull);
+      setGone(false);
+      return;
+    }
+
+    setFullUrl(null);
+    setGone(false);
+    const hitThumb = pictureThumbs.get(file.id);
+    if (typeof hitThumb === "string") {
+      setPreviewUrl(hitThumb);
+    } else {
+      setPreviewUrl(null);
+      void loadPicThumb(file.id, file.mime).then(thumb => {
+        if (active && thumb) setPreviewUrl(thumb);
+      });
+    }
+
+    const attempt = (retriesLeft: number) => {
+      void loadPic(file.id, file.mime).then(value => {
+        if (!active) return;
+        if (value) {
+          setFullUrl(value);
+          setGone(false);
+        } else if (isPicGone(file.id)) {
+          setGone(true);
+        } else if (retriesLeft > 0) {
+          retryTimer = setTimeout(() => attempt(retriesLeft - 1), 1500);
+        } else if (typeof pictureThumbs.get(file.id) !== "string") {
+          setGone(true);
+        }
+      });
+    };
+
+    attempt(3);
+    return () => {
+      active = false;
+      if (retryTimer !== null) clearTimeout(retryTimer);
+    };
+  }, [file?.id, file?.mime, file ? "" : picture.url]);
+
   const zoom = usePinchZoom();
-  return gone ? <div className="dmuted dcenter dfill">{GONE_PIC}</div> : <img ref={zoom} alt={picture.caption ?? ""} src={url ?? undefined} onError={() => setGone(true)} />;
+  const displayUrl = fullUrl ?? previewUrl;
+  const isPreview = fullUrl === null && previewUrl !== null;
+
+  return gone
+    ? <div className="dmuted dcenter dfill">{GONE_PIC}</div>
+    : <img
+        ref={zoom}
+        alt={picture.caption ?? ""}
+        src={displayUrl ?? undefined}
+        data-preview={isPreview ? "" : undefined}
+        onError={() => { if (!isPreview) setGone(true); }}
+      />;
 }
 
 /// What a picture is called: its file's name, or the site it is on.
