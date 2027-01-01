@@ -57,6 +57,7 @@ function expand(source: string, format: VisualFormat) {
   returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   dialogScope.set([{ slot: "dialog", host: document.body, content: createElement("dialog", {
     "aria-label": dialogLabel(format),
+    className: "dexpand",
     ref: (element: HTMLDialogElement | null) => { dialog = element; },
     onCancel: (event: SyntheticEvent<HTMLDialogElement>) => { event.preventDefault(); close(); },
     style: { width: "100vw", height: "100vh", maxWidth: "100vw", maxHeight: "100vh", margin: 0, padding: 0, border: 0, background: "var(--d-bg, #181818)" },
@@ -151,6 +152,7 @@ function makeFrame(source: string, format: VisualFormat, expanded: boolean, fall
     if (format === "3d") giveFiles(diagram);
     diagram.timer = setTimeout(() => {
       if (!frame.isConnected) return;
+      frame.dataset.drawn = "true";
 
       if (isWorker) finish({ failed: true }, true);
       else if (fallback && !fallback.hidden) {
@@ -227,6 +229,7 @@ addEventListener("message", event => {
     diagram.frame.style.height = `${Math.max(120, Math.min(700, data.height))}px`;
   } else if (data.action === "rendered" || data.action === "error") {
     clearTimeout(diagram.timer);
+    diagram.frame.dataset.drawn = "true";
     if (diagram.fallback) diagram.fallback.hidden = true;
   } else if (data.action === "expand") expand(diagram.source, diagram.format);
   else if (data.action === "close") close();

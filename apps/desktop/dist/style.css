@@ -366,7 +366,7 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
   :is(.dspin, .drun) { animation-name: spin !important }
   .dok.drawn .dring { opacity: 0 }
   .dok.drawn path { stroke-dashoffset: 0 }
-  :is(.dok.drawn svg, .dwelcome :is(.davatar, h1, p, .dstarters), .dconnect-in, .dmicerr, .dcoderen.user.fresh) { animation: dfade 150ms ease both !important }
+  :is(.dok.drawn svg, .dwelcome :is(.davatar, h1, p, .dstarters), .dconnect-in, .dmicerr, .dcoderen.user.fresh, .dviewer, .cc-studio, .dexpand, .dexpand iframe[data-drawn]) { animation: dfade 150ms ease both !important }
   @keyframes dfade { from { opacity: 0 } }
 }
 
@@ -810,6 +810,11 @@ button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .dover .vt { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--border) }
 .dover .vt small { font-size: 12px; color: var(--muted) }
 .dover .dhints { margin-top: auto }
+/* Opened pictures rise into place. No scale: the editor's highlights measure the picture as it opens. */
+.dviewer, .cc-studio, .dexpand, .dexpand iframe[data-drawn] { animation: dopen 180ms var(--ease-out) backwards }
+@keyframes dopen { from { opacity: 0; translate: 0 12px } }
+/* A new frame paints white until its visual is drawn. */
+.dexpand iframe:not([data-drawn]) { opacity: 0 }
 
 /* Email reader: an email a card names, over the chat. HTML sits on white paper in its own frame. */
 .dreader .rbody { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 14px }
