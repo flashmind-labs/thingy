@@ -1,4 +1,3 @@
-import { frameResize } from "./dom.ts";
 import type { ChatBody } from "./turn.ts";
 
 /// How long, in milliseconds, the layout a click changes takes to settle;
@@ -57,7 +56,9 @@ export interface EndHooks {
 /// the log follows it open.
 export function followEnd(box: ChatBody, hooks: EndHooks) {
   if (followed.has(box)) return;
-  const resize = frameResize(() => {
+  // Pins before the frame paints: a frame later, the reader sees the log off its end.
+  // Scrolling resizes nothing observed, so this cannot loop.
+  const resize = new ResizeObserver(() => {
     const follow = followed.get(box);
     if (box.isConnected && box.stuck !== false && !follow?.hold && !follow?.glide) toEnd(box);
   });
@@ -68,9 +69,9 @@ export function followEnd(box: ChatBody, hooks: EndHooks) {
     for (const element of next) if (!observed.has(element)) resize.observe(element);
     observed = next;
   };
-  // WebKit pulls a log at its end up to a shorter end as soon as rows go,
-  // even ones put back in the same render, and fires the scroll only once
-  // they are back, when it reads as the reader's. A following log goes
+  // WebKit pulls a log at its end up to a shorter end as soon as rows go or
+  // are hidden, even ones put back in the same render, and fires the scroll
+  // only once the log grew again, when it reads as the reader's. A following log goes
   // back to its end before that, unless a click holds it.
   const changes = new MutationObserver(() => {
     update();
@@ -82,7 +83,7 @@ export function followEnd(box: ChatBody, hooks: EndHooks) {
     if (follow?.glide) { if (box.scrollTop < follow.glide.scrollTop) moveLog(box, follow.glide.scrollTop); return; }
     toEnd(box);
   });
-  changes.observe(box, { childList: true, subtree: true });
+  changes.observe(box, { childList: true, subtree: true, attributeFilter: ["hidden"] });
   const follow: Follow = { resize, changes, hold: null, glide: null, arriving: 0, hooks, off: holdClicks(box, hooks) };
   followed.set(box, follow);
   // A phone's keyboard takes room from the log itself.

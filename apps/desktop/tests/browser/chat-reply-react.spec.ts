@@ -316,3 +316,63 @@ test("a reply without memories does not inherit chips from history", async ({ pa
   await expect(page.locator('.turn[data-at="3"]').getByRole("button", { name: memories[0].content })).toBeVisible();
   await expect(rows).toHaveCount(1);
 });
+
+test("an opened chat holds its prompt and its end while it loads @webkit", async ({ page }) => {
+  const diagram = (from: string) => `<pre><code class="language-mermaid">flowchart TD\n ${from}-->B\n B-->C\n C-->D\n D-->E</code></pre>`;
+  const text = "<p>Some text in the reply.</p>".repeat(8);
+  const asked = (at: number) => ({ role: "user", text: "Question", at, images: [], model: "", thinking: "" });
+  const answered = (from: string) => ({ role: "assistant", steps: [{ kind: "text", html: text + diagram(from) + text }], replies: [], model: "" });
+  await openDesktop(page, {
+    status: { link: "linked", signed_out: false, server: true, live: false, session: null },
+    open_session: [asked(1), answered("A"), asked(2), answered("X")],
+    session_agents: [], session_files: [],
+    session_sources: [{ message: 2, sources: [{ url: "https://example.com/page", title: "Page" }] }],
+    session_memories: [{ message: 2, memories: [{ id: "m", content: "Likes tea" }] }],
+  });
+
+  // What each frame painted, from the click that opens the chat. A resize observer is told
+  // after layout and before the paint, after the ones made before it, the log's own among them.
+  await page.evaluate(() => new Promise<void>(opened => {
+    const frames: { prompt: number; drawn: boolean; fromEnd: number }[] = [];
+    Reflect.set(window, "frames", frames);
+    const errors: string[] = [];
+    Reflect.set(window, "errors", errors);
+    window.addEventListener("error", event => errors.push(event.message));
+    const sample = () => {
+      const log = document.querySelector("#body")!;
+      frames.push({ prompt: document.querySelector(".dinput")!.getBoundingClientRect().top, drawn: log.childElementCount > 0, fromEnd: log.scrollHeight - log.clientHeight - log.scrollTop });
+    };
+    const resized = document.body.appendChild(document.createElement("div"));
+    resized.style.cssText = "position:fixed;top:0;left:0;height:0;visibility:hidden";
+    window.__navigation.hold("open_session");
+    window.__navigation.open({ chat: { session: "chat-example" } });
+    requestAnimationFrame(() => {
+      new ResizeObserver(sample).observe(resized);
+      const each = () => { resized.style.width = resized.style.width === "1px" ? "2px" : "1px"; requestAnimationFrame(each); };
+      each();
+      // The history arrives after a frame without it was painted.
+      requestAnimationFrame(() => setTimeout(() => { window.__navigation.release("open_session"); opened(); }));
+    });
+  }));
+
+  await expect(page.locator("#body pre[data-diagram]").filter({ visible: false })).toHaveCount(2);
+  await expect(page.locator("#body")).toContainText("Likes tea");
+  await expect(page.locator("#body")).toContainText("example.com");
+  // The frames after the last diagram took its height.
+  await page.evaluate(() => new Promise<void>(done => {
+    let height = 0, still = 0;
+    const wait = () => {
+      const next = document.querySelector("#body")!.scrollHeight;
+      still = next === height ? still + 1 : 0;
+      height = next;
+      if (still === 10) done(); else requestAnimationFrame(wait);
+    };
+    wait();
+  }));
+
+  const frames: { prompt: number; drawn: boolean; fromEnd: number }[] = await page.evaluate(() => JSON.parse(JSON.stringify(Reflect.get(window, "frames"))));
+  expect(new Set(frames.map(frame => frame.prompt)).size).toBe(1);
+  expect(Math.max(...frames.filter(frame => frame.drawn).map(frame => frame.fromEnd))).toBeLessThanOrEqual(2);
+  // A resize observer that changes what it watches reports a loop here.
+  expect(await page.evaluate(() => Reflect.get(window, "errors") as unknown)).toEqual([]);
+});

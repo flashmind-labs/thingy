@@ -1435,8 +1435,10 @@ button.dachip:hover { border-color: var(--border-hi) }
 /* The chat, the prompt and its hints share one centred column. */
 .dbar[data-mode="window"] { --col: max(16px, calc((100% - clamp(720px, 60%, 960px)) / 2)) }
 .dbar[data-mode="window"] > .dbody { padding: 16px calc(var(--col) + 10px) 10px calc(var(--col) + 6px) }
-/* The window keeps an empty chat's body as the space that holds the prompt at the bottom. */
-.dbar[data-mode="window"] > .dbody:empty { display: flex }
+/* The window keeps an empty chat's body as the space that holds the prompt at the bottom, as while
+   its history loads. The chat's body is inside wrappers, not a child of the bar. A greeting takes
+   that space instead. */
+.dbar[data-mode="window"]:not(:has(.dwelcome)) .dbody:empty { display: flex }
 /* Prose keeps a readable line in a wide column; code, tables and cards use all of it. */
 .dbar[data-mode="window"] > .dbody :is(p, li, blockquote, h1, h2, h3, h4) { max-width: 52em }
 .dbar[data-mode="window"] > .dthumbs { order: 1; padding: 0 calc(var(--col) + 1px) 8px }
@@ -1444,6 +1446,8 @@ button.dachip:hover { border-color: var(--border-hi) }
   background: color-mix(in srgb, var(--elev) 92%, transparent); font-size: 14px; line-height: 22px }
 .dbar[data-mode="window"] > .dhints { order: 2; justify-content: center; gap: 4px 14px; margin: -6px var(--col) 10px; padding: 0; border-top: 0; background: transparent; color: var(--dim) }
 .dbar[data-mode="window"] > .dhints .dmodel { margin-left: 0 }
+/* A hint with a key is taller than one without: the row keeps that height, so typing moves nothing. */
+.dbar[data-mode="window"] .dhints { min-height: 18px }
 /* The Files tab: filter, tree with git marks, drop targets, right-click menu. */
 .agctx { position: absolute; z-index: 5; min-width: 180px; padding: 4px; border-radius: var(--radius-sm); background: var(--elev, var(--elev)); border: 1px solid var(--border); box-shadow: 0 8px 24px color-mix(in srgb, var(--shade) 40%, transparent) }
 .agctx :is(button, [role="menuitem"]) { all: unset; display: block; box-sizing: border-box; width: 100%; cursor: pointer; padding: 5px 10px; border-radius: 5px; font-size: 12px; color: var(--fg) }

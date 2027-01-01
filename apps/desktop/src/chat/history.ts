@@ -6,7 +6,7 @@ import { turnAt } from "./jump-state.ts";
 import { askText, drawWork, failed, makeTurn, newTurn, suggestions, toolOutput } from "./turns.ts";
 import { mergeSteps, savedSteps, type SavedStep } from "./turn-steps-state.ts";
 import { answeredTurns, approvalCard, dropAnsweredCard } from "./approval-cards.ts";
-import { body, drawLatest, forgetChat, keepDown, newChat, renderChat, scrollDown } from "./chat.ts";
+import { body, drawLatest, forgetChat, newChat, renderChat, scrollDown } from "./chat.ts";
 import { forgetDraft } from "./drafts-sync.ts";
 import { sendQueued } from "./queue.ts";
 import { markSeen } from "./chats.ts";
@@ -590,8 +590,6 @@ export async function loadReplyMemories(id: string, b: ChatBody) {
       if (memories.length || view.memories.length) setView(turn, { memories: changedPart(view.memories, memories) });
     }
   });
-
-  keepDown();
 }
 
 /// The agent that answered one turn (`session_agents`).
