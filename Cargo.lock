@@ -6657,6 +6657,7 @@ dependencies = [
  "iroh",
  "jpeg-encoder",
  "jsonwebtoken",
+ "libc",
  "linkify",
  "log",
  "lopdf 0.48.0",

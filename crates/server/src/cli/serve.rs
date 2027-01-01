@@ -298,11 +298,6 @@ pub async fn run(config_path: &Path) -> Result<()> {
     app.load_kitesurf_browser().await?;
     app.start_cloudflare().await;
     app.start_users().await?;
-    // Turns the last stop or crash cut off carry on before the apps connect, so they
-    // find them running.
-    if let Err(error) = app.resume_cut_off().await {
-        log::warn!("unable to pick up runs a restart cut off: {error:#}");
-    }
 
     admin::serve(app.clone(), admin::default_path(config_path))?;
     thingy_server::agent::titles::start(app.clone());
@@ -388,10 +383,26 @@ pub async fn run(config_path: &Path) -> Result<()> {
         // A dropped sender stops it too.
         let _ = stop.await;
     }));
+    let mac_grace = if over_iroh.is_some() {
+        MAC_RECONNECT_GRACE
+    } else {
+        Duration::ZERO
+    };
+    // Picked up once HTTP and iroh are serving, so a linked Mac can reconnect
+    // before its resumed turn checks connected devices.
+    let resuming = {
+        let app = app.clone();
+        tokio::spawn(async move {
+            if let Err(error) = app.resume_cut_off_with_grace(mac_grace).await {
+                log::warn!("unable to pick up runs a restart cut off: {error:#}");
+            }
+        })
+    };
 
     stop_signal().await?;
     // Apps stay connected while turns finish, so the replies still reach them.
     app.drain(config.drain()).await;
+    let _ = resuming.await;
     // Turns still going end as interrupted and are saved before the
     // connections close, so the apps hear how they ended.
     app.shutdown().await;
@@ -439,6 +450,8 @@ async fn serve_over_iroh(
 
 /// How often open events streams send a heartbeat.
 const HEARTBEAT: Duration = thingy_proto::http::HEARTBEAT;
+/// How long startup waits for a linked Mac to reconnect over iroh before resuming cut-off turns.
+const MAC_RECONNECT_GRACE: Duration = Duration::from_secs(12);
 
 /// Waits for ctrl-c, or the SIGTERM Docker sends by default.
 async fn stop_signal() -> Result<()> {

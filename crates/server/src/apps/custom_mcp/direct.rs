@@ -824,6 +824,7 @@ async fn open_here(
         .into_iter()
         .find_map(|(name, value)| (name == "HOME").then_some(value));
     let mut command = Command::new(&stdio.command);
+    server_shell::prefer_oom_kill_child(&mut command, server_shell::OomScore::Mcp);
     command
         .args(
             runner_args(stdio, cwd, versions)

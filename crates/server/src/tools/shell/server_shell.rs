@@ -120,6 +120,45 @@ pub(crate) enum Stopped {
     Failed(String),
 }
 
+/// How readily Linux's OOM killer sacrifices a child process before
+/// `thingy-server` (`oom_score_adj = 0`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OomScore {
+    /// Disposable shell commands, interactive sessions, and browser helpers (`+800`).
+    Tool,
+    /// Long-lived custom MCP child servers (`+400`).
+    Mcp,
+}
+
+impl OomScore {
+    #[cfg(target_os = "linux")]
+    const fn bytes(self) -> &'static [u8] {
+        match self {
+            Self::Tool => b"800\n",
+            Self::Mcp => b"400\n",
+        }
+    }
+}
+
+/// Raises `oom_score_adj` on `command` before `exec` so Linux's OOM killer
+/// terminates a runaway child process instead of `thingy-server`.
+#[cfg(target_os = "linux")]
+pub(crate) fn prefer_oom_kill_child(command: &mut Command, score: OomScore) {
+    let bytes = score.bytes();
+
+    // SAFETY: Runs in the forked child before `exec` and calls only
+    // async-signal-safe syscalls with static inputs and no heap allocation.
+    unsafe {
+        command.pre_exec(move || {
+            write_oom_score_adj(bytes);
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn prefer_oom_kill_child(_command: &mut Command, _score: OomScore) {}
+
 /// Runs `command` in `cwd` (see [`folder`]) for at most `timeout_secs`, until
 /// `cancel` fires, with `env` added to [`command_env`].
 pub(crate) async fn run(
@@ -179,20 +218,42 @@ async fn run_with(
             return Err(Stopped::Cancelled);
         }
     };
-    let exit_code = match status {
-        Some(Ok(status)) => status.code(),
+    let (exit_code, killed_by_sigkill) = match status {
+        Some(Ok(status)) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::ExitStatusExt;
+                let sig = status.signal();
+                let code = status.code().or_else(|| sig.map(|s| 128 + s));
+                (code, sig == Some(9) || code == Some(137))
+            }
+            #[cfg(not(unix))]
+            {
+                (status.code(), status.code() == Some(137))
+            }
+        }
         Some(Err(e)) => {
             return Err(Stopped::Failed(format!(
                 "The command could not be waited for: {e}"
             )));
         }
-        None => None,
+        None => (None, false),
     };
+    let stdout = collect(stdout).await;
+    let mut stderr = collect(stderr).await;
+
+    if !timed_out && killed_by_sigkill && !stderr.to_ascii_lowercase().contains("out of memory") {
+        if !stderr.is_empty() {
+            stderr.push('\n');
+        }
+
+        stderr.push_str("Process killed by signal 9 (SIGKILL, likely out of memory).");
+    }
 
     Ok(CommandRun {
         exit_code,
-        stdout: collect(stdout).await,
-        stderr: collect(stderr).await,
+        stdout,
+        stderr,
         timed_out,
     })
 }
@@ -201,6 +262,7 @@ async fn run_with(
 /// [`command_env`] and nothing else: no stdio set, for a pipe or a terminal.
 fn shell_command(program: &str, args: &[&str], command: &str, cwd: Option<&Path>) -> Command {
     let mut process = Command::new(program);
+    prefer_oom_kill_child(&mut process, OomScore::Tool);
     process
         .args(args)
         .arg(SCRIPT)
@@ -210,6 +272,38 @@ fn shell_command(program: &str, args: &[&str], command: &str, cwd: Option<&Path>
         .env_clear()
         .envs(command_env());
     process
+}
+
+#[cfg(target_os = "linux")]
+fn write_oom_score_adj(bytes: &'static [u8]) {
+    const PATH: &std::ffi::CStr = c"/proc/self/oom_score_adj";
+
+    // SAFETY: Raw async-signal-safe syscalls on a NUL-terminated static path
+    // and a static byte slice. When `Command::uid` drops privileges before
+    // `pre_exec`, Linux clears `PR_GET_DUMPABLE`, leaving `/proc/self/*` owned
+    // by root until `execve`; temporarily setting dumpable=1 lets the new UID
+    // open its own `oom_score_adj`.
+    unsafe {
+        let mut reset_dumpable = false;
+        let mut fd = libc::open(PATH.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+
+        if fd < 0
+            && libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) == 0
+            && libc::prctl(libc::PR_SET_DUMPABLE, 1, 0, 0, 0) == 0
+        {
+            reset_dumpable = true;
+            fd = libc::open(PATH.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+        }
+
+        if fd >= 0 {
+            let _ = libc::write(fd, bytes.as_ptr().cast(), bytes.len());
+            let _ = libc::close(fd);
+        }
+
+        if reset_dumpable {
+            let _ = libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+        }
+    }
 }
 
 /// `command` as the shell runs it in `cwd`, for a command session: the

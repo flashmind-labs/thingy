@@ -38,9 +38,9 @@ use std::{
 };
 use thingy_proto::owner::Owner;
 use tokio::{
-    sync::{broadcast, watch},
+    sync::{Notify, broadcast, watch},
     task::JoinSet,
-    time::{error::Elapsed, timeout},
+    time::{Instant, error::Elapsed, timeout, timeout_at},
 };
 
 /// How long one local MCP tool call on the desktop may take.
@@ -68,6 +68,8 @@ pub(crate) struct Desktops {
     links: Mutex<HashMap<EndpointId, Link>>,
     /// Orders the links, so the newest of a user's Macs is the one used.
     linked: AtomicU64,
+    /// Wakes tasks waiting for a Mac to connect.
+    connected: Notify,
     /// The tunnels to the secrets proxy Macs may open now.
     tunnels: Tunnels,
 }
@@ -165,6 +167,7 @@ impl Desktops {
             name,
         };
         let old = self.lock().insert(connection.remote_id(), link);
+        self.connected.notify_waiters();
 
         if let Some(old) = old
             && old.connection.stable_id() != connection.stable_id()
@@ -237,6 +240,11 @@ impl Desktops {
             access: link.access.borrow().allowed(),
             name: link.name.clone(),
         })
+    }
+
+    /// Resolves the next time a Mac connects.
+    pub(crate) fn connected(&self) -> tokio::sync::futures::Notified<'_> {
+        self.connected.notified()
     }
 
     /// The link to `user`'s computer `id`, while it is open; without an id, to
@@ -532,6 +540,53 @@ impl App {
     /// linked now.
     pub(crate) fn mac_of(&self, user: &str) -> Option<LinkedMac> {
         self.desktops.of_user(user)
+    }
+
+    /// Waits until `until` for one of `user`'s linked Macs to connect, when
+    /// their account has a computer key and none is connected yet.
+    pub(crate) async fn wait_for_linked_mac(&self, user: &str, until: Instant) {
+        if Instant::now() >= until || self.mac_of(user).is_some() {
+            return;
+        }
+
+        let has_desktop = match self.store.live_keys(user).await {
+            Ok(keys) => keys
+                .iter()
+                .any(|key| key.kind == crate::protocol::DeviceKind::Desktop {}),
+            Err(error) => {
+                log::warn!("unable to check linked computers: {error:#}; user={user}");
+                false
+            }
+        };
+
+        if !has_desktop {
+            return;
+        }
+
+        log::info!("waiting for linked Mac before resuming turn; user={user}");
+        let mut runs = self.runs.subscribe();
+
+        loop {
+            let connected = self.desktops.connected();
+            tokio::pin!(connected);
+            // Register in `Notify`'s wait list before checking `mac_of`, so a
+            // link added between the check and `.await` wakes this task.
+            connected.as_mut().enable();
+
+            if self.mac_of(user).is_some() || self.draining() {
+                return;
+            }
+
+            tokio::select! {
+                waited = timeout_at(until, &mut connected) => {
+                    if waited.is_err() {
+                        log::info!("linked Mac reconnect grace elapsed; user={user}");
+                        return;
+                    }
+                }
+                _ = runs.wait_for(|_| self.draining()) => return,
+            }
+        }
     }
 
     /// Whether `user` lets the assistant run commands on their Mac.

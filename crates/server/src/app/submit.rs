@@ -16,11 +16,11 @@ use anyhow::Result;
 use flashmind::core::CancellationToken;
 use futures::{FutureExt, future::join_all};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     sync::{Arc, atomic::Ordering},
     time::Duration,
 };
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
 /// How long a prompt that waits for its chat pauses while the last run there is being saved.
@@ -212,12 +212,53 @@ impl App {
     }
 
     /// Picks up the chat turns a restart or a crash cut off, carrying on from
-    /// their saved history so calls that ran are not run again. Called on
-    /// start, before the apps connect.
+    /// their saved history so calls that ran are not run again.
     pub async fn resume_cut_off(self: &Arc<Self>) -> Result<Vec<Run>> {
+        self.resume_cut_off_with_grace(Duration::ZERO).await
+    }
+
+    /// Picks up the chat turns a restart or a crash cut off, waiting up to
+    /// `mac_grace` for a user's linked Mac to reconnect before starting their
+    /// turn.
+    pub async fn resume_cut_off_with_grace(
+        self: &Arc<Self>,
+        mac_grace: Duration,
+    ) -> Result<Vec<Run>> {
+        let mut cuts = self.store.cut_off().await?;
+
+        if cuts.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        if !mac_grace.is_zero() {
+            let until = Instant::now() + mac_grace;
+            let users: BTreeSet<String> = cuts.iter().map(|cut| cut.user.clone()).collect();
+
+            for user in users {
+                if self.draining() {
+                    return Ok(Vec::new());
+                }
+
+                if self.may_sign_in(&user).await.unwrap_or(false) {
+                    self.wait_for_linked_mac(&user, until).await;
+                }
+            }
+
+            if self.draining() {
+                return Ok(Vec::new());
+            }
+
+            // Re-read in case an app sent a newer message while waiting.
+            cuts = self.store.cut_off().await?;
+        }
+
         let mut resumed = Vec::new();
 
-        for cut in self.store.cut_off().await? {
+        for cut in cuts {
+            if self.draining() {
+                break;
+            }
+
             let Some(account) = self.store.account(&cut.user).await? else {
                 continue;
             };

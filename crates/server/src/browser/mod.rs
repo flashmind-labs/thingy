@@ -920,6 +920,7 @@ async fn agent_browser(
     command: &Value,
 ) -> Result<Value, String> {
     let mut process = Command::new(program);
+    server_shell::prefer_oom_kill_child(&mut process, server_shell::OomScore::Tool);
     process
         .args(["batch", "--json"])
         .env_clear()

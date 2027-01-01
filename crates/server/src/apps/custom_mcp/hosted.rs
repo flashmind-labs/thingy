@@ -238,6 +238,7 @@ impl Hosting {
             .context("Its folder is gone. Deploy it again")?;
         let (program, args) = self.runner.split_first().context("No command runs it")?;
         let mut command = Command::new(program);
+        server_shell::prefer_oom_kill_child(&mut command, server_shell::OomScore::Mcp);
         command
             .args(args)
             .arg(user.entry(&self.root))
