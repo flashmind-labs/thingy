@@ -193,7 +193,8 @@ export function drawCodeBlocks(reply: HTMLElement, options: { streaming: boolean
 
     if (artifact && PANE && !MOBILE && !options.held) {
       const title = inferCodeTitle(cleanSource, language);
-      if (options.streaming && !autoOpened.has(index)) {
+      // Another chat's reply still streams here, detached from the page.
+      if (options.streaming && reply.isConnected && !autoOpened.has(index)) {
         autoOpened.add(index);
         showCode({ id: blockId, title, language, source: cleanSource }, true);
       } else if (panelKind.getState().codeId === blockId) {
