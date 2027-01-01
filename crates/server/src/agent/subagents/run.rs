@@ -6,7 +6,10 @@ use super::{
 };
 use crate::agent::metering::{ForJob, current_work};
 use flashmind::{
-    core::{AgentHandle, AgentManager, AgentStatus, CancellationToken, SpawnBuilder},
+    core::{
+        AgentHandle, AgentManager, AgentStatus, CancellationToken, ConversationEntry, SpawnBuilder,
+        subagent::Activity,
+    },
     types::{AgentEvent, SessionId, ToolRegistry},
 };
 use std::sync::{Arc, Mutex};
@@ -42,22 +45,156 @@ pub enum Ended<D> {
     Replied(String),
 }
 
+/// Shared handle to steer, inspect or cancel a retained sub-agent conversation.
+#[derive(Clone)]
+pub struct SessionControl {
+    manager: Arc<AgentManager>,
+    handle: Arc<AgentHandle>,
+}
+
+impl SessionControl {
+    /// Queues `message` as a user follow-up in the sub-agent's conversation, steering a
+    /// running response after its current step or resuming an idle conversation with its history.
+    pub fn follow_up(&self, message: String) -> anyhow::Result<()> {
+        self.manager
+            .follow_up(self.handle.id, ConversationEntry::user(message))
+    }
+
+    pub fn status(&self) -> AgentStatus {
+        self.handle.status()
+    }
+
+    pub fn activity(&self) -> Activity {
+        self.handle.activity()
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.handle.is_finished()
+    }
+
+    pub fn cancel(&self) {
+        self.handle.cancel();
+    }
+}
+
 /// A running sub-agent's conversation; its manager owns the agent loop.
-struct Session<D> {
+pub struct Session<D = ()> {
     /// Held so the agent loop lives as long as the session.
-    _manager: AgentManager,
+    manager: Arc<AgentManager>,
     handle: Arc<AgentHandle>,
     events: mpsc::UnboundedReceiver<AgentEvent>,
     slot: Slot<D>,
     names: Vec<&'static str>,
     kind: &'static Kind,
     user: String,
+    server_stop: CancellationToken,
 }
 
 /// Stops the agent when the run ends, or its caller is cancelled mid-run.
 impl<D> Drop for Session<D> {
     fn drop(&mut self) {
         self.handle.cancel();
+    }
+}
+
+impl<D> Session<D> {
+    /// Handle to steer, inspect or stop this sub-agent while [`Self::follow`] runs.
+    pub fn control(&self) -> SessionControl {
+        SessionControl {
+            manager: self.manager.clone(),
+            handle: self.handle.clone(),
+        }
+    }
+
+    /// Watches this session until idle: its latest decision, or its last reply.
+    /// Limits count from this call.
+    pub async fn follow(&mut self, watch: &Watch) -> Result<Ended<D>, Failure>
+    where
+        D: Send + 'static,
+    {
+        let Session {
+            handle,
+            events,
+            slot,
+            names,
+            kind,
+            user,
+            server_stop,
+            ..
+        } = self;
+        let mut decided = None;
+        let mut used: u64 = 0;
+        let ended = loop {
+            // Biased so the events a run sent before it ended are read
+            // before its end: a run over budget fails even if it finished.
+            tokio::select! {
+                biased;
+                _ = server_stop.cancelled() => break Err(Failure::Cancelled),
+                _ = watch.cancel.cancelled() => break Err(Failure::Cancelled),
+                event = events.recv() => {
+                    let Some(AgentEvent::SpawnedEvent { event, .. }) = event else { continue };
+
+                    if let Some(sink) = &watch.events {
+                        let _ = sink.send((*event).clone());
+                    }
+
+                    match *event {
+                        AgentEvent::Usage(usage) => {
+                            // Summed per report; a provider that reports more
+                            // than once per call only makes the guard stricter.
+                            used += u64::from(usage.prompt_tokens)
+                                + u64::from(usage.completion_tokens);
+                            if let Some(budget) = kind.max_tokens
+                                && used > budget
+                            {
+                                break Err(Failure::OverBudget { used, budget });
+                            }
+                        }
+                        AgentEvent::ToolResult { name, .. } => {
+                            if names.contains(&name.as_str())
+                                && let Some(decision) = decision::take(slot)
+                            {
+                                // Done: no model call after the decision.
+                                decided = Some(decision);
+                                handle.cancel();
+                                continue;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                done = handle.wait() => break match done {
+                    Ok(reply) => Ok(Some(reply)),
+                    Err(_) if decided.is_some() => Ok(None),
+                    Err(_) => match handle.status() {
+                        AgentStatus::Failed { error } => Err(Failure::Failed(error)),
+                        _ => Err(Failure::Cancelled),
+                    },
+                },
+            }
+        };
+
+        while let Ok(event) = events.try_recv() {
+            if let AgentEvent::SpawnedEvent { event, .. } = event
+                && let Some(sink) = &watch.events
+            {
+                let _ = sink.send(*event);
+            }
+        }
+
+        if ended.is_err() {
+            handle.cancel();
+        }
+        // A decision stands even when the run went on past it.
+        match (decided.or_else(|| decision::take(slot)), ended) {
+            (Some(decided), _) => Ok(Ended::Decided(decided)),
+            (None, Ok(Some(reply))) => Ok(Ended::Replied(reply)),
+            (None, Ok(None)) => Err(Failure::NoDecision),
+            (None, Err(failure)) => {
+                log::info!("subagents: {} ended: {failure}; user={user}", kind.name);
+                Err(failure)
+            }
+        }
     }
 }
 
@@ -78,11 +215,11 @@ impl Subagents {
     ) -> Result<Ended<D>, Failure> {
         let watch = spec.watch.clone().unwrap_or_default();
         let mut session = self.open(user, spec).await?;
-        self.follow(&mut session, &watch).await
+        session.follow(&watch).await
     }
 
-    /// Starts `spec` and keeps its conversation; [`Self::follow`] watches it.
-    async fn open<D: Send + 'static>(
+    /// Starts `spec` and keeps its conversation; [`Session::follow`] watches it.
+    pub async fn open<D: Send + 'static>(
         &self,
         user: &str,
         spec: Spec<D>,
@@ -132,7 +269,7 @@ impl Subagents {
             None => task,
         };
         let (events, received) = mpsc::unbounded_channel();
-        let manager = AgentManager::new(1, 1).with_event_sender(events);
+        let manager = Arc::new(AgentManager::new(1, 1).with_event_sender(events));
         // The agent runs in a task of its own, so its calls take the caller's work here.
         let provider = Arc::new(ForJob::new(self.provider.clone(), current_work(), user));
         let builder = SpawnBuilder::new(task, provider)
@@ -145,95 +282,14 @@ impl Subagents {
             Err(error) => return Err(Failure::Failed(format!("{error:#}"))),
         };
         Ok(Session {
-            _manager: manager,
+            manager,
             handle,
             events: received,
             slot,
             names,
             kind,
             user: user.to_owned(),
+            server_stop: self.stop.clone(),
         })
-    }
-
-    /// Watches `session` until idle: its latest decision, or its last reply. Limits count from this call.
-    async fn follow<D: Send + 'static>(
-        &self,
-        session: &mut Session<D>,
-        watch: &Watch,
-    ) -> Result<Ended<D>, Failure> {
-        let Session {
-            handle,
-            events,
-            slot,
-            names,
-            kind,
-            user,
-            ..
-        } = session;
-        let mut decided = None;
-        let mut used: u64 = 0;
-        let ended = loop {
-            // Biased so the events a run sent before it ended are read
-            // before its end: a run over budget fails even if it finished.
-            tokio::select! {
-                biased;
-                _ = self.stop.cancelled() => break Err(Failure::Cancelled),
-                _ = watch.cancel.cancelled() => break Err(Failure::Cancelled),
-                event = events.recv() => {
-                    let Some(AgentEvent::SpawnedEvent { event, .. }) = event else { continue };
-
-                    if let Some(sink) = &watch.events {
-                        let _ = sink.send((*event).clone());
-                    }
-
-                    match *event {
-                        AgentEvent::Usage(usage) => {
-                            // Summed per report; a provider that reports more
-                            // than once per call only makes the guard stricter.
-                            used += u64::from(usage.prompt_tokens)
-                                + u64::from(usage.completion_tokens);
-                            if let Some(budget) = kind.max_tokens
-                                && used > budget
-                            {
-                                break Err(Failure::OverBudget { used, budget });
-                            }
-                        }
-                        AgentEvent::ToolResult { name, .. } => {
-                            if names.contains(&name.as_str())
-                                && let Some(decision) = decision::take(slot)
-                            {
-                                // Done: no model call after the decision.
-                                decided = Some(decision);
-                                handle.cancel();
-                                continue;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                done = handle.wait() => break match done {
-                    Ok(reply) => Ok(Some(reply)),
-                    Err(_) if decided.is_some() => Ok(None),
-                    Err(_) => match handle.status() {
-                        AgentStatus::Failed { error } => Err(Failure::Failed(error)),
-                        _ => Err(Failure::Cancelled),
-                    },
-                },
-            }
-        };
-
-        if ended.is_err() {
-            handle.cancel();
-        }
-        // A decision stands even when the run went on past it.
-        match (decided.or_else(|| decision::take(slot)), ended) {
-            (Some(decided), _) => Ok(Ended::Decided(decided)),
-            (None, Ok(Some(reply))) => Ok(Ended::Replied(reply)),
-            (None, Ok(None)) => Err(Failure::NoDecision),
-            (None, Err(failure)) => {
-                log::info!("subagents: {} ended: {failure}; user={user}", kind.name);
-                Err(failure)
-            }
-        }
     }
 }

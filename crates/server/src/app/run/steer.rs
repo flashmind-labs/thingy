@@ -5,6 +5,7 @@
 //! tool calls running now finish, or when the model would end the turn.
 
 use super::{
+    super::agents,
     attached::{Describing, Reader, Reading},
     mentions,
 };
@@ -30,6 +31,11 @@ pub(super) enum Pass {
     /// Messages the user sent during the run, oldest first, now in the
     /// conversation before the model's next request.
     Steered(Vec<Taken>),
+    /// Background sub-agent results added to the conversation before the
+    /// model's next request.
+    AgentsFinished,
+    /// Background sub-agents are still working while the turn waits for them.
+    Heartbeat,
     /// The agent summarizes older messages now, before it goes on; nothing
     /// streams until it is done.
     Compacting,
@@ -155,6 +161,32 @@ pub(super) fn run<'a>(
     since: DateTime<Utc>,
     reader: Option<Reader<'a>>,
 ) -> impl Stream<Item = Pass> + 'a {
+    run_with_agents(
+        agent,
+        conversation,
+        cancel,
+        input,
+        live,
+        since,
+        reader,
+        None,
+    )
+}
+
+/// Like [`run`], also delivering finished background sub-agent summaries from
+/// `agents` before model requests and waiting at [`RunBoundary::Settling`]
+/// while background sub-agents remain active.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_with_agents<'a>(
+    agent: &'a mut Agent,
+    conversation: &'a mut Conversation,
+    cancel: CancellationToken,
+    input: AgentInput,
+    live: &'a LiveRun,
+    since: DateTime<Utc>,
+    reader: Option<Reader<'a>>,
+    agents: Option<&'a agents::Turn>,
+) -> impl Stream<Item = Pass> + 'a {
     let cancel = cancel.child_token();
 
     async_stream::stream! {
@@ -184,16 +216,56 @@ pub(super) fn run<'a>(
 
             match boundary {
                 Ok(RunBoundary::BeforeModel) => {
-                    if let Some(taken) = take(live, conversation, reader.as_ref()).await {
+                    let delivered = agents.is_some_and(|agents| agents.deliver(conversation));
+                    if delivered {
+                        yield Pass::AgentsFinished;
+                    }
+
+                    let steered = if let Some(taken) = take(live, conversation, reader.as_ref()).await {
                         yield Pass::Steered(taken);
+                        true
+                    } else {
+                        false
+                    };
+
+                    if delivered || steered {
                         yield Pass::Checkpoint(Snapshot::of(conversation, since, compacted));
                     }
                 }
-                // The model would end here: a message sent meanwhile keeps the turn going.
+                // The model would end here: a message sent meanwhile or a background
+                // sub-agent finishing keeps the turn going.
                 Ok(RunBoundary::Settling) => {
-                    if let Some(taken) = take(live, conversation, reader.as_ref()).await {
-                        run.continue_turn();
-                        yield Pass::Steered(taken);
+                    loop {
+                        let delivered = agents.is_some_and(|agents| agents.deliver(conversation));
+                        if delivered {
+                            yield Pass::AgentsFinished;
+                        }
+
+                        let steered = if let Some(taken) = take(live, conversation, reader.as_ref()).await {
+                            yield Pass::Steered(taken);
+                            true
+                        } else {
+                            false
+                        };
+
+                        if delivered || steered {
+                            yield Pass::Checkpoint(Snapshot::of(conversation, since, compacted));
+                            run.continue_turn();
+                            break;
+                        }
+
+                        let Some(agents) = agents.filter(|agents| !cancel.is_cancelled() && agents.has_active()) else {
+                            break;
+                        };
+
+                        tokio::select! {
+                            _ = cancel.cancelled() => break,
+                            _ = live.wait_for_steer() => {}
+                            _ = agents.wait_for_update() => {}
+                            _ = tokio::time::sleep(agents::HEARTBEAT) => {
+                                yield Pass::Heartbeat;
+                            }
+                        }
                     }
                 }
                 Ok(RunBoundary::Checkpoint(checkpoint)) => {

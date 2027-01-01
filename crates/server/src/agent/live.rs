@@ -11,7 +11,7 @@ use std::{
     mem,
     sync::{Mutex, MutexGuard},
 };
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::{Notify, broadcast, oneshot};
 use uuid::Uuid;
 
 pub struct LiveRun {
@@ -21,6 +21,7 @@ pub struct LiveRun {
     events: Mutex<Vec<Event>>,
     tx: broadcast::Sender<Event>,
     steering: Mutex<Steering>,
+    steered: Notify,
 }
 
 /// Messages the user sent into a running turn, waiting for the model's next
@@ -113,6 +114,7 @@ impl LiveRun {
             events: Mutex::new(Vec::new()),
             tx,
             steering: Mutex::default(),
+            steered: Notify::new(),
         }
     }
 
@@ -122,12 +124,21 @@ impl LiveRun {
     pub fn steer(&self, message: SteerMessage) -> oneshot::Receiver<Steered> {
         let (answer, taken) = oneshot::channel();
         let steer = Steer { message, answer };
-        let mut steering = self.steering();
+        let queued = {
+            let mut steering = self.steering();
+            let open = steering.open && !self.cancel.is_cancelled();
 
-        if steering.open && !self.cancel.is_cancelled() {
-            steering.waiting.push_back(steer);
-        } else {
-            steer.ended();
+            if open {
+                steering.waiting.push_back(steer);
+            } else {
+                steer.ended();
+            }
+
+            open
+        };
+
+        if queued {
+            self.steered.notify_waiters();
         }
 
         taken
@@ -202,6 +213,22 @@ impl LiveRun {
                 .any(|steer| !steer.answer.is_closed())
     }
 
+    /// Waits until a message sent into the run is waiting to be taken.
+    /// Cancel-safe: dropping it loses no message.
+    pub async fn wait_for_steer(&self) {
+        loop {
+            let notified = self.steered.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+
+            if self.has_steers() {
+                return;
+            }
+
+            notified.await;
+        }
+    }
+
     /// Stops taking messages; any still waiting are answered `Ended`, so the
     /// app sends them as a prompt.
     pub fn close_steering(&self) {
@@ -214,6 +241,8 @@ impl LiveRun {
         for steer in waiting {
             steer.ended();
         }
+
+        self.steered.notify_waiters();
     }
 
     /// Numbers the event and sends it to every subscriber.

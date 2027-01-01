@@ -825,7 +825,13 @@ async fn follow(
         let until = tokio::time::Instant::now() + idle;
         let event = match timeout_at(until, stream.next()).await {
             Ok(Some(Pass::Agent(event))) => event,
-            Ok(Some(Pass::Steered(_) | Pass::Compacting | Pass::Checkpoint(_))) => continue,
+            Ok(Some(
+                Pass::Steered(_)
+                | Pass::AgentsFinished
+                | Pass::Heartbeat
+                | Pass::Compacting
+                | Pass::Checkpoint(_),
+            )) => continue,
             Ok(None) => return End::Failed("the run stopped without a reply".to_owned()),
             Err(_) => {
                 cancel.cancel();

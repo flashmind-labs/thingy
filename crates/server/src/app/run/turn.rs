@@ -1132,6 +1132,9 @@ impl App {
             && bot.is_none()
         {
             registry.register(agent_turn.tool());
+            for tool in agent_turn.control_tools() {
+                registry.register(tool);
+            }
             registry.register(agent_turn.call_bot_tool());
         }
         registry.register(Arc::new(tools::usage::UsageTool {
@@ -1472,7 +1475,7 @@ impl App {
                 let mut said = String::new();
                 let mut thought = String::new();
                 let status = {
-                    let stream = steer::run(
+                    let stream = steer::run_with_agents(
                         &mut agent,
                         &mut conversation,
                         cancel.clone(),
@@ -1480,6 +1483,7 @@ impl App {
                         live,
                         turn_started,
                         Some(reader),
+                        agent_turn.as_deref(),
                     );
                     tokio::pin!(stream);
 
@@ -1492,11 +1496,18 @@ impl App {
                     let mut after_tool = false;
 
                     loop {
+                        let agents_active = agent_turn
+                            .as_ref()
+                            .is_some_and(|agent_turn| agent_turn.has_active());
                         let event = tokio::select! {
                             biased;
                             _ = cancel.cancelled() => break self.stopped(),
                             event = timeout(
-                                if tools_running > 0 || compacting { TOOL_IDLE_TIMEOUT } else { IDLE_TIMEOUT },
+                                if tools_running > 0 || compacting || agents_active {
+                                    TOOL_IDLE_TIMEOUT
+                                } else {
+                                    IDLE_TIMEOUT
+                                },
                                 stream.next(),
                             ) => match event {
                                 Ok(event) => event,
@@ -1524,6 +1535,13 @@ impl App {
                                 steered.extend(taken);
                                 continue;
                             }
+                            Some(Pass::AgentsFinished) => {
+                                said.clear();
+                                thought.clear();
+                                after_tool = true;
+                                continue;
+                            }
+                            Some(Pass::Heartbeat) => continue,
                             Some(Pass::Checkpoint(snapshot)) => {
                                 if let Some(checkpoints) = &mut checkpoints {
                                     checkpoints.save(user, run, snapshot).await;
@@ -1613,6 +1631,15 @@ impl App {
                                     &mut failed_tools,
                                     &mut sources,
                                 );
+                                // A detached agent keeps its live card open until its background
+                                // task finishes and pushes its final `ToolResult`.
+                                if name == SPAWN_AGENT
+                                    && agent_turn
+                                        .as_ref()
+                                        .is_some_and(|agent_turn| agent_turn.detached(&id))
+                                {
+                                    continue;
+                                }
                                 // An agent's step shows what it did; the model read its summary.
                                 let output = agent_turn
                                     .as_ref()
@@ -1697,8 +1724,15 @@ impl App {
                     drop_text_since(&mut conversation, since);
                 }
 
-                // A message sent after the model's last step gets its own pass.
-                if status == RunStatus::Completed && parked.is_none() && live.has_steers() {
+                // A message sent after the model's last step, or a background agent
+                // still finishing, gets its own pass.
+                if status == RunStatus::Completed
+                    && parked.is_none()
+                    && (live.has_steers()
+                        || agent_turn.as_ref().is_some_and(|agent_turn| {
+                            agent_turn.has_notifications() || agent_turn.has_active()
+                        }))
+                {
                     continue;
                 }
 
@@ -1739,6 +1773,10 @@ impl App {
 
         // A message sent from here on goes as a prompt of its own.
         live.close_steering();
+        if let Some(agent_turn) = &agent_turn {
+            agent_turn.shutdown().await;
+            failed_tools.extend(agent_turn.failed_calls());
+        }
         timer.streamed();
 
         // The Mac stops showing that Thingy works as soon as the model is done.
@@ -2042,12 +2080,16 @@ impl App {
                     call_id,
                     name,
                     output,
+                    success,
                     ..
                 } = &mut step.body
                     && (name == SPAWN_AGENT || name == tools::bots::CALL)
                     && let Some(shown) = agent_turn.shown(call_id)
                 {
                     *output = shown;
+                    if let Some(ok) = agent_turn.outcome(call_id) {
+                        *success = ok;
+                    }
                 }
             }
         }
