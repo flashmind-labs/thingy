@@ -1034,7 +1034,7 @@ async fn image_locate_validates_report_regions_models_and_runs_concurrently() {
     assert_eq!(parsed["model"], "google/gemini-2.5-flash");
     assert_eq!(
         parsed["edit_boxes"],
-        json!([{ "ymin": 300, "xmin": 400, "ymax": 600, "xmax": 700 }])
+        json!([{ "ymin": 280, "xmin": 380, "ymax": 620, "xmax": 720 }])
     );
     assert_eq!(parsed["regions"][0]["label"], "wrist tattoo");
     assert_eq!(parsed["regions"][0]["padding_recommended"], 20);

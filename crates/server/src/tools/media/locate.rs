@@ -5,16 +5,17 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
 use flashmind::types::{
-    CompletionRequest, EDIT_BOX_SCALE, EditBox, LlmProvider, MAX_EDIT_BOXES, Message, Model,
-    Provider, ReasoningLevel, SamplingParams, StreamEvent, ToolDefinition,
+    CompletionRequest, ContentPart, EDIT_BOX_SCALE, EditBox, LlmProvider, MAX_EDIT_BOXES, Message,
+    Model, Provider, ReasoningLevel, SamplingParams, StreamEvent, ToolDefinition,
     tool::{Tool, ToolContext, ToolResult},
     validate_edit_boxes,
 };
-use futures::StreamExt;
+use futures::{StreamExt, future::join_all};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
+    crop::{self, ZoomCrop},
     input::{self, Picture},
     tools::Media,
 };
@@ -27,18 +28,33 @@ use crate::{
 pub(crate) const LOCATE: &str = "image_locate";
 const REPORT_REGIONS: &str = "report_regions";
 const LOCATE_TIMEOUT_SECS: u64 = 120;
-const LOCATE_MAX_TOKENS: u32 = 1024;
+const LOCATE_MAX_TOKENS: u32 = 2048;
 const MAX_TARGET_CHARS: usize = 500;
 const MAX_LABEL_CHARS: usize = 200;
+const SCHEMA_MAX_PADDING_RECOMMENDED: u16 = 150;
 const MAX_PADDING_RECOMMENDED: u16 = 250;
+
+const SMALL_REGION_MAX_SPAN: u16 = 180;
+const MIN_ZOOM_IMAGE_SIDE_PX: u32 = 800;
+const MAX_ZOOM_PASSES: usize = 6;
+const MIN_ZOOM_WINDOW_SPAN: u16 = 240;
+const ZOOM_WINDOW_MULTIPLIER: u32 = 4;
+const DEDUP_IOU_THRESHOLD: f64 = 0.65;
+
+const MIN_RECOMMENDED_PAD: u16 = 6;
+const MAX_EFFECTIVE_PAD: u16 = 35;
+const SMALL_PAD_BOX_SPAN: u16 = 80;
+const MIN_SMALL_BOX_PAD: u16 = 8;
 
 const LOCATE_SYSTEM: &str = "You locate visual targets in pictures for an image editor. \
 Inspect the picture and call the `report_regions` tool once. Do not answer in prose. \
 Use normalized 0..1000 integer coordinates where (0, 0) is the top-left corner and \
-(1000, 1000) is the bottom-right corner of the picture. Include every visible instance \
-of the requested target with tight-yet-complete boxes padded slightly by about 15 to 25 \
-units around object edges so surrounding skin, lighting and texture blend cleanly when \
-edited. When the target is absent, call `report_regions` with `found: false` and `regions: []`.";
+(1000, 1000) is the bottom-right corner of the picture shown. Include every visible \
+instance of the requested target. Each `ymin..ymax` and `xmin..xmax` box in `regions` \
+must enclose the entire target completely without clipping any edge. Set \
+`padding_recommended` (0..150) to the extra breathing room around the target needed \
+for local inpainting so surrounding skin, lighting and texture blend cleanly. When the \
+target is absent, call `report_regions` with `found: false` and `regions: []`.";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum VisionFamily {
@@ -365,7 +381,7 @@ fn report_regions_tool() -> ToolDefinition {
                 "regions": {
                     "type": "array",
                     "maxItems": MAX_EDIT_BOXES,
-                    "description": "Every matching target region in normalized 0..1000 coordinates, padded slightly (~15-25 units) around object edges",
+                    "description": "Every matching target region in normalized 0..1000 coordinates, enclosing the entire target without clipping edges",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -398,8 +414,8 @@ fn report_regions_tool() -> ToolDefinition {
                             "padding_recommended": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": MAX_PADDING_RECOMMENDED,
-                                "description": "Optional extra normalized padding (0..250) recommended around this region"
+                                "maximum": SCHEMA_MAX_PADDING_RECOMMENDED,
+                                "description": "Optional extra normalized padding (0..150) around this target for local inpainting"
                             }
                         },
                         "required": ["label", "ymin", "xmin", "ymax", "xmax"],
@@ -453,9 +469,9 @@ impl Tool for ImageLocateTool {
     fn description(&self) -> &str {
         "Inspect a picture with a vision model to locate every visible instance of `target` \
          (for example \"tattoo on wrist\", \"red wooden sign\", or \"person in background\"). \
-         Returns `found`, `image`, `file_id`, `regions` and normalized `0..1000` `edit_boxes` \
-         that can be passed directly into `image_edit`. Safe to call concurrently across \
-         multiple pictures."
+         Returns `found`, `image`, `file_id`, `regions` and padded normalized `0..1000` \
+         `edit_boxes` that can be passed directly into `image_edit`. Safe to call concurrently \
+         across multiple pictures."
     }
 
     fn parameters(&self) -> Value {
@@ -532,6 +548,11 @@ impl Tool for ImageLocateTool {
             Err(reason) => return Ok(ToolResult::failure(id, reason)),
         };
         let used_model = format_used_model(&model);
+        let reasoning = if vision.provider.capabilities(&model).await.reasoning {
+            ReasoningLevel::Low
+        } else {
+            ReasoningLevel::Off
+        };
 
         let loaded = match input::load(
             &self.media.user,
@@ -546,90 +567,43 @@ impl Tool for ImageLocateTool {
         };
 
         let mut parts = images::previews(std::slice::from_ref(&loaded.url)).await;
-        let Some(image_part) = parts.pop() else {
-            return Ok(ToolResult::failure(
-                id,
-                "Could not decode the picture for inspection.",
-            ));
-        };
-
-        let request = CompletionRequest {
-            model: model.clone(),
-            messages: vec![
-                Message::system(LOCATE_SYSTEM),
-                Message::user_with_parts(
-                    format!(
-                        "Locate every instance of this target and call `{REPORT_REGIONS}`: {target}"
-                    ),
-                    vec![image_part],
-                ),
-            ],
-            tools: vec![report_regions_tool()],
-            max_tokens: Some(LOCATE_MAX_TOKENS),
-            reasoning: ReasoningLevel::Off,
-            reasoning_summary: None,
-            sampling: SamplingParams::default(),
-            modalities: Vec::new(),
-            audio_config: None,
-            image_config: None,
-            user: Some(self.media.user.id().to_owned()),
-            provider_preferences: vision.app.as_ref().and_then(|app| app.routing_for(&model)),
-            session_id: None,
-        };
-
-        let collecting = async {
-            let mut stream = vision.provider.complete(request);
-            let mut calls: BTreeMap<usize, (String, String)> = BTreeMap::new();
-
-            while let Some(event) = stream.next().await {
-                match event {
-                    Ok(StreamEvent::ToolCallStart { index, name, .. }) => {
-                        calls.insert(index, (name, String::new()));
-                    }
-                    Ok(StreamEvent::ToolCallDelta { index, arguments }) => {
-                        if let Some((_, buf)) = calls.get_mut(&index) {
-                            buf.push_str(&arguments);
-                        }
-                    }
-                    Ok(StreamEvent::Finished(_)) => break,
-                    Ok(_) => {}
-                    Err(error) => {
-                        return Err::<BTreeMap<usize, (String, String)>, String>(format!(
-                            "Vision model {used_model} failed: {error:#}"
-                        ));
-                    }
-                }
+        let image_part = match parts.pop() {
+            Some(part) => part,
+            None => {
+                let fallback_url = loaded.url.clone();
+                let fallback =
+                    tokio::task::spawn_blocking(move || crop::preview_part(&fallback_url))
+                        .await
+                        .ok()
+                        .flatten();
+                let Some(part) = fallback else {
+                    return Ok(ToolResult::failure(
+                        id,
+                        "Could not decode the picture for inspection.",
+                    ));
+                };
+                part
             }
-
-            Ok(calls)
         };
 
-        let Some(collected) = ctx.cancel_token().run_until_cancelled(collecting).await else {
+        let pass1_prompt =
+            format!("Locate every instance of this target and call `{REPORT_REGIONS}`: {target}");
+        let pass1_future = request_reported_regions(
+            vision,
+            &model,
+            &used_model,
+            self.media.user.id(),
+            reasoning,
+            pass1_prompt,
+            image_part,
+        );
+        let Some(pass1_result) = ctx.cancel_token().run_until_cancelled(pass1_future).await else {
             return Ok(ToolResult::failure(id, "Cancelled."));
         };
 
-        let calls = match collected {
-            Ok(calls) => calls,
-            Err(reason) => return Ok(ToolResult::failure(id, reason)),
-        };
-
-        let Some((_, raw_args)) = calls.values().find(|(name, _)| name == REPORT_REGIONS) else {
-            return Ok(ToolResult::failure(
-                id,
-                format!("Vision model {used_model} did not call {REPORT_REGIONS}."),
-            ));
-        };
-
-        let reported: ReportedRegions = match serde_json::from_str(raw_args) {
+        let reported = match pass1_result {
             Ok(parsed) => parsed,
-            Err(error) => {
-                return Ok(ToolResult::failure(
-                    id,
-                    format!(
-                        "Vision model {used_model} returned invalid {REPORT_REGIONS} arguments: {error}"
-                    ),
-                ));
-            }
+            Err(reason) => return Ok(ToolResult::failure(id, reason)),
         };
 
         let resolved_file_id = match &loaded.source {
@@ -659,8 +633,8 @@ impl Tool for ImageLocateTool {
             ));
         }
 
-        let mut cleaned_regions = Vec::with_capacity(reported.regions.len());
-        let mut edit_boxes = Vec::with_capacity(reported.regions.len());
+        let mut pass1_regions = Vec::with_capacity(reported.regions.len());
+        let mut raw_boxes = Vec::with_capacity(reported.regions.len());
 
         for mut region in reported.regions {
             let label = region.label.trim().to_owned();
@@ -672,27 +646,102 @@ impl Tool for ImageLocateTool {
                     ),
                 ));
             }
-            if region
-                .padding_recommended
-                .is_some_and(|pad| pad > MAX_PADDING_RECOMMENDED)
-            {
-                return Ok(ToolResult::failure(
-                    id,
-                    format!(
-                        "Vision model {used_model} returned padding_recommended > {MAX_PADDING_RECOMMENDED}."
-                    ),
-                ));
+            if let Some(pad) = region.padding_recommended {
+                if pad > MAX_PADDING_RECOMMENDED {
+                    return Ok(ToolResult::failure(
+                        id,
+                        format!(
+                            "Vision model {used_model} returned padding_recommended > {MAX_PADDING_RECOMMENDED}."
+                        ),
+                    ));
+                }
+                region.padding_recommended = Some(pad.min(SCHEMA_MAX_PADDING_RECOMMENDED));
             }
 
             region.label = label;
-            edit_boxes.push(EditBox {
+            raw_boxes.push(EditBox {
                 ymin: region.ymin,
                 xmin: region.xmin,
                 ymax: region.ymax,
                 xmax: region.xmax,
             });
-            cleaned_regions.push(region);
+            pass1_regions.push(region);
         }
+
+        if let Err(reason) = validate_edit_boxes(&raw_boxes) {
+            return Ok(ToolResult::failure(
+                id,
+                format!("Vision model {used_model} returned invalid box coordinates: {reason}"),
+            ));
+        }
+
+        let zoom_windows = select_zoom_windows(&pass1_regions);
+        let mut replacements: BTreeMap<usize, Vec<ReportedRegion>> = BTreeMap::new();
+
+        if !zoom_windows.is_empty() {
+            let zoom_url = loaded.url.clone();
+            let prepared = tokio::task::spawn_blocking(move || {
+                crop::prepare_zoom_crops(&zoom_url, &zoom_windows, MIN_ZOOM_IMAGE_SIDE_PX)
+            })
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default();
+
+            if ctx.cancel_token().is_cancelled() {
+                return Ok(ToolResult::failure(id, "Cancelled."));
+            }
+
+            if !prepared.is_empty() {
+                let user_id = self.media.user.id();
+                let refining = join_all(prepared.into_iter().map(|(index, zoom_crop)| {
+                    let model = &model;
+                    let used_model = &used_model;
+                    let pass1_region = &pass1_regions[index];
+                    async move {
+                        let prompt = format!(
+                            "This is a zoomed-in crop of a larger picture. Locate every visible \
+                             instance of this target inside this crop and call `{REPORT_REGIONS}` \
+                             with 0..1000 coordinates relative to this crop's edges: {target}"
+                        );
+                        let res = request_reported_regions(
+                            vision,
+                            model,
+                            used_model,
+                            user_id,
+                            reasoning,
+                            prompt,
+                            zoom_crop.part.clone(),
+                        )
+                        .await;
+                        match res {
+                            Ok(sub_reported) => {
+                                map_zoom_regions(pass1_region, &zoom_crop, sub_reported)
+                                    .map(|mapped| (index, mapped))
+                            }
+                            Err(error) => {
+                                log::debug!(
+                                    "image_locate zoom pass fell back to pass 1 for region {index}: {error}"
+                                );
+                                None
+                            }
+                        }
+                    }
+                }));
+
+                let Some(refined_results) = ctx.cancel_token().run_until_cancelled(refining).await
+                else {
+                    return Ok(ToolResult::failure(id, "Cancelled."));
+                };
+
+                for (index, mapped) in refined_results.into_iter().flatten() {
+                    replacements.insert(index, mapped);
+                }
+            }
+        }
+
+        let cleaned_regions = merge_and_dedup_regions(pass1_regions, replacements);
+        let edit_boxes: Vec<EditBox> = cleaned_regions.iter().map(padded_edit_box).collect();
 
         if let Err(reason) = validate_edit_boxes(&edit_boxes) {
             return Ok(ToolResult::failure(
@@ -710,5 +759,277 @@ impl Tool for ImageLocateTool {
             "model": used_model,
         });
         Ok(ToolResult::success(id, out.to_string()))
+    }
+}
+
+async fn request_reported_regions(
+    vision: &VisionContext,
+    model: &Model,
+    used_model: &str,
+    user_id: &str,
+    reasoning: ReasoningLevel,
+    prompt: String,
+    image_part: ContentPart,
+) -> Result<ReportedRegions, String> {
+    let request = CompletionRequest {
+        model: model.clone(),
+        messages: vec![
+            Message::system(LOCATE_SYSTEM),
+            Message::user_with_parts(prompt, vec![image_part]),
+        ],
+        tools: vec![report_regions_tool()],
+        max_tokens: Some(LOCATE_MAX_TOKENS),
+        reasoning,
+        reasoning_summary: None,
+        sampling: SamplingParams::default(),
+        modalities: Vec::new(),
+        audio_config: None,
+        image_config: None,
+        user: Some(user_id.to_owned()),
+        provider_preferences: vision.app.as_ref().and_then(|app| app.routing_for(model)),
+        session_id: None,
+    };
+
+    let mut stream = vision.provider.complete(request);
+    let mut calls: BTreeMap<usize, (String, String)> = BTreeMap::new();
+
+    while let Some(event) = stream.next().await {
+        match event {
+            Ok(StreamEvent::ToolCallStart { index, name, .. }) => {
+                calls.insert(index, (name, String::new()));
+            }
+            Ok(StreamEvent::ToolCallDelta { index, arguments }) => {
+                if let Some((_, buf)) = calls.get_mut(&index) {
+                    buf.push_str(&arguments);
+                }
+            }
+            Ok(StreamEvent::Finished(_)) => break,
+            Ok(_) => {}
+            Err(error) => {
+                return Err(format!("Vision model {used_model} failed: {error:#}"));
+            }
+        }
+    }
+
+    let Some((_, raw_args)) = calls.values().find(|(name, _)| name == REPORT_REGIONS) else {
+        return Err(format!(
+            "Vision model {used_model} did not call {REPORT_REGIONS}."
+        ));
+    };
+
+    serde_json::from_str(raw_args).map_err(|error| {
+        format!("Vision model {used_model} returned invalid {REPORT_REGIONS} arguments: {error}")
+    })
+}
+
+fn select_zoom_windows(regions: &[ReportedRegion]) -> Vec<(usize, EditBox)> {
+    let mut candidates: Vec<(u32, usize)> = regions
+        .iter()
+        .enumerate()
+        .filter_map(|(index, region)| {
+            let w = region.xmax - region.xmin;
+            let h = region.ymax - region.ymin;
+            (w <= SMALL_REGION_MAX_SPAN && h <= SMALL_REGION_MAX_SPAN)
+                .then_some((u32::from(w) * u32::from(h), index))
+        })
+        .collect();
+
+    candidates.sort_unstable();
+    candidates.truncate(MAX_ZOOM_PASSES);
+
+    let mut windows: Vec<(usize, EditBox)> = candidates
+        .into_iter()
+        .map(|(_, index)| (index, zoom_window_for(&regions[index])))
+        .collect();
+    windows.sort_unstable_by_key(|&(index, _)| index);
+    windows
+}
+
+fn zoom_window_1d(min: u16, max: u16, span: u16) -> (u16, u16) {
+    let span = span.clamp(1, EDIT_BOX_SCALE);
+    let center_twice = u32::from(min) + u32::from(max);
+    let span_u32 = u32::from(span);
+    let start = if center_twice <= span_u32 {
+        0
+    } else {
+        ((center_twice - span_u32) / 2).min(u32::from(EDIT_BOX_SCALE - span)) as u16
+    };
+    (start, start + span)
+}
+
+fn zoom_window_for(region: &ReportedRegion) -> EditBox {
+    let box_span = (region.xmax - region.xmin).max(region.ymax - region.ymin);
+    let win_span = (u32::from(box_span) * ZOOM_WINDOW_MULTIPLIER)
+        .clamp(u32::from(MIN_ZOOM_WINDOW_SPAN), u32::from(EDIT_BOX_SCALE))
+        as u16;
+    let (ymin, ymax) = zoom_window_1d(region.ymin, region.ymax, win_span);
+    let (xmin, xmax) = zoom_window_1d(region.xmin, region.xmax, win_span);
+    EditBox {
+        ymin,
+        xmin,
+        ymax,
+        xmax,
+    }
+}
+
+fn map_crop_coord(coord: u16, px_offset: u32, px_span: u32, full_span: u32) -> u16 {
+    let scale = u64::from(EDIT_BOX_SCALE);
+    let numer = scale * u64::from(px_offset) + u64::from(coord) * u64::from(px_span);
+    let denom = u64::from(full_span.max(1));
+    ((numer + denom / 2) / denom).min(scale) as u16
+}
+
+fn ensure_non_empty_span(min: u16, max: u16) -> (u16, u16) {
+    let min = min.min(EDIT_BOX_SCALE);
+    let max = max.min(EDIT_BOX_SCALE);
+    if min < max {
+        (min, max)
+    } else if min < EDIT_BOX_SCALE {
+        (min, min + 1)
+    } else {
+        (EDIT_BOX_SCALE - 1, EDIT_BOX_SCALE)
+    }
+}
+
+fn map_zoom_regions(
+    pass1_region: &ReportedRegion,
+    crop: &ZoomCrop,
+    reported: ReportedRegions,
+) -> Option<Vec<ReportedRegion>> {
+    if !reported.found || reported.regions.is_empty() {
+        return None;
+    }
+
+    let scale = u64::from(EDIT_BOX_SCALE);
+    let win_w = ((u64::from(crop.rect.width) * scale + u64::from(crop.full_width) / 2)
+        / u64::from(crop.full_width.max(1))) as u16;
+    let win_h = ((u64::from(crop.rect.height) * scale + u64::from(crop.full_height) / 2)
+        / u64::from(crop.full_height.max(1))) as u16;
+    let win_span = win_w.max(win_h).clamp(1, EDIT_BOX_SCALE);
+
+    let mut mapped = Vec::new();
+    for sub in reported.regions.into_iter().take(MAX_EDIT_BOXES) {
+        if sub.ymin >= sub.ymax
+            || sub.xmin >= sub.xmax
+            || sub.ymax > EDIT_BOX_SCALE
+            || sub.xmax > EDIT_BOX_SCALE
+        {
+            continue;
+        }
+
+        let raw_ymin = map_crop_coord(sub.ymin, crop.rect.y, crop.rect.height, crop.full_height);
+        let raw_ymax = map_crop_coord(sub.ymax, crop.rect.y, crop.rect.height, crop.full_height);
+        let (ymin, ymax) = ensure_non_empty_span(raw_ymin, raw_ymax);
+
+        let raw_xmin = map_crop_coord(sub.xmin, crop.rect.x, crop.rect.width, crop.full_width);
+        let raw_xmax = map_crop_coord(sub.xmax, crop.rect.x, crop.rect.width, crop.full_width);
+        let (xmin, xmax) = ensure_non_empty_span(raw_xmin, raw_xmax);
+
+        let trimmed = sub.label.trim();
+        let label = if trimmed.is_empty() {
+            pass1_region.label.clone()
+        } else if trimmed.chars().count() > MAX_LABEL_CHARS {
+            trimmed.chars().take(MAX_LABEL_CHARS).collect()
+        } else {
+            trimmed.to_owned()
+        };
+
+        let padding_recommended = match sub.padding_recommended {
+            Some(0) => Some(0),
+            Some(pad) => {
+                let clamped = pad.min(MAX_PADDING_RECOMMENDED);
+                let scaled = ((u32::from(clamped) * u32::from(win_span) + 500)
+                    / u32::from(EDIT_BOX_SCALE))
+                .clamp(1, u32::from(SCHEMA_MAX_PADDING_RECOMMENDED))
+                    as u16;
+                Some(scaled)
+            }
+            None => pass1_region.padding_recommended,
+        };
+
+        mapped.push(ReportedRegion {
+            label,
+            ymin,
+            xmin,
+            ymax,
+            xmax,
+            padding_recommended,
+        });
+    }
+
+    (!mapped.is_empty()).then_some(mapped)
+}
+
+fn region_iou(a: &ReportedRegion, b: &ReportedRegion) -> f64 {
+    let ix0 = a.xmin.max(b.xmin);
+    let iy0 = a.ymin.max(b.ymin);
+    let ix1 = a.xmax.min(b.xmax);
+    let iy1 = a.ymax.min(b.ymax);
+    if ix0 >= ix1 || iy0 >= iy1 {
+        return 0.0;
+    }
+
+    let inter = f64::from(u32::from(ix1 - ix0) * u32::from(iy1 - iy0));
+    let area_a = f64::from(u32::from(a.xmax - a.xmin) * u32::from(a.ymax - a.ymin));
+    let area_b = f64::from(u32::from(b.xmax - b.xmin) * u32::from(b.ymax - b.ymin));
+    let union = area_a + area_b - inter;
+    if union <= 0.0 { 0.0 } else { inter / union }
+}
+
+fn merge_and_dedup_regions(
+    pass1_regions: Vec<ReportedRegion>,
+    mut replacements: BTreeMap<usize, Vec<ReportedRegion>>,
+) -> Vec<ReportedRegion> {
+    let mut kept: Vec<(ReportedRegion, bool)> = Vec::with_capacity(pass1_regions.len());
+
+    let mut push_deduped = |candidate: ReportedRegion, is_refined: bool| {
+        if let Some((existing, existing_refined)) = kept
+            .iter_mut()
+            .find(|(existing, _)| region_iou(existing, &candidate) > DEDUP_IOU_THRESHOLD)
+        {
+            if !*existing_refined && is_refined {
+                *existing = candidate;
+                *existing_refined = true;
+            }
+            return;
+        }
+        kept.push((candidate, is_refined));
+    };
+
+    for (index, pass1) in pass1_regions.into_iter().enumerate() {
+        match replacements.remove(&index) {
+            Some(refined_list) => {
+                for refined in refined_list {
+                    push_deduped(refined, true);
+                }
+            }
+            None => push_deduped(pass1, false),
+        }
+    }
+
+    kept.truncate(MAX_EDIT_BOXES);
+    kept.into_iter().map(|(region, _)| region).collect()
+}
+
+fn effective_edit_box_padding(region: &ReportedRegion) -> u16 {
+    let base = match region.padding_recommended {
+        Some(0) | None => 0,
+        Some(pad) => pad.clamp(MIN_RECOMMENDED_PAD, MAX_EFFECTIVE_PAD),
+    };
+    let span = (region.xmax - region.xmin).max(region.ymax - region.ymin);
+    if span <= SMALL_PAD_BOX_SPAN && base < MIN_SMALL_BOX_PAD {
+        MIN_SMALL_BOX_PAD
+    } else {
+        base
+    }
+}
+
+fn padded_edit_box(region: &ReportedRegion) -> EditBox {
+    let pad = effective_edit_box_padding(region);
+    EditBox {
+        ymin: region.ymin.saturating_sub(pad),
+        xmin: region.xmin.saturating_sub(pad),
+        ymax: region.ymax.saturating_add(pad).min(EDIT_BOX_SCALE),
+        xmax: region.xmax.saturating_add(pad).min(EDIT_BOX_SCALE),
     }
 }

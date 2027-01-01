@@ -1,18 +1,20 @@
 //! Image cropping, pixel-locked feather compositing, and original JPEG compression
 //! (quantization tables, chroma subsampling, ICC/EXIF metadata, and untouched native YCbCr pixels).
 
-use std::{collections::BTreeMap, io::Cursor, sync::Arc};
+use std::{borrow::Cow, collections::BTreeMap, io::Cursor, sync::Arc};
 
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flashmind::types::{
-    EDIT_BOX_SCALE, EditBox, ImageEditProfile, ImageOutputFormat, Provider, validate_edit_boxes,
+    ContentPart, EDIT_BOX_SCALE, EditBox, ImageEditProfile, ImageOutputFormat, Provider,
+    validate_edit_boxes,
 };
 use image::{
     DynamicImage, GenericImage, GenericImageView, ImageDecoder, ImageFormat, ImageReader, Limits,
     RgbImage, RgbaImage,
     imageops::{FilterType, resize, sample_bilinear},
     math::Rect,
+    metadata::Orientation,
 };
 use jpeg_encoder::{
     ChromaSubsamplingMethod, ColorType as JpegInputColor, Encoder as CustomJpegEncoder,
@@ -25,7 +27,11 @@ use zune_jpeg::{
 };
 
 use super::job::Made;
-use crate::tools::files::MAX_FILE;
+use crate::{
+    agent::images::{MAX_IMAGE_BYTES, PICTURE_SIDE},
+    apps::kept::{jpeg as encode_preview_jpeg, opaque},
+    tools::files::MAX_FILE,
+};
 
 const MAX_SIDE: u32 = 8192;
 const MAX_TILE_PIXELS: u32 = 4096 * 4096;
@@ -2255,7 +2261,17 @@ fn safe_dimensions(width: u32, height: u32, max_pixels: u32) -> bool {
         && u64::from(width) * u64::from(height) <= u64::from(max_pixels)
 }
 
-fn picture(url: &str, max_pixels: u32) -> Result<RgbaImage> {
+const ZOOM_FALLBACK_SIDES_PX: [u32; 7] = [1600, 1280, 1024, 800, 640, 480, 320];
+const JPEG_URI_PREFIX_BYTES: usize = "data:image/jpeg;base64,".len();
+
+pub(super) struct ZoomCrop {
+    pub part: ContentPart,
+    pub rect: Rect,
+    pub full_width: u32,
+    pub full_height: u32,
+}
+
+fn decode_url_bytes(url: &str) -> Result<Vec<u8>> {
     ensure!(url.starts_with("data:image/"), "Expected an attached image");
     let (_, encoded) = url
         .split_once(";base64,")
@@ -2264,7 +2280,164 @@ fn picture(url: &str, max_pixels: u32) -> Result<RgbaImage> {
         encoded.len() as u64 <= MAX_FILE.saturating_mul(4).div_ceil(3) + 4,
         "Image file is too large"
     );
-    decode(&STANDARD.decode(encoded.trim())?, max_pixels)
+    let data = STANDARD.decode(encoded.trim())?;
+    ensure!(data.len() as u64 <= MAX_FILE, "Image file is too large");
+    Ok(data)
+}
+
+fn swaps_orientation_axes(orientation: Orientation) -> bool {
+    matches!(
+        orientation,
+        Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH
+    )
+}
+
+fn encode_bounded_jpeg_part(patch: &DynamicImage, icc: Option<&[u8]>) -> Option<ContentPart> {
+    let longest = patch.width().max(patch.height());
+    let first = longest.min(PICTURE_SIDE);
+    let fits = |jpeg_len: usize| {
+        JPEG_URI_PREFIX_BYTES.saturating_add(jpeg_len.div_ceil(3).saturating_mul(4))
+            <= MAX_IMAGE_BYTES
+    };
+
+    for side in
+        std::iter::once(first).chain(ZOOM_FALLBACK_SIDES_PX.into_iter().filter(|&s| s < first))
+    {
+        let sized = if side == longest {
+            Cow::Borrowed(patch)
+        } else {
+            Cow::Owned(patch.resize(side, side, FilterType::Triangle))
+        };
+
+        if let Some(profile) = icc
+            && let Some(bytes) = encode_preview_jpeg(&sized, Some(profile.to_vec()))
+            && fits(bytes.len())
+        {
+            return Some(ContentPart::Image {
+                media_type: "image/jpeg".to_owned(),
+                data: STANDARD.encode(bytes),
+            });
+        }
+
+        if let Some(bytes) = encode_preview_jpeg(&sized, None)
+            && fits(bytes.len())
+        {
+            return Some(ContentPart::Image {
+                media_type: "image/jpeg".to_owned(),
+                data: STANDARD.encode(bytes),
+            });
+        }
+    }
+
+    None
+}
+
+/// Fallback full-picture preview encoder for images up to `MAX_SOURCE_PIXELS` (`64 MP`).
+pub(super) fn preview_part(url: &str) -> Option<ContentPart> {
+    let data = decode_url_bytes(url).ok()?;
+    let mut reader = ImageReader::new(Cursor::new(&data))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder().ok()?;
+    let (raw_w, raw_h) = decoder.dimensions();
+    if !safe_dimensions(raw_w, raw_h, MAX_SOURCE_PIXELS) {
+        return None;
+    }
+
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let icc = if decoder.color_type().has_color() {
+        decoder.icc_profile().ok().flatten()
+    } else {
+        None
+    };
+    let mut image = DynamicImage::from_decoder(decoder).ok()?;
+    image.apply_orientation(orientation);
+    let rgb = DynamicImage::ImageRgb8(opaque(image));
+    encode_bounded_jpeg_part(&rgb, icc.as_deref())
+}
+
+/// Decodes the upright full-resolution picture once (matching `Crop` orientation identically)
+/// and extracts JPEG `ContentPart` crops for each requested normalized `0..=1000` window.
+/// Skips pixel decoding and returns an empty list when the upright longest side is below
+/// `min_longest_side_px`.
+pub(super) fn prepare_zoom_crops(
+    url: &str,
+    windows: &[(usize, EditBox)],
+    min_longest_side_px: u32,
+) -> Result<Vec<(usize, ZoomCrop)>> {
+    if windows.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let data = decode_url_bytes(url)?;
+    let mut reader = ImageReader::new(Cursor::new(&data)).with_guessed_format()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder()?;
+    let (raw_w, raw_h) = decoder.dimensions();
+    ensure!(
+        safe_dimensions(raw_w, raw_h, MAX_SOURCE_PIXELS),
+        "Image is too large for zoom inspection"
+    );
+
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let (upright_w, upright_h) = if swaps_orientation_axes(orientation) {
+        (raw_h, raw_w)
+    } else {
+        (raw_w, raw_h)
+    };
+    if upright_w.max(upright_h) < min_longest_side_px {
+        return Ok(Vec::new());
+    }
+
+    let icc = if decoder.color_type().has_color() {
+        decoder.icc_profile().ok().flatten()
+    } else {
+        None
+    };
+    let mut image = DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    let rgb = DynamicImage::ImageRgb8(opaque(image));
+    let (full_width, full_height) = (rgb.width(), rgb.height());
+    if full_width.max(full_height) < min_longest_side_px {
+        return Ok(Vec::new());
+    }
+
+    let mut crops = Vec::with_capacity(windows.len());
+    for &(index, window) in windows {
+        let Ok(rect) = region(window, full_width, full_height) else {
+            continue;
+        };
+        let patch = rgb.crop_imm(rect.x, rect.y, rect.width, rect.height);
+        if let Some(part) = encode_bounded_jpeg_part(&patch, icc.as_deref()) {
+            crops.push((
+                index,
+                ZoomCrop {
+                    part,
+                    rect,
+                    full_width,
+                    full_height,
+                },
+            ));
+        }
+    }
+
+    Ok(crops)
+}
+
+fn picture(url: &str, max_pixels: u32) -> Result<RgbaImage> {
+    decode(&decode_url_bytes(url)?, max_pixels)
 }
 
 fn decode(data: &[u8], max_pixels: u32) -> Result<RgbaImage> {
