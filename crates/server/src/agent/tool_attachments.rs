@@ -1,4 +1,6 @@
-//! Files tools hand the model: only the newest `SHOWN` are sent, and none are saved.
+//! Files tools hand the model: at most `MAX_RETAINED_TOOL_IMAGES` pictures stay in active
+//! conversation memory, only the newest `SHOWN` attachments are sent per request, and none are
+//! saved.
 
 use super::forward::forward_llm;
 use flashmind::{
@@ -11,8 +13,14 @@ use std::sync::Arc;
 
 /// The most tool attachments one model call gets.
 const SHOWN: usize = 3;
+/// Maximum tool-result image parts kept in [`Conversation`] memory during an active run.
+pub(crate) const MAX_RETAINED_TOOL_IMAGES: usize = 8;
 /// The text of the message flashmind puts tool result parts in.
 const FROM_TOOLS: &str = "Attachments returned by the preceding tools:";
+/// Replaces older tool-result image parts pruned from [`Conversation`] once more than
+/// [`MAX_RETAINED_TOOL_IMAGES`] newer tool-result images exist.
+const OMITTED_TOOL_IMAGE: &str =
+    "[Earlier picture omitted from active context; re-read or pass its file_id if needed.]";
 /// Added to a saved tool result whose attachments were dropped.
 const DROPPED: &str = "[The attachment is no longer shown. Attach it again, or take a new \
     screenshot, to look at it.]";
@@ -71,6 +79,51 @@ fn keep_recent(messages: &mut [Message]) {
 /// Whether `part` is a file, not a tool that a search loaded: the chat keeps those.
 fn is_attachment(part: &ContentPart) -> bool {
     !matches!(part, ContentPart::ToolReference { .. })
+}
+
+/// Strips [`ContentPart::Image`] payloads from older tool results once more than
+/// [`MAX_RETAINED_TOOL_IMAGES`] newer tool-result images exist in `conversation`, leaving
+/// user-attached prompt images and the tool output text (with its `file_id`) untouched.
+pub(crate) fn prune_tool_images(conversation: &mut Conversation) {
+    let total_images: usize = conversation
+        .entries()
+        .iter()
+        .filter_map(|entry| match &entry.kind {
+            EntryKind::Tool { parts, .. } => Some(
+                parts
+                    .iter()
+                    .filter(|part| matches!(part, ContentPart::Image { .. }))
+                    .count(),
+            ),
+            _ => None,
+        })
+        .sum();
+
+    if total_images <= MAX_RETAINED_TOOL_IMAGES {
+        return;
+    }
+
+    let mut kept = 0;
+
+    for entry in conversation.entries_mut().iter_mut().rev() {
+        let EntryKind::Tool { parts, .. } = &mut entry.kind else {
+            continue;
+        };
+
+        for part in parts.iter_mut().rev() {
+            if !matches!(part, ContentPart::Image { .. }) {
+                continue;
+            }
+
+            if kept < MAX_RETAINED_TOOL_IMAGES {
+                kept += 1;
+            } else {
+                *part = ContentPart::Text {
+                    text: OMITTED_TOOL_IMAGE.to_owned(),
+                };
+            }
+        }
+    }
 }
 
 /// Drops every tool result's attachments, noting it in the output.

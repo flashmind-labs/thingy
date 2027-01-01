@@ -4,16 +4,28 @@ use super::{
     Kind, Spec, Subagents,
     decision::{self, DecisionTool, Slot},
 };
-use crate::agent::metering::{ForJob, current_work};
+use crate::{
+    agent::{
+        metering::{ForJob, current_work},
+        tool_attachments,
+    },
+    lock,
+};
+use anyhow::anyhow;
 use flashmind::{
     core::{
-        AgentHandle, AgentManager, AgentStatus, CancellationToken, ConversationEntry, SpawnBuilder,
-        subagent::Activity,
+        Agent, AgentRun, AgentStatus, CancellationToken, Conversation, ConversationEntry,
+        INTERRUPTED_TURN, RunBoundary, subagent::Activity,
     },
-    types::{AgentEvent, SessionId, ToolRegistry},
+    types::{AgentEvent, AgentInput, SessionId, ToolRegistry},
 };
-use std::sync::{Arc, Mutex};
-use tokio::sync::mpsc;
+use futures::FutureExt;
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+    time::Instant,
+};
+use tokio::sync::{Notify, mpsc};
 
 /// Why a run ended without a decision.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -45,43 +57,172 @@ pub enum Ended<D> {
     Replied(String),
 }
 
+struct State {
+    queue: VecDeque<ConversationEntry>,
+    active: bool,
+    closed: bool,
+    cancel: CancellationToken,
+    activity: Activity,
+    status: AgentStatus,
+}
+
+struct SharedSession {
+    state: Mutex<State>,
+    wake: Notify,
+    changed: Notify,
+    events: mpsc::UnboundedSender<AgentEvent>,
+}
+
+fn new_activity() -> Activity {
+    let now = Instant::now();
+    Activity {
+        started: now,
+        last_event: now,
+        last_tool: None,
+        tool_calls: 0,
+    }
+}
+
+fn note_activity(activity: &mut Activity, event: &AgentEvent) {
+    activity.last_event = Instant::now();
+
+    if let AgentEvent::ToolStart { name, .. } = event {
+        activity.last_tool = Some(name.clone());
+        activity.tool_calls += 1;
+    }
+}
+
+impl SharedSession {
+    fn new(initial: ConversationEntry, events: mpsc::UnboundedSender<AgentEvent>) -> Arc<Self> {
+        let mut queue = VecDeque::with_capacity(1);
+        queue.push_back(initial);
+        Arc::new(Self {
+            state: Mutex::new(State {
+                queue,
+                active: false,
+                closed: false,
+                cancel: CancellationToken::new(),
+                activity: new_activity(),
+                status: AgentStatus::Running { turn: 0 },
+            }),
+            wake: Notify::new(),
+            changed: Notify::new(),
+            events,
+        })
+    }
+
+    fn send(&self, entry: ConversationEntry) -> anyhow::Result<()> {
+        if !entry.is_user() {
+            anyhow::bail!("a follow-up must be a user message");
+        }
+
+        {
+            let mut state = lock(&self.state);
+
+            if state.closed {
+                anyhow::bail!("agent conversation is closed");
+            }
+
+            state.queue.push_back(entry);
+
+            if !state.active {
+                state.status = AgentStatus::Running { turn: 0 };
+            }
+        }
+
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    fn status(&self) -> AgentStatus {
+        lock(&self.state).status.clone()
+    }
+
+    fn activity(&self) -> Activity {
+        lock(&self.state).activity.clone()
+    }
+
+    fn is_finished(&self) -> bool {
+        self.status().is_finished()
+    }
+
+    fn cancel(&self) {
+        {
+            let mut state = lock(&self.state);
+            let had_queued = !state.queue.is_empty();
+            state.queue.clear();
+
+            if state.active {
+                state.cancel.cancel();
+                return;
+            }
+
+            if !had_queued {
+                return;
+            }
+
+            state.status = AgentStatus::Cancelled;
+            let _ = self.events.send(AgentEvent::Cancelled);
+        }
+
+        self.changed.notify_waiters();
+    }
+
+    fn close(&self) {
+        self.cancel();
+        lock(&self.state).closed = true;
+        self.wake.notify_one();
+    }
+
+    async fn wait(&self) -> anyhow::Result<String> {
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+
+            match self.status() {
+                AgentStatus::Running { .. } => changed.await,
+                AgentStatus::Completed { result } => return Ok(result),
+                AgentStatus::Failed { error } => anyhow::bail!("{error}"),
+                AgentStatus::Cancelled => anyhow::bail!("agent cancelled"),
+            }
+        }
+    }
+}
+
 /// Shared handle to steer, inspect or cancel a retained sub-agent conversation.
 #[derive(Clone)]
 pub struct SessionControl {
-    manager: Arc<AgentManager>,
-    handle: Arc<AgentHandle>,
+    shared: Arc<SharedSession>,
 }
 
 impl SessionControl {
     /// Queues `message` as a user follow-up in the sub-agent's conversation, steering a
     /// running response after its current step or resuming an idle conversation with its history.
     pub fn follow_up(&self, message: String) -> anyhow::Result<()> {
-        self.manager
-            .follow_up(self.handle.id, ConversationEntry::user(message))
+        self.shared.send(ConversationEntry::user(message))
     }
 
     pub fn status(&self) -> AgentStatus {
-        self.handle.status()
+        self.shared.status()
     }
 
     pub fn activity(&self) -> Activity {
-        self.handle.activity()
+        self.shared.activity()
     }
 
     pub fn is_finished(&self) -> bool {
-        self.handle.is_finished()
+        self.shared.is_finished()
     }
 
     pub fn cancel(&self) {
-        self.handle.cancel();
+        self.shared.cancel();
     }
 }
 
-/// A running sub-agent's conversation; its manager owns the agent loop.
+/// A running sub-agent's conversation; its background task owns the agent loop.
 pub struct Session<D = ()> {
-    /// Held so the agent loop lives as long as the session.
-    manager: Arc<AgentManager>,
-    handle: Arc<AgentHandle>,
+    shared: Arc<SharedSession>,
     events: mpsc::UnboundedReceiver<AgentEvent>,
     slot: Slot<D>,
     names: Vec<&'static str>,
@@ -93,7 +234,7 @@ pub struct Session<D = ()> {
 /// Stops the agent when the run ends, or its caller is cancelled mid-run.
 impl<D> Drop for Session<D> {
     fn drop(&mut self) {
-        self.handle.cancel();
+        self.shared.close();
     }
 }
 
@@ -101,8 +242,7 @@ impl<D> Session<D> {
     /// Handle to steer, inspect or stop this sub-agent while [`Self::follow`] runs.
     pub fn control(&self) -> SessionControl {
         SessionControl {
-            manager: self.manager.clone(),
-            handle: self.handle.clone(),
+            shared: self.shared.clone(),
         }
     }
 
@@ -113,14 +253,13 @@ impl<D> Session<D> {
         D: Send + 'static,
     {
         let Session {
-            handle,
+            shared,
             events,
             slot,
             names,
             kind,
             user,
             server_stop,
-            ..
         } = self;
         let mut decided = None;
         let mut used: u64 = 0;
@@ -132,13 +271,9 @@ impl<D> Session<D> {
                 _ = server_stop.cancelled() => break Err(Failure::Cancelled),
                 _ = watch.cancel.cancelled() => break Err(Failure::Cancelled),
                 event = events.recv() => {
-                    let Some(AgentEvent::SpawnedEvent { event, .. }) = event else { continue };
+                    let Some(event) = event else { continue };
 
-                    if let Some(sink) = &watch.events {
-                        let _ = sink.send((*event).clone());
-                    }
-
-                    match *event {
+                    match &event {
                         AgentEvent::Usage(usage) => {
                             // Summed per report; a provider that reports more
                             // than once per call only makes the guard stricter.
@@ -147,6 +282,9 @@ impl<D> Session<D> {
                             if let Some(budget) = kind.max_tokens
                                 && used > budget
                             {
+                                if let Some(sink) = &watch.events {
+                                    let _ = sink.send(event);
+                                }
                                 break Err(Failure::OverBudget { used, budget });
                             }
                         }
@@ -154,19 +292,26 @@ impl<D> Session<D> {
                             if names.contains(&name.as_str())
                                 && let Some(decision) = decision::take(slot)
                             {
+                                if let Some(sink) = &watch.events {
+                                    let _ = sink.send(event);
+                                }
                                 // Done: no model call after the decision.
                                 decided = Some(decision);
-                                handle.cancel();
+                                shared.cancel();
                                 continue;
                             }
                         }
                         _ => {}
                     }
+
+                    if let Some(sink) = &watch.events {
+                        let _ = sink.send(event);
+                    }
                 }
-                done = handle.wait() => break match done {
+                done = shared.wait() => break match done {
                     Ok(reply) => Ok(Some(reply)),
                     Err(_) if decided.is_some() => Ok(None),
-                    Err(_) => match handle.status() {
+                    Err(_) => match shared.status() {
                         AgentStatus::Failed { error } => Err(Failure::Failed(error)),
                         _ => Err(Failure::Cancelled),
                     },
@@ -175,15 +320,13 @@ impl<D> Session<D> {
         };
 
         while let Ok(event) = events.try_recv() {
-            if let AgentEvent::SpawnedEvent { event, .. } = event
-                && let Some(sink) = &watch.events
-            {
-                let _ = sink.send(*event);
+            if let Some(sink) = &watch.events {
+                let _ = sink.send(event);
             }
         }
 
         if ended.is_err() {
-            handle.cancel();
+            shared.cancel();
         }
         // A decision stands even when the run went on past it.
         match (decided.or_else(|| decision::take(slot)), ended) {
@@ -195,6 +338,211 @@ impl<D> Session<D> {
                 Err(failure)
             }
         }
+    }
+}
+
+async fn next_message(shared: &SharedSession) -> Option<(ConversationEntry, CancellationToken)> {
+    loop {
+        let notified = shared.wake.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+
+        {
+            let mut state = lock(&shared.state);
+
+            if let Some(entry) = state.queue.pop_front() {
+                state.active = true;
+                state.activity = new_activity();
+                return Some((entry, state.cancel.clone()));
+            }
+
+            if state.closed {
+                return None;
+            }
+        }
+
+        notified.await;
+    }
+}
+
+fn emit(
+    shared: &SharedSession,
+    turn_count: &mut usize,
+    outcome: &mut AgentStatus,
+    event: AgentEvent,
+) {
+    let mut next_status = None;
+
+    match &event {
+        AgentEvent::ToolResult { .. } => {
+            *turn_count += 1;
+            next_status = Some(AgentStatus::Running { turn: *turn_count });
+        }
+        AgentEvent::Done(text) => {
+            *outcome = AgentStatus::Completed {
+                result: text.clone(),
+            };
+        }
+        AgentEvent::Error(error) => {
+            *outcome = AgentStatus::Failed {
+                error: error.clone(),
+            };
+        }
+        _ => {}
+    }
+
+    {
+        let mut state = lock(&shared.state);
+        note_activity(&mut state.activity, &event);
+
+        if let Some(status) = next_status {
+            state.status = status;
+        }
+    }
+
+    if !matches!(event, AgentEvent::ToolMedia { .. }) {
+        let _ = shared.events.send(event);
+    }
+}
+
+async fn run_response(
+    shared: &SharedSession,
+    agent: &mut Agent,
+    conversation: &mut Conversation,
+    cancel: CancellationToken,
+) -> AgentStatus {
+    let run_cancel = cancel.child_token();
+    let _guard = run_cancel.clone().drop_guard();
+    let mut outcome = AgentStatus::Completed {
+        result: String::new(),
+    };
+    let mut turn_count = 0;
+    let mut run = AgentRun::new(conversation, AgentInput::Resume, None);
+
+    loop {
+        let boundary = {
+            let mut step = run.advance(agent, conversation, &run_cancel);
+
+            while let Some(event) = step.next().await {
+                emit(shared, &mut turn_count, &mut outcome, event);
+            }
+
+            step.take_result()
+                .unwrap_or_else(|| Err(anyhow!("Agent step ended without a result")))
+        };
+
+        match boundary {
+            Ok(RunBoundary::BeforeModel) => {
+                tool_attachments::prune_tool_images(conversation);
+            }
+            Ok(RunBoundary::Checkpoint(_) | RunBoundary::Settling) => {}
+            Ok(RunBoundary::Tools(calls)) => {
+                let mut interrupted = false;
+
+                for batch in agent.tool_batches(&calls) {
+                    let completed = {
+                        let mut execution = agent.execute_tool_batch(&batch, &run_cancel);
+
+                        while let Some(event) = execution.next().await {
+                            emit(shared, &mut turn_count, &mut outcome, event);
+                        }
+
+                        execution.take_result().unwrap_or_default()
+                    };
+
+                    for done in completed {
+                        interrupted |= done.result.is_interrupt();
+
+                        for event in done.finish(conversation) {
+                            emit(shared, &mut turn_count, &mut outcome, event);
+                        }
+                    }
+
+                    tool_attachments::prune_tool_images(conversation);
+
+                    if interrupted || run_cancel.is_cancelled() {
+                        break;
+                    }
+                }
+
+                if interrupted && !run_cancel.is_cancelled() {
+                    run.finish(conversation);
+                    let content = conversation
+                        .last_assistant_content()
+                        .unwrap_or_default()
+                        .to_owned();
+                    emit(
+                        shared,
+                        &mut turn_count,
+                        &mut outcome,
+                        AgentEvent::Done(content),
+                    );
+                    break;
+                }
+            }
+            Ok(RunBoundary::Done(content)) => {
+                emit(
+                    shared,
+                    &mut turn_count,
+                    &mut outcome,
+                    AgentEvent::Done(content),
+                );
+                break;
+            }
+            Err(error) => {
+                if run_cancel.is_cancelled() {
+                    conversation.add(ConversationEntry::system_message(INTERRUPTED_TURN));
+                }
+
+                run.finish(conversation);
+                emit(
+                    shared,
+                    &mut turn_count,
+                    &mut outcome,
+                    AgentEvent::Error(error.to_string()),
+                );
+                break;
+            }
+        }
+    }
+
+    tool_attachments::prune_tool_images(conversation);
+    outcome
+}
+
+async fn drive_subagent(
+    shared: Arc<SharedSession>,
+    mut agent: Agent,
+    mut conversation: Conversation,
+) {
+    while let Some((entry, cancel)) = next_message(&shared).await {
+        conversation.add(entry);
+        tool_attachments::prune_tool_images(&mut conversation);
+        let mut outcome =
+            run_response(&shared, &mut agent, &mut conversation, cancel.clone()).await;
+
+        {
+            let mut state = lock(&shared.state);
+            state.active = false;
+            let cancelled = cancel.is_cancelled();
+
+            if cancelled {
+                outcome = AgentStatus::Cancelled;
+            }
+
+            state.cancel = CancellationToken::new();
+            state.status = if state.queue.is_empty() {
+                outcome
+            } else {
+                AgentStatus::Running { turn: 0 }
+            };
+
+            if cancelled {
+                let _ = shared.events.send(AgentEvent::Cancelled);
+            }
+        }
+
+        shared.changed.notify_waiters();
     }
 }
 
@@ -269,21 +617,36 @@ impl Subagents {
             None => task,
         };
         let (events, received) = mpsc::unbounded_channel();
-        let manager = Arc::new(AgentManager::new(1, 1).with_event_sender(events));
         // The agent runs in a task of its own, so its calls take the caller's work here.
         let provider = Arc::new(ForJob::new(self.provider.clone(), current_work(), user));
-        let builder = SpawnBuilder::new(task, provider)
-            .system_prompt(kind.instructions)
+        let agent = Agent::builder(provider)
+            .tools(registry)
             .llm(llm)
-            .tools(registry);
-        let spawned = manager.spawn(builder).await;
-        let handle = match spawned.and_then(|id| manager.conversation(id)) {
-            Ok(handle) => handle,
-            Err(error) => return Err(Failure::Failed(format!("{error:#}"))),
-        };
+            .build()
+            .await;
+        let conversation = Conversation::with_system(kind.instructions);
+        let shared = SharedSession::new(ConversationEntry::user(task), events);
+        let runner = shared.clone();
+        tokio::spawn(async move {
+            if std::panic::AssertUnwindSafe(drive_subagent(runner.clone(), agent, conversation))
+                .catch_unwind()
+                .await
+                .is_err()
+            {
+                {
+                    let mut state = lock(&runner.state);
+                    state.active = false;
+                    state.closed = true;
+                    state.queue.clear();
+                    state.status = AgentStatus::Failed {
+                        error: "agent task panicked".into(),
+                    };
+                }
+                runner.changed.notify_waiters();
+            }
+        });
         Ok(Session {
-            manager,
-            handle,
+            shared,
             events: received,
             slot,
             names,

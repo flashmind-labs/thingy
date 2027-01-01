@@ -3,7 +3,7 @@
 //! kept with the chat, so the model can send it on with `send_file`.
 
 use crate::account::user::User;
-use crate::agent::images::{Crop, Describer, PICTURE_SIDE, View, view};
+use crate::agent::images::{Crop, Describer, PICTURE_SIDE, View, run_image_work, view};
 use crate::tools::{
     args::text,
     cards::image::image_mime,
@@ -180,7 +180,7 @@ impl ReadFileTool {
     ) -> anyhow::Result<ToolResult> {
         let id = ctx.tool_call_id;
         let name = loaded.name.clone();
-        let (loaded, seen) = tokio::task::spawn_blocking(move || {
+        let (loaded, seen) = run_image_work(move || {
             let seen = view(&loaded.data, crop);
             (loaded, seen)
         })

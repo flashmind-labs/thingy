@@ -24,7 +24,12 @@ use image::{
 };
 use imagesize::ImageType;
 use serde::Deserialize;
-use std::{borrow::Cow, io::Cursor, sync::Arc};
+use std::{
+    borrow::Cow,
+    io::Cursor,
+    sync::{Arc, LazyLock},
+};
+use tokio::sync::Semaphore;
 
 /// Most images one message may carry.
 pub const MAX_IMAGES: usize = 8;
@@ -43,6 +48,30 @@ const SMALLER_SIDES: [u32; 7] = [1600, 1280, 1024, 800, 640, 480, 320];
 const JPEG_DATA_URI_PREFIX_BYTES: usize = "data:image/jpeg;base64,".len();
 /// Enough for a 32 Mi-pixel 16-bit RGBA decode buffer (`32 Mi * 8` bytes).
 const MAX_DECODE_ALLOC_BYTES: u64 = 256 * 1024 * 1024;
+/// Maximum concurrent full-resolution image decode, resize or composite tasks on the server.
+const MAX_CONCURRENT_IMAGE_WORK: usize = 4;
+
+static IMAGE_WORK_SEMAPHORE: LazyLock<Semaphore> =
+    LazyLock::new(|| Semaphore::new(MAX_CONCURRENT_IMAGE_WORK));
+
+/// Runs blocking image decode, preview or composite work under [`IMAGE_WORK_SEMAPHORE`] so
+/// parallel tool calls and sub-agents cannot spike RSS with unbounded full-resolution buffers.
+pub(crate) async fn run_image_work<F, R>(work: F) -> std::result::Result<R, tokio::task::JoinError>
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
+    // `IMAGE_WORK_SEMAPHORE` is private and `close()` is never called on it.
+    let permit = IMAGE_WORK_SEMAPHORE
+        .acquire()
+        .await
+        .expect("IMAGE_WORK_SEMAPHORE is never closed");
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    })
+    .await
+}
 
 const SYSTEM: &str = "You describe images for an assistant that cannot see them. \
 First copy out any text in the image exactly, keeping numbers, names, prices and dates. \
@@ -217,11 +246,7 @@ pub(crate) async fn previews(uris: &[String]) -> Vec<ContentPart> {
 
     let owned = uris.to_vec();
 
-    match tokio::task::spawn_blocking(move || {
-        owned.iter().filter_map(|uri| preview_part(uri)).collect()
-    })
-    .await
-    {
+    match run_image_work(move || owned.iter().filter_map(|uri| preview_part(uri)).collect()).await {
         Ok(parts) => parts,
         Err(error) => {
             log::warn!("building image previews failed: {error}");
@@ -320,7 +345,7 @@ pub(crate) async fn convert_photos(images: &mut Vec<String>, files: &mut Vec<Upl
 
         let data = file.data.clone();
 
-        match tokio::task::spawn_blocking(move || photo_uri(&data)).await {
+        match run_image_work(move || photo_uri(&data)).await {
             Ok(Ok(uri)) if used.saturating_add(uri.len()) <= MAX_IMAGES_URI_BYTES => {
                 used = used.saturating_add(uri.len());
                 images.push(uri);

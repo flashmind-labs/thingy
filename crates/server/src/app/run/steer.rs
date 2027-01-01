@@ -10,7 +10,7 @@ use super::{
     mentions,
 };
 use crate::{
-    agent::live::LiveRun,
+    agent::{live::LiveRun, tool_attachments},
     protocol::{Mention, Upload},
 };
 use anyhow::anyhow;
@@ -216,6 +216,7 @@ pub(super) fn run_with_agents<'a>(
 
             match boundary {
                 Ok(RunBoundary::BeforeModel) => {
+                    tool_attachments::prune_tool_images(conversation);
                     let delivered = agents.is_some_and(|agents| agents.deliver(conversation));
                     if delivered {
                         yield Pass::AgentsFinished;
@@ -294,6 +295,7 @@ pub(super) fn run_with_agents<'a>(
                                 yield Pass::Agent(event);
                             }
                         }
+                        tool_attachments::prune_tool_images(conversation);
                         // A batch's results are kept while the next one runs.
                         yield Pass::Checkpoint(Snapshot::of(conversation, since, compacted));
 

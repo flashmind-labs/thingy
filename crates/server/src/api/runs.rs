@@ -3,7 +3,8 @@
 use super::{Reply, owned_run};
 use crate::{
     agent::images::{
-        MAX_IMAGE_BYTES, MAX_IMAGES, MAX_IMAGES_URI_BYTES, convert_photos, validate_image_uris,
+        MAX_IMAGE_BYTES, MAX_IMAGES, MAX_IMAGES_URI_BYTES, convert_photos, run_image_work,
+        validate_image_uris,
     },
     agent::live::{LiveRun, SteerMessage, SteerRef, Subscription},
     api::router::{Cx, Sink},
@@ -248,7 +249,7 @@ async fn check_images(images: &[String]) -> Reply<()> {
     }
 
     let owned = images.to_vec();
-    tokio::task::spawn_blocking(move || validate_image_uris(&owned))
+    run_image_work(move || validate_image_uris(&owned))
         .await
         .map_err(|error| {
             log::warn!("checking attached images failed: {error}");

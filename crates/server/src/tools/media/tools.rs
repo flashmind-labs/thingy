@@ -15,6 +15,7 @@ use super::{
 };
 use crate::{
     account::user::User,
+    agent::images::run_image_work,
     apps::permissions::{ApprovalPayload, Approved, shown_text},
     protocol::{Approval, ApprovalField, FileRef, ImageEditFailure},
     tools::files::{self, Loaded},
@@ -572,18 +573,14 @@ impl Tool for ImageTool {
             } else {
                 args.prompt
             };
-            match tokio::task::spawn_blocking(move || {
-                Crop::prepare(images, args.edit_boxes, &model)
-            })
-            .await?
-            {
+            match run_image_work(move || Crop::prepare(images, args.edit_boxes, &model)).await? {
                 Ok((images, crop)) => (images, req_prompt, None, PostComposite::Crop(crop)),
                 Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
             }
         } else if let Some(padding) = args.expand_padding {
             let prompt_in = args.prompt;
             let spec_cl = spec.clone();
-            match tokio::task::spawn_blocking(move || {
+            match run_image_work(move || {
                 ExpandedCanvas::prepare(images, padding, &prompt_in, &spec_cl, requires_png)
             })
             .await?
@@ -602,7 +599,7 @@ impl Tool for ImageTool {
             let polygons = args.edit_polygons;
             let prompt_in = args.prompt;
             let spec_cl = spec.clone();
-            match tokio::task::spawn_blocking(move || {
+            match run_image_work(move || {
                 let locked = LockedBoxes::prepare(&base_url, boxes, polygons)?;
                 let adapted =
                     crop::adapt_input_references(images, &prompt_in, &spec_cl, requires_png)?;
@@ -621,7 +618,7 @@ impl Tool for ImageTool {
         } else if !images.is_empty() {
             let prompt_in = args.prompt;
             let spec_cl = spec.clone();
-            match tokio::task::spawn_blocking(move || {
+            match run_image_work(move || {
                 crop::adapt_input_references(images, &prompt_in, &spec_cl, requires_png)
             })
             .await?
@@ -688,8 +685,7 @@ impl Tool for ImageTool {
                 let dims = crop::dimensions(&made.data);
                 made.cost = self.media.services.estimate_image_cost(&picked, dims).await;
             }
-            let made =
-                tokio::task::spawn_blocking(move || post.apply(made, requested_format)).await??;
+            let made = run_image_work(move || post.apply(made, requested_format)).await??;
             let mut output = self.media.keep(made, &name, &picked).await?;
             output["prompt"] = json!(saved_prompt);
 
@@ -877,7 +873,7 @@ impl Tool for ImageEditTool {
                 "output_format": {
                     "type": "string",
                     "enum": ["png", "jpeg", "webp"],
-                    "description": "Output image format; defaults to the base picture's format"
+                    "description": "Output image format; defaults to the base picture's format. Leave unset for JPEG/WebP photos so local edits preserve compact JPEG/WebP encoding instead of huge PNGs; only set \"png\" when transparency is needed."
                 },
                 "name": {
                     "type": "string",
@@ -1079,7 +1075,7 @@ impl Tool for ImageEditTool {
             };
             let boxes = args.edit_boxes;
             let polygons = args.edit_polygons;
-            match tokio::task::spawn_blocking(move || {
+            match run_image_work(move || {
                 let mut pair = vec![base_url.clone()];
                 if let Some(guide) = manual_guide_url {
                     pair.push(guide);
@@ -1105,7 +1101,7 @@ impl Tool for ImageEditTool {
         } else if let Some(padding) = args.expand_padding {
             let prompt_in = saved_prompt.clone();
             let spec_cl = spec.clone();
-            match tokio::task::spawn_blocking(move || {
+            match run_image_work(move || {
                 let mut refs = vec![base_url];
                 if let Some(url) = reference_url {
                     refs.push(url);
@@ -1137,7 +1133,7 @@ impl Tool for ImageEditTool {
                 saved_prompt.clone()
             };
             let spec_cl = spec.clone();
-            match tokio::task::spawn_blocking(move || {
+            match run_image_work(move || {
                 let mut refs = vec![base_url.clone()];
                 if let Some(guide) = manual_guide_url {
                     refs.push(guide);
@@ -1167,7 +1163,7 @@ impl Tool for ImageEditTool {
         } else {
             let prompt_in = saved_prompt.clone();
             let spec_cl = spec.clone();
-            match tokio::task::spawn_blocking(move || {
+            match run_image_work(move || {
                 let mut refs = vec![base_url];
                 if let Some(guide) = manual_guide_url {
                     refs.push(guide);
@@ -1217,8 +1213,7 @@ impl Tool for ImageEditTool {
                 let dims = crop::dimensions(&made.data);
                 made.cost = self.media.services.estimate_image_cost(&picked, dims).await;
             }
-            let made =
-                tokio::task::spawn_blocking(move || post.apply(made, requested_format)).await??;
+            let made = run_image_work(move || post.apply(made, requested_format)).await??;
             let mut output = self.media.keep(made, &name, &picked).await?;
             output["prompt"] = json!(saved_prompt);
             output["sources"] = json!(sources);
@@ -1469,7 +1464,7 @@ pub(crate) async fn run_direct_edit(
             prompt.clone()
         };
         let boxes = req.edit_boxes;
-        match tokio::task::spawn_blocking(move || {
+        match run_image_work(move || {
             let (mut crops, crop) = Crop::prepare(images, boxes, &model)?;
             if let Some(url) = reference_url {
                 let can_add = max_imgs.is_none_or(|limit| crops.len() < limit as usize);
@@ -1488,7 +1483,7 @@ pub(crate) async fn run_direct_edit(
     } else if let Some(padding) = req.expand_padding {
         let prompt_in = prompt.clone();
         let spec_cl = spec.clone();
-        match tokio::task::spawn_blocking(move || {
+        match run_image_work(move || {
             let mut refs = images;
             if let Some(url) = reference_url {
                 refs.push(url);
@@ -1512,7 +1507,7 @@ pub(crate) async fn run_direct_edit(
         let polygons = req.edit_polygons;
         let prompt_in = prompt.clone();
         let spec_cl = spec.clone();
-        match tokio::task::spawn_blocking(move || {
+        match run_image_work(move || {
             let locked = LockedBoxes::prepare(&base_url, boxes, polygons)?;
             let mut refs = images;
             if let Some(url) = reference_url {
@@ -1535,7 +1530,7 @@ pub(crate) async fn run_direct_edit(
     } else {
         let prompt_in = prompt.clone();
         let spec_cl = spec.clone();
-        match tokio::task::spawn_blocking(move || {
+        match run_image_work(move || {
             let mut refs = images;
             if let Some(url) = reference_url {
                 refs.push(url);
@@ -1584,7 +1579,7 @@ pub(crate) async fn run_direct_edit(
         let input_tokens = made.input_tokens;
         let output_tokens = made.output_tokens;
         let total_tokens = made.total_tokens;
-        let made = tokio::task::spawn_blocking(move || post.apply(made, None)).await??;
+        let made = run_image_work(move || post.apply(made, None)).await??;
         let (file, mut output) = media.keep_with_ref(made, &name, &picked).await?;
         output["prompt"] = json!(prompt);
         output["sources"] = json!([lineage_source]);

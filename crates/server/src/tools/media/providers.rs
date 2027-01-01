@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use crate::agent::images::run_image_work;
 use anyhow::{Context, Result, bail, ensure};
 use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -86,7 +87,7 @@ impl GoogleMediaProvider {
                 && let Some(base_url) = base_image
             {
                 let base = load_picture_bytes(&client, &base_url).await?;
-                let (stitched, stitched_mime) = tokio::task::spawn_blocking(move || {
+                let (stitched, stitched_mime) = run_image_work(move || {
                     stitch_edit_boxes(&base.1, &data, &edit_boxes, output_format)
                 })
                 .await
@@ -649,7 +650,7 @@ impl LlmProvider for OpenAiMediaProvider {
                 {
                     let base = load_picture_bytes(&client, base_url).await?;
                     let boxes = edit_boxes.clone();
-                    let (stitched, stitched_mime) = tokio::task::spawn_blocking(move || {
+                    let (stitched, stitched_mime) = run_image_work(move || {
                         stitch_edit_boxes(&base.1, &data, &boxes, output_format)
                     })
                     .await

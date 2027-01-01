@@ -3,6 +3,7 @@
 
 use crate::{
     account::user::User,
+    agent::images::run_image_work,
     tools::files::{self, Loaded, MAX_FILE},
 };
 use async_trait::async_trait;
@@ -288,7 +289,7 @@ async fn fit(part: ContentPart, data: &[u8]) -> (Option<ContentPart>, Option<Str
     match part {
         ContentPart::Image { .. } => {
             let data = data.to_vec();
-            match tokio::task::spawn_blocking(move || shrink(&data)).await {
+            match run_image_work(move || shrink(&data)).await {
                 Ok(Some(smaller)) => {
                     let note = format!(
                         "You see a smaller copy, {}x{} JPEG; the kept file is the full picture.",
