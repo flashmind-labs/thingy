@@ -1,7 +1,7 @@
 //! `image_gen`, `video_gen` and `media_models`.
 
 use super::{
-    crop::{self, Crop, LockedBoxes},
+    crop::{self, Crop, ExpandPadding, ExpandedCanvas, LockedBoxes},
     input::{self, LoadedPicture, Picture, SentPictures},
     job::{Made, first_file, first_file_with},
     providers::normalize_usd,
@@ -289,6 +289,8 @@ struct ImageArgs {
     edit_boxes: Vec<EditBox>,
     #[serde(default)]
     crop_edit: bool,
+    #[serde(default)]
+    expand_padding: Option<ExpandPadding>,
     mask: Option<Picture>,
     markup: Option<Picture>,
     aspect_ratio: Option<String>,
@@ -382,6 +384,18 @@ impl Tool for ImageTool {
                         "additionalProperties": false
                     }
                 },
+                "expand_padding": {
+                    "type": "object",
+                    "description": "Normalized 0..2000 expansion margins (in thousandths of image 1's width and height) to outpaint around image 1 while keeping image 1's interior pixels locked. Do not combine with crop_edit.",
+                    "properties": {
+                        "top": { "type": "integer", "minimum": 0, "maximum": crop::MAX_EXPAND_PADDING },
+                        "right": { "type": "integer", "minimum": 0, "maximum": crop::MAX_EXPAND_PADDING },
+                        "bottom": { "type": "integer", "minimum": 0, "maximum": crop::MAX_EXPAND_PADDING },
+                        "left": { "type": "integer", "minimum": 0, "maximum": crop::MAX_EXPAND_PADDING }
+                    },
+                    "required": ["top", "right", "bottom", "left"],
+                    "additionalProperties": false
+                },
                 "mask": input::schema("Optional PNG mask for a model that supports masks. Use without markup."),
                 "markup": input::schema("Optional transparent PNG overlay matching image 1 for markup-capable editors. Never pass a full marked guide copy here. Use without mask."),
                 "model": { "type": "string", "description": "As service:model (for example fal:alibaba/qwen-image-3.5/edit or venice:qwen-image-3-5-edit). Leave out for the default; pass it whenever the user specifies a model" },
@@ -411,6 +425,19 @@ impl Tool for ImageTool {
             Ok(args) => args,
             Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
         };
+
+        if let Some(padding) = args.expand_padding {
+            if let Err(reason) = crop::validate_expand_padding(padding, args.crop_edit) {
+                return Ok(ToolResult::failure(id, reason));
+            }
+
+            if args.images.is_empty() {
+                return Ok(ToolResult::failure(
+                    id,
+                    "expand_padding requires a base picture in `images`.",
+                ));
+            }
+        }
 
         if args.crop_edit
             && let Err(reason) = args.validate_crop()
@@ -482,9 +509,10 @@ impl Tool for ImageTool {
         } else {
             (overlay, None)
         };
-        let locked_pixels = !args.edit_boxes.is_empty();
+        let locked_pixels = !args.edit_boxes.is_empty() || args.expand_padding.is_some();
         let saved_crop = args.crop_edit;
         let saved_boxes = args.edit_boxes.clone();
+        let saved_expand = args.expand_padding;
         let saved_size = args.size.clone();
         let requested_format = args.output_format;
         let sources: Vec<Picture> = loaded.iter().map(|pic| pic.source.clone()).collect();
@@ -530,6 +558,22 @@ impl Tool for ImageTool {
             .await?
             {
                 Ok((images, crop)) => (images, req_prompt, None, PostComposite::Crop(crop)),
+                Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
+            }
+        } else if let Some(padding) = args.expand_padding {
+            let prompt_in = args.prompt;
+            let spec_cl = spec.clone();
+            match tokio::task::spawn_blocking(move || {
+                ExpandedCanvas::prepare(images, padding, &prompt_in, &spec_cl, requires_png)
+            })
+            .await?
+            {
+                Ok((adapted, expanded)) => (
+                    adapted.images,
+                    adapted.prompt,
+                    adapted.aspect_ratio,
+                    PostComposite::Expanded(expanded, adapted.pad),
+                ),
                 Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
             }
         } else if !args.edit_boxes.is_empty() {
@@ -634,7 +678,13 @@ impl Tool for ImageTool {
 
             if locked_pixels {
                 output["locked_pixels"] = json!(true);
-                output["edit_boxes"] = json!(saved_boxes);
+                if !saved_boxes.is_empty() {
+                    output["edit_boxes"] = json!(saved_boxes);
+                }
+            }
+
+            if let Some(expand_padding) = saved_expand {
+                output["expand_padding"] = json!(expand_padding);
             }
 
             if saved_crop {
@@ -656,6 +706,7 @@ impl Tool for ImageTool {
 
 enum PostComposite {
     Crop(Crop),
+    Expanded(ExpandedCanvas, Option<crop::AdaptedPad>),
     Locked(LockedBoxes, Option<crop::AdaptedPad>),
     Normalize(crop::BaseEncoding, Option<crop::AdaptedPad>),
 }
@@ -664,6 +715,13 @@ impl PostComposite {
     fn apply(self, made: Made, requested: Option<ImageOutputFormat>) -> Result<Made> {
         match self {
             Self::Crop(crop) => crop.composite(made, requested),
+            Self::Expanded(expanded, pad) => {
+                let made = match pad {
+                    Some(pad) => pad.unpad(made)?,
+                    None => made,
+                };
+                expanded.composite(made, requested)
+            }
             Self::Locked(locked, pad) => {
                 let made = match pad {
                     Some(pad) => pad.unpad(made)?,
@@ -694,6 +752,7 @@ pub(crate) struct DirectImageEdit {
     pub(crate) size: Option<String>,
     pub(crate) edit_boxes: Vec<EditBox>,
     pub(crate) crop_edit: bool,
+    pub(crate) expand_padding: Option<ExpandPadding>,
     pub(crate) name: Option<String>,
 }
 
@@ -722,6 +781,10 @@ pub(crate) async fn run_direct_edit(
     let prompt = req.prompt.trim().to_owned();
     if prompt.is_empty() {
         return Err("The edit prompt is empty.".into());
+    }
+
+    if let Some(padding) = req.expand_padding {
+        crop::validate_expand_padding(padding, req.crop_edit)?;
     }
 
     if !req.edit_boxes.is_empty() {
@@ -783,9 +846,10 @@ pub(crate) async fn run_direct_edit(
         Some(pic) => Some(media.load(pic).await?),
         None => None,
     };
-    let locked_pixels = !req.edit_boxes.is_empty();
+    let locked_pixels = !req.edit_boxes.is_empty() || req.expand_padding.is_some();
     let saved_crop = req.crop_edit;
     let saved_boxes = req.edit_boxes.clone();
+    let saved_expand = req.expand_padding;
     let saved_size = req.size.clone();
     let images: Vec<String> = loaded.into_iter().map(|pic| pic.url).collect();
     let base_encoding = images
@@ -810,6 +874,12 @@ pub(crate) async fn run_direct_edit(
     }
     if !req.edit_boxes.is_empty() {
         tool_arguments["edit_boxes"] = json!(req.edit_boxes);
+    }
+    if locked_pixels {
+        tool_arguments["locked_pixels"] = json!(true);
+    }
+    if let Some(expand_padding) = &req.expand_padding {
+        tool_arguments["expand_padding"] = json!(expand_padding);
     }
 
     let requires_png = picked.service == super::services::Service::OpenAi
@@ -845,6 +915,27 @@ pub(crate) async fn run_direct_edit(
         .map_err(|error| format!("crop preparation failed: {error}"))?
         {
             Ok((images, crop)) => (images, req_prompt, None, PostComposite::Crop(crop)),
+            Err(error) => return Err(format!("{error:#}")),
+        }
+    } else if let Some(padding) = req.expand_padding {
+        let prompt_in = prompt.clone();
+        let spec_cl = spec.clone();
+        match tokio::task::spawn_blocking(move || {
+            let mut refs = images;
+            if let Some(url) = reference_url {
+                refs.push(url);
+            }
+            ExpandedCanvas::prepare(refs, padding, &prompt_in, &spec_cl, requires_png)
+        })
+        .await
+        .map_err(|error| format!("expand canvas preparation failed: {error}"))?
+        {
+            Ok((adapted, expanded)) => (
+                adapted.images,
+                adapted.prompt,
+                adapted.aspect_ratio,
+                PostComposite::Expanded(expanded, adapted.pad),
+            ),
             Err(error) => return Err(format!("{error:#}")),
         }
     } else if !req.edit_boxes.is_empty() {
@@ -930,7 +1021,12 @@ pub(crate) async fn run_direct_edit(
         output["sources"] = json!([lineage_source]);
         if locked_pixels {
             output["locked_pixels"] = json!(true);
-            output["edit_boxes"] = json!(saved_boxes);
+            if !saved_boxes.is_empty() {
+                output["edit_boxes"] = json!(saved_boxes);
+            }
+        }
+        if let Some(expand_padding) = saved_expand {
+            output["expand_padding"] = json!(expand_padding);
         }
         if saved_crop {
             output["crop_edit"] = json!(true);

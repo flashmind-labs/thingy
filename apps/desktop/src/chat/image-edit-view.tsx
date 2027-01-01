@@ -22,16 +22,16 @@ import { touch } from "./chats.ts";
 import { chatAsk } from "./chat-shell.tsx";
 import { openSession, refreshSession } from "./history.ts";
 import {
-  EDIT_RESOLUTIONS, type EditResolution, EMPTY_HIGHLIGHTS, HIGHLIGHT_SIZES,
+  DEFAULT_EXPAND_PROMPT, EDIT_RESOLUTIONS, type EditResolution, EMPTY_HIGHLIGHTS, HIGHLIGHT_SIZES,
   MAX_EDIT_BOXES, REGION_COLORS, RESIZE_DIRS,
   addColorRegion, addHighlightMark, analyzeIterations, availableEditModels,
   brushOutline, canRetryIteration, clampHistoryToCropLimit, clampMovedUnitPosition,
   clampNewUnitBox, clampResizedUnitBox, clampUnit, clearHighlights,
   clearImageStudioPendingRetry, closeImageStudio, collectEditBoxes,
-  computeModelCanvasConstraint, computeModelInputFrame, createClampedPointRegion,
+  computeExpandPaddingForPreset, computeModelCanvasConstraint, computeModelInputFrame, createClampedPointRegion,
   cycleRegionColor, distinctBrushColors, expandImageStudio,
   findIterationByKey, findIterationForPic, formatImageUsage, guideAttachmentPlace,
-  hasAnyAnnotations, imageContainBox, imageStudio, minimizeImageStudio,
+  hasAnyAnnotations, hasExpandPadding, imageContainBox, imageStudio, minimizeImageStudio,
   nextRegionColor, openImageStudio, parseGeneratedMeta,
   prepareDirectImageEdit, prepareIterationRetry, promoteImageStudioToFile,
   rebindImageStudioChatSession, recordHighlightSnapshot, redoHighlight,
@@ -40,12 +40,13 @@ import {
   summarizeEditPrompt, swapImageStudioCompanion, trimMarksWithEraser,
   undoHighlight, updateBrushNote, updateColorRegion, userPictureKey,
   type ChatPictureEntry, type ColorRegion, type EditImageReplyInfo, type EditMarkTool,
-  type EditScope, type HighlightHistory, type HighlightMark, type HighlightPoint,
+  type EditScope, type ExpandPadding1000, type HighlightHistory, type HighlightMark, type HighlightPoint,
   type HighlightSnapshot, type ImageEditFailureInfo,
   type ImageIteration, type ImageStudioSession, type IterationAnalysis,
   type IterationGroup, type ModelCanvasConstraint, type RegionColor,
   type ResizeDir, type RetryColorBox, type StudioCompanion,
 } from "./image-edits-state.ts";
+import { ImageExpandOverlay } from "./image-expand-overlay.tsx";
 import {
   branchParentBadge, canHideVersion, iterationPrefs, reconstructIterationDraft,
   unhideGroupVersions, useIterationPrefs, visibleGroupIterations,
@@ -234,6 +235,7 @@ export function entriesFromTurns(turns: readonly TurnView[]): ChatPictureEntry[]
           cropEdit: meta.cropEdit,
           size: meta.size,
           editBoxes: meta.editBoxes,
+          expandPadding: meta.expandPadding,
           sources: meta.sources,
         });
       }
@@ -1072,6 +1074,16 @@ export function ImageHighlightOverlay({
     };
   }, [imgRect, activeFrame, layerSize]);
 
+  if (modelConstraint?.scope === "expand" || flight?.scope === "expand") {
+    return <ImageExpandOverlay
+      container={container}
+      baseSize={modelConstraint ? { width: modelConstraint.baseWidth, height: modelConstraint.baseHeight } : null}
+      padding={modelConstraint?.expandPadding ?? { top: 125, right: 125, bottom: 125, left: 125 }}
+      onChangePadding={next => modelConstraint?.onExpandPaddingChange?.(next)}
+      flight={flight}
+    />;
+  }
+
   return <div
     ref={layer}
     tabIndex={-1}
@@ -1475,6 +1487,13 @@ const SCOPE_OPTIONS: readonly {
     title: "Crop to marked area",
     detail: "Sends a tight crop around your marks for fine detail work, then stitches it back into the full picture.",
   },
+  {
+    id: "expand",
+    label: "Expand",
+    needsMarks: false,
+    title: "Expand canvas (outpaint)",
+    detail: "Extends the canvas outward to a wider or taller aspect ratio while keeping original interior pixels locked.",
+  },
 ];
 
 const SIZE_HELP: Record<"auto" | EditResolution, { title: string; detail: string }> = {
@@ -1559,6 +1578,9 @@ export function ImageEditBar({
   const [pickedModel, setSelectedModel] = useState<string | null | undefined>(undefined);
   const resolvedModel = pickedModel === undefined ? recent : pickedModel;
   const [userScope, setUserScope] = useState<EditScope | null>(null);
+  const [expandPadding, setExpandPadding] = useState<ExpandPadding1000>(() => (
+    computeExpandPaddingForPreset("+25%", null)
+  ));
   const [resolution, setResolution] = useState<EditResolution | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
 
@@ -1666,10 +1688,20 @@ export function ImageEditBar({
     }
   }, [hasMarks, history.regions, brushColors, history.brushNotes, wholeNote, setHistory]);
 
-  const effectiveScope: EditScope = hasMarks ? (userScope ?? "lock") : "full";
+  const effectiveScope: EditScope = userScope === "expand"
+    ? "expand"
+    : (hasMarks ? (userScope ?? "lock") : "full");
+  const isExpand = effectiveScope === "expand";
   const modelConstraint = useMemo(
-    () => computeModelCanvasConstraint(activeModelOption, baseSize, effectiveScope, history),
-    [activeModelOption, baseSize, effectiveScope, history],
+    () => computeModelCanvasConstraint(
+      activeModelOption,
+      baseSize,
+      effectiveScope,
+      history,
+      isExpand ? expandPadding : null,
+      isExpand ? setExpandPadding : null,
+    ),
+    [activeModelOption, baseSize, effectiveScope, history, isExpand, expandPadding],
   );
   const onConstraintRef = useRef(onModelConstraintChange);
   onConstraintRef.current = onModelConstraintChange;
@@ -1688,14 +1720,16 @@ export function ImageEditBar({
   }, [cropLimitKey, setHistory]);
 
   const editBoxes = useMemo(() => collectEditBoxes(history), [history]);
-  const locked = hasMarks && (effectiveScope === "lock" || effectiveScope === "crop") && editBoxes.length > 0;
+  const locked = !isExpand && hasMarks && (effectiveScope === "lock" || effectiveScope === "crop") && editBoxes.length > 0;
   const tooManyBoxes = locked && editBoxes.length > MAX_EDIT_BOXES;
   const crop = locked && effectiveScope === "crop";
   const hasRegionText = history.regions.some(r => r.note.trim().length > 0);
   const hasBrushText = brushColors.some(c => (history.brushNotes[c.id] ?? "").trim().length > 0);
-  const canSubmit = hasMarks
-    ? (hasRegionText || hasBrushText || (history.regions.length === 0 && brushColors.length > 0))
-    : wholeNote.trim().length > 0;
+  const canSubmit = isExpand
+    ? hasExpandPadding(expandPadding)
+    : (hasMarks
+      ? (hasRegionText || hasBrushText || (history.regions.length === 0 && brushColors.length > 0))
+      : wholeNote.trim().length > 0);
   const limitError = tooManyBoxes
     ? `Lock unmarked pixels supports up to ${MAX_EDIT_BOXES} marked boxes (${editBoxes.length} marked). Remove ${editBoxes.length - MAX_EDIT_BOXES} or switch to Whole.`
     : null;
@@ -1742,7 +1776,7 @@ export function ImageEditBar({
     }
 
     let guideUrl: string | null = null;
-    if (hasMarks) {
+    if (hasMarks && !isExpand) {
       guideUrl = renderGuideFromStage(container.current, history);
       if (!guideUrl) {
         setError("Could not capture the marked regions.");
@@ -1774,15 +1808,18 @@ export function ImageEditBar({
     const chosenRes = resolution && chosenOption.resolutions.includes(resolution)
       ? resolution
       : null;
+    const activeExpand = isExpand ? expandPadding : null;
+    const expandNote = wholeNote.trim() || DEFAULT_EXPAND_PROMPT;
     const prepared = prepareDirectImageEdit({
       mentionTag,
       referenceMentionTag,
       hasReference,
-      overallNote: hasMarks ? "" : wholeNote,
+      overallNote: isExpand ? expandNote : (hasMarks ? "" : wholeNote),
       history,
       model: chosenModel,
       lockPixels: locked,
       crop,
+      expandPadding: activeExpand,
       resolution: chosenRes,
     });
     const mentions = mentionsIn(prepared.userMessage);
@@ -1793,30 +1830,37 @@ export function ImageEditBar({
 
     const modelOption = models.find(item => item.id === chosenModel);
     const modelLabel = modelOption?.label ?? shortModelLabel(chosenModel) ?? "Auto model";
-    const chips: FlightChip[] = hasMarks
-      ? [
-          ...history.regions
-            .filter(r => r.note.trim().length > 0)
-            .map(r => ({
-              key: `r:${r.id}`,
-              label: r.color.label,
-              colorStroke: r.color.stroke,
-              text: r.note.trim(),
-            })),
-          ...brushColors
-            .map(c => ({
-              key: `b:${c.id}`,
-              label: `${c.label} brush`,
-              colorStroke: c.stroke,
-              text: (history.brushNotes[c.id] ?? "").trim() || `Edit ${c.label.toLowerCase()} highlight`,
-            })),
-        ]
-      : [{
-          key: "whole",
-          label: "Whole",
+    const chips: FlightChip[] = isExpand
+      ? [{
+          key: "expand",
+          label: "Expand",
           colorStroke: null,
-          text: wholeNote.trim(),
-        }];
+          text: expandNote,
+        }]
+      : (hasMarks
+        ? [
+            ...history.regions
+              .filter(r => r.note.trim().length > 0)
+              .map(r => ({
+                key: `r:${r.id}`,
+                label: r.color.label,
+                colorStroke: r.color.stroke,
+                text: r.note.trim(),
+              })),
+            ...brushColors
+              .map(c => ({
+                key: `b:${c.id}`,
+                label: `${c.label} brush`,
+                colorStroke: c.stroke,
+                text: (history.brushNotes[c.id] ?? "").trim() || `Edit ${c.label.toLowerCase()} highlight`,
+              })),
+          ]
+        : [{
+            key: "whole",
+            label: "Whole",
+            colorStroke: null,
+            text: wholeNote.trim(),
+          }]);
     const lockedBoxes = (prepared.editBoxes ?? []).map(box => ({
       left: clampUnit(box.xmin / 1000),
       top: clampUnit(box.ymin / 1000),
@@ -1869,6 +1913,7 @@ export function ImageEditBar({
         size: prepared.size,
         editBoxes: prepared.editBoxes,
         cropEdit: prepared.cropEdit,
+        expandPadding: prepared.expandPadding,
         name: null,
         mentions,
         botId: S.botId ?? null,
@@ -2049,6 +2094,7 @@ export function ImageEditBar({
         size: prepared.size,
         editBoxes: prepared.editBoxes,
         cropEdit: prepared.cropEdit,
+        expandPadding: prepared.expandPadding,
         name: null,
         mentions,
         botId: S.botId ?? null,
@@ -2332,7 +2378,12 @@ export function ImageEditBar({
               className="cc-iedit-seg-btn"
               aria-pressed={active}
               disabled={disabled}
-              onClick={() => setUserScope(opt.id)}
+              onClick={() => {
+                if (opt.id === "expand" && !hasExpandPadding(expandPadding)) {
+                  setExpandPadding(computeExpandPaddingForPreset("+25%", baseSize));
+                }
+                setUserScope(opt.id);
+              }}
             >{opt.label}</button>
             <span className="cc-iedit-tip" role="tooltip">
               <strong>{opt.title}</strong>
@@ -2431,7 +2482,7 @@ export function ImageEditBar({
       </div>}
     </div>}
 
-    {!applying && <ImageQuickActions
+    {!applying && effectiveScope !== "expand" && <ImageQuickActions
       hasMarks={hasMarks}
       disabled={hasMarks && editBoxes.length > MAX_EDIT_BOXES}
       onSelect={action => void commitQuickAction(action)}
@@ -2453,7 +2504,7 @@ export function ImageEditBar({
         title="Cancel edit (Esc)"
         onClick={flightState.cancel}
       ><StopSquareIcon /></button>
-    </div> : hasMarks ? <div className="cc-iedit-foot">
+    </div> : (hasMarks && !isExpand) ? <div className="cc-iedit-foot">
       <div className="cc-iedit-regions" role="list" aria-label="Marked region edits">
         {history.regions.map(region => <div key={region.id} className="cc-iedit-region-row" role="listitem">
           <button
@@ -2529,9 +2580,11 @@ export function ImageEditBar({
         type="text"
         className="cc-iedit-input"
         aria-label="Describe image modification"
-        placeholder={companion
-          ? "Mark a box or describe how to edit Image 1 (you can reference Image 2)…"
-          : "Click or drag on the picture to mark a box, or describe a whole-image change…"}
+        placeholder={isExpand
+          ? "Optional: describe what appears in the expanded margins (or press Enter to extend naturally)…"
+          : (companion
+            ? "Mark a box or describe how to edit Image 1 (you can reference Image 2)…"
+            : "Click or drag on the picture to mark a box, or describe a whole-image change…")}
         value={wholeNote}
         disabled={applying}
         onChange={e => setWholeNote(e.currentTarget.value)}
@@ -3218,6 +3271,7 @@ function ImageStudioView({
       cropEdit: false,
       size: null,
       editBoxes: [],
+      expandPadding: null,
       parentKey: null,
       fileId: picture.file?.id ?? null,
       viewerPic: picture,
@@ -3398,17 +3452,27 @@ function ImageStudioView({
             </>}
           </div>
           {sideBySide && <span className="cc-studio-pane-tag" aria-hidden="true">{`Editing · ${primaryLabel}`}</span>}
-          {!wipeActive && !peekOnly && <ImageHighlightOverlay
-            container={primaryPaneRef}
-            history={highlights}
-            setHistory={setHighlights}
-            onFocusRegion={setFocusedRegionId}
-            modelConstraint={modelConstraint}
-            flight={flight}
-            justCompleted={justCompleted}
-            handleEscape={false}
-            onClose={closeImageStudio}
-          />}
+          {!wipeActive && !peekOnly && (
+            (modelConstraint?.scope === "expand" || flight?.scope === "expand")
+              ? <ImageExpandOverlay
+                  container={primaryPaneRef}
+                  baseSize={modelConstraint ? { width: modelConstraint.baseWidth, height: modelConstraint.baseHeight } : null}
+                  padding={modelConstraint?.expandPadding ?? { top: 125, right: 125, bottom: 125, left: 125 }}
+                  onChangePadding={next => modelConstraint?.onExpandPaddingChange?.(next)}
+                  flight={flight}
+                />
+              : <ImageHighlightOverlay
+                  container={primaryPaneRef}
+                  history={highlights}
+                  setHistory={setHighlights}
+                  onFocusRegion={setFocusedRegionId}
+                  modelConstraint={modelConstraint}
+                  flight={flight}
+                  justCompleted={justCompleted}
+                  handleEscape={false}
+                  onClose={closeImageStudio}
+                />
+          )}
           {!hasIterations && many && !flight && <>
             {at > 0 && <button
               type="button"

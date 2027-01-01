@@ -2221,6 +2221,8 @@ requests! {
         reference_file_id: Option<String>,
         #[serde(default)]
         reference_image: Option<String>,
+        #[serde(default)]
+        expand_padding: Option<ImageExpandPadding>,
     } => Call<EditImageReply>
     /// The icon the home page of `site` declares, for a link the user sent whose site has no
     /// `/favicon.ico`: an https URL, or a `data:` copy. `None` when there is none, or the site

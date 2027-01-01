@@ -10,6 +10,7 @@ mod services;
 mod speech;
 mod tools;
 
+pub(crate) use crop::ExpandPadding;
 pub(crate) use input::SentPictures;
 pub(crate) use meshy::{Meshy, makes_files, pays, register as register_meshy};
 pub(crate) use services::{Making, MediaCatalog, Service, Services, VoiceList};

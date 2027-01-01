@@ -285,6 +285,15 @@ ffi_structs! {
         pub xmax: u16,
     }
 
+    /// Normalized 0..=2000 expansion margins (in thousandths of base width/height) for outpainting.
+    #[derive(Eq)]
+    pub struct ImageExpandPadding {
+        pub top: u16,
+        pub right: u16,
+        pub bottom: u16,
+        pub left: u16,
+    }
+
     /// Why a direct image edit call did not return an edited file.
     #[derive(Eq)]
     pub struct ImageEditFailure {

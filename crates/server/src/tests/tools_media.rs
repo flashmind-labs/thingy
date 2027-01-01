@@ -708,6 +708,7 @@ async fn direct_edit_reports_safety_refusals_without_saving_files() {
                 size: None,
                 edit_boxes: Vec::new(),
                 crop_edit: false,
+                expand_padding: None,
                 name: None,
             },
             &cancel,
@@ -1431,6 +1432,7 @@ async fn direct_edit_captures_google_tokens_and_cost_and_preserves_jpeg_profile(
                 xmax: 600,
             }],
             crop_edit: false,
+            expand_padding: None,
             name: None,
         },
         &cancel,
@@ -1511,5 +1513,277 @@ async fn direct_edit_captures_google_tokens_and_cost_and_preserves_jpeg_profile(
     assert!(
         center_saved[0] > 220 && center_saved[1] > 180,
         "center box received edit"
+    );
+}
+
+#[tokio::test]
+async fn expand_padding_outpaints_margins_and_preserves_locked_interior_pixels() {
+    use crate::tools::media::crop::{ExpandPadding, parse_jpeg_profile};
+    use jpeg_encoder::{ColorType as JpegColor, Encoder as JpegEnc, SamplingFactor};
+
+    let outpaint_color = Rgba([30, 190, 240, 255]);
+    // Model returns a 120x60 outpainted frame painted cyan across the entire canvas.
+    let setup = Setup::new(solid_image(120, 60, outpaint_color)).await;
+    let media = Media {
+        user: setup.user.clone(),
+        chat: setup.chat,
+        services: Services::for_test(
+            vec![(
+                Service::OpenRouter,
+                Arc::new(OpenRouterProvider::new("unused".into())),
+            )],
+            Arc::new(OpenRouterProvider::new("unused".into())),
+        ),
+        sent: SentPictures::default(),
+        voices: Arc::new(NoVoices),
+    };
+
+    let base_png = pattern_image(80, 60);
+    let base_png_id = setup.keep_png("landscape.png", &base_png).await;
+    let cancel = CancellationToken::new();
+
+    // Validation rejects crop_edit + expand_padding, all-zero margins, and margins > 2000.
+    for (bad_padding, bad_crop, expected) in [
+        (
+            ExpandPadding {
+                top: 0,
+                right: 250,
+                bottom: 0,
+                left: 250,
+            },
+            true,
+            "cannot be combined with crop_edit",
+        ),
+        (
+            ExpandPadding {
+                top: 0,
+                right: 0,
+                bottom: 0,
+                left: 0,
+            },
+            false,
+            "at least one margin greater than 0",
+        ),
+        (
+            ExpandPadding {
+                top: 2001,
+                right: 0,
+                bottom: 0,
+                left: 0,
+            },
+            false,
+            "at most 2000",
+        ),
+    ] {
+        let err = match run_direct_edit(
+            &media,
+            DirectImageEdit {
+                base_file_id: Some(base_png_id.clone()),
+                guide_attached: false,
+                reference_file_id: None,
+                reference_sent_place: None,
+                reference_user_place: None,
+                prompt: "Extend scene".into(),
+                model: None,
+                size: None,
+                edit_boxes: if bad_crop {
+                    vec![EditBox {
+                        ymin: 100,
+                        xmin: 100,
+                        ymax: 500,
+                        xmax: 500,
+                    }]
+                } else {
+                    Vec::new()
+                },
+                crop_edit: bad_crop,
+                expand_padding: Some(bad_padding),
+                name: None,
+            },
+            &cancel,
+        )
+        .await
+        {
+            Err(reason) => reason,
+            Ok(_) => panic!("expected validation error containing {expected}"),
+        };
+        assert!(err.contains(expected), "expected {expected:?} in {err:?}");
+    }
+
+    // Run end-to-end against Setup's local HTTP OpenRouter `/images` endpoint.
+    let live_res = setup
+        .call(json!({
+            "prompt": "Extend the mountain horizon naturally.",
+            "images": [{"file_id": base_png_id}],
+            "expand_padding": { "top": 0, "right": 250, "bottom": 0, "left": 250 }
+        }))
+        .await;
+    assert!(live_res.is_success(), "{}", live_res.output());
+    let live_out: Value = serde_json::from_str(&live_res.output()).unwrap();
+    assert_eq!(live_out["locked_pixels"], true);
+    assert_eq!(
+        live_out["expand_padding"],
+        json!({ "top": 0, "right": 250, "bottom": 0, "left": 250 })
+    );
+
+    // Inspect the seeded input canvas sent to the model: 80 + 20 + 20 = 120x60 with non-uniform
+    // mirror-reflected blurred edge continuation rather than solid black/white bars.
+    {
+        let requests = setup.state.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        let sent_prompt = requests[0]["prompt"].as_str().unwrap();
+        assert!(sent_prompt.contains("Outpaint image 1"));
+        assert!(sent_prompt.contains("right, left"));
+        let seeded = decode_data_url(
+            requests[0]["input_references"][0]["image_url"]["url"]
+                .as_str()
+                .unwrap(),
+        );
+        assert_eq!(seeded.dimensions(), (120, 60));
+        // Interior of the seeded canvas keeps exact sharp base pixels.
+        assert_eq!(seeded.get_pixel(20 + 40, 30), base_png.get_pixel(40, 30));
+        // Outer seeded margin reflects/blurs non-black, non-white scene colors.
+        let margin_px = seeded.get_pixel(5, 30).0;
+        assert!(margin_px != [0, 0, 0, 255] && margin_px != [255, 255, 255, 255]);
+    }
+
+    let saved_png = setup
+        .read_kept_png(live_out["file"]["id"].as_str().unwrap())
+        .await;
+    assert_eq!(saved_png.dimensions(), (120, 60));
+
+    // Outer margins (0..20 and 100..120) contain the outpainted cyan pixels.
+    for y in 0..60 {
+        assert_eq!(*saved_png.get_pixel(4, y), outpaint_color);
+        assert_eq!(*saved_png.get_pixel(115, y), outpaint_color);
+    }
+
+    // Interior pixels (outside the 2px left/right expanded-edge feather, including y=0 and y=59
+    // along the unexpanded top and bottom edges!) stay byte-for-byte identical to `base_png`.
+    for y in 0..60 {
+        for ix in 2..78 {
+            assert_eq!(
+                saved_png.get_pixel(20 + ix, y),
+                base_png.get_pixel(ix, y),
+                "locked interior pixel ({ix}, {y}) changed"
+            );
+        }
+    }
+
+    // Also verify `run_direct_edit` records `locked_pixels` and `expand_padding` in both
+    // `tool_arguments` and `tool_output`, and preserves JPEG quantization tables + EXIF/ICC.
+    let mut rgb = Vec::with_capacity(64 * 64 * 3);
+    for y in 0..64u32 {
+        for x in 0..64u32 {
+            rgb.push(((x * 3 + 20) & 0xff) as u8);
+            rgb.push(((y * 3 + 40) & 0xff) as u8);
+            rgb.push((((x + y) * 2 + 50) & 0xff) as u8);
+        }
+    }
+    let icc_tag = b"sRGB-Expand-Test-Profile";
+    let mut orig_jpeg = Vec::new();
+    let mut enc = JpegEnc::new(&mut orig_jpeg, 78);
+    enc.set_sampling_factor(SamplingFactor::R_4_2_0);
+    enc.add_icc_profile(icc_tag).unwrap();
+    enc.encode(&rgb, 64, 64, JpegColor::Rgb).unwrap();
+    let orig_profile = parse_jpeg_profile(&orig_jpeg).unwrap();
+    let jpeg_id = setup
+        .user
+        .save_file(setup.chat, "square.jpg", "image/jpeg", &orig_jpeg)
+        .await
+        .unwrap();
+
+    *setup.state.reply_patch.lock().unwrap() = solid_image(96, 80, outpaint_color);
+    let direct_media = Media {
+        user: setup.user.clone(),
+        chat: setup.chat,
+        services: Services::for_test(
+            vec![(
+                Service::OpenRouter,
+                Arc::new(OpenRouterProvider::new("test-key".into()).with_base_url({
+                    // Reuse a tiny inline endpoint returning the 96x80 patch.
+                    let patch_png = encode_png(&solid_image(96, 80, outpaint_color));
+                    let app = Router::new().route(
+                        "/images",
+                        post(move || {
+                            let b64 = STANDARD.encode(&patch_png);
+                            async move {
+                                Json(json!({
+                                    "data": [{ "b64_json": b64, "media_type": "image/png" }]
+                                }))
+                            }
+                        }),
+                    );
+                    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+                        .await
+                        .unwrap();
+                    let u = format!("http://{}", listener.local_addr().unwrap());
+                    tokio::spawn(async move { axum::serve(listener, app).await });
+                    u.parse().unwrap()
+                })),
+            )],
+            Arc::new(OpenRouterProvider::new("unused".into())),
+        ),
+        sent: SentPictures::default(),
+        voices: Arc::new(NoVoices),
+    };
+
+    let padding = ExpandPadding {
+        top: 125,
+        right: 250,
+        bottom: 125,
+        left: 250,
+    };
+    let outcome = run_direct_edit(
+        &direct_media,
+        DirectImageEdit {
+            base_file_id: Some(jpeg_id),
+            guide_attached: false,
+            reference_file_id: None,
+            reference_sent_place: None,
+            reference_user_place: None,
+            prompt: "Extend studio backdrop.".into(),
+            model: Some("openrouter:google/gemini-nano-banana-3".into()),
+            size: None,
+            edit_boxes: Vec::new(),
+            crop_edit: false,
+            expand_padding: Some(padding),
+            name: None,
+        },
+        &cancel,
+    )
+    .await
+    .expect("direct expand edit succeeds");
+
+    let (file, tool_arguments, tool_output) = match outcome {
+        DirectEditOutcome::Saved {
+            file,
+            tool_arguments,
+            tool_output,
+            ..
+        } => (file, tool_arguments, tool_output),
+        _ => panic!("expected DirectEditOutcome::Saved"),
+    };
+    assert_eq!(file.mime, "image/jpeg");
+    assert_eq!(tool_arguments["locked_pixels"], true);
+    assert_eq!(tool_arguments["expand_padding"], json!(padding));
+    assert_eq!(tool_output["locked_pixels"], true);
+    assert_eq!(tool_output["expand_padding"], json!(padding));
+
+    let saved_jpeg = setup
+        .user
+        .file_part(&file.id, 0, files::MAX_FILE)
+        .await
+        .unwrap()
+        .unwrap()
+        .data;
+    let saved_profile = parse_jpeg_profile(&saved_jpeg).unwrap();
+    assert_eq!((saved_profile.width, saved_profile.height), (96, 80));
+    assert_eq!(saved_profile.luma_qtable, orig_profile.luma_qtable);
+    assert!(
+        saved_profile
+            .app_segments
+            .iter()
+            .any(|(nr, seg)| *nr == 2 && seg.ends_with(icc_tag))
     );
 }

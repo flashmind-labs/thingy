@@ -1133,6 +1133,531 @@ impl LockedBoxes {
     }
 }
 
+pub(crate) const MAX_EXPAND_PADDING: u16 = 2000;
+
+/// Normalized `0..=2000` expansion margins (in thousandths of base width and height).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ExpandPadding {
+    pub top: u16,
+    pub right: u16,
+    pub bottom: u16,
+    pub left: u16,
+}
+
+impl From<crate::protocol::ImageExpandPadding> for ExpandPadding {
+    fn from(padding: crate::protocol::ImageExpandPadding) -> Self {
+        Self {
+            top: padding.top,
+            right: padding.right,
+            bottom: padding.bottom,
+            left: padding.left,
+        }
+    }
+}
+
+pub(crate) fn validate_expand_padding(
+    padding: ExpandPadding,
+    crop_edit: bool,
+) -> Result<(), &'static str> {
+    if crop_edit {
+        return Err("expand_padding cannot be combined with crop_edit.");
+    }
+
+    if padding.top == 0 && padding.right == 0 && padding.bottom == 0 && padding.left == 0 {
+        return Err("expand_padding requires at least one margin greater than 0.");
+    }
+
+    if padding.top > MAX_EXPAND_PADDING
+        || padding.right > MAX_EXPAND_PADDING
+        || padding.bottom > MAX_EXPAND_PADDING
+        || padding.left > MAX_EXPAND_PADDING
+    {
+        return Err(
+            "expand_padding margins must each be at most 2000 (200% of base width or height).",
+        );
+    }
+
+    Ok(())
+}
+
+fn mirror_coord(idx: i64, len: u32) -> u32 {
+    if len <= 1 {
+        return 0;
+    }
+
+    let period = 2 * (i64::from(len) - 1);
+    let wrapped = idx.rem_euclid(period);
+    let pos = if wrapped < i64::from(len) {
+        wrapped
+    } else {
+        period - wrapped
+    };
+    pos as u32
+}
+
+/// Separable O(W*H) running-sum box blur across all RGBA channels.
+fn box_blur_rgba(src: &RgbaImage, radius: u32) -> RgbaImage {
+    let (width, height) = src.dimensions();
+    if radius == 0 || width == 0 || height == 0 {
+        return src.clone();
+    }
+
+    let r = i64::from(radius);
+    let diam = 2 * radius + 1;
+    let max_x = i64::from(width) - 1;
+    let max_y = i64::from(height) - 1;
+    let mut horiz = RgbaImage::new(width, height);
+
+    for y in 0..height {
+        let mut sum = [0u32; 4];
+        for k in -r..=r {
+            let sx = k.clamp(0, max_x) as u32;
+            let px = src.get_pixel(sx, y).0;
+            for c in 0..4 {
+                sum[c] += u32::from(px[c]);
+            }
+        }
+
+        for x in 0..width {
+            horiz.put_pixel(
+                x,
+                y,
+                image::Rgba([
+                    ((sum[0] + diam / 2) / diam) as u8,
+                    ((sum[1] + diam / 2) / diam) as u8,
+                    ((sum[2] + diam / 2) / diam) as u8,
+                    ((sum[3] + diam / 2) / diam) as u8,
+                ]),
+            );
+            let out_x = (i64::from(x) - r).clamp(0, max_x) as u32;
+            let in_x = (i64::from(x) + r + 1).clamp(0, max_x) as u32;
+            let out_px = src.get_pixel(out_x, y).0;
+            let in_px = src.get_pixel(in_x, y).0;
+            for c in 0..4 {
+                sum[c] = sum[c] + u32::from(in_px[c]) - u32::from(out_px[c]);
+            }
+        }
+    }
+
+    let mut vert = RgbaImage::new(width, height);
+    for x in 0..width {
+        let mut sum = [0u32; 4];
+        for k in -r..=r {
+            let sy = k.clamp(0, max_y) as u32;
+            let px = horiz.get_pixel(x, sy).0;
+            for c in 0..4 {
+                sum[c] += u32::from(px[c]);
+            }
+        }
+
+        for y in 0..height {
+            vert.put_pixel(
+                x,
+                y,
+                image::Rgba([
+                    ((sum[0] + diam / 2) / diam) as u8,
+                    ((sum[1] + diam / 2) / diam) as u8,
+                    ((sum[2] + diam / 2) / diam) as u8,
+                    ((sum[3] + diam / 2) / diam) as u8,
+                ]),
+            );
+            let out_y = (i64::from(y) - r).clamp(0, max_y) as u32;
+            let in_y = (i64::from(y) + r + 1).clamp(0, max_y) as u32;
+            let out_px = horiz.get_pixel(x, out_y).0;
+            let in_px = horiz.get_pixel(x, in_y).0;
+            for c in 0..4 {
+                sum[c] = sum[c] + u32::from(in_px[c]) - u32::from(out_px[c]);
+            }
+        }
+    }
+
+    vert
+}
+
+fn build_seeded_expand_canvas(
+    inner: &RgbaImage,
+    pad_top: u32,
+    pad_right: u32,
+    pad_bottom: u32,
+    pad_left: u32,
+) -> RgbaImage {
+    let (inner_w, inner_h) = inner.dimensions();
+    let out_w = inner_w + pad_left + pad_right;
+    let out_h = inner_h + pad_top + pad_bottom;
+
+    let (work_inner, pt, pr, pb, pl);
+    let owned_inner;
+    if u64::from(out_w) * u64::from(out_h) > u64::from(MAX_TILE_PIXELS) {
+        let scale = (f64::from(MAX_TILE_PIXELS) / (f64::from(out_w) * f64::from(out_h))).sqrt();
+        let scale_pad = |p: u32| -> u32 {
+            if p == 0 {
+                0
+            } else {
+                ((f64::from(p) * scale).floor() as u32).max(1)
+            }
+        };
+        pt = scale_pad(pad_top);
+        pr = scale_pad(pad_right);
+        pb = scale_pad(pad_bottom);
+        pl = scale_pad(pad_left);
+        let iw = ((f64::from(inner_w) * scale).floor() as u32).max(1);
+        let ih = ((f64::from(inner_h) * scale).floor() as u32).max(1);
+        owned_inner = resize(inner, iw, ih, FilterType::Triangle);
+        work_inner = &owned_inner;
+    } else {
+        pt = pad_top;
+        pr = pad_right;
+        pb = pad_bottom;
+        pl = pad_left;
+        work_inner = inner;
+    }
+
+    let (iw, ih) = work_inner.dimensions();
+    let sw = iw + pl + pr;
+    let sh = ih + pt + pb;
+    let mut seeded = RgbaImage::from_fn(sw, sh, |x, y| {
+        let mx = mirror_coord(i64::from(x) - i64::from(pl), iw);
+        let my = mirror_coord(i64::from(y) - i64::from(pt), ih);
+        *work_inner.get_pixel(mx, my)
+    });
+
+    let radius = ((iw.min(ih) as f32 * 0.06).round() as u32).clamp(4, 48);
+    let pass1 = box_blur_rgba(&seeded, radius);
+    let blurred = box_blur_rgba(&pass1, radius);
+    let ramp = (radius as f32 * 1.5).max(6.0);
+
+    for y in 0..sh {
+        for x in 0..sw {
+            if x >= pl && x < pl + iw && y >= pt && y < pt + ih {
+                continue;
+            }
+
+            let dx = if x < pl {
+                (pl - x) as f32
+            } else if x >= pl + iw {
+                (x - (pl + iw) + 1) as f32
+            } else {
+                0.0
+            };
+            let dy = if y < pt {
+                (pt - y) as f32
+            } else if y >= pt + ih {
+                (y - (pt + ih) + 1) as f32
+            } else {
+                0.0
+            };
+            let mix = (0.4 + 0.6 * (dx.hypot(dy) / ramp).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+            let orig_px = seeded.get_pixel_mut(x, y);
+            let blur_px = blurred.get_pixel(x, y);
+            for c in 0..4 {
+                let a = f32::from(orig_px.0[c]);
+                let b = f32::from(blur_px.0[c]);
+                orig_px.0[c] = (a + (b - a) * mix).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+
+    seeded
+}
+
+/// Outpaint canvas compositor (`Expand` scope): builds a mirror-reflected, softly box-blurred
+/// seeded canvas for the edit model and locks the exact unmodified interior pixels on return,
+/// feathering inward only along expanded edges (`pad_* > 0`).
+pub(super) struct ExpandedCanvas {
+    inner: RgbaImage,
+    base_encoding: BaseEncoding,
+    unscaled: bool,
+    out_w: u32,
+    out_h: u32,
+    pad_top: u32,
+    pad_right: u32,
+    pad_bottom: u32,
+    pad_left: u32,
+}
+
+impl ExpandedCanvas {
+    pub(super) fn prepare(
+        images: Vec<String>,
+        padding: ExpandPadding,
+        prompt: &str,
+        spec: &ModelInputSpec,
+        requires_png: bool,
+    ) -> Result<(AdaptedReferences, Self)> {
+        validate_expand_padding(padding, false).map_err(anyhow::Error::msg)?;
+        let mut iter = images.into_iter();
+        let base_url = iter.next().context("Missing base picture")?;
+        let extra_refs: Vec<String> = iter.collect();
+        let base_encoding = BaseEncoding::from_data_url(&base_url);
+        let base = match &base_encoding.raw_jpeg {
+            Some(bytes) => decode(bytes, MAX_SOURCE_PIXELS).context("image 1")?,
+            None => picture(&base_url, MAX_SOURCE_PIXELS).context("image 1")?,
+        };
+        drop(base_url);
+
+        let (base_w, base_h) = base.dimensions();
+        let margin_px = |side: u32, permille: u16| -> u64 {
+            if permille == 0 {
+                0
+            } else {
+                ((u64::from(side) * u64::from(permille) + 500) / 1000).max(1)
+            }
+        };
+        let raw_top = margin_px(base_h, padding.top);
+        let raw_right = margin_px(base_w, padding.right);
+        let raw_bottom = margin_px(base_h, padding.bottom);
+        let raw_left = margin_px(base_w, padding.left);
+        let raw_out_w = u64::from(base_w) + raw_left + raw_right;
+        let raw_out_h = u64::from(base_h) + raw_top + raw_bottom;
+
+        let (inner, unscaled, pad_top, pad_right, pad_bottom, pad_left, out_w, out_h) = if raw_out_w
+            <= u64::from(MAX_SIDE)
+            && raw_out_h <= u64::from(MAX_SIDE)
+            && raw_out_w * raw_out_h <= u64::from(MAX_SOURCE_PIXELS)
+        {
+            (
+                base,
+                true,
+                raw_top as u32,
+                raw_right as u32,
+                raw_bottom as u32,
+                raw_left as u32,
+                raw_out_w as u32,
+                raw_out_h as u32,
+            )
+        } else {
+            let side_scale = f64::from(MAX_SIDE) / (raw_out_w.max(raw_out_h) as f64);
+            let area_scale =
+                (f64::from(MAX_SOURCE_PIXELS) / ((raw_out_w * raw_out_h) as f64)).sqrt();
+            let scale = side_scale.min(area_scale).min(1.0);
+            let scale_pad = |raw: u64| -> u32 {
+                if raw == 0 {
+                    0
+                } else {
+                    ((raw as f64 * scale).floor() as u32).max(1)
+                }
+            };
+            let pt = scale_pad(raw_top);
+            let pr = scale_pad(raw_right);
+            let pb = scale_pad(raw_bottom);
+            let pl = scale_pad(raw_left);
+            let max_iw = MAX_SIDE.saturating_sub(pl + pr).max(1);
+            let max_ih = MAX_SIDE.saturating_sub(pt + pb).max(1);
+            let mut iw = ((f64::from(base_w) * scale).floor() as u32).clamp(1, max_iw);
+            let mut ih = ((f64::from(base_h) * scale).floor() as u32).clamp(1, max_ih);
+            while u64::from(iw + pl + pr) * u64::from(ih + pt + pb) > u64::from(MAX_SOURCE_PIXELS) {
+                if iw >= ih && iw > 1 {
+                    iw -= 1;
+                } else if ih > 1 {
+                    ih -= 1;
+                } else {
+                    break;
+                }
+            }
+
+            let resized_inner = resize(&base, iw, ih, FilterType::Lanczos3);
+            (
+                resized_inner,
+                false,
+                pt,
+                pr,
+                pb,
+                pl,
+                iw + pl + pr,
+                ih + pt + pb,
+            )
+        };
+
+        let seeded = build_seeded_expand_canvas(&inner, pad_top, pad_right, pad_bottom, pad_left);
+        let seeded_url = tile_url(&seeded)?;
+        let mut refs = Vec::with_capacity(1 + extra_refs.len());
+        refs.push(seeded_url);
+        refs.extend(extra_refs);
+
+        let (inner_w, inner_h) = inner.dimensions();
+        let iy0 = ((u64::from(pad_top) * 1000 + u64::from(out_h) / 2) / u64::from(out_h)) as u16;
+        let ix0 = ((u64::from(pad_left) * 1000 + u64::from(out_w) / 2) / u64::from(out_w)) as u16;
+        let iy1 = ((u64::from(pad_top + inner_h) * 1000 + u64::from(out_h) / 2) / u64::from(out_h))
+            .min(1000) as u16;
+        let ix1 = ((u64::from(pad_left + inner_w) * 1000 + u64::from(out_w) / 2) / u64::from(out_w))
+            .min(1000) as u16;
+
+        let mut sides = Vec::new();
+        if padding.top > 0 {
+            sides.push("top");
+        }
+        if padding.right > 0 {
+            sides.push("right");
+        }
+        if padding.bottom > 0 {
+            sides.push("bottom");
+        }
+        if padding.left > 0 {
+            sides.push("left");
+        }
+        let sides_list = sides.join(", ");
+        let trimmed = prompt.trim();
+        let augmented_prompt = format!(
+            "Outpaint image 1 by replacing the soft blurred outer margins on the {sides_list} (outside [{iy0}, {ix0}, {iy1}, {ix1}] on a 0..1000 scale) with sharp, continuous scene detail matching the perspective, lighting, colors, and textures of the central photo. Do not add picture frames, borders, or visible seams. {trimmed}\nKeep the interior region [{iy0}, {ix0}, {iy1}, {ix1}] aligned and consistent with image 1."
+        );
+
+        let adapted = adapt_input_references(refs, &augmented_prompt, spec, requires_png)?;
+        Ok((
+            adapted,
+            Self {
+                inner,
+                base_encoding,
+                unscaled,
+                out_w,
+                out_h,
+                pad_top,
+                pad_right,
+                pad_bottom,
+                pad_left,
+            },
+        ))
+    }
+
+    pub(super) fn composite(
+        self,
+        mut made: Made,
+        requested: Option<ImageOutputFormat>,
+    ) -> Result<Made> {
+        ensure!(
+            safe_dimensions(self.out_w, self.out_h, MAX_SOURCE_PIXELS),
+            "Expanded canvas dimensions exceed safety limits"
+        );
+        let generated_raw =
+            decode(&made.data, MAX_SOURCE_PIXELS).context("Invalid outpainted image")?;
+        ensure!(
+            generated_raw.width() > 0 && generated_raw.height() > 0,
+            "Invalid outpainted image dimensions"
+        );
+        let mut out_canvas = if generated_raw.dimensions() == (self.out_w, self.out_h) {
+            generated_raw
+        } else {
+            resize(&generated_raw, self.out_w, self.out_h, FilterType::Lanczos3)
+        };
+
+        let (inner_w, inner_h) = self.inner.dimensions();
+        let base_feather = ((inner_w.min(inner_h) as f32) * 0.03).clamp(2.0, 32.0);
+        let edge_feather = |pad: u32, span: u32| -> f32 {
+            if pad == 0 || span <= 2 {
+                0.0
+            } else {
+                base_feather.min(pad as f32).min(span as f32 * 0.25)
+            }
+        };
+        let f_top = edge_feather(self.pad_top, inner_h);
+        let f_right = edge_feather(self.pad_right, inner_w);
+        let f_bottom = edge_feather(self.pad_bottom, inner_h);
+        let f_left = edge_feather(self.pad_left, inner_w);
+
+        let smoothstep = |dist: f32, width: f32| -> f32 {
+            if width <= 0.0 || dist >= width {
+                1.0
+            } else if dist <= 0.0 {
+                0.0
+            } else {
+                let t = dist / width;
+                t * t * (3.0 - 2.0 * t)
+            }
+        };
+        let orig_weight_at = |ix: u32, iy: u32| -> f32 {
+            let wl = smoothstep(ix as f32 + 0.5, f_left);
+            let wr = smoothstep((inner_w - 1 - ix) as f32 + 0.5, f_right);
+            let wt = smoothstep(iy as f32 + 0.5, f_top);
+            let wb = smoothstep((inner_h - 1 - iy) as f32 + 0.5, f_bottom);
+            wl * wr * wt * wb
+        };
+
+        let target = target_format(&self.base_encoding, requested);
+        if target == BaseFormat::Jpeg
+            && self.unscaled
+            && self.base_encoding.can_splice_native_ycbcr(inner_w, inner_h)
+            && let Some(raw_jpeg) = &self.base_encoding.raw_jpeg
+            && let Some(profile) = &self.base_encoding.jpeg_profile
+            && let Ok(orig_ycbcr) = decode_native_ycbcr(raw_jpeg, inner_w, inner_h)
+        {
+            let mut out_ycbcr = vec![0u8; self.out_w as usize * self.out_h as usize * 3];
+            for y in 0..self.out_h {
+                let row_off = y as usize * self.out_w as usize * 3;
+                for x in 0..self.out_w {
+                    let px = out_canvas.get_pixel(x, y).0;
+                    let (cy, cb, cr) = rgb_to_ycbcr(px[0], px[1], px[2]);
+                    let idx = row_off + x as usize * 3;
+                    out_ycbcr[idx] = cy;
+                    out_ycbcr[idx + 1] = cb;
+                    out_ycbcr[idx + 2] = cr;
+                }
+            }
+
+            let out_stride = self.out_w as usize * 3;
+            let in_stride = inner_w as usize * 3;
+            for iy in 0..inner_h {
+                let out_row = (self.pad_top + iy) as usize * out_stride;
+                let in_row = iy as usize * in_stride;
+                for ix in 0..inner_w {
+                    let w_orig = orig_weight_at(ix, iy);
+                    if w_orig <= 0.0 {
+                        continue;
+                    }
+
+                    let out_idx = out_row + (self.pad_left + ix) as usize * 3;
+                    let in_idx = in_row + ix as usize * 3;
+                    if w_orig >= 1.0 {
+                        out_ycbcr[out_idx] = orig_ycbcr[in_idx];
+                        out_ycbcr[out_idx + 1] = orig_ycbcr[in_idx + 1];
+                        out_ycbcr[out_idx + 2] = orig_ycbcr[in_idx + 2];
+                    } else {
+                        for slot in 0..3 {
+                            let g = f32::from(out_ycbcr[out_idx + slot]);
+                            let o = f32::from(orig_ycbcr[in_idx + slot]);
+                            out_ycbcr[out_idx + slot] =
+                                (g + (o - g) * w_orig).round().clamp(0.0, 255.0) as u8;
+                        }
+                    }
+                }
+            }
+
+            made.data = encode_jpeg_buffer(
+                &out_ycbcr,
+                self.out_w,
+                self.out_h,
+                JpegInputColor::Ycbcr,
+                Some(profile),
+            )?;
+            made.media_type = "image/jpeg".into();
+            return Ok(made);
+        }
+
+        for iy in 0..inner_h {
+            for ix in 0..inner_w {
+                let w_orig = orig_weight_at(ix, iy);
+                if w_orig <= 0.0 {
+                    continue;
+                }
+
+                let orig_px = *self.inner.get_pixel(ix, iy);
+                let out_px = out_canvas.get_pixel_mut(self.pad_left + ix, self.pad_top + iy);
+                if w_orig >= 1.0 {
+                    *out_px = orig_px;
+                } else {
+                    for ch in 0..4 {
+                        let g = f32::from(out_px.0[ch]);
+                        let o = f32::from(orig_px.0[ch]);
+                        out_px.0[ch] = (g + (o - g) * w_orig).round().clamp(0.0, 255.0) as u8;
+                    }
+                }
+            }
+        }
+
+        let (media_type, data) = encode_rgba(out_canvas, &self.base_encoding, requested)?;
+        made.data = data;
+        made.media_type = media_type;
+        Ok(made)
+    }
+}
+
 /// Preserves the base image's original encoding (`image/jpeg` with its quantization tables,
 /// chroma subsampling and EXIF/ICC metadata, or `image/png`, `image/webp`, `image/gif`)
 /// unless `requested` explicitly asks for another output format.

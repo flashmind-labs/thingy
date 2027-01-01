@@ -25,6 +25,7 @@ export interface GeneratedMeta {
   cropEdit: boolean;
   size: EditResolution | null;
   editBoxes: readonly EditBox1000[];
+  expandPadding: ExpandPadding1000 | null;
   sources: readonly ImageInputRef[];
 }
 
@@ -69,6 +70,23 @@ function extractBoxesFromPrompt(prompt: string): EditBox1000[] {
   return out;
 }
 
+function parseExpandPadding1000(item: unknown): ExpandPadding1000 | null {
+  if (!isRecord(item)) return null;
+  const top = optNonNegInt(item.top);
+  const right = optNonNegInt(item.right);
+  const bottom = optNonNegInt(item.bottom);
+  const left = optNonNegInt(item.left);
+  if (
+    top === null || right === null || bottom === null || left === null
+    || top > MAX_EXPAND_PADDING || right > MAX_EXPAND_PADDING
+    || bottom > MAX_EXPAND_PADDING || left > MAX_EXPAND_PADDING
+    || (top === 0 && right === 0 && bottom === 0 && left === 0)
+  ) {
+    return null;
+  }
+  return { top, right, bottom, left };
+}
+
 /// Narrows raw `SentImage.generated` data from Rust at the boundary.
 export function parseGeneratedMeta(raw: unknown): GeneratedMeta | null {
   if (!isRecord(raw)) return null;
@@ -84,7 +102,8 @@ export function parseGeneratedMeta(raw: unknown): GeneratedMeta | null {
       if (box && editBoxes.length < MAX_EDIT_BOXES) editBoxes.push(box);
     }
   }
-  if (editBoxes.length === 0 && lockedPixels) {
+  const expandPadding = parseExpandPadding1000(raw.expand_padding);
+  if (editBoxes.length === 0 && lockedPixels && expandPadding === null) {
     editBoxes.push(...extractBoxesFromPrompt(prompt));
   }
   const sources: ImageInputRef[] = [];
@@ -117,6 +136,7 @@ export function parseGeneratedMeta(raw: unknown): GeneratedMeta | null {
     cropEdit,
     size,
     editBoxes,
+    expandPadding,
     sources,
     costUsd,
     inputTokens,
@@ -153,6 +173,7 @@ export type ChatPictureEntry =
       cropEdit?: boolean;
       size?: EditResolution | null;
       editBoxes?: readonly EditBox1000[];
+      expandPadding?: ExpandPadding1000 | null;
       sources: readonly ImageInputRef[];
     };
 
@@ -171,6 +192,7 @@ export interface ImageIteration {
   cropEdit: boolean;
   size: EditResolution | null;
   editBoxes: readonly EditBox1000[];
+  expandPadding: ExpandPadding1000 | null;
   parentKey: string | null;
   fileId: string | null;
   viewerPic: ViewerPic;
@@ -308,6 +330,7 @@ export function analyzeIterations(entries: readonly ChatPictureEntry[]): Iterati
           cropEdit: false,
           size: null,
           editBoxes: [],
+          expandPadding: null,
           parentKey,
           fileId: entry.fileId,
           viewerPic,
@@ -329,6 +352,7 @@ export function analyzeIterations(entries: readonly ChatPictureEntry[]): Iterati
         cropEdit: entry.cropEdit ?? false,
         size: entry.size ?? null,
         editBoxes: entry.editBoxes ?? [],
+        expandPadding: entry.expandPadding ?? null,
         parentKey,
         fileId: entry.file.id,
         viewerPic: {
@@ -465,7 +489,7 @@ export function summarizeEditPrompt(prompt: string): string {
     if (/^(?:Use image 1|Do not copy|Keep (?:everything|all unrequested)|Edit\s+@\S+$)/i.test(line)) {
       continue;
     }
-    const wholeMatch = /^Edit image 1:\s*(.+)$/i.exec(line);
+    const wholeMatch = /^(?:Edit image 1|Extend image 1 outward into the expanded margins(?:\s*\([^)]*\))?):\s*(.+)$/i.exec(line);
     if (wholeMatch) {
       extracted.push(wholeMatch[1].trim());
       continue;
@@ -499,7 +523,129 @@ export function summarizeEditPrompt(prompt: string): string {
 
 export type EditMarkTool = "region" | "brush" | "eraser";
 
-export type EditScope = "full" | "lock" | "crop";
+export type EditScope = "full" | "lock" | "crop" | "expand";
+
+export const MAX_EXPAND_PADDING = 2000;
+
+export const DEFAULT_EXPAND_PROMPT = "Extend the scene naturally to fill the expanded canvas.";
+
+export interface ExpandPadding1000 {
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly left: number;
+}
+
+export type ExpandPreset = "16:9" | "5:4" | "1:1" | "4:5" | "9:16" | "+25%";
+
+export const EXPAND_PRESETS: readonly ExpandPreset[] = [
+  "16:9",
+  "5:4",
+  "1:1",
+  "4:5",
+  "9:16",
+  "+25%",
+];
+
+const EXPAND_PRESET_RATIOS: Record<Exclude<ExpandPreset, "+25%">, number> = {
+  "16:9": 16 / 9,
+  "5:4": 5 / 4,
+  "1:1": 1,
+  "4:5": 4 / 5,
+  "9:16": 9 / 16,
+};
+
+export function hasExpandPadding(padding: ExpandPadding1000 | null): padding is ExpandPadding1000 {
+  return padding !== null
+    && (padding.top > 0 || padding.right > 0 || padding.bottom > 0 || padding.left > 0);
+}
+
+/// Computes normalized `0..=2000` expansion margins for an aspect-ratio or `+25%` preset
+/// relative to `baseSize`; if `baseSize` already matches the ratio, expands symmetrically by +20%.
+export function computeExpandPaddingForPreset(
+  preset: ExpandPreset,
+  baseSize: { width: number; height: number } | null,
+): ExpandPadding1000 {
+  if (preset === "+25%") {
+    return { top: 125, right: 125, bottom: 125, left: 125 };
+  }
+
+  const w = baseSize && baseSize.width > 0 ? baseSize.width : 1000;
+  const h = baseSize && baseSize.height > 0 ? baseSize.height : 1000;
+  const targetRatio = EXPAND_PRESET_RATIOS[preset];
+  const curRatio = w / h;
+  const clampPad = (val: number) => Math.max(0, Math.min(MAX_EXPAND_PADDING, Math.round(val)));
+
+  if (Math.abs(curRatio - targetRatio) / targetRatio <= 0.015) {
+    return { top: 100, right: 100, bottom: 100, left: 100 };
+  }
+
+  if (curRatio < targetRatio) {
+    const targetW = h * targetRatio;
+    const each = clampPad(((targetW - w) / w) * 500);
+    return { top: 0, right: each, bottom: 0, left: each };
+  }
+
+  const targetH = w / targetRatio;
+  const each = clampPad(((targetH - h) / h) * 500);
+  return { top: each, right: 0, bottom: each, left: 0 };
+}
+
+export function matchingExpandPreset(
+  padding: ExpandPadding1000,
+  baseSize: { width: number; height: number } | null,
+): ExpandPreset | null {
+  for (const preset of EXPAND_PRESETS) {
+    const candidate = computeExpandPaddingForPreset(preset, baseSize);
+    if (
+      Math.abs(candidate.top - padding.top) <= 2
+      && Math.abs(candidate.right - padding.right) <= 2
+      && Math.abs(candidate.bottom - padding.bottom) <= 2
+      && Math.abs(candidate.left - padding.left) <= 2
+    ) {
+      return preset;
+    }
+  }
+
+  return null;
+}
+
+export interface ExpandedDimensions {
+  readonly baseWidth: number;
+  readonly baseHeight: number;
+  readonly padTop: number;
+  readonly padRight: number;
+  readonly padBottom: number;
+  readonly padLeft: number;
+  readonly outWidth: number;
+  readonly outHeight: number;
+}
+
+export function computeExpandedDimensions(
+  baseWidthRaw: number,
+  baseHeightRaw: number,
+  padding: ExpandPadding1000,
+): ExpandedDimensions {
+  const baseWidth = Math.max(1, Math.round(baseWidthRaw));
+  const baseHeight = Math.max(1, Math.round(baseHeightRaw));
+  const sidePx = (side: number, permille: number) => (
+    permille <= 0 ? 0 : Math.max(1, Math.round((side * permille) / 1000))
+  );
+  const padTop = sidePx(baseHeight, padding.top);
+  const padRight = sidePx(baseWidth, padding.right);
+  const padBottom = sidePx(baseHeight, padding.bottom);
+  const padLeft = sidePx(baseWidth, padding.left);
+  return {
+    baseWidth,
+    baseHeight,
+    padTop,
+    padRight,
+    padBottom,
+    padLeft,
+    outWidth: baseWidth + padLeft + padRight,
+    outHeight: baseHeight + padTop + padBottom,
+  };
+}
 
 export type ResizeDir = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 
@@ -1272,7 +1418,7 @@ export interface CropBoxLimit {
 }
 
 export interface ModelInputFrame {
-  readonly kind: "crop" | "padded" | "scaled" | "native";
+  readonly kind: "crop" | "expand" | "padded" | "scaled" | "native";
   readonly left: number;
   readonly top: number;
   readonly width: number;
@@ -1292,6 +1438,8 @@ export interface ModelCanvasConstraint {
   readonly scope: EditScope;
   readonly cropLimit: CropBoxLimit | null;
   readonly frame: ModelInputFrame;
+  readonly expandPadding: ExpandPadding1000 | null;
+  readonly onExpandPaddingChange: ((next: ExpandPadding1000) => void) | null;
 }
 
 function maxModelCropSide(model: ImageEditModelOption): number {
@@ -1725,8 +1873,27 @@ export function computeModelInputFrame(
   scope: EditScope,
   history: HighlightHistory,
   draftBox: { left: number; top: number; width: number; height: number } | null = null,
+  expandPadding: ExpandPadding1000 | null = null,
 ): ModelInputFrame {
   const maxCrop = maxModelCropSide(model);
+  if (scope === "expand" && hasExpandPadding(expandPadding) && baseWidth > 0 && baseHeight > 0) {
+    const exp = computeExpandedDimensions(baseWidth, baseHeight, expandPadding);
+    const geom = computeAdaptedImageGeometry(exp.outWidth, exp.outHeight, model);
+    return {
+      kind: "expand",
+      left: -exp.padLeft / baseWidth,
+      top: -exp.padTop / baseHeight,
+      width: exp.outWidth / baseWidth,
+      height: exp.outHeight / baseHeight,
+      inputWidth: geom.canvasWidth,
+      inputHeight: geom.canvasHeight,
+      outputWidth: exp.outWidth,
+      outputHeight: exp.outHeight,
+      badge: `${exp.outWidth} × ${exp.outHeight} outpaint`,
+      detail: `Expands ${baseWidth} × ${baseHeight} px to ${exp.outWidth} × ${exp.outHeight} px with ${model.label} while keeping original interior pixels locked.`,
+    };
+  }
+
   const boxes = [...collectEditBoxes(history)];
   if (draftBox && draftBox.width > 0 && draftBox.height > 0) {
     const draft1000 = unitRectToBox1000(draftBox);
@@ -1848,6 +2015,8 @@ export function computeModelCanvasConstraint(
   baseSize: { width: number; height: number } | null,
   scope: EditScope,
   history: HighlightHistory,
+  expandPadding: ExpandPadding1000 | null = null,
+  onExpandPaddingChange: ((next: ExpandPadding1000) => void) | null = null,
 ): ModelCanvasConstraint | null {
   if (!baseSize || baseSize.width <= 0 || baseSize.height <= 0) return null;
   return {
@@ -1856,7 +2025,9 @@ export function computeModelCanvasConstraint(
     baseHeight: baseSize.height,
     scope,
     cropLimit: computeCropBoxLimit(model, baseSize.width, baseSize.height, scope),
-    frame: computeModelInputFrame(model, baseSize.width, baseSize.height, scope, history),
+    frame: computeModelInputFrame(model, baseSize.width, baseSize.height, scope, history, null, expandPadding),
+    expandPadding,
+    onExpandPaddingChange,
   };
 }
 
@@ -1877,6 +2048,7 @@ export type EditResolution = "512" | "1K" | "2K" | "4K" | "1024x1024";
 export interface PreparedEditInput {
   readonly resolution: EditResolution | null;
   readonly crop: boolean;
+  readonly expandPadding?: ExpandPadding1000 | null;
   readonly mentionTag: string | null;
   readonly referenceMentionTag?: string | null;
   readonly hasReference?: boolean;
@@ -1980,23 +2152,26 @@ export interface PreparedDirectEdit {
   readonly size: string | null;
   readonly editBoxes: readonly EditBox1000[];
   readonly cropEdit: boolean;
+  readonly expandPadding: ExpandPadding1000 | null;
 }
 
 /// Builds a direct `EditImage` payload: a clean human-readable `userMessage` for the chat bubble,
 /// and a positive Set-of-Mark `modelPrompt` sent straight to the image model API.
 export function prepareDirectImageEdit(input: PreparedEditInput): PreparedDirectEdit {
-  const overall = input.overallNote.trim();
-  const brushColors = distinctBrushColors(input.history.marks);
-  const totalTargets = input.history.regions.length + brushColors.length;
-  const filledRegions = input.history.regions.filter(
+  const expandPadding = hasExpandPadding(input.expandPadding ?? null) ? (input.expandPadding ?? null) : null;
+  const overall = input.overallNote.trim() || (expandPadding ? DEFAULT_EXPAND_PROMPT : "");
+  const brushColors = expandPadding ? [] : distinctBrushColors(input.history.marks);
+  const activeRegions = expandPadding ? [] : input.history.regions;
+  const totalTargets = activeRegions.length + brushColors.length;
+  const filledRegions = activeRegions.filter(
     r => r.note.trim().length > 0 || totalTargets === 1 || overall.length > 0,
   );
-  const hasGuide = input.history.regions.length > 0 || input.history.marks.length > 0;
-  const boxes = input.lockPixels && hasGuide ? collectEditBoxes(input.history) : [];
+  const hasGuide = !expandPadding && (input.history.regions.length > 0 || input.history.marks.length > 0);
+  const boxes = !expandPadding && input.lockPixels && hasGuide ? collectEditBoxes(input.history) : [];
   if (boxes.length > MAX_EDIT_BOXES) {
     throw new RangeError(`Up to ${MAX_EDIT_BOXES} marked boxes can lock pixels (got ${boxes.length}).`);
   }
-  const crop = input.crop && boxes.length > 0;
+  const crop = !expandPadding && input.crop && boxes.length > 0;
   const chosenModel = input.model?.trim() || null;
   const size = input.resolution && !chosenModel?.startsWith("fal:")
     ? (chosenModel?.startsWith("openai:") ? "1024x1024" : input.resolution)
@@ -2033,17 +2208,21 @@ export function prepareDirectImageEdit(input: PreparedEditInput): PreparedDirect
     promptSteps.push(`- Inside the ${color.promptWord} highlight in image 2: ${change}`);
   }
 
-  const modelPrompt = hasGuide
-    ? [
-        hasReference
-          ? "Use image 1 as the clean base image, image 2 only as a visual location guide showing colored boxes or highlights, and image 3 as the side-by-side reference image (when an instruction refers to image 2, the second image, or the right image as a visual source, take that visual reference from image 3). Do not copy or draw any colored boxes, outlines, or highlights from image 2 into the output."
-          : "Use image 1 as the clean base image and image 2 only as a visual location guide showing colored boxes or highlights. Do not copy or draw any colored boxes, outlines, or highlights from image 2 into the output.",
-        ...promptSteps,
-        "Keep everything outside the marked regions identical to image 1.",
-      ].join("\n")
-    : (hasReference
-      ? `Edit image 1 (using image 2 as the side-by-side reference image when relevant): ${overall}\nKeep all unrequested details, composition, and subjects identical to image 1.`
-      : `Edit image 1: ${overall}\nKeep all unrequested details, composition, and subjects identical to image 1.`);
+  const modelPrompt = expandPadding
+    ? (hasReference
+      ? `Extend image 1 outward into the expanded margins (using image 2 as the side-by-side reference image when relevant): ${overall}`
+      : `Extend image 1 outward into the expanded margins: ${overall}`)
+    : (hasGuide
+      ? [
+          hasReference
+            ? "Use image 1 as the clean base image, image 2 only as a visual location guide showing colored boxes or highlights, and image 3 as the side-by-side reference image (when an instruction refers to image 2, the second image, or the right image as a visual source, take that visual reference from image 3). Do not copy or draw any colored boxes, outlines, or highlights from image 2 into the output."
+            : "Use image 1 as the clean base image and image 2 only as a visual location guide showing colored boxes or highlights. Do not copy or draw any colored boxes, outlines, or highlights from image 2 into the output.",
+          ...promptSteps,
+          "Keep everything outside the marked regions identical to image 1.",
+        ].join("\n")
+      : (hasReference
+        ? `Edit image 1 (using image 2 as the side-by-side reference image when relevant): ${overall}\nKeep all unrequested details, composition, and subjects identical to image 1.`
+        : `Edit image 1: ${overall}\nKeep all unrequested details, composition, and subjects identical to image 1.`));
 
   return {
     userMessage: userLines.join("\n"),
@@ -2052,6 +2231,7 @@ export function prepareDirectImageEdit(input: PreparedEditInput): PreparedDirect
     size,
     editBoxes: boxes,
     cropEdit: crop,
+    expandPadding,
   };
 }
 
@@ -2072,6 +2252,7 @@ export interface PreparedVersionRetry {
   readonly size: string | null;
   readonly editBoxes: readonly EditBox1000[];
   readonly cropEdit: boolean;
+  readonly expandPadding: ExpandPadding1000 | null;
   readonly guideBoxes: readonly RetryColorBox[];
   readonly scope: EditScope;
   readonly chips: readonly { key: string; label: string; colorStroke: string | null; text: string }[];
@@ -2103,9 +2284,12 @@ export function prepareIterationRetry(
   const size = item.size && !chosenModel?.startsWith("fal:")
     ? (chosenModel?.startsWith("openai:") ? "1024x1024" : item.size)
     : null;
-  const editBoxes = item.lockedPixels ? item.editBoxes : [];
-  const cropEdit = item.cropEdit && editBoxes.length > 0;
-  const scope: EditScope = cropEdit ? "crop" : (editBoxes.length > 0 ? "lock" : "full");
+  const expandPadding = hasExpandPadding(item.expandPadding) ? item.expandPadding : null;
+  const editBoxes = !expandPadding && item.lockedPixels ? item.editBoxes : [];
+  const cropEdit = !expandPadding && item.cropEdit && editBoxes.length > 0;
+  const scope: EditScope = expandPadding
+    ? "expand"
+    : (cropEdit ? "crop" : (editBoxes.length > 0 ? "lock" : "full"));
 
   const lines = item.prompt.split("\n").map(line => line.trim()).filter(Boolean);
   const parsedBoxSteps: { color: RegionColor; box: EditBox1000 | null; note: string }[] = [];
@@ -2205,6 +2389,7 @@ export function prepareIterationRetry(
     size,
     editBoxes,
     cropEdit,
+    expandPadding,
     guideBoxes,
     scope,
     chips,

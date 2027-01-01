@@ -229,6 +229,8 @@ impl App {
             })
             .collect();
 
+        let expand_padding = req.expand_padding.map(media::ExpandPadding::from);
+
         let outcome = media::run_direct_edit(
             &media,
             DirectImageEdit {
@@ -242,6 +244,7 @@ impl App {
                 size: req.size,
                 edit_boxes,
                 crop_edit: req.crop_edit,
+                expand_padding,
                 name: req.name,
             },
             &live.cancel,

@@ -18,10 +18,10 @@ use thingy_proto::{
     DeleteTurnsFrom, DistanceTo, DropSteer, DropSteerWith, EditImage, EditImageReply, FindPicture,
     FindSiteIcon, GetChatDraft, GetChatPick, GetContextUsage, GetRouteCard, GetSessionAgents,
     GetSessionFiles, GetSessionMemories, GetSessionSources, GetShownCard, ImageEditBox,
-    ListActiveRuns, Mention, PinSession, ReadSession, ReasoningLevel, RenameSession,
-    ReorderPinnedSessions, RouteCard, SentFiles, Session, SessionMatch, SetChatDraft, SetChatPick,
-    ShownCard, SteerRun, SteerRunWith, Steered, StockChart, StopAgent, TurnAgent, TurnMemories,
-    TurnSources, UnreadSession,
+    ImageExpandPadding, ListActiveRuns, Mention, PinSession, ReadSession, ReasoningLevel,
+    RenameSession, ReorderPinnedSessions, RouteCard, SentFiles, Session, SessionMatch,
+    SetChatDraft, SetChatPick, ShownCard, SteerRun, SteerRunWith, Steered, StockChart, StopAgent,
+    TurnAgent, TurnMemories, TurnSources, UnreadSession,
 };
 use uuid::Uuid;
 
@@ -89,6 +89,7 @@ pub async fn edit_image(
     size: Option<String>,
     edit_boxes: Vec<ImageEditBox>,
     crop_edit: bool,
+    expand_padding: Option<ImageExpandPadding>,
     name: Option<String>,
     mentions: Vec<Mention>,
     bot_id: Option<String>,
@@ -125,6 +126,7 @@ pub async fn edit_image(
                 bot_id,
                 reference_file_id,
                 reference_image,
+                expand_padding,
             },
             IMAGE_EDIT_TIMEOUT,
         )

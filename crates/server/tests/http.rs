@@ -571,6 +571,7 @@ async fn direct_edit_image_bypasses_chat_llm_and_drops_empty_failed_sessions() {
             bot_id: None,
             reference_file_id: None,
             reference_image: None,
+            expand_padding: None,
         })
         .await
         .expect_err("no media service key configured");
