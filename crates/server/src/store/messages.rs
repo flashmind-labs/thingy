@@ -826,6 +826,33 @@ pub(super) async fn patch_turn(
 }
 
 impl Store {
+    /// Replaces what the saved step of call `call_id` in `chat` shows.
+    pub(crate) async fn update_tool_result(
+        &self,
+        chat: Uuid,
+        call_id: &str,
+        output: &str,
+        success: bool,
+    ) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let updated: Vec<i64> = sqlx::query_scalar(
+            "UPDATE tool_calls c SET output = $3, success = $4 FROM messages m
+             WHERE m.id = c.message_id AND m.chat_id = $1 AND c.call_id = $2
+             RETURNING c.message_id",
+        )
+        .bind(chat)
+        .bind(pg_text(call_id))
+        .bind(pg_text(output))
+        .bind(success)
+        .fetch_all(&mut *tx)
+        .await?;
+        let bumped =
+            log_messages(&mut tx, chat, &updated, UpdateOp::Message, Readers::Members).await?;
+        tx.commit().await?;
+        self.announce(&bumped);
+        Ok(())
+    }
+
     /// What the newest turn of `chat` ran with.
     pub(crate) async fn last_turn(&self, chat: Uuid) -> Result<Option<TurnRecord>> {
         let row = sqlx::query(

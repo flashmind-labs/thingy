@@ -405,10 +405,22 @@ fn emit(
     }
 }
 
+/// Receives a sub-agent's active conversation snapshot whenever it advances.
+pub trait TranscriptSink: Send + Sync {
+    fn save(&self, entries: &[ConversationEntry]);
+}
+
+fn save_transcript(sink: Option<&dyn TranscriptSink>, conversation: &Conversation) {
+    if let Some(sink) = sink {
+        sink.save(conversation.entries());
+    }
+}
+
 async fn run_response(
     shared: &SharedSession,
     agent: &mut Agent,
     conversation: &mut Conversation,
+    transcripts: Option<&dyn TranscriptSink>,
     cancel: CancellationToken,
 ) -> AgentStatus {
     let run_cancel = cancel.child_token();
@@ -435,7 +447,11 @@ async fn run_response(
             Ok(RunBoundary::BeforeModel) => {
                 tool_attachments::prune_tool_images(conversation);
             }
-            Ok(RunBoundary::Checkpoint(_) | RunBoundary::Settling) => {}
+            Ok(RunBoundary::Checkpoint(_)) => {
+                tool_attachments::prune_tool_images(conversation);
+                save_transcript(transcripts, conversation);
+            }
+            Ok(RunBoundary::Settling) => {}
             Ok(RunBoundary::Tools(calls)) => {
                 let mut interrupted = false;
 
@@ -459,6 +475,7 @@ async fn run_response(
                     }
 
                     tool_attachments::prune_tool_images(conversation);
+                    save_transcript(transcripts, conversation);
 
                     if interrupted || run_cancel.is_cancelled() {
                         break;
@@ -507,6 +524,7 @@ async fn run_response(
     }
 
     tool_attachments::prune_tool_images(conversation);
+    save_transcript(transcripts, conversation);
     outcome
 }
 
@@ -514,12 +532,20 @@ async fn drive_subagent(
     shared: Arc<SharedSession>,
     mut agent: Agent,
     mut conversation: Conversation,
+    transcripts: Option<Arc<dyn TranscriptSink>>,
 ) {
     while let Some((entry, cancel)) = next_message(&shared).await {
         conversation.add(entry);
         tool_attachments::prune_tool_images(&mut conversation);
-        let mut outcome =
-            run_response(&shared, &mut agent, &mut conversation, cancel.clone()).await;
+        save_transcript(transcripts.as_deref(), &conversation);
+        let mut outcome = run_response(
+            &shared,
+            &mut agent,
+            &mut conversation,
+            transcripts.as_deref(),
+            cancel.clone(),
+        )
+        .await;
 
         {
             let mut state = lock(&shared.state);
@@ -571,6 +597,18 @@ impl Subagents {
         &self,
         user: &str,
         spec: Spec<D>,
+    ) -> Result<Session<D>, Failure> {
+        self.open_saved(user, spec, Vec::new(), None).await
+    }
+
+    /// [`Self::open`] from the saved conversation `history`, telling `transcripts` the
+    /// conversation as it grows.
+    pub async fn open_saved<D: Send + 'static>(
+        &self,
+        user: &str,
+        spec: Spec<D>,
+        history: Vec<ConversationEntry>,
+        transcripts: Option<Arc<dyn TranscriptSink>>,
     ) -> Result<Session<D>, Failure> {
         let Spec {
             kind,
@@ -624,11 +662,17 @@ impl Subagents {
             .llm(llm)
             .build()
             .await;
-        let conversation = Conversation::with_system(kind.instructions);
+        let mut conversation = Conversation::with_system(kind.instructions);
+        conversation.replay(history);
         let shared = SharedSession::new(ConversationEntry::user(task), events);
         let runner = shared.clone();
         tokio::spawn(async move {
-            if std::panic::AssertUnwindSafe(drive_subagent(runner.clone(), agent, conversation))
+            if std::panic::AssertUnwindSafe(drive_subagent(
+                runner.clone(),
+                agent,
+                conversation,
+                transcripts,
+            ))
                 .catch_unwind()
                 .await
                 .is_err()

@@ -3,7 +3,7 @@
 use super::User;
 use crate::{
     protocol::{ChatPick, Run},
-    store::{CreateRun, NewRun, Others, Separator},
+    store::{CreateRun, NewRun, Others, Separator, SubagentCheckpoint},
 };
 use anyhow::Result;
 use uuid::Uuid;
@@ -76,6 +76,20 @@ impl User {
     /// Saves what running `run` has added to its chat so far.
     pub(crate) async fn save_checkpoint(&self, run: &Run, checkpoint: &str) -> Result<()> {
         self.store.save_checkpoint(&self.key, run, checkpoint).await
+    }
+
+    /// Keeps the agents of `run`, which a restart is cutting off.
+    pub(crate) async fn save_subagents(
+        &self,
+        run: &Run,
+        subagents: &[SubagentCheckpoint],
+    ) -> Result<()> {
+        self.store.save_subagents(&self.key, run, subagents).await
+    }
+
+    /// Takes over for `run` the agents of the run before it in its chat.
+    pub(crate) async fn claim_subagents(&self, run: &Run) -> Result<Vec<SubagentCheckpoint>> {
+        self.store.claim_subagents(&self.key, run).await
     }
 
     /// Marks `run`, cut off by a restart with its turn saved, to be picked up on the next start,

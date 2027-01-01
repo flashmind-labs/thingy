@@ -17,7 +17,8 @@ use crate::{
         live::{LiveRun, SteerMessage},
         steps::{MAX_TOOL_OUTPUT, Scripted},
         subagents::{
-            Busy, Decision, Ended, Failure, Kind, Pool, Session, SessionControl, Spec, Watch,
+            Busy, Decision, Ended, Failure, Kind, Pool, Session, SessionControl, Spec,
+            TranscriptSink, Watch,
         },
     },
     apps::bound,
@@ -28,6 +29,7 @@ use crate::{
     config::RoleModel,
     lock,
     protocol::{Approval, ApprovalDecision, Run, RunEvent, SPAWN_AGENT, Steered, agent_step_id},
+    store::SubagentCheckpoint,
     tools::{
         self, Devices,
         command_secrets::{AllowFor, CommandSecrets, Vault},
@@ -51,7 +53,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::Ordering},
     time::{Duration, Instant},
 };
 use thingy_proto::owner::Owner;
@@ -85,6 +87,16 @@ const SENDS_TO_USER: &[&str] = &[files::NAME, tools::file::NAME, tools::SEND_IMA
 
 /// The result of an agent the user stopped.
 const STOPPED: &str = "Stopped by the user before it finished.";
+
+/// What an agent cut off by a server restart is told when it goes on.
+const AGENT_RESUMED: &str = "The server restarted while you were working, and you now go on from \
+                             your saved work. A call cut off by the restart may have partly run, \
+                             so check what it did before you repeat it. Continue your task from \
+                             where you stopped.";
+
+/// The result of an agent's own call that ran while the server restarted.
+const AGENT_CALL_CUT_OFF: &str = "Cut off by a server restart before it finished; it may have \
+                                  partly run.";
 
 /// Agents' calls waiting for the user, and the running agents, by run.
 #[derive(Default)]
@@ -261,6 +273,8 @@ pub(super) struct Turn {
     notifications: Mutex<VecDeque<ConversationEntry>>,
     /// Fires when a background agent pushes a notification or stops being active.
     notified: Notify,
+    /// Fires when an agent's saved conversation grows.
+    stepped: Arc<Notify>,
     /// What each agent's model calls used, by `spawn_agent` call id.
     spent: Mutex<HashMap<String, Arc<Mutex<Spent>>>>,
 }
@@ -269,9 +283,38 @@ pub(super) struct Turn {
 struct AgentSlot {
     call_id: String,
     title: String,
+    task: String,
     model: String,
     state: Mutex<SlotState>,
     changed: Notify,
+    transcript: Arc<Transcript>,
+}
+
+/// One agent's conversation, as its loop saves it after each step.
+#[derive(Default)]
+struct Transcript {
+    /// What it was resumed from, which stands until its loop saves.
+    seed: Vec<ConversationEntry>,
+    saved: Mutex<Vec<ConversationEntry>>,
+    stepped: Arc<Notify>,
+}
+
+impl Transcript {
+    fn entries(&self) -> Vec<ConversationEntry> {
+        let saved = lock(&self.saved);
+
+        match saved.is_empty() {
+            true => self.seed.clone(),
+            false => saved.clone(),
+        }
+    }
+}
+
+impl TranscriptSink for Transcript {
+    fn save(&self, entries: &[ConversationEntry]) {
+        *lock(&self.saved) = entries.to_vec();
+        self.stepped.notify_one();
+    }
 }
 
 struct SlotState {
@@ -289,6 +332,8 @@ struct SlotState {
     elapsed_before: Duration,
     run_began: Option<Instant>,
     closed: bool,
+    /// How its latest run ended; stays `None` when a server restart cut it off.
+    finished: Option<Result<String, String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -361,6 +406,7 @@ impl Turn {
             tasks: Mutex::default(),
             notifications: Mutex::default(),
             notified: Notify::new(),
+            stepped: Arc::default(),
             spent: Mutex::default(),
         })
     }
@@ -470,6 +516,44 @@ impl Turn {
         delivered
     }
 
+    /// Waits until an agent's saved conversation grows.
+    pub(super) async fn stepped(&self) {
+        self.stepped.notified().await;
+    }
+
+    /// The turn's agents as they stand.
+    pub(super) fn checkpoints(&self) -> Vec<SubagentCheckpoint> {
+        let slots = lock(&self.slots).clone();
+        let mut checkpoints = Vec::with_capacity(slots.len());
+
+        for slot in slots {
+            let (detached, finished) = {
+                let state = lock(&slot.state);
+                let detached = state.delivery != Delivery::Attached || state.detached_initial;
+                let finished = state.finished.clone().filter(|_| !state.active);
+                (detached, finished)
+            };
+            let Some(Ok(record)) = lock(&self.records)
+                .get(&slot.call_id)
+                .map(serde_json::to_value)
+            else {
+                continue;
+            };
+            checkpoints.push(SubagentCheckpoint {
+                call_id: slot.call_id.clone(),
+                title: slot.title.clone(),
+                task: slot.task.clone(),
+                model: slot.model.clone(),
+                detached,
+                finished,
+                record,
+                entries: slot.transcript.entries(),
+            });
+        }
+
+        checkpoints
+    }
+
     /// Cancels any remaining background agents and waits for their records to finalize.
     pub(super) async fn shutdown(&self) {
         self.cancel.cancel();
@@ -524,30 +608,108 @@ impl Turn {
         task: String,
         choice: Choice,
     ) -> Arc<AgentSlot> {
-        let model = choice.model.model.name().to_owned();
+        let record = Record {
+            task,
+            title,
+            model: choice.model.model.name().to_owned(),
+            ms: None,
+            status: Status::Running,
+            summary: String::new(),
+            steps: Vec::new(),
+            dropped: 0,
+        };
+        self.launch(call_id, record, Delivery::Attached, Vec::new(), choice)
+    }
+
+    /// Starts again, in the background, the agents of `saved` that a server restart cut off
+    /// before they finished. Returns each one's call id and title.
+    pub(super) fn resume(self: &Arc<Self>, saved: &[SubagentCheckpoint]) -> Vec<(String, String)> {
+        let mut resumed = Vec::new();
+
+        for agent in saved.iter().filter(|agent| agent.finished.is_none()) {
+            let mut record: Record = match serde_json::from_value(agent.record.clone()) {
+                Ok(record) => record,
+                Err(error) => {
+                    log::warn!("unable to resume an agent: {error}; run_id={}", self.run.id);
+                    continue;
+                }
+            };
+
+            for step in &mut record.steps {
+                if step.state == StepState::Running {
+                    step.state = StepState::Failed;
+                }
+            }
+
+            record.status = Status::Running;
+            let choice = self
+                .cheaper
+                .as_ref()
+                .filter(|cheaper| cheaper.model.model.name() == agent.model)
+                .unwrap_or(&self.model)
+                .clone();
+            let mut history = Conversation::new();
+
+            for entry in &agent.entries {
+                history.add(entry.clone());
+            }
+
+            permissions::close_open_calls(&mut history, AGENT_CALL_CUT_OFF);
+            let args = json!({ "title": agent.title, "task": agent.task });
+            self.live.tool_started(
+                SPAWN_AGENT.to_owned(),
+                agent.call_id.clone(),
+                agent.title.clone(),
+                &args,
+            );
+            self.live.push(RunEvent::AgentStarted {
+                call_id: agent.call_id.clone(),
+                model: choice.model.model.name().to_owned(),
+                task: agent.task.clone(),
+            });
+            self.launch(
+                &agent.call_id,
+                record,
+                Delivery::Detached,
+                history.entries().to_vec(),
+                choice,
+            );
+            resumed.push((agent.call_id.clone(), agent.title.clone()));
+        }
+
+        resumed
+    }
+
+    fn launch(
+        self: &Arc<Self>,
+        call_id: &str,
+        record: Record,
+        delivery: Delivery,
+        history: Vec<ConversationEntry>,
+        choice: Choice,
+    ) -> Arc<AgentSlot> {
         let stop = self.cancel.child_token();
         self.register_stop(call_id, &stop);
-        lock(&self.records).insert(
-            call_id.to_owned(),
-            Record {
-                task: task.clone(),
-                title: title.clone(),
-                model: model.clone(),
-                ms: None,
-                status: Status::Running,
-                summary: String::new(),
-                steps: Vec::new(),
-                dropped: 0,
-            },
+        let (title, task, model) = (
+            record.title.clone(),
+            record.task.clone(),
+            record.model.clone(),
         );
+        lock(&self.records).insert(call_id.to_owned(), record);
         let slot = Arc::new(AgentSlot {
             call_id: call_id.to_owned(),
             title,
+            task,
             model,
+            transcript: Arc::new(Transcript {
+                seed: history,
+                saved: Mutex::default(),
+                stepped: self.stepped.clone(),
+            }),
             state: Mutex::new(SlotState {
                 active: true,
-                detached_initial: false,
-                delivery: Delivery::Attached,
+                detached_initial: delivery == Delivery::Detached,
+                delivery,
                 attached_result: None,
                 stop: Some(stop),
                 quiet_stop: false,
@@ -556,6 +718,7 @@ impl Turn {
                 elapsed_before: Duration::ZERO,
                 run_began: Some(Instant::now()),
                 closed: false,
+                finished: None,
             }),
             changed: Notify::new(),
         });
@@ -565,7 +728,7 @@ impl Turn {
                 AgentName::SubAgent,
                 for_job(
                     TurnKind::SubAgents.into(),
-                    Self::drive_agent(self.clone(), slot.clone(), task, choice),
+                    Self::drive_agent(self.clone(), slot.clone(), choice),
                 ),
             )
             .boxed(),
@@ -574,7 +737,7 @@ impl Turn {
         slot
     }
 
-    async fn drive_agent(turn: Arc<Self>, slot: Arc<AgentSlot>, task: String, choice: Choice) {
+    async fn drive_agent(turn: Arc<Self>, slot: Arc<AgentSlot>, choice: Choice) {
         let _cleanup = StopCleanup {
             app: turn.app.clone(),
             run_id: turn.run.id.clone(),
@@ -598,6 +761,12 @@ impl Turn {
             }
         };
         let today = turn.user.today().await;
+        // A resumed agent's saved conversation holds its task already.
+        let history = slot.transcript.seed.clone();
+        let (task, context) = match history.is_empty() {
+            true => (slot.task.clone(), Some(format!("Today is {today}."))),
+            false => (AGENT_RESUMED.to_owned(), None),
+        };
         let spec = Spec {
             kind: &KIND,
             model: choice.model,
@@ -605,11 +774,17 @@ impl Turn {
             tools: turn.tools_for(&slot.call_id),
             decisions: Vec::<Decision<()>>::new(),
             task,
-            context: Some(format!("Today is {today}.")),
+            context,
             watch: None,
             gate: None,
         };
-        let mut session = match turn.app.subagents.open(turn.user.id(), spec).await {
+        let opened = turn.app.subagents.open_saved(
+            turn.user.id(),
+            spec,
+            history,
+            Some(slot.transcript.clone()),
+        );
+        let mut session = match opened.await {
             Ok(session) => session,
             Err(failure) => {
                 drop(held);
@@ -782,6 +957,18 @@ impl Turn {
         steps_from: usize,
     ) {
         self.clear_stop(&slot.call_id);
+
+        // Cut off by the server shutting down: it stays unfinished, to be resumed.
+        if outcome.is_err() && self.app.shutting_down.load(Ordering::Relaxed) {
+            let mut state = lock(&slot.state);
+            state.active = false;
+            state.closed = true;
+            drop(state);
+            slot.changed.notify_waiters();
+            self.notified.notify_waiters();
+            return;
+        }
+
         let turn_stopped = self.cancel.is_cancelled();
         let (status, base_result) = match outcome {
             Ok(summary) => (Status::Done, ToolResult::success(&slot.call_id, summary)),
@@ -837,6 +1024,10 @@ impl Turn {
 
         let (delivery, quiet_stop, resumed_again) = {
             let mut state = lock(&slot.state);
+            state.finished = Some(match success {
+                true => Ok(summary.clone()),
+                false => Err(summary.clone()),
+            });
             let quiet_stop = std::mem::replace(&mut state.quiet_stop, false);
             let delivery = state.delivery;
 
@@ -1225,7 +1416,7 @@ fn cut(text: &str, chars: usize) -> String {
 }
 
 /// What one agent did, for the chat.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Record {
     task: String,
     /// A few words that name the task, for the agent's row.
@@ -1241,7 +1432,9 @@ pub(super) struct Record {
     dropped: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, strum::AsRefStr, strum::Display)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, strum::AsRefStr, strum::Display,
+)]
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
 enum Status {
@@ -1252,7 +1445,7 @@ enum Status {
 }
 
 /// One call an agent made.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Step {
     /// `agent_step_id` of the agent's call, as the turn streamed it.
     call_id: String,
@@ -1262,7 +1455,7 @@ struct Step {
     state: StepState,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum StepState {
     Running,
@@ -1489,6 +1682,63 @@ impl Tool for SpawnAgentTool {
             }
         }
     }
+}
+
+/// Tells the turn's model in `context` where the agents of a turn a restart cut off stand: an
+/// open `spawn_agent` call gets its agent's summary, or hears that the agent goes on in the
+/// background. Returns the summaries the model was never told, to add once every call has its
+/// result.
+pub(super) fn hand_over(
+    context: &mut Conversation,
+    agents: &[SubagentCheckpoint],
+) -> Vec<ConversationEntry> {
+    let open: HashSet<String> = permissions::open_calls(context)
+        .into_iter()
+        .map(|call| call.id)
+        .collect();
+    let mut notices = Vec::new();
+
+    for agent in agents {
+        let (call_id, title) = (&agent.call_id, &agent.title);
+
+        if open.contains(call_id) {
+            let result = match &agent.finished {
+                Some(Ok(summary)) => summary.clone(),
+                Some(Err(failure)) => failure.clone(),
+                None => format!(
+                    "Agent \"{title}\" (id: {call_id}) was cut off by a server restart and goes \
+                     on in the background from its saved work. Do not start it again; its \
+                     summary arrives on its own when it finishes."
+                ),
+            };
+            context.add(ConversationEntry::tool(call_id, result));
+            continue;
+        }
+
+        let Some(finished) = agent.finished.as_ref().filter(|_| agent.detached) else {
+            continue;
+        };
+        let (status, summary) = match finished {
+            Ok(summary) => (Status::Done, summary),
+            Err(failure) => (Status::Failed, failure),
+        };
+        let notice = format!("Background agent \"{title}\" (id: {call_id}) ");
+        let told = context.entries().iter().any(|entry| {
+            entry.content().starts_with(&notice) && entry.content().contains(summary.as_str())
+        });
+
+        if !told && summary != STOPPED {
+            notices.push(notification_entry(title, call_id, status, summary, &[]));
+        }
+    }
+
+    notices
+}
+
+/// What the chat shows of the agent `saved` keeps the record of.
+pub(super) fn shown_saved(saved: &SubagentCheckpoint) -> Option<String> {
+    let record: Record = serde_json::from_value(saved.record.clone()).ok()?;
+    Some(record.shown())
 }
 
 /// Builds the system message injected into the main conversation when a background agent ends.

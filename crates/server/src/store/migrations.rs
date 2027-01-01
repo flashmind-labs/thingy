@@ -180,6 +180,7 @@ pub(super) const MIGRATIONS: &[(i64, &str, &str)] = &[
     migration!(174, "recall sensitivity", "0174_recall_sensitivity"),
     migration!(175, "memory backends", "0175_memory_backends"),
     migration!(176, "webhook posts", "0176_webhook_posts"),
+    migration!(177, "run subagents", "0177_run_subagents"),
 ];
 
 /// The last migration before the transcript backfill runs.

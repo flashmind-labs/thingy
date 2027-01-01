@@ -168,6 +168,16 @@ impl App {
             None
         };
 
+        // The agents of the turn a restart cut off, claimed before anything can stop this run,
+        // so a second restart finds them here.
+        let handed = match message.resumed {
+            true => user.claim_subagents(run).await.unwrap_or_else(|error| {
+                log::warn!("unable to resume agents: {error:#}; run_id={}", run.id);
+                Vec::new()
+            }),
+            false => Vec::new(),
+        };
+
         let outside = self.outside_of(user, run, message).await?;
         // A turn on text that anyone can send only reads: below, no app tool that acts.
         let untrusted = matches!(outside, Some(Outside::Event | Outside::Routine));
@@ -1412,8 +1422,27 @@ impl App {
         // stays in history, which keeps the cached prefix intact and timestamps each turn.
         // An answer adds no message: the model carries on from the call results.
         // A pick-up after a restart is told why it carries on.
+        // The agents it resumed, whose cards sit in the turn the restart cut off.
+        let mut resumed_agents = Vec::new();
+
         if message.resumed {
             conversation.add(ConversationEntry::system_message(RESUMED));
+
+            if let Some(agent_turn) = agent_turn.as_ref().filter(|_| bot.is_none()) {
+                resumed_agents = agent_turn.resume(&handed);
+            }
+
+            if !resumed_agents.is_empty() {
+                let named: Vec<String> = resumed_agents
+                    .iter()
+                    .map(|(call_id, title)| format!("\"{title}\" (id: {call_id})"))
+                    .collect();
+                conversation.add(ConversationEntry::system_message(format!(
+                    "These agents run again in the background from their saved work: {}. Do not \
+                     start them again; each summary arrives on its own when its agent finishes.",
+                    named.join(", ")
+                )));
+            }
         }
 
         let mut turn_context = (!resuming).then_some(context).flatten();
@@ -1499,9 +1528,32 @@ impl App {
                         let agents_active = agent_turn
                             .as_ref()
                             .is_some_and(|agent_turn| agent_turn.has_active());
+                        let save_due = checkpoints.as_ref().and_then(|saves| saves.due());
                         let event = tokio::select! {
                             biased;
                             _ = cancel.cancelled() => break self.stopped(),
+                            _ = async {
+                                match &agent_turn {
+                                    Some(agent_turn) => agent_turn.stepped().await,
+                                    None => std::future::pending().await,
+                                }
+                            }, if checkpoints.is_some() => {
+                                if let Some(checkpoints) = &mut checkpoints {
+                                    checkpoints.agent_stepped();
+                                }
+                                continue;
+                            }
+                            _ = tokio::time::sleep_until(save_due.unwrap_or_else(Instant::now)),
+                                if save_due.is_some() =>
+                            {
+                                if let (Some(checkpoints), Some(agent_turn)) =
+                                    (&mut checkpoints, &agent_turn)
+                                {
+                                    let subagents = agent_turn.checkpoints();
+                                    checkpoints.save_agents(user, run, subagents).await;
+                                }
+                                continue;
+                            }
                             event = timeout(
                                 if tools_running > 0 || compacting || agents_active {
                                     TOOL_IDLE_TIMEOUT
@@ -1544,7 +1596,11 @@ impl App {
                             Some(Pass::Heartbeat) => continue,
                             Some(Pass::Checkpoint(snapshot)) => {
                                 if let Some(checkpoints) = &mut checkpoints {
-                                    checkpoints.save(user, run, snapshot).await;
+                                    let subagents = agent_turn
+                                        .as_ref()
+                                        .map(|agent_turn| agent_turn.checkpoints())
+                                        .unwrap_or_default();
+                                    checkpoints.save(user, run, snapshot, subagents).await;
                                 }
                                 continue;
                             }
@@ -1717,7 +1773,29 @@ impl App {
 
                 if matches!(status, RunStatus::Cancelled | RunStatus::Interrupted) {
                     let restarted = status == RunStatus::Interrupted;
+                    let mut notices = Vec::new();
+
+                    // The agents go on in the run that picks this one up.
+                    if let Some(agent_turn) = agent_turn.as_ref().filter(|_| restarted) {
+                        agent_turn.shutdown().await;
+                        let mut subagents = agent_turn.checkpoints();
+                        recover::keep_entries(&mut subagents);
+
+                        match user.save_subagents(run, &subagents).await {
+                            Ok(()) => {
+                                notices = agents::hand_over(&mut conversation, &subagents);
+                            }
+                            Err(error) => {
+                                log::warn!("unable to keep agents: {error:#}; run_id={}", run.id)
+                            }
+                        }
+                    }
+
                     failed_tools.extend(keep_stopped(&mut conversation, said, thought, restarted));
+
+                    for notice in notices {
+                        conversation.add(notice);
+                    }
                 }
                 // A failed check gets the agent one more pass to fix it.
                 if let Some(since) = quiet_since {
@@ -2295,6 +2373,27 @@ impl App {
         }
         // A chat turn a restart cut off is picked up when the server is back.
         // One that got a call done is not stuck.
+        // A resumed agent's card is a step of the turn the restart cut off.
+        if let Some(agent_turn) = &agent_turn {
+            for (call_id, _) in &resumed_agents {
+                let Some(shown) = agent_turn.shown(call_id) else {
+                    continue;
+                };
+                let success = agent_turn.outcome(call_id).unwrap_or(true);
+
+                if let Err(error) = self
+                    .store
+                    .update_tool_result(chat, call_id, &shown, success)
+                    .await
+                {
+                    log::warn!(
+                        "unable to update an agent's card: {error:#}; run_id={}",
+                        run.id
+                    );
+                }
+            }
+        }
+
         if status == RunStatus::Interrupted && !background && finished.is_some() {
             recover::mark(user, run, got_calls_done).await;
         }

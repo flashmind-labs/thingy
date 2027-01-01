@@ -27,6 +27,7 @@ use flashmind::{
     types::ReasoningLevel,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sqlx::{PgConnection, Row, postgres::PgRow};
 use uuid::Uuid;
 
@@ -116,6 +117,28 @@ pub struct RunCheckpoint {
     /// are without them.
     #[serde(default)]
     pub attachments_left_out: bool,
+    pub entries: Vec<ConversationEntry>,
+    /// The agents the turn spawned.
+    #[serde(default)]
+    pub subagents: Vec<SubagentCheckpoint>,
+}
+
+/// One agent of a running turn, as it stood at a checkpoint.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubagentCheckpoint {
+    /// The `spawn_agent` call that started it, which is also its id.
+    pub call_id: String,
+    pub title: String,
+    pub task: String,
+    /// The name of the model it runs on.
+    pub model: String,
+    /// The turn no longer waits in its call, so its result comes as a notice.
+    pub detached: bool,
+    /// Its summary, or why it failed; `None` while it works.
+    pub finished: Option<Result<String, String>>,
+    /// What the chat shows of it.
+    pub record: Value,
+    /// Its own conversation, up to its latest finished step.
     pub entries: Vec<ConversationEntry>,
 }
 
@@ -334,6 +357,47 @@ impl Store {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// Keeps the agents of `run`, which a restart is cutting off, for the run that picks it up.
+    pub(crate) async fn save_subagents(
+        &self,
+        user: &UserKey,
+        run: &Run,
+        subagents: &[SubagentCheckpoint],
+    ) -> Result<()> {
+        sqlx::query("UPDATE runs SET subagents = $1 WHERE id = $2 AND user_id = $3")
+            .bind(pg_text(&serde_json::to_string(subagents)?))
+            .bind(&run.id)
+            .bind(user.as_ref())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Takes over for `run` the agents of the run before it in its chat, and returns them.
+    /// `run` keeps them until it ends, so another restart does not lose them.
+    pub(crate) async fn claim_subagents(
+        &self,
+        user: &UserKey,
+        run: &Run,
+    ) -> Result<Vec<SubagentCheckpoint>> {
+        let raw: Option<String> = sqlx::query_scalar(
+            "UPDATE runs r SET subagents = (
+                 SELECT p.subagents FROM runs p
+                 WHERE p.chat_id = r.chat_id AND p.seq < r.seq ORDER BY p.seq DESC LIMIT 1
+             )
+             WHERE r.id = $1 AND r.user_id = $2 RETURNING r.subagents",
+        )
+        .bind(&run.id)
+        .bind(user.as_ref())
+        .fetch_optional(&self.pool)
+        .await?
+        .flatten();
+        Ok(raw
+            .map(|raw| serde_json::from_str(&raw))
+            .transpose()?
+            .unwrap_or_default())
     }
 
     /// The run going on in session `chat`, if any.
@@ -741,7 +805,8 @@ impl Store {
 
         // A run that left nothing in its chat gives later runs nothing from outside.
         sqlx::query(
-            "UPDATE runs SET status=$1, checkpoint=NULL, outside=CASE WHEN $4 THEN outside END
+            "UPDATE runs SET status=$1, checkpoint=NULL, outside=CASE WHEN $4 THEN outside END,
+                 subagents=CASE WHEN $1='interrupted' THEN subagents END
              WHERE id=$2 AND user_id=$3",
         )
         .bind(status.as_ref())

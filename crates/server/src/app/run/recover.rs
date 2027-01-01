@@ -9,9 +9,11 @@ use crate::{
         steps::{self, CallNotes, TurnsByTime},
         tool_attachments,
     },
-    app::App,
+    app::{App, agents},
     protocol::Run,
-    store::{FinishedTurn, RunCheckpoint, RunStatus, Stranded, TurnRecord},
+    store::{
+        FinishedTurn, RunCheckpoint, RunStatus, StepBody, Stranded, SubagentCheckpoint, TurnRecord,
+    },
 };
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -20,19 +22,27 @@ use flashmind::{
     types::{ContentPart, ReasoningLevel},
 };
 use std::{sync::Arc, time::Duration};
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 use uuid::Uuid;
 
 /// How long a checkpoint may hold up the turn; one that fails is skipped.
 const SAVE_WAIT: Duration = Duration::from_secs(5);
+
+/// The least time between two saves that only agents' steps ask for.
+const AGENT_SAVE_GAP: Duration = Duration::from_millis(1500);
 
 /// Saves a turn's checkpoints as it reaches them.
 pub(super) struct Checkpoints {
     started: DateTime<Utc>,
     model: String,
     thinking: Option<ReasoningLevel>,
+    /// The turn's latest checkpoint, saved again when only its agents moved.
+    latest: Option<RunCheckpoint>,
     /// The last checkpoint saved, so an unchanged one is not written again.
-    last: String,
+    saved: String,
+    saved_at: Instant,
+    /// When to save the agents' steps not saved yet.
+    due: Option<Instant>,
 }
 
 impl Checkpoints {
@@ -45,14 +55,23 @@ impl Checkpoints {
             started,
             model,
             thinking,
-            last: String::new(),
+            latest: None,
+            saved: String::new(),
+            saved_at: Instant::now(),
+            due: None,
         }
     }
 
-    /// Saves `snapshot` over the last checkpoint. A failed save is logged and
-    /// the turn goes on: the next checkpoint holds everything again.
-    pub(super) async fn save(&mut self, user: &User, run: &Run, snapshot: Snapshot) {
-        let checkpoint = RunCheckpoint {
+    /// Saves `snapshot` and `subagents` over the last checkpoint. A failed save is logged
+    /// and the turn goes on: the next checkpoint holds everything again.
+    pub(super) async fn save(
+        &mut self,
+        user: &User,
+        run: &Run,
+        snapshot: Snapshot,
+        subagents: Vec<SubagentCheckpoint>,
+    ) {
+        self.latest = Some(RunCheckpoint {
             started: self.started,
             model: self.model.clone(),
             whole: snapshot.whole,
@@ -62,8 +81,36 @@ impl Checkpoints {
                     && matches!(&entry.kind, EntryKind::User { parts: Some(_), .. })
             }),
             entries: kept(snapshot.entries),
+            subagents: Vec::new(),
+        });
+        self.save_agents(user, run, subagents).await;
+    }
+
+    /// Notes that an agent took a step, which is saved at [`Self::due`].
+    pub(super) fn agent_stepped(&mut self) {
+        self.due
+            .get_or_insert_with(|| Instant::now().max(self.saved_at + AGENT_SAVE_GAP));
+    }
+
+    pub(super) fn due(&self) -> Option<Instant> {
+        self.due
+    }
+
+    /// Saves the latest checkpoint with the agents as they are now.
+    pub(super) async fn save_agents(
+        &mut self,
+        user: &User,
+        run: &Run,
+        mut subagents: Vec<SubagentCheckpoint>,
+    ) {
+        self.due = None;
+        let Some(checkpoint) = &mut self.latest else {
+            return;
         };
-        let raw = match serde_json::to_string(&checkpoint) {
+
+        keep_entries(&mut subagents);
+        checkpoint.subagents = subagents;
+        let raw = match serde_json::to_string(checkpoint) {
             Ok(raw) => raw,
             Err(error) => {
                 log::warn!("unable to write a checkpoint: {error}; run_id={}", run.id);
@@ -71,17 +118,26 @@ impl Checkpoints {
             }
         };
 
-        if raw == self.last {
+        if raw == self.saved {
             return;
         }
 
+        self.saved_at = Instant::now();
+
         match timeout(SAVE_WAIT, user.save_checkpoint(run, &raw)).await {
-            Ok(Ok(())) => self.last = raw,
+            Ok(Ok(())) => self.saved = raw,
             Ok(Err(error)) => {
                 log::warn!("unable to save a checkpoint: {error:#}; run_id={}", run.id)
             }
             Err(_) => log::warn!("saving a checkpoint timed out; run_id={}", run.id),
         }
+    }
+}
+
+/// Keeps each agent's conversation as [`kept`] keeps the chat's.
+pub(super) fn keep_entries(subagents: &mut [SubagentCheckpoint]) {
+    for agent in subagents {
+        agent.entries = kept(std::mem::take(&mut agent.entries));
     }
 }
 
@@ -195,7 +251,28 @@ impl App {
             (None, None) => return Ok(()),
         };
 
+        let subagents = match &stranded.checkpoint {
+            Some(checkpoint) => {
+                if !checkpoint.subagents.is_empty() {
+                    user.save_subagents(&stranded.run, &checkpoint.subagents)
+                        .await?;
+                }
+
+                checkpoint.subagents.clone()
+            }
+            // A pick-up that died before its first checkpoint still has the agents it was to
+            // resume.
+            None if stranded.chat_turn && stranded.prompt.is_none() => {
+                user.claim_subagents(&stranded.run).await?
+            }
+            None => Vec::new(),
+        };
+        let notices = agents::hand_over(&mut context, &subagents);
         let failed = keep_stopped(&mut context, String::new(), String::new(), true);
+
+        for notice in notices {
+            context.add(notice);
+        }
 
         if stranded
             .checkpoint
@@ -227,7 +304,21 @@ impl App {
             descriptions: Default::default(),
             scripted: Default::default(),
         };
-        let saved = steps::steps(context.entries(), Some(started), &calls, &turns);
+        let mut saved = steps::steps(context.entries(), Some(started), &calls, &turns);
+
+        for step in &mut saved.steps {
+            if let StepBody::Tool {
+                call_id, output, ..
+            } = &mut step.body
+                && let Some(shown) = subagents
+                    .iter()
+                    .find(|agent| agent.call_id == *call_id)
+                    .and_then(agents::shown_saved)
+            {
+                *output = shown;
+            }
+        }
+
         let turn = FinishedTurn {
             memories: &[],
             context: &context,

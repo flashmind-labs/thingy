@@ -5,7 +5,7 @@ mod decision;
 mod run;
 
 pub use decision::Decision;
-pub use run::{Ended, Failure, Session, SessionControl, Watch};
+pub use run::{Ended, Failure, Session, SessionControl, TranscriptSink, Watch};
 
 use crate::{config::RoleModel, lock};
 use flashmind::{

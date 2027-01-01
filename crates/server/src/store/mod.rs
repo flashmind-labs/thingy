@@ -136,7 +136,7 @@ pub use profile::{
 };
 pub use runs::{
     CreateRun, CutOff, FinishedTurn, NewRun, RunCheckpoint, RunStatus, SavedTurn, Separator,
-    Stranded,
+    Stranded, SubagentCheckpoint,
 };
 pub use secrets::{OpenedSecret, SecretAllow, SecretChange, SecretRow};
 pub use sessions::{
