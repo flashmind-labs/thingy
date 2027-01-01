@@ -1,8 +1,9 @@
 import { lazy, Suspense } from "react";
 import { Dropdown } from "../ui/dropdown.tsx";
 import { formatAgo } from "../ui/format.ts";
+import { Icon } from "../ui/icons.tsx";
 import { Spinner } from "../ui/kit.tsx";
-import { usageColor, UsageChart } from "./usage-chart.tsx";
+import { rangeName, usageColor, UsageChart } from "./usage-chart.tsx";
 import {
   agentName, allTokens, COLORED, cost, GROUPS, logLine, PERIODS, share, subjectAbout, subjectKey, subjectName, sumRows, sumTotals, tokens, usageLines, within,
   type AgentLogEntry, type Loaded, type UsageAsk, type UsageGroup, type UsageRow, type UsageShown, type UsageState, type UsageSubject,
@@ -61,7 +62,10 @@ function Choices<T extends string>({ label, choices, chosen, pick }: { label: st
 
 /// The period and, from a server that can, the filters and what the rows are.
 function Filters({ ask, shown, pick }: { ask: UsageAsk; shown: UsageShown | null; pick(ask: UsageAsk): void }) {
-  const period = <Choices label="Period" choices={PERIODS} chosen={ask.period} pick={period => pick({ ...ask, period })} />;
+  const period = <>
+    <Choices label="Period" choices={PERIODS} chosen={ask.period} pick={period => pick({ ...ask, period, zoom: null })} />
+    {ask.zoom && <button type="button" className="dbtn quiet us-zoomed" title="Show the whole period" onClick={() => pick({ ...ask, zoom: null })}>{rangeName(ask.zoom)}<Icon name="close" size={12} /></button>}
+  </>;
   if (shown?.kind !== "spans") return <div className="us-bar">{period}</div>;
 
   // A picked one stays listed in a period without its calls.
@@ -109,7 +113,7 @@ function Use({ shown, ask, pick, openChat }: { shown: UsageShown; ask: UsageAsk;
   return <>
     <Tiles rows={rows} />
     {shown.kind === "spans"
-      ? <UsageChart period={shown.ask.period} starts={shown.starts} lines={usageLines(rows)} />
+      ? <UsageChart period={shown.ask.period} zoom={shown.ask.zoom} starts={shown.starts} lines={usageLines(rows)} onZoom={zoom => pick({ ...ask, zoom })} />
       : <p className="dmuted">Update the Thingy server to see tokens over time, and by model, provider and chat.</p>}
     <UsageTable by={by} rows={rows} open={open} />
   </>;

@@ -31,7 +31,7 @@ import type { Listener } from "./listeners-state.ts";
 import { PeopleView } from "./people-view.tsx";
 import type { People } from "./people-state.ts";
 import { UsageView } from "./usage-view.tsx";
-import { NEW_USAGE, spanStarts, withOlder, type AgentLogPage, type AgentMetrics, type Loaded, type UsageAsk, type UsageBreakdown, type UsageShown, type UsageState } from "./usage-state.ts";
+import { NEW_USAGE, spanStarts, withOlder, zoomStarts, type AgentLogPage, type AgentMetrics, type Loaded, type UsageAsk, type UsageBreakdown, type UsageShown, type UsageState } from "./usage-state.ts";
 import { MobileSettingsRoot, SettingsBreadcrumb, SettingsNavigation, SettingsShell, SettingsSection, SettingsHost, SettingsFailure, SettingsLoading } from "./settings-shell-view.tsx";
 import { MOBILE } from "../ui/platform.ts";
 import type { PanePage } from "../bar/pane.ts";
@@ -1049,9 +1049,12 @@ function readUsage(alive: () => boolean) {
 
 /// Reads the use the page asks for. A server too old to group it still has sums per agent.
 async function readUse() {
-  const ask = SET.usage.ask, starts = spanStarts(ask.period, Date.now());
+  const ask = SET.usage.ask, until = ask.zoom?.to ?? null;
+  const starts = ask.zoom ? zoomStarts(ask.zoom) : spanStarts(ask.period, Date.now());
   const answer = async (): Promise<UsageShown | null> => {
-    const use = await invoke<UsageBreakdown | null>("usage_breakdown", { starts, by: ask.by, agent: ask.agent, model: ask.model });
+    const use = await invoke<UsageBreakdown | null>("usage_breakdown", { starts, by: ask.by, agent: ask.agent, model: ask.model, until });
+    // Such a server counts on to now, so its totals are not the range's.
+    if (use && until !== null && use.until !== until) throw new Error("Update your Thingy server to zoom in.");
     if (use) return { kind: "spans", ask, starts, use };
     const metrics = await invoke<AgentMetrics | null>("agent_metrics");
     return metrics && { kind: "sums", metrics };

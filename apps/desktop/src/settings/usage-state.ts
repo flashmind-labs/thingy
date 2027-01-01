@@ -59,7 +59,12 @@ export interface UsageBreakdown {
   rows: UsageRow[];
   agents: AgentName[];
   models: string[];
+  /// Where the counting ends; null for now. A server that cannot zoom does not say.
+  until?: number | null;
 }
+
+/// Times in milliseconds, `from` counted and `to` not.
+export interface TimeRange { from: number; to: number }
 
 /// What the page asks for.
 export interface UsageAsk {
@@ -68,6 +73,8 @@ export interface UsageAsk {
   /// Only this agent's calls; null for all.
   agent: AgentName | null;
   model: string | null;
+  /// The part of the period zoomed in on; null for all of it.
+  zoom: TimeRange | null;
 }
 
 /// An answer, with what it answers.
@@ -115,7 +122,7 @@ export type Period = keyof AgentMetrics;
 
 export const PERIODS: ReadonlyArray<[Period, string]> = [["day", "24 hours"], ["week", "7 days"], ["month", "30 days"]];
 
-export const NEW_USAGE: UsageState = { ask: { period: "day", by: "agent", agent: null, model: null }, use: { kind: "loading" }, waiting: false, log: { kind: "loading" }, more: false };
+export const NEW_USAGE: UsageState = { ask: { period: "day", by: "agent", agent: null, model: null, zoom: null }, use: { kind: "loading" }, waiting: false, log: { kind: "loading" }, more: false };
 
 export const GROUPS: ReadonlyArray<[UsageGroup, string]> = [["agent", "Agent"], ["model", "Model"], ["provider", "Provider"], ["chat", "Chat"]];
 
@@ -159,6 +166,29 @@ export function spanMinutes(period: Period): number {
   }
 }
 
+/// The span lengths a zoomed range is read in, and the times its axis can name, in minutes.
+export const ZOOM_MINUTES = [1, 2, 5, 10, 15, 30, 60, 180, 360, 720, 1440];
+const ZOOM_SPANS = 96;
+
+/// Minutes one fetched span of a zoomed `range` covers: the fewest that need at most `ZOOM_SPANS`.
+export function zoomMinutes({ from, to }: TimeRange): number {
+  return ZOOM_MINUTES.find(minutes => (to - from) / (minutes * 60_000) <= ZOOM_SPANS) ?? 1440;
+}
+
+export function zoomStarts(range: TimeRange): number[] {
+  const step = zoomMinutes(range) * 60_000;
+  return Array.from({ length: Math.ceil((range.to - range.from) / step) }, (_, i) => range.from + i * step);
+}
+
+/// The time the points `first` to `last` cover, the last one ending at `end`. Null when that
+/// is one point, which has no line to draw, or all of them.
+export function zoomRange(starts: number[], first: number, last: number, end: number): TimeRange | null {
+  const low = Math.min(first, last), high = Math.max(first, last);
+  if (low === high || (low === 0 && high === starts.length - 1)) return null;
+  const from = starts[low] ?? 0;
+  return { from, to: starts[high + 1] ?? end };
+}
+
 /// How many fetched spans one drawn point combines so `count` spans fit in `most` points.
 export function spanGroup(period: Period, count: number, most: number): number {
   const choices = period === "day" ? [1, 2, 4] : period === "week" ? [1, 2, 3, 6, 12, 24] : [1, 2, 4, 8];
@@ -187,6 +217,7 @@ export function groupSpans(starts: number[], lines: UsageLine[], group: number):
 
 /// "Tokens every 30 minutes", "Tokens an hour", "Tokens every 3 hours" or "Tokens a day".
 export function chartTitle(minutes: number): string {
+  if (minutes === 1) return "Tokens a minute";
   if (minutes < 60) return `Tokens every ${minutes} minutes`;
   if (minutes === 60) return "Tokens an hour";
   if (minutes === 24 * 60) return "Tokens a day";

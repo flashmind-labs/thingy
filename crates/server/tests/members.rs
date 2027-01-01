@@ -39,11 +39,11 @@ use thingy_server::{
     protocol::{
         AddMcpServerWith, ApiError, CancelMemberInvite, Chat, ChatPick, CompactionSettings,
         DeleteMemberData, GetCredits, GetFirecrawlIntegration, GetProviderAuth, GetServerKeys,
-        GetServerPeople, InviteDevice, InviteMember, JoinAccount, ListSessions, McpAuth, McpPlace,
-        McpTransport, MeetingHeard, ModelProviderAuth, OpenRouterAuthSource, PeekInvite,
-        RemoveMember, RunEvent, Say, SecretText, ServerPeople, ServerServiceKey,
+        GetServerPeople, GetUsageBreakdown, InviteDevice, InviteMember, JoinAccount, ListSessions,
+        McpAuth, McpPlace, McpTransport, MeetingHeard, ModelProviderAuth, OpenRouterAuthSource,
+        PeekInvite, RemoveMember, RunEvent, Say, SecretText, ServerPeople, ServerServiceKey,
         SetCompactionSettings, SetPublicUrl, SetServerKey, SetSharedUse, SharedUse,
-        StartProviderAuth, TranscribeMeeting, client::Client,
+        StartProviderAuth, TranscribeMeeting, UsageGroup, client::Client,
     },
     push::Pulse,
     store::{Seat, TestDb},
@@ -931,4 +931,20 @@ async fn a_turn_that_outgrows_its_limit_compacts_and_goes_on() {
     assert_eq!(failed, None);
     assert!(server.openrouter.calls_without_tools(&server.admin_id) > before);
     assert_eq!(server.openrouter.read.lock().unwrap().len(), 1);
+
+    // The usage of a time range leaves out the calls after it.
+    let mut asked = GetUsageBreakdown {
+        starts: vec![0],
+        by: UsageGroup::Model,
+        agent: None,
+        model: None,
+        until: None,
+    };
+    assert!(!server.admin.call(&asked).await.unwrap().rows.is_empty());
+    asked.model = Some("vendor/model".into());
+    assert!(!server.admin.call(&asked).await.unwrap().rows.is_empty());
+    asked.until = Some(1);
+    let before_them = server.admin.call(&asked).await.unwrap();
+    assert!(before_them.rows.is_empty() && before_them.models.is_empty());
+    assert_eq!(before_them.until, Some(1));
 }

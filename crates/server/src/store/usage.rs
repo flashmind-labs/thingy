@@ -66,6 +66,7 @@ const CALLS: &str = "WITH calls AS (
              prompt_tokens, cached_tokens, completion_tokens, cost
          FROM model_calls
          WHERE user_id = $1 AND created_at >= to_timestamp(($2::bigint[])[1] / 1000.0)
+             AND ($4::bigint IS NULL OR created_at < to_timestamp($4 / 1000.0))
      )";
 
 /// One key's calls in one time span, as `usage_breakdown` reads them.
@@ -196,7 +197,7 @@ impl Store {
             .collect())
     }
 
-    /// `user`'s calls since the first of `asked.starts`, as `asked` groups and filters them.
+    /// `user`'s calls from the first of `asked.starts` to `asked.until`, as `asked` groups and filters them.
     pub(crate) async fn usage_breakdown(
         &self,
         user: &str,
@@ -223,12 +224,13 @@ impl Store {
                  sum(prompt_tokens)::bigint AS prompt, sum(cached_tokens)::bigint AS cached,
                  sum(completion_tokens)::bigint AS completion, sum(cost)::float8 AS cost
              FROM calls {chats}
-             WHERE ($4::text IS NULL OR agent = $4) AND ($5::text IS NULL OR model = $5)
+             WHERE ($5::text IS NULL OR agent = $5) AND ($6::text IS NULL OR model = $6)
              GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
         ))
         .bind(user)
         .bind(&asked.starts)
         .bind(&embedding_models)
+        .bind(asked.until)
         .bind(asked.agent.map(Into::<&'static str>::into))
         .bind(&asked.model)
         .fetch_all(&self.pool)
@@ -240,6 +242,7 @@ impl Store {
         .bind(user)
         .bind(&asked.starts)
         .bind(&embedding_models)
+        .bind(asked.until)
         .fetch_all(&self.pool)
         .await?;
         let mut agents: Vec<AgentName> = used
@@ -268,6 +271,7 @@ impl Store {
             rows,
             agents,
             models,
+            until: asked.until,
         })
     }
 

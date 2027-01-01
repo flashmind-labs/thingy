@@ -1,10 +1,12 @@
 import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
-import { axisStep, chartTitle, groupSpans, spanGroup, spanMinutes, tokens, type Period, type UsageLine } from "./usage-state.ts";
+import { axisStep, chartTitle, groupSpans, spanGroup, spanMinutes, tokens, ZOOM_MINUTES, zoomMinutes, zoomRange, type Period, type TimeRange, type UsageLine } from "./usage-state.ts";
 
 const HEIGHT = 240, LEFT = 46, RIGHT = 8, TOP = 8, BOTTOM = 24;
 const TIP_WIDTH = 210;
 /// Least room between two drawn points, and between two labels under the chart.
 const POINT_GAP = 3, LABEL_WIDTH = 62;
+/// A press that moves less than this many pixels selects nothing.
+const DRAG = 4;
 
 /// The color of a line and its row, which `.us` names.
 export const usageColor = (color: number | null) => ({ "--us": `var(--us-${color ?? "rest"})` }) as CSSProperties;
@@ -13,6 +15,23 @@ const hour = (at: number) => new Date(at).toLocaleTimeString([], { hour: "numeri
 const halfHour = (at: number) => new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const day = (at: number) => new Date(at).toLocaleDateString([], { day: "numeric", month: "short" });
 const weekday = (at: number) => new Date(at).toLocaleDateString([], { weekday: "short", day: "numeric" });
+
+const clock = (at: number) => new Date(at).getMinutes() === 0 ? hour(at) : halfHour(at);
+
+/// "Wed 4, 6 PM to 9 PM", or "Wed 4, 6 PM to Fri 6, 6 AM".
+export function rangeName({ from, to }: TimeRange): string {
+  const sameDay = new Date(from).toDateString() === new Date(to - 1).toDateString();
+  return `${weekday(from)}, ${clock(from)} to ${sameDay ? "" : `${weekday(to)}, `}${clock(to)}`;
+}
+
+/// The spans of a zoomed chart to name: those on a round time, `LABEL_WIDTH` apart or more.
+function zoomLabelled(starts: number[], minutes: number, gap: number): number[] {
+  const every = ZOOM_MINUTES.find(every => every >= minutes && every / minutes * gap >= LABEL_WIDTH) ?? 1440;
+  return starts.map((_, i) => i).filter(i => {
+    const date = new Date(starts[i] ?? 0);
+    return (date.getHours() * 60 + date.getMinutes()) % every === 0;
+  });
+}
 
 function spanName(minutes: number, starts: number[], at: number): string {
   const start = starts[at] ?? 0;
@@ -54,11 +73,16 @@ function curve(ys: number[], left: number, gap: number): string {
 }
 
 /// Tokens over time, a smooth line for each of `lines` over a fading field of dots.
-/// Pointing at it, or the arrow keys, reads a time span.
-export function UsageChart({ period, starts: rawStarts, lines: rawLines }: { period: Period; starts: number[]; lines: UsageLine[] }) {
+/// Pointing at it, or the left and right arrows, reads a time span; dragging, or Shift with the
+/// arrows and Enter, zooms in on some.
+export function UsageChart({ period, zoom, starts: rawStarts, lines: rawLines, onZoom }: {
+  period: Period; zoom: TimeRange | null; starts: number[]; lines: UsageLine[]; onZoom(zoom: TimeRange | null): void;
+}) {
   const host = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(640);
   const [picked, setPicked] = useState<number | null>(null);
+  /// The points selected, and where the pointer went down for them; null for the keyboard's.
+  const [selection, setSelection] = useState<{ from: number; to: number; pressed: number | null } | null>(null);
   const id = useId();
 
   useLayoutEffect(() => {
@@ -72,8 +96,9 @@ export function UsageChart({ period, starts: rawStarts, lines: rawLines }: { per
   }, []);
 
   const plotWidth = Math.max(1, width - LEFT - RIGHT), tall = HEIGHT - TOP - BOTTOM, floor = TOP + tall;
-  const group = spanGroup(period, rawStarts.length, Math.max(2, Math.floor(plotWidth / POINT_GAP)));
-  const minutes = spanMinutes(period) * group;
+  const most = Math.max(2, Math.floor(plotWidth / POINT_GAP));
+  const group = zoom ? Math.ceil(rawStarts.length / most) : spanGroup(period, rawStarts.length, most);
+  const minutes = (zoom ? zoomMinutes(zoom) : spanMinutes(period)) * group;
   const title = chartTitle(minutes);
   const { starts, lines } = groupSpans(rawStarts, rawLines, group);
   const last = Math.max(0, starts.length - 1), gap = last > 0 ? plotWidth / last : 0;
@@ -85,24 +110,59 @@ export function UsageChart({ period, starts: rawStarts, lines: rawLines }: { per
   const drawn = lines.map((line, i) => ({ line, key: `${id}-${i}`, d: curve(line.tokens.map(Y), LEFT, gap) })).reverse();
   const at = picked === null ? null : Math.min(picked, last);
 
+  const near = (clientX: number) => {
+    const x = clientX - (host.current?.getBoundingClientRect().left ?? 0) - LEFT;
+    return Math.max(0, Math.min(last, Math.round(x / plotWidth * last)));
+  };
+  const select = (from: number, to: number) => {
+    const range = zoomRange(starts, from, to, zoom?.to ?? Math.ceil(Date.now() / 60_000) * 60_000);
+    setSelection(null);
+    if (!range) return;
+    setPicked(null);
+    onZoom(range);
+  };
+  const press = (event: PointerEvent<HTMLDivElement>) => {
+    if (!event.isPrimary || event.button !== 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const from = near(event.clientX);
+    setPicked(from);
+    setSelection({ from, to: from, pressed: event.clientX });
+  };
   const point = (event: PointerEvent<HTMLDivElement>) => {
-    const x = event.clientX - event.currentTarget.getBoundingClientRect().left - LEFT;
-    setPicked(Math.max(0, Math.min(last, Math.round(x / plotWidth * last))));
+    const to = near(event.clientX);
+    setPicked(to);
+    if (selection && selection.pressed !== null && Math.abs(event.clientX - selection.pressed) >= DRAG) setSelection({ ...selection, to });
+  };
+  const release = (event: PointerEvent<HTMLDivElement>) => {
+    if (!selection || selection.pressed === null) return;
+    if (Math.abs(event.clientX - selection.pressed) >= DRAG) select(selection.from, near(event.clientX));
+    else setSelection(null);
   };
   const key = (event: KeyboardEvent) => {
+    if (event.key === "Enter" && selection) {
+      event.preventDefault();
+      select(selection.from, selection.to);
+      return;
+    }
+
     const by = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
     if (by === 0) return;
     event.preventDefault();
-    setPicked(at === null ? last : Math.max(0, Math.min(last, at + by)));
+    const to = at === null ? last : Math.max(0, Math.min(last, at + by));
+    setSelection(event.shiftKey ? { from: selection?.from ?? at ?? to, to, pressed: null } : null);
+    setPicked(to);
   };
+  const drop = () => { setSelection(null); setPicked(null); };
 
   return <>
-    <h4 className="us-h">{title}</h4>
+    <div className="us-head"><h4 className="us-h">{title}</h4><small>Drag across the chart to zoom in</small></div>
     <ul className="us-key" aria-label="Lines">
       {lines.map((line, i) => <li key={i} style={usageColor(line.color)}><i /><span>{line.name}</span></li>)}
     </ul>
     <div ref={host} className="us-plot" role="group" aria-label={title} tabIndex={0}
-      onPointerMove={point} onPointerDown={point} onPointerLeave={() => setPicked(null)} onKeyDown={key} onBlur={() => setPicked(null)}>
+      aria-description="Left and right arrows read a point. Hold Shift to select a range, then press Enter to zoom in."
+      onPointerDown={press} onPointerMove={point} onPointerUp={release} onPointerCancel={drop} onPointerLeave={() => setPicked(null)}
+      onDoubleClick={() => { if (zoom) onZoom(null); }} onKeyDown={key} onBlur={drop}>
       <svg width={width} height={HEIGHT} aria-hidden="true">
         <defs>
           <linearGradient id={`${id}fade`} gradientUnits="userSpaceOnUse" x1="0" x2="0" y1={TOP} y2={floor}>
@@ -120,13 +180,18 @@ export function UsageChart({ period, starts: rawStarts, lines: rawLines }: { per
           <line className={tick === 0 ? "us-base" : "us-grid"} x1={LEFT} x2={width - RIGHT} y1={Y(tick)} y2={Y(tick)} />
           <text x={LEFT - 8} y={Y(tick) + 4} textAnchor="end">{tokens(tick)}</text>
         </g>)}
-        {labelled(period, minutes, starts, plotWidth).map(i => <text key={i} x={X(i)} y={HEIGHT - 5} textAnchor={i === 0 ? "start" : i === last ? "end" : "middle"}>
-          {period === "day" ? hour(starts[i] ?? 0) : period === "week" ? weekday(starts[i] ?? 0) : day(starts[i] ?? 0)}
-        </text>)}
+        {(zoom ? zoomLabelled(starts, minutes, gap) : labelled(period, minutes, starts, plotWidth)).map(i => {
+          const start = starts[i] ?? 0;
+          const name = zoom
+            ? new Date(start).getHours() === 0 && new Date(start).getMinutes() === 0 ? day(start) : clock(start)
+            : period === "day" ? hour(start) : period === "week" ? weekday(start) : day(start);
+          return <text key={i} x={X(i)} y={HEIGHT - 5} textAnchor={i === 0 ? "start" : i === last ? "end" : "middle"}>{name}</text>;
+        })}
         <g mask={`url(#${id}mask)`}>
           {last > 0 && drawn.map(({ key, d }) => <path key={key} d={`${d}L${X(last).toFixed(1)} ${floor}L${LEFT} ${floor}Z`} fill={`url(#${key})`} />)}
         </g>
         {drawn.map(({ line, key, d }) => <path key={key} className="us-line" style={usageColor(line.color)} d={d} />)}
+        {selection && selection.from !== selection.to && <rect className="us-brush" x={X(Math.min(selection.from, selection.to))} y={TOP} width={Math.abs(X(selection.to) - X(selection.from))} height={tall} />}
         {at !== null && <>
           <line className="us-cross" x1={X(at)} x2={X(at)} y1={TOP} y2={floor} />
           {drawn.map(({ line, key }) => <circle key={key} className="us-dot" style={usageColor(line.color)} cx={X(at)} cy={Y(line.tokens[at] ?? 0)} r="4" />)}

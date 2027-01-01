@@ -142,6 +142,9 @@ ffi_structs! {
         /// The agents and models with calls in the whole time, whatever the filters.
         pub agents: Vec<AgentName>,
         pub models: Vec<String>,
+        /// The `until` this counts to. A server from before it ignores the one asked for.
+        #[serde(default)]
+        pub until: Option<i64>,
     }
 
     /// What one agent used. Calls from before agents were recorded have no

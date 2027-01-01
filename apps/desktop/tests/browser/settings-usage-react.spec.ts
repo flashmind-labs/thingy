@@ -3,7 +3,7 @@ import { openDesktop, openSettings, pageErrors } from "./harness.ts";
 
 const settings = { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false };
 
-function breakdown(spans: number) {
+function breakdown(spans: number, until: number | null = null) {
   const chatTokens = Array.from({ length: spans }, (_, i) => (i % 6 === 0 ? 1200 : i % 3 === 0 ? 400 : 0));
   const keeperTokens = Array.from({ length: spans }, (_, i) => (i % 8 === 2 ? 600 : 0));
   const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
@@ -22,6 +22,7 @@ function breakdown(spans: number) {
     ],
     agents: ["chat_turn", "memory_keeper"],
     models: ["anthropic/claude-sonnet-4", "openai/gpt-5.2"],
+    until,
   };
 }
 
@@ -109,6 +110,43 @@ test("usage requests finer time spans, draws smooth curves, and filters with sty
     window.__navigation.calls().filter(call => call.command === "usage_breakdown").at(-1)?.args,
   );
   expect(modelCall?.model).toBe("anthropic/claude-sonnet-4");
+
+  // A drag across the chart zooms in: the range is asked for, with its end, in finer spans.
+  const lastCall = () => page.evaluate(() => window.__navigation.calls().filter(call => call.command === "usage_breakdown").at(-1)?.args);
+  await sheet.getByRole("radiogroup", { name: "Period" }).getByRole("radio", { name: "24 hours" }).click();
+  const whole = sheet.getByRole("group", { name: "Tokens every 30 minutes" });
+  const starts = (await lastCall())?.starts as number[];
+  await whole.scrollIntoViewIfNeeded();
+  const box = await whole.boundingBox();
+  if (!box) throw new Error("the chart has no box");
+
+  // The points 12 to 16 of the 48: two hours and a half, in two-minute spans.
+  const x = (point: number) => box.x + 46 + (box.width - 54) * point / 47;
+  await page.evaluate(value => window.__navigation.respond("usage_breakdown", value), breakdown(75, starts[17]!));
+  await page.mouse.move(x(12), box.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(x(16), box.y + 100, { steps: 4 });
+  await page.mouse.up();
+  await expect(sheet.getByRole("group", { name: "Tokens every 2 minutes" })).toBeVisible();
+  const zoomed = await lastCall();
+  expect(zoomed?.until).toBe(starts[17]);
+  expect((zoomed?.starts as number[])[0]).toBe(starts[12]);
+  expect(zoomed?.starts).toHaveLength(75);
+
+  // A double click shows the whole period again.
+  await page.evaluate(value => window.__navigation.respond("usage_breakdown", value), breakdown(48));
+  await sheet.getByRole("group", { name: "Tokens every 2 minutes" }).dblclick();
+  await expect(whole).toBeVisible();
+  expect((await lastCall())?.until).toBeNull();
+
+  // Shift with the arrows selects, Enter zooms, and the range button leaves.
+  await page.evaluate(value => window.__navigation.respond("usage_breakdown", value), breakdown(30));
+  await whole.focus();
+  for (const key of ["ArrowLeft", "Shift+ArrowLeft", "Shift+ArrowLeft", "Enter"]) await page.keyboard.press(key);
+  await expect(sheet.getByRole("alert")).toHaveText(/Update your Thingy server to zoom in/);
+  await page.evaluate(value => window.__navigation.respond("usage_breakdown", value), breakdown(48));
+  await sheet.getByTitle("Show the whole period").click();
+  await expect(whole).toBeVisible();
 
   expect(errors).toEqual([]);
 });

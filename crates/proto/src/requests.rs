@@ -2139,6 +2139,8 @@ requests! {
         by: UsageGroup,
         #[serde(default)] agent: Option<AgentName>,
         #[serde(default)] model: Option<String>,
+        /// Where the last time span ends; now when absent.
+        #[serde(default)] until: Option<i64>,
     } => Call<UsageBreakdown>
     /// A web address of a picture of `title`, found on its page `url` or by a search of that
     /// site; none when there is none. For a card whose own picture is missing or does not load.

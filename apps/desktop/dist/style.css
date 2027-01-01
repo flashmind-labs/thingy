@@ -737,7 +737,11 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .us-key li, .us-tip li { display: flex; align-items: center; gap: 7px; min-width: 0 }
 .us-key i, .us-tip i { flex: none; width: 12px; height: 2px; border-radius: 1px; background: var(--us) }
 .us-key span, .us-tip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.us-plot { position: relative; outline: 0 }
+.us-zoomed { display: inline-flex; align-items: center; gap: 7px; font-variant-numeric: tabular-nums }
+.us-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 12px }
+.us-head small { color: var(--muted); font-size: 12px }
+.us-plot { position: relative; outline: 0; cursor: crosshair; touch-action: pan-y; user-select: none; -webkit-user-select: none }
+.us-brush { fill: var(--fg); fill-opacity: .09; stroke: var(--fg); stroke-opacity: .35 }
 .us-plot:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px }
 .us-plot svg { display: block; overflow: visible }
 .us-plot text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums }

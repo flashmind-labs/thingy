@@ -144,6 +144,15 @@ pub(super) async fn get_usage_breakdown(cx: Cx, asked: GetUsageBreakdown) -> Rep
         ));
     }
 
+    if asked
+        .until
+        .is_some_and(|until| asked.starts.last() >= Some(&until))
+    {
+        return Err(ApiError::bad_request(
+            "The end must be after the last time span starts.",
+        ));
+    }
+
     Ok(cx.app.store.usage_breakdown(cx.user.id(), &asked).await?)
 }
 
