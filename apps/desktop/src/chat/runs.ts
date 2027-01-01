@@ -436,7 +436,8 @@ export async function send(message: string, spoken = false) {
   const prompt: QueuedPrompt = { text: message.trim(), pics: attached.pics.slice(), files: attached.files.slice() };
   if (!spoken) {
     const { mediaPick } = chatModels.getState();
-    if (mediaPick && (prompt.text || carries(prompt))) {
+    // A model picked with `@` counts over the composer's pick.
+    if (mediaPick && !mentionsIn(prompt.text).some(mention => mention.kind === "model") && (prompt.text || carries(prompt))) {
       const prepared = prepareMediaPrompt({
         text: prompt.text,
         attachedPictures: prompt.pics.length,

@@ -1,24 +1,35 @@
 //! What the user picked in the app's `@` menu, as a part of their message: which of their
-//! people, apps, chats, routines and skills each name in it means, and how to read it.
+//! people, apps, chats, routines, skills and models each name in it means, and how to read it.
 
 use crate::{
     account::user::User,
     agent::shared_chat::SHARED_TITLE,
+    app::App,
     apps::{catalog_app, toolkit_name, valid_slug},
-    protocol::{Mention, MentionKind, PersonProfile, Session},
-    tools::files::is_picture,
+    protocol::{MediaModelKind, Mention, MentionKind, PersonProfile, Session},
+    tools::{files::is_picture, media::Making},
 };
 use anyhow::Result;
 use flashmind::types::ContentPart;
+use std::time::Duration;
+use tokio::time::timeout;
 use uuid::Uuid;
+
+/// How long a message waits for the media catalog. The app's `@` menu has usually read it.
+const CATALOG_WAIT: Duration = Duration::from_secs(2);
 
 /// The part of a message that says what `mentions` are. One that is gone, or not the user's,
 /// is left out; `None` when none is left.
-pub(super) async fn read(user: &User, chat: Uuid, mentions: &[Mention]) -> Option<ContentPart> {
+pub(super) async fn read(
+    app: &App,
+    user: &User,
+    chat: Uuid,
+    mentions: &[Mention],
+) -> Option<ContentPart> {
     let mut lines = Vec::with_capacity(mentions.len());
 
     for mention in mentions {
-        match line(user, chat, mention).await {
+        match line(app, user, chat, mention).await {
             Ok(Some(line)) => lines.push(line),
             Ok(None) => log::info!("mention: nothing to point at; kind={:?}", mention.kind),
             Err(error) => {
@@ -40,7 +51,7 @@ pub(super) async fn read(user: &User, chat: Uuid, mentions: &[Mention]) -> Optio
     })
 }
 
-async fn line(user: &User, chat: Uuid, mention: &Mention) -> Result<Option<String>> {
+async fn line(app: &App, user: &User, chat: Uuid, mention: &Mention) -> Result<Option<String>> {
     let id = mention.id.as_str();
 
     Ok(match mention.kind {
@@ -100,8 +111,59 @@ async fn line(user: &User, chat: Uuid, mention: &Mention) -> Result<Option<Strin
                     file.id, file.id
                 )
             }),
+        MentionKind::Model => Some(model_line(app, user, mention).await),
         MentionKind::Unknown => None,
     })
+}
+
+/// How to make this message's picture or video with the picked model, or why it cannot be used,
+/// so another model is not used in its place.
+async fn model_line(app: &App, user: &User, mention: &Mention) -> String {
+    let (id, name) = (mention.id.as_str(), mention.name.as_str());
+    let services = app.media_services(user);
+
+    if let Err(error) = services.check(id, Making::Picture)
+        && services.check(id, Making::Video).is_err()
+    {
+        return format!(
+            "- Model {name:?} cannot be used: {error:#} Tell the user, and use no other model in \
+             its place."
+        );
+    }
+
+    // Only the catalog says which it makes, and under which sibling name it takes pictures.
+    let catalog = timeout(CATALOG_WAIT, app.catalog.media(services, false))
+        .await
+        .ok()
+        .flatten();
+    let uses: String = catalog
+        .iter()
+        .flat_map(|catalog| catalog.models.iter())
+        .filter(|model| model.id == id)
+        .map(|model| {
+            let (what, tool, from_pictures) = match model.kind {
+                MediaModelKind::Image => ("picture", "image_gen", "in `images`"),
+                _ => ("video", "video_gen", "as `first_frame`"),
+            };
+            let sibling = model
+                .from_image_id
+                .as_deref()
+                .filter(|sibling| *sibling != id);
+            let with_pictures = sibling.map_or_else(String::new, |sibling| {
+                format!(" With a picture {from_pictures}, use model {sibling:?} instead.")
+            });
+            format!(" For a {what}, call {tool} with model {id:?}.{with_pictures}")
+        })
+        .collect();
+
+    if uses.is_empty() {
+        return format!(
+            "- Model {name:?}: call image_gen or video_gen, whichever makes what this message \
+             asks for, with model {id:?}."
+        );
+    }
+
+    format!("- Model {name:?}:{uses}")
 }
 
 fn person_line(person: &PersonProfile) -> String {

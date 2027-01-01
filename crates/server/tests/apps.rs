@@ -49,11 +49,11 @@ use thingy_server::{
         MeetingHeard, MeetingLine, MeetingName, MemorySource, Mention, MentionKind, MessageBody,
         Notice, PeekInvite, PinSession, PreviewMemories, RecallSensitivity, RefreshOnePassword,
         RemoveDevice, RemoveHighlight, ReorderPinnedSessions, RoutineThread, RunCron, RunEvent,
-        SecretText, Session, SetAgents, SetCustomInstructions, SetKitesurf, SetOnePassword,
-        SetRecallSensitivity, SpokenTurns, StartMemoryImprovement, SteerRunWith, Steered,
-        SuggestPrompts, TranscribeMeeting, UndoMemoryImprovement, Update, UpdateBot, UpdateCron,
-        UpdateLocation, UpdateMemory, UpdatePlace, Upload, UpsertPersonProfile, UsageGroup,
-        UsageSubject, WatchBrowser,
+        SecretText, ServerServiceKey, Session, SetAgents, SetCustomInstructions, SetKitesurf,
+        SetOnePassword, SetRecallSensitivity, SetServerKey, SpokenTurns, StartMemoryImprovement,
+        SteerRunWith, Steered, SuggestPrompts, TranscribeMeeting, UndoMemoryImprovement, Update,
+        UpdateBot, UpdateCron, UpdateLocation, UpdateMemory, UpdatePlace, Upload,
+        UpsertPersonProfile, UsageGroup, UsageSubject, WatchBrowser,
         client::{Client, Events, Replies},
         follow::{Follow, OnEvent},
         http as wire,
@@ -2393,6 +2393,12 @@ async fn picks_of_the_at_menu_reach_the_model_and_only_the_users_own() {
         id: id.to_owned(),
         name: name.to_owned(),
     };
+    c.call(&SetServerKey {
+        service: ServerServiceKey::Kling,
+        api_key: Some(SecretText::new("example-kling-token")),
+    })
+    .await
+    .unwrap();
     let session = Uuid::new_v4();
     let text = "Ask @Ana Example about @Trip plan";
     let mut replies = c
@@ -2405,6 +2411,13 @@ async fn picks_of_the_at_menu_reach_the_model_and_only_the_users_own() {
                 mention(MentionKind::Routine, &routine, "Morning summary"),
                 mention(MentionKind::Skill, "gone", "Gone"),
                 mention(MentionKind::Unknown, "anything", "Anything"),
+                mention(
+                    MentionKind::Model,
+                    "kling:kling-4.5-preview",
+                    "Kling 4.5 Preview",
+                ),
+                mention(MentionKind::Model, "kling:kling-4.0", "Kling 4.0"),
+                mention(MentionKind::Model, "fal:fal-ai/veo3.1/lite", "Veo 3.1 Lite"),
             ],
             browser: false,
             trips: false,
@@ -2448,7 +2461,19 @@ async fn picks_of_the_at_menu_reach_the_model_and_only_the_users_own() {
         assert!(note.contains(known), "{known} is missing: {note}");
     }
     assert!(!note.contains(&others), "another user's chat: {note}");
-    assert_eq!(note.matches("\n- ").count(), 4, "{note}");
+    for known in [
+        r#"call video_gen with model "kling:kling-4.5-preview""#,
+        r#"call image_gen with model "kling:kling-4.0""#,
+        r#"call video_gen with model "kling:kling-4.0""#,
+        "There is no key for fal",
+    ] {
+        assert!(note.contains(known), "{known} is missing: {note}");
+    }
+    assert!(
+        !note.contains(r#"image_gen with model "kling:kling-4.5-preview""#),
+        "{note}"
+    );
+    assert_eq!(note.matches("\n- ").count(), 7, "{note}");
 
     // The chat shows the message as it was typed, and keeps its mentions on the saved message.
     let history = c

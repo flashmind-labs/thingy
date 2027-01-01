@@ -35,6 +35,8 @@ pub enum MentionKind {
     Skill,
     /// `id` is a picture `FileRef::id` or `ImageRef::id` kept in the chat.
     Picture,
+    /// `id` is a model that makes pictures or video, as `service:model`.
+    Model,
     /// A kind this build does not know; the server ignores it.
     #[serde(other)]
     Unknown,

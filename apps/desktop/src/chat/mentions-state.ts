@@ -1,6 +1,6 @@
 // What the `@` menu of the chat's prompt finds, and which picks a message holds.
 
-export const MENTION_KINDS = ["person", "app", "chat", "routine", "skill", "picture"] as const;
+export const MENTION_KINDS = ["person", "app", "chat", "routine", "skill", "picture", "model"] as const;
 export type MentionKind = (typeof MENTION_KINDS)[number];
 
 /// A pick as the server takes it (`Mention`).
@@ -51,6 +51,31 @@ export function typedMention(text: string, caret: number): Typed | null {
 
 /// How many of each kind show before anything is typed.
 const FIRST = 2;
+
+/// A picture or video model as the menu lists it.
+export interface MentionModel { id: string; label: string; service: string }
+
+/// The menu's items for the models, one each, also for one that makes both. Pictures and video
+/// take turns, so both show before anything is typed. The service is part of the name where two
+/// of them list the same label.
+export function modelItems(images: readonly MentionModel[], videos: readonly MentionModel[]): (MentionItem & { service: string })[] {
+  const turns = Array.from({ length: Math.max(images.length, videos.length) }, (_, at) => [
+    ...images.slice(at, at + 1).map(model => ({ ...model, makes: "image" })),
+    ...videos.slice(at, at + 1).map(model => ({ ...model, makes: "video" })),
+  ]).flat();
+
+  const models = new Map<string, MentionModel & { makes: string }>();
+  for (const model of turns) {
+    const listed = models.get(model.id);
+    models.set(model.id, listed && listed.makes !== model.makes ? { ...listed, makes: "image and video" } : model);
+  }
+
+  const all = [...models.values()];
+  return all.map(({ id, label, service, makes }) => ({
+    kind: "model", id, service, note: `${service}, ${makes}`,
+    name: all.some(other => other.label === label && other.service !== service) ? `${label} (${service})` : label,
+  }));
+}
 
 /// Where in `name` a word starts with `query`, or -1.
 export function matchAt(name: string, query: string): number {

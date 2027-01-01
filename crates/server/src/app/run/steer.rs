@@ -283,7 +283,8 @@ async fn take(
         };
 
         if let Some(reader) = reader {
-            let picked = mentions::read(reader.user, reader.chat, &message.mentions).await;
+            let picked =
+                mentions::read(reader.app, reader.user, reader.chat, &message.mentions).await;
             reading.parts.extend(picked);
         }
 

@@ -788,6 +788,11 @@ impl Services {
     }
 
     /// Whether a service with a key can make it.
+    /// Why `model` cannot do `making` here, as [`Self::pick`] tells it.
+    pub(crate) fn check(&self, model: &str, making: Making) -> Result<()> {
+        self.pick(Some(model), making).map(drop)
+    }
+
     pub(super) fn can(&self, making: Making) -> bool {
         self.clients
             .iter()

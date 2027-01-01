@@ -124,6 +124,7 @@ pane.connect({
       case "app": return openSettings(placeOf(selectPage("apps"), mention.name ? [mention.name] : []));
       case "person": return go("profile");
       case "picture": return openChatPicture(mention.id);
+      case "model": return openSettings(placeOf(selectPage("models"), []));
     }
   },
   sidebarChats,

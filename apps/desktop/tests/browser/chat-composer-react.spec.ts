@@ -499,6 +499,11 @@ test("composer selects video models across providers for text-to-video and attac
         { id: "openrouter:google/veo-3.1-fast", usd: 0.1, unit: "second" },
         { id: "fal:fal-ai/veo3.1/lite", usd: 0.05, unit: "second" },
       ],
+      media_models: [
+        { id: "kling:kling-4.5-preview", label: "Kling 4.5 Preview", service: "Kling", kind: "video", created: 2 },
+        { id: "kling:kling-4.0", label: "Kling 4.0", service: "Kling", kind: "video", created: 1 },
+        { id: "kling:kling-4.0", label: "Kling 4.0", service: "Kling", kind: "image", created: 1 },
+      ],
     },
     provider_auth: {
       can_change: true,
@@ -625,6 +630,25 @@ test("composer selects video models across providers for text-to-video and attac
   });
   await expect(page.locator(".dcoderen.user .said").nth(2)).toHaveText("Pan across the valley");
 
+  // A model picked with @ goes with the message as a mention, and the composer's sticky pick
+  // adds no directive of its own.
+  await ask.fill("");
+  // One that makes both pictures and video is listed once.
+  await ask.pressSequentially("@kling 4.0");
+  const models = page.getByRole("listbox", { name: "Mention" }).getByRole("option");
+  await expect(models).toHaveCount(1);
+  await expect(models).toHaveAccessibleName("Kling 4.0 Kling, image and video");
+  await ask.fill("");
+  await ask.pressSequentially("Waves with @kling 4.5");
+  const option = page.getByRole("listbox", { name: "Mention" }).getByRole("option", { name: "Kling 4.5 Preview Kling, video" });
+  await expect(option).toBeVisible();
+  await ask.press("Tab");
+  await ask.press("Enter");
+  await expect.poll(() => sent().then(list => list.length)).toBe(4);
+  expect((await sent())[3].message).toBe("Waves with @Kling 4.5 Preview");
+  expect(await page.evaluate(() => window.__navigation.calls().filter(call => call.command === "send_prompt").at(-1)?.args.mentions))
+    .toEqual([{ kind: "model", id: "kling:kling-4.5-preview", name: "Kling 4.5 Preview" }]);
+
   // 4. Clearing video returns the composer to normal chat and preserves plain messages.
   await page.locator("#clearVideoAsk").click();
   await expect(page.locator("#clearVideoAsk")).toHaveCount(0);
@@ -633,8 +657,8 @@ test("composer selects video models across providers for text-to-video and attac
 
   await ask.fill("Thanks, summarize our two ideas");
   await ask.press("Enter");
-  await expect.poll(() => sent().then(list => list.length)).toBe(4);
-  expect((await sent())[3]).toEqual({
+  await expect.poll(() => sent().then(list => list.length)).toBe(5);
+  expect((await sent())[4]).toEqual({
     message: "Thanks, summarize our two ideas",
     images: 0,
     model: null,

@@ -1295,7 +1295,7 @@ impl App {
             tokio::join!(
                 building_context,
                 reading_linked,
-                mentions::read(user, chat, &message.mentions)
+                mentions::read(self, user, chat, &message.mentions)
             )
         };
         let Some((context, linked_page, mentioned)) = cancel.run_until_cancelled(preparing).await

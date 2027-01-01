@@ -47,7 +47,7 @@ function ProviderBadge({ provider }: { provider: ModelPickerProvider }) {
   return <span className="dmodel-rmk" aria-hidden="true">{mark ?? <Icon name="paneModel" />}</span>;
 }
 
-function ServiceBadge({ service }: { service: string }) {
+export function ServiceBadge({ service }: { service: string }) {
   switch (service) {
     case "OpenRouter": return <span className="dmodel-rmk" aria-hidden="true">{providerMark("openrouter") ?? <Icon name="paneModel" />}</span>;
     case "OpenAI": return <span className="dmodel-rmk" aria-hidden="true">{providerMark("chatgpt") ?? <Icon name="paneModel" />}</span>;
