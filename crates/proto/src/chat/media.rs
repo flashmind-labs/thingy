@@ -294,6 +294,19 @@ ffi_structs! {
         pub left: u16,
     }
 
+    /// Normalized 0..=1000 vertex of a freeform lasso polygon.
+    #[derive(Copy, Eq)]
+    pub struct ImageEditPoint {
+        pub x: u16,
+        pub y: u16,
+    }
+
+    /// Normalized 0..=1000 closed polygon for pixel-locked freeform lasso image edits.
+    #[derive(Eq)]
+    pub struct ImageEditPolygon {
+        pub points: Vec<ImageEditPoint>,
+    }
+
     /// Why a direct image edit call did not return an edited file.
     #[derive(Eq)]
     pub struct ImageEditFailure {

@@ -17,7 +17,9 @@ use crate::{
         BotRow, BotTool, CreateRun, FinishedTurn, NewRun, PicturesOf, RunStatus, SessionRef,
         TurnRecord,
     },
-    tools::media::{self, DirectEditOutcome, DirectImageEdit, Media, SentPictures},
+    tools::media::{
+        self, DirectEditOutcome, DirectImageEdit, EditPoint, EditPolygon, Media, SentPictures,
+    },
 };
 use chrono::Utc;
 use flashmind::{
@@ -228,6 +230,17 @@ impl App {
                 xmax: bounds.xmax,
             })
             .collect();
+        let edit_polygons: Vec<EditPolygon> = req
+            .edit_polygons
+            .into_iter()
+            .map(|poly| EditPolygon {
+                points: poly
+                    .points
+                    .into_iter()
+                    .map(|pt| EditPoint { x: pt.x, y: pt.y })
+                    .collect(),
+            })
+            .collect();
 
         let expand_padding = req.expand_padding.map(media::ExpandPadding::from);
 
@@ -243,6 +256,7 @@ impl App {
                 model: req.model,
                 size: req.size,
                 edit_boxes,
+                edit_polygons,
                 crop_edit: req.crop_edit,
                 expand_padding,
                 name: req.name,

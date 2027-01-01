@@ -32,6 +32,56 @@ const MAX_TILE_PIXELS: u32 = 4096 * 4096;
 const MAX_SOURCE_PIXELS: u32 = 64 * 1024 * 1024;
 const JPEG_QUALITY: u8 = 92;
 
+pub(crate) const MAX_EDIT_POLYGONS: usize = 16;
+pub(crate) const MIN_EDIT_POLYGON_POINTS: usize = 3;
+pub(crate) const MAX_EDIT_POLYGON_POINTS: usize = 256;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EditPoint {
+    pub x: u16,
+    pub y: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EditPolygon {
+    pub points: Vec<EditPoint>,
+}
+
+pub(crate) fn validate_edit_polygons(polygons: &[EditPolygon]) -> Result<(), &'static str> {
+    if polygons.len() > MAX_EDIT_POLYGONS {
+        return Err("edit_polygons supports at most 16 polygons.");
+    }
+
+    for polygon in polygons {
+        if !(MIN_EDIT_POLYGON_POINTS..=MAX_EDIT_POLYGON_POINTS).contains(&polygon.points.len()) {
+            return Err("Each edit polygon requires 3 to 256 points.");
+        }
+
+        let mut min_x = u16::MAX;
+        let mut max_x = 0u16;
+        let mut min_y = u16::MAX;
+        let mut max_y = 0u16;
+        for pt in &polygon.points {
+            if pt.x > EDIT_BOX_SCALE || pt.y > EDIT_BOX_SCALE {
+                return Err("Edit polygon points must lie within 0..=1000.");
+            }
+
+            min_x = min_x.min(pt.x);
+            max_x = max_x.max(pt.x);
+            min_y = min_y.min(pt.y);
+            max_y = max_y.max(pt.y);
+        }
+
+        if min_x >= max_x || min_y >= max_y {
+            return Err("Each edit polygon must have non-zero width and height.");
+        }
+    }
+
+    Ok(())
+}
+
 /// ITU-T T.81 Figure A.6 zig-zag sequence mapping JPEG DQT stream index -> row-major 8x8 index.
 const ZIGZAG: [usize; 64] = [
     0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20,
@@ -619,6 +669,7 @@ pub(super) fn adapt_prompt_for_single_image(prompt: &str) -> String {
         }
         let rewritten = line
             .replace(" box in image 2", " region in image 1")
+            .replace(" lasso in image 2", " region in image 1")
             .replace(" highlight in image 2", " region in image 1")
             .replace(" in image 2", " in image 1");
         lines_out.push(rewritten);
@@ -957,6 +1008,7 @@ pub(super) struct LockedBoxes {
     base: RgbaImage,
     base_encoding: BaseEncoding,
     boxes: Vec<EditBox>,
+    polygons: Vec<EditPolygon>,
 }
 
 struct FeatherBox {
@@ -970,10 +1022,88 @@ struct FeatherBox {
     max_y: u32,
 }
 
+struct FeatherPolygon {
+    vertices: Vec<(f32, f32)>,
+    min_x: u32,
+    min_y: u32,
+    max_x: u32,
+    max_y: u32,
+}
+
+impl FeatherPolygon {
+    fn alpha_at(&self, x: u32, y: u32, fx: f32, fy: f32, pad: f32, feather: f32) -> f32 {
+        if x < self.min_x || x >= self.max_x || y < self.min_y || y >= self.max_y {
+            return 0.0;
+        }
+
+        let n = self.vertices.len();
+        if n < MIN_EDIT_POLYGON_POINTS {
+            return 0.0;
+        }
+
+        let mut inside = false;
+        let mut min_dist_sq = f32::INFINITY;
+        let mut j = n - 1;
+        for i in 0..n {
+            let (ax, ay) = self.vertices[j];
+            let (bx, by) = self.vertices[i];
+            if (ay > fy) != (by > fy) {
+                let x_intersect = ax + (fy - ay) * (bx - ax) / (by - ay);
+                if fx < x_intersect {
+                    inside = !inside;
+                }
+            }
+
+            let abx = bx - ax;
+            let aby = by - ay;
+            let len_sq = abx * abx + aby * aby;
+            let d_sq = if len_sq <= 1e-12 {
+                let dx = fx - ax;
+                let dy = fy - ay;
+                dx * dx + dy * dy
+            } else {
+                let t_seg = (((fx - ax) * abx + (fy - ay) * aby) / len_sq).clamp(0.0, 1.0);
+                let dx = fx - (ax + t_seg * abx);
+                let dy = fy - (ay + t_seg * aby);
+                dx * dx + dy * dy
+            };
+            if d_sq < min_dist_sq {
+                min_dist_sq = d_sq;
+            }
+            j = i;
+        }
+
+        if inside || min_dist_sq <= pad * pad {
+            return 1.0;
+        }
+
+        let outer = pad + feather;
+        if min_dist_sq >= outer * outer {
+            return 0.0;
+        }
+
+        let dist = min_dist_sq.sqrt() - pad;
+        let t = (dist / feather).clamp(0.0, 1.0);
+        1.0 - t * t * (3.0 - 2.0 * t)
+    }
+}
+
 impl LockedBoxes {
-    pub(super) fn prepare(base_url: &str, boxes: Vec<EditBox>) -> Result<Self> {
-        ensure!(!boxes.is_empty(), "LockedBoxes requires edit_boxes");
-        validate_edit_boxes(&boxes).map_err(anyhow::Error::msg)?;
+    pub(super) fn prepare(
+        base_url: &str,
+        boxes: Vec<EditBox>,
+        polygons: Vec<EditPolygon>,
+    ) -> Result<Self> {
+        ensure!(
+            !boxes.is_empty() || !polygons.is_empty(),
+            "LockedBoxes requires edit_boxes or edit_polygons"
+        );
+        if !boxes.is_empty() {
+            validate_edit_boxes(&boxes).map_err(anyhow::Error::msg)?;
+        }
+        if !polygons.is_empty() {
+            validate_edit_polygons(&polygons).map_err(anyhow::Error::msg)?;
+        }
         let base_encoding = BaseEncoding::from_data_url(base_url);
         let base = match &base_encoding.raw_jpeg {
             Some(bytes) => decode(bytes, MAX_SOURCE_PIXELS).context("image 1")?,
@@ -983,6 +1113,7 @@ impl LockedBoxes {
             base,
             base_encoding,
             boxes,
+            polygons,
         })
     }
 
@@ -1016,6 +1147,7 @@ impl LockedBoxes {
         let max_dim = width.max(height) as f32;
         let pad = (max_dim * 0.025).max(8.0);
         let feather = (max_dim * 0.035).max(12.0);
+        let outer = pad + feather;
         let scale = f32::from(EDIT_BOX_SCALE);
 
         let regions: Vec<FeatherBox> = self
@@ -1039,10 +1171,61 @@ impl LockedBoxes {
             })
             .collect();
 
-        let union_min_x = regions.iter().map(|r| r.min_x).min().unwrap_or(0);
-        let union_min_y = regions.iter().map(|r| r.min_y).min().unwrap_or(0);
-        let union_max_x = regions.iter().map(|r| r.max_x).max().unwrap_or(0);
-        let union_max_y = regions.iter().map(|r| r.max_y).max().unwrap_or(0);
+        let polygons: Vec<FeatherPolygon> = self
+            .polygons
+            .iter()
+            .map(|poly| {
+                let mut poly_min_x = f32::INFINITY;
+                let mut poly_max_x = f32::NEG_INFINITY;
+                let mut poly_min_y = f32::INFINITY;
+                let mut poly_max_y = f32::NEG_INFINITY;
+                let vertices: Vec<(f32, f32)> = poly
+                    .points
+                    .iter()
+                    .map(|pt| {
+                        let px = (f32::from(pt.x) / scale) * (width as f32);
+                        let py = (f32::from(pt.y) / scale) * (height as f32);
+                        poly_min_x = poly_min_x.min(px);
+                        poly_max_x = poly_max_x.max(px);
+                        poly_min_y = poly_min_y.min(py);
+                        poly_max_y = poly_max_y.max(py);
+                        (px, py)
+                    })
+                    .collect();
+                FeatherPolygon {
+                    vertices,
+                    min_x: (poly_min_x - outer).floor().max(0.0) as u32,
+                    min_y: (poly_min_y - outer).floor().max(0.0) as u32,
+                    max_x: ((poly_max_x + outer).ceil().max(0.0) as u32).min(width),
+                    max_y: ((poly_max_y + outer).ceil().max(0.0) as u32).min(height),
+                }
+            })
+            .collect();
+
+        let union_min_x = regions
+            .iter()
+            .map(|r| r.min_x)
+            .chain(polygons.iter().map(|p| p.min_x))
+            .min()
+            .unwrap_or(0);
+        let union_min_y = regions
+            .iter()
+            .map(|r| r.min_y)
+            .chain(polygons.iter().map(|p| p.min_y))
+            .min()
+            .unwrap_or(0);
+        let union_max_x = regions
+            .iter()
+            .map(|r| r.max_x)
+            .chain(polygons.iter().map(|p| p.max_x))
+            .max()
+            .unwrap_or(0);
+        let union_max_y = regions
+            .iter()
+            .map(|r| r.max_y)
+            .chain(polygons.iter().map(|p| p.max_y))
+            .max()
+            .unwrap_or(0);
 
         let alpha_at = |x: u32, y: u32| -> f32 {
             let fx = x as f32 + 0.5;
@@ -1063,6 +1246,13 @@ impl LockedBoxes {
                     let smooth = 1.0 - t * t * (3.0 - 2.0 * t);
                     alpha = alpha.max(smooth);
                 }
+            }
+            for poly in &polygons {
+                let poly_alpha = poly.alpha_at(x, y, fx, fy, pad, feather);
+                if poly_alpha >= 1.0 {
+                    return 1.0;
+                }
+                alpha = alpha.max(poly_alpha);
             }
             alpha
         };

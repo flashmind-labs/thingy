@@ -52,6 +52,11 @@ import {
   unhideGroupVersions, useIterationPrefs, visibleGroupIterations,
 } from "./image-lineage.ts";
 import {
+  clampLassoDrawPoint, collectEditPolygons, createLassoRegion, isLassoRegion,
+  lassoBounds, lassoClipPath, moveLassoRegion, paintLassoRegion, pointInLasso,
+  type LassoPoint,
+} from "./image-lasso.ts";
+import {
   copyPic, copyUrl, fileKind, fileSize, loadPic, openViewer,
   savePic, saveUrl, type PicFile, type PicRef, type ViewerPic,
 } from "./media.ts";
@@ -235,6 +240,7 @@ export function entriesFromTurns(turns: readonly TurnView[]): ChatPictureEntry[]
           cropEdit: meta.cropEdit,
           size: meta.size,
           editBoxes: meta.editBoxes,
+          editPolygons: meta.editPolygons,
           expandPadding: meta.expandPadding,
           sources: meta.sources,
         });
@@ -633,7 +639,10 @@ function renderGuideFromStage(
 
   try {
     cx.drawImage(img, 0, 0, out.width, out.height);
-    for (const region of history.regions) paintRegionBox(cx, region, out.width, out.height);
+    for (const region of history.regions) {
+      if (isLassoRegion(region)) paintLassoRegion(cx, region, out.width, out.height);
+      else paintRegionBox(cx, region, out.width, out.height);
+    }
     for (const mark of history.marks) paintMark(cx, mark, out.width, out.height);
     const guide = canvasJpeg(canvas, 0.9);
     return guide.length <= MAX_PIC_CHARS ? guide : null;
@@ -700,6 +709,7 @@ export interface EditFlightState {
   readonly modelLabel: string;
   readonly scope: EditScope;
   readonly lockedBoxes: readonly { left: number; top: number; width: number; height: number }[];
+  readonly lockedPolygons?: readonly (readonly LassoPoint[])[];
   readonly chips: readonly FlightChip[];
   readonly nextBadge: string;
   cancel(): void;
@@ -767,12 +777,14 @@ export function ImageHighlightOverlay({
   const [zoomPct, setZoomPct] = useState(100);
   const [draftMark, setDraftMark] = useState<HighlightMark | null>(null);
   const [draftBox, setDraftBox] = useState<{ color: RegionColor; left: number; top: number; width: number; height: number } | null>(null);
+  const [draftLasso, setDraftLasso] = useState<{ color: RegionColor; points: readonly LassoPoint[] } | null>(null);
 
   const activeDrag = useRef<
     | { kind: "brush"; pointer: number; pressed: boolean; points: HighlightPoint[] }
     | { kind: "eraser"; pointer: number; lastPt: HighlightPoint; startSnapshot: HighlightSnapshot; erased: boolean }
     | { kind: "new-region"; pointer: number; color: RegionColor; start: readonly [number, number] }
-    | { kind: "move-region"; pointer: number; id: string; startU: number; startV: number; origLeft: number; origTop: number; width: number; height: number; startSnapshot: HighlightSnapshot; moved: boolean }
+    | { kind: "new-lasso"; pointer: number; color: RegionColor; points: LassoPoint[] }
+    | { kind: "move-region"; pointer: number; id: string; startU: number; startV: number; origLeft: number; origTop: number; width: number; height: number; origPoints: readonly LassoPoint[] | null; startSnapshot: HighlightSnapshot; moved: boolean }
     | { kind: "resize-region"; pointer: number; id: string; dir: ResizeDir; orig: { left: number; top: number; width: number; height: number }; startSnapshot: HighlightSnapshot; moved: boolean }
     | null
   >(null);
@@ -864,12 +876,18 @@ export function ImageHighlightOverlay({
     cx.setTransform(1, 0, 0, 1, 0, 0);
     cx.clearRect(0, 0, w, h);
     cx.setTransform(scale, 0, 0, scale, 0, 0);
+    for (const region of history.regions) {
+      if (isLassoRegion(region)) paintLassoRegion(cx, region, imgRect.width, imgRect.height, true);
+    }
     for (const mark of history.marks) paintMark(cx, mark, imgRect.width, imgRect.height);
     if (draftMark) paintMark(cx, draftMark, imgRect.width, imgRect.height);
+    if (draftLasso && draftLasso.points.length >= 2) {
+      paintLassoRegion(cx, draftLasso, imgRect.width, imgRect.height, false);
+    }
     if (draftBox && draftBox.width >= MIN_DRAG_UNIT && draftBox.height >= MIN_DRAG_UNIT) {
       paintRegionBox(cx, draftBox, imgRect.width, imgRect.height);
     }
-  }, [history.marks, draftMark, draftBox, imgRect]);
+  }, [history.regions, history.marks, draftMark, draftLasso, draftBox, imgRect]);
 
   const toUnit = (clientX: number, clientY: number, pressure: number): HighlightPoint | null => {
     const overlay = layer.current;
@@ -919,6 +937,12 @@ export function ImageHighlightOverlay({
         erased: false,
       };
       applyEraseStep(pt, pt);
+    } else if (tool === "lasso") {
+      const color = nextRegionColor(history.regions);
+      const clamped = clampLassoDrawPoint([], [pt[0], pt[1]], modelConstraint?.cropLimit ?? null, history.regions);
+      const points: LassoPoint[] = [clamped];
+      activeDrag.current = { kind: "new-lasso", pointer: event.pointerId, color, points };
+      setDraftLasso({ color, points });
     } else {
       const color = nextRegionColor(history.regions);
       const start: readonly [number, number] = [pt[0], pt[1]];
@@ -945,6 +969,20 @@ export function ImageHighlightOverlay({
       if (!pt) return;
       applyEraseStep(drag.lastPt, pt);
       drag.lastPt = pt;
+    } else if (drag.kind === "new-lasso") {
+      const coalesced = event.nativeEvent.getCoalescedEvents?.() ?? [];
+      const rawEvents = coalesced.length > 0 ? coalesced : [event.nativeEvent];
+      const limit = modelConstraint?.cropLimit ?? null;
+      for (const step of rawEvents) {
+        const pt = toUnit(step.clientX, step.clientY, step.pressure);
+        if (!pt) continue;
+        const clamped = clampLassoDrawPoint(drag.points, [pt[0], pt[1]], limit, history.regions);
+        const prev = drag.points[drag.points.length - 1];
+        if (!prev || Math.hypot(clamped[0] - prev[0], clamped[1] - prev[1]) >= 0.002) {
+          drag.points.push(clamped);
+        }
+      }
+      setDraftLasso({ color: drag.color, points: [...drag.points] });
     } else if (drag.kind === "new-region") {
       const pt = toUnit(event.clientX, event.clientY, event.pressure);
       if (!pt) return;
@@ -981,6 +1019,19 @@ export function ImageHighlightOverlay({
         const snap = drag.startSnapshot;
         setHistory(prev => recordHighlightSnapshot(prev, snap));
       }
+    } else if (drag.kind === "new-lasso") {
+      const pt = toUnit(event.clientX, event.clientY, event.pressure);
+      if (pt) {
+        const clamped = clampLassoDrawPoint(drag.points, [pt[0], pt[1]], modelConstraint?.cropLimit ?? null, history.regions);
+        drag.points.push(clamped);
+      }
+      const id = `r-${nextRegionSeq++}`;
+      const created = createLassoRegion(id, drag.points, drag.color);
+      setDraftLasso(null);
+      if (created) {
+        setHistory(prev => addColorRegion(prev, created));
+        onFocusRegion?.(id);
+      }
     } else if (drag.kind === "new-region") {
       const pt = toUnit(event.clientX, event.clientY, event.pressure) ?? [drag.start[0], drag.start[1], 0.5];
       const limit = modelConstraint?.cropLimit ?? null;
@@ -1001,6 +1052,7 @@ export function ImageHighlightOverlay({
     if (activeDrag.current?.pointer !== event.pointerId) return;
     activeDrag.current = null;
     setDraftMark(null);
+    setDraftLasso(null);
     setDraftBox(null);
   };
 
@@ -1026,33 +1078,44 @@ export function ImageHighlightOverlay({
     return () => document.removeEventListener("keydown", onKey, true);
   }, [setHistory]);
 
-  const showSpotlight = Boolean(inFlight && imgRect && flight.scope !== "full" && flight.lockedBoxes.length > 0);
+  const lockedPolyList = flight?.lockedPolygons ?? [];
+  const totalLockedTargets = (flight?.lockedBoxes.length ?? 0) + lockedPolyList.length;
+  const showSpotlight = Boolean(inFlight && imgRect && flight.scope !== "full" && totalLockedTargets > 0);
   const scopeStatus = flight?.scope === "crop"
     ? "Cropped region · outside pixels locked"
     : flight?.scope === "lock"
-      ? `Outside pixels locked${flight.lockedBoxes.length > 1 ? ` · ${flight.lockedBoxes.length} areas` : ""}`
+      ? `Outside pixels locked${totalLockedTargets > 1 ? ` · ${totalLockedTargets} areas` : ""}`
       : "Whole image";
+
+  const draftPreviewRect = useMemo(() => {
+    if (draftBox && draftBox.width > 0 && draftBox.height > 0) return draftBox;
+    if (draftLasso && draftLasso.points.length >= 2) {
+      const b = lassoBounds(draftLasso.points);
+      if (b.width > 0 && b.height > 0) return b;
+    }
+    return null;
+  }, [draftBox, draftLasso]);
 
   const activeFrame = useMemo(() => {
     if (!modelConstraint) return null;
-    if (draftBox && draftBox.width > 0 && draftBox.height > 0) {
+    if (draftPreviewRect) {
       return computeModelInputFrame(
         modelConstraint.model,
         modelConstraint.baseWidth,
         modelConstraint.baseHeight,
         modelConstraint.scope,
         history,
-        draftBox,
+        draftPreviewRect,
       );
     }
     return modelConstraint.frame;
-  }, [modelConstraint, draftBox, history]);
+  }, [modelConstraint, draftPreviewRect, history]);
 
   const showModelFrame = Boolean(
     !inFlight
       && imgRect
       && activeFrame
-      && (activeFrame.kind !== "native" || anyMarks || draftBox !== null),
+      && (activeFrame.kind !== "native" || anyMarks || draftPreviewRect !== null),
   );
   const renderedFrameRect = useMemo(() => {
     if (!imgRect || !activeFrame) return null;
@@ -1101,6 +1164,14 @@ export function ImageHighlightOverlay({
           aria-pressed={tool === "region"}
           onClick={() => setTool("region")}
         ><PinBoxIcon /></button>
+        <button
+          type="button"
+          className="cc-iedit-btn"
+          aria-label="Draw a freeform colored lasso"
+          title="Lasso (drag freeform loop)"
+          aria-pressed={tool === "lasso"}
+          onClick={() => setTool("lasso")}
+        ><LassoIcon /></button>
         <button
           type="button"
           className="cc-iedit-btn"
@@ -1211,6 +1282,11 @@ export function ImageHighlightOverlay({
               rx="6"
               fill="black"
             />)}
+            {lockedPolyList.map((pts, idx) => <polygon
+              key={`poly:${idx}`}
+              points={pts.map(([u, v]) => `${u * imgRect.width},${v * imgRect.height}`).join(" ")}
+              fill="black"
+            />)}
           </mask>
         </defs>
         <rect
@@ -1296,139 +1372,179 @@ export function ImageHighlightOverlay({
       onPointerCancel={onCanvasCancel}
     />}
 
-    {imgRect && history.regions.map(region => <div
-      key={region.id}
-      className={`cc-iedit-region${inFlight ? " generating" : ""}`}
-      data-owns-touch=""
-      style={{
-        left: imgRect.left + region.left * imgRect.width,
-        top: imgRect.top + region.top * imgRect.height,
-        width: region.width * imgRect.width,
-        height: region.height * imgRect.height,
-        borderColor: region.color.stroke,
-        backgroundColor: region.color.fill,
-        pointerEvents: !inFlight && tool === "region" ? undefined : "none",
-      }}
-      onPointerDown={event => {
-        if (event.button !== 0 || (event.target as Element).closest("button, .cc-iedit-rh")) return;
-        const pt = toUnit(event.clientX, event.clientY, event.pressure);
-        if (!pt) return;
-        event.preventDefault();
-        event.stopPropagation();
-        event.currentTarget.setPointerCapture(event.pointerId);
-        activeDrag.current = {
-          kind: "move-region",
-          pointer: event.pointerId,
-          id: region.id,
-          startU: pt[0],
-          startV: pt[1],
-          origLeft: region.left,
-          origTop: region.top,
-          width: region.width,
-          height: region.height,
-          startSnapshot: snapshotOf(historyRef.current),
-          moved: false,
-        };
-        onFocusRegion?.(region.id);
-      }}
-      onPointerMove={event => {
-        const drag = activeDrag.current;
-        if (!drag || drag.pointer !== event.pointerId) return;
-        if (drag.kind !== "move-region" && drag.kind !== "resize-region") return;
-        if (drag.id !== region.id) return;
-        const pt = toUnit(event.clientX, event.clientY, event.pressure);
-        if (!pt) return;
-
-        if (drag.kind === "move-region") {
-          const otherBoxes = history.regions.filter(item => item.id !== region.id);
-          const moved = clampMovedUnitPosition(
-            drag.origLeft + (pt[0] - drag.startU),
-            drag.origTop + (pt[1] - drag.startV),
-            drag.width,
-            drag.height,
-            modelConstraint?.cropLimit ?? null,
-            otherBoxes,
-          );
-          if (moved.left !== region.left || moved.top !== region.top) {
-            drag.moved = true;
-            setHistory(prev => updateColorRegion(prev, region.id, moved));
-          }
-        } else if (drag.kind === "resize-region") {
-          const otherBoxes = history.regions.filter(item => item.id !== region.id);
-          const next = clampResizedUnitBox(
-            drag.orig,
-            drag.dir,
-            pt[0],
-            pt[1],
-            MIN_RESIZE_UNIT,
-            modelConstraint?.cropLimit ?? null,
-            otherBoxes,
-          );
-          if (next.left !== region.left || next.top !== region.top || next.width !== region.width || next.height !== region.height) {
-            drag.moved = true;
-            setHistory(prev => updateColorRegion(prev, region.id, next));
-          }
-        }
-      }}
-      onPointerUp={event => {
-        const drag = activeDrag.current;
-        if (!drag || drag.pointer !== event.pointerId) return;
-        activeDrag.current = null;
-        if ((drag.kind === "move-region" || drag.kind === "resize-region") && drag.moved) {
-          const snap = drag.startSnapshot;
-          setHistory(prev => recordHighlightSnapshot(prev, snap));
-        }
-      }}
-      onPointerCancel={event => {
-        if (activeDrag.current?.pointer === event.pointerId) activeDrag.current = null;
-      }}
-    >
-      {inFlight && <span className="cc-iedit-synth" aria-hidden="true"><i className="cc-iedit-scan" style={{ background: region.color.stroke }} /></span>}
-      <span className="cc-iedit-region-tag" style={{ background: region.color.stroke }}>
-        <button
-          type="button"
-          className="cc-iedit-tag-cycle"
-          aria-label={`Change ${region.color.label.toLowerCase()} box color`}
-          title="Click to cycle box color"
-          disabled={inFlight}
-          onClick={event => {
-            event.stopPropagation();
-            setHistory(prev => updateColorRegion(prev, region.id, { color: cycleRegionColor(region.color) }, true));
-          }}
-        >{region.color.label}</button>
-        {!inFlight && <button
-          type="button"
-          aria-label={`Remove ${region.color.label.toLowerCase()} region`}
-          onClick={event => {
-            event.stopPropagation();
-            setHistory(prev => removeColorRegion(prev, region.id));
-          }}
-        >×</button>}
-      </span>
-      {!inFlight && RESIZE_DIRS.map(dir => <span
-        key={dir}
-        data-dir={dir}
-        aria-label={`Resize ${region.color.label.toLowerCase()} box ${dir}`}
-        className={`cc-iedit-rh cc-iedit-rh-${dir}`}
-        style={{ borderColor: region.color.stroke }}
+    {imgRect && history.regions.map(region => {
+      const lasso = isLassoRegion(region);
+      const shapeWord = lasso ? "lasso" : "box";
+      return <div
+        key={region.id}
+        className={`cc-iedit-region${lasso ? " lasso" : ""}${inFlight ? " generating" : ""}`}
+        data-owns-touch=""
+        style={{
+          left: imgRect.left + region.left * imgRect.width,
+          top: imgRect.top + region.top * imgRect.height,
+          width: region.width * imgRect.width,
+          height: region.height * imgRect.height,
+          borderColor: lasso ? "transparent" : region.color.stroke,
+          backgroundColor: lasso ? "transparent" : region.color.fill,
+          pointerEvents: !inFlight && (tool === "region" || tool === "lasso") ? undefined : "none",
+        }}
         onPointerDown={event => {
-          if (event.button !== 0) return;
+          if (event.button !== 0 || (event.target as Element).closest("button, .cc-iedit-rh")) return;
+          const pt = toUnit(event.clientX, event.clientY, event.pressure);
+          if (!pt) return;
+          if (lasso && tool === "lasso" && !pointInLasso(pt[0], pt[1], region.points)) {
+            const canvas = canvasRef.current;
+            if (!canvas) return;
+            event.preventDefault();
+            event.stopPropagation();
+            layer.current?.focus({ preventScroll: true });
+            canvas.setPointerCapture(event.pointerId);
+            const color = nextRegionColor(history.regions);
+            const clamped = clampLassoDrawPoint([], [pt[0], pt[1]], modelConstraint?.cropLimit ?? null, history.regions);
+            const points: LassoPoint[] = [clamped];
+            activeDrag.current = { kind: "new-lasso", pointer: event.pointerId, color, points };
+            setDraftLasso({ color, points });
+            return;
+          }
           event.preventDefault();
           event.stopPropagation();
-          const boxEl = event.currentTarget.parentElement;
-          boxEl?.setPointerCapture(event.pointerId);
+          event.currentTarget.setPointerCapture(event.pointerId);
           activeDrag.current = {
-            kind: "resize-region",
+            kind: "move-region",
             pointer: event.pointerId,
             id: region.id,
-            dir,
-            orig: { left: region.left, top: region.top, width: region.width, height: region.height },
+            startU: pt[0],
+            startV: pt[1],
+            origLeft: region.left,
+            origTop: region.top,
+            width: region.width,
+            height: region.height,
+            origPoints: lasso ? region.points : null,
             startSnapshot: snapshotOf(historyRef.current),
             moved: false,
           };
+          onFocusRegion?.(region.id);
         }}
-      />)}
-    </div>)}
+        onPointerMove={event => {
+          const drag = activeDrag.current;
+          if (!drag || drag.pointer !== event.pointerId) return;
+          if (drag.kind !== "move-region" && drag.kind !== "resize-region") return;
+          if (drag.id !== region.id) return;
+          const pt = toUnit(event.clientX, event.clientY, event.pressure);
+          if (!pt) return;
+
+          if (drag.kind === "move-region") {
+            const otherBoxes = history.regions.filter(item => item.id !== region.id);
+            const targetLeft = drag.origLeft + (pt[0] - drag.startU);
+            const targetTop = drag.origTop + (pt[1] - drag.startV);
+            if (drag.origPoints) {
+              const movedLasso = moveLassoRegion(
+                { left: drag.origLeft, top: drag.origTop, width: drag.width, height: drag.height },
+                drag.origPoints,
+                targetLeft,
+                targetTop,
+                modelConstraint?.cropLimit ?? null,
+                otherBoxes,
+              );
+              if (movedLasso.left !== region.left || movedLasso.top !== region.top) {
+                drag.moved = true;
+                setHistory(prev => updateColorRegion(prev, region.id, movedLasso));
+              }
+            } else {
+              const moved = clampMovedUnitPosition(
+                targetLeft,
+                targetTop,
+                drag.width,
+                drag.height,
+                modelConstraint?.cropLimit ?? null,
+                otherBoxes,
+              );
+              if (moved.left !== region.left || moved.top !== region.top) {
+                drag.moved = true;
+                setHistory(prev => updateColorRegion(prev, region.id, moved));
+              }
+            }
+          } else if (drag.kind === "resize-region") {
+            const otherBoxes = history.regions.filter(item => item.id !== region.id);
+            const next = clampResizedUnitBox(
+              drag.orig,
+              drag.dir,
+              pt[0],
+              pt[1],
+              MIN_RESIZE_UNIT,
+              modelConstraint?.cropLimit ?? null,
+              otherBoxes,
+            );
+            if (next.left !== region.left || next.top !== region.top || next.width !== region.width || next.height !== region.height) {
+              drag.moved = true;
+              setHistory(prev => updateColorRegion(prev, region.id, next));
+            }
+          }
+        }}
+        onPointerUp={event => {
+          const drag = activeDrag.current;
+          if (!drag || drag.pointer !== event.pointerId) return;
+          activeDrag.current = null;
+          if ((drag.kind === "move-region" || drag.kind === "resize-region") && drag.moved) {
+            const snap = drag.startSnapshot;
+            setHistory(prev => recordHighlightSnapshot(prev, snap));
+          }
+        }}
+        onPointerCancel={event => {
+          if (activeDrag.current?.pointer === event.pointerId) activeDrag.current = null;
+        }}
+      >
+        {inFlight && <span
+          className="cc-iedit-synth"
+          aria-hidden="true"
+          style={lasso ? { clipPath: lassoClipPath(region, region.points) } : undefined}
+        ><i className="cc-iedit-scan" style={{ background: region.color.stroke }} /></span>}
+        <span className="cc-iedit-region-tag" style={{ background: region.color.stroke }}>
+          <button
+            type="button"
+            className="cc-iedit-tag-cycle"
+            aria-label={`Change ${region.color.label.toLowerCase()} ${shapeWord} color`}
+            title={`Click to cycle ${shapeWord} color`}
+            disabled={inFlight}
+            onClick={event => {
+              event.stopPropagation();
+              setHistory(prev => updateColorRegion(prev, region.id, { color: cycleRegionColor(region.color) }, true));
+            }}
+          >{lasso ? `${region.color.label} lasso` : region.color.label}</button>
+          {!inFlight && <button
+            type="button"
+            aria-label={`Remove ${region.color.label.toLowerCase()} region`}
+            onClick={event => {
+              event.stopPropagation();
+              setHistory(prev => removeColorRegion(prev, region.id));
+            }}
+          >×</button>}
+        </span>
+        {!inFlight && !lasso && RESIZE_DIRS.map(dir => <span
+          key={dir}
+          data-dir={dir}
+          aria-label={`Resize ${region.color.label.toLowerCase()} box ${dir}`}
+          className={`cc-iedit-rh cc-iedit-rh-${dir}`}
+          style={{ borderColor: region.color.stroke }}
+          onPointerDown={event => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const boxEl = event.currentTarget.parentElement;
+            boxEl?.setPointerCapture(event.pointerId);
+            activeDrag.current = {
+              kind: "resize-region",
+              pointer: event.pointerId,
+              id: region.id,
+              dir,
+              orig: { left: region.left, top: region.top, width: region.width, height: region.height },
+              startSnapshot: snapshotOf(historyRef.current),
+              moved: false,
+            };
+          }}
+        />)}
+      </div>;
+    })}
 
     {inFlight && flight && <div
       className="cc-iedit-flight"
@@ -1451,7 +1567,7 @@ export function ImageHighlightOverlay({
       ><StopSquareIcon /></button>
     </div>}
 
-    {!inFlight && !anyMarks && !draftMark && !draftBox && zoomPct === 100 && <div className="cc-iedit-hint" role="status">
+    {!inFlight && !anyMarks && !draftMark && !draftLasso && !draftBox && zoomPct === 100 && <div className="cc-iedit-hint" role="status">
       Click or drag to mark a box · ⌘+scroll to zoom
     </div>}
   </div>;
@@ -1719,9 +1835,18 @@ export function ImageEditBar({
     setHistory(prev => clampHistoryToCropLimit(prev, limit));
   }, [cropLimitKey, setHistory]);
 
-  const editBoxes = useMemo(() => collectEditBoxes(history), [history]);
-  const locked = !isExpand && hasMarks && (effectiveScope === "lock" || effectiveScope === "crop") && editBoxes.length > 0;
-  const tooManyBoxes = locked && editBoxes.length > MAX_EDIT_BOXES;
+  const editBoxes = useMemo(
+    () => collectEditBoxes(history, effectiveScope === "crop"),
+    [history, effectiveScope],
+  );
+  const editPolygons = useMemo(
+    () => (effectiveScope === "crop" ? [] : collectEditPolygons(history)),
+    [history, effectiveScope],
+  );
+  const markCount = useMemo(() => collectEditBoxes(history, true).length, [history]);
+  const lockedCount = editBoxes.length + editPolygons.length;
+  const locked = !isExpand && hasMarks && (effectiveScope === "lock" || effectiveScope === "crop") && lockedCount > 0;
+  const tooManyBoxes = locked && lockedCount > MAX_EDIT_BOXES;
   const crop = locked && effectiveScope === "crop";
   const hasRegionText = history.regions.some(r => r.note.trim().length > 0);
   const hasBrushText = brushColors.some(c => (history.brushNotes[c.id] ?? "").trim().length > 0);
@@ -1731,7 +1856,7 @@ export function ImageEditBar({
       ? (hasRegionText || hasBrushText || (history.regions.length === 0 && brushColors.length > 0))
       : wholeNote.trim().length > 0);
   const limitError = tooManyBoxes
-    ? `Lock unmarked pixels supports up to ${MAX_EDIT_BOXES} marked boxes (${editBoxes.length} marked). Remove ${editBoxes.length - MAX_EDIT_BOXES} or switch to Whole.`
+    ? `Lock unmarked pixels supports up to ${MAX_EDIT_BOXES} marked boxes (${lockedCount} marked). Remove ${lockedCount - MAX_EDIT_BOXES} or switch to Whole.`
     : null;
 
   useLayoutEffect(() => {
@@ -1843,7 +1968,7 @@ export function ImageEditBar({
               .filter(r => r.note.trim().length > 0)
               .map(r => ({
                 key: `r:${r.id}`,
-                label: r.color.label,
+                label: isLassoRegion(r) ? `${r.color.label} lasso` : r.color.label,
                 colorStroke: r.color.stroke,
                 text: r.note.trim(),
               })),
@@ -1867,6 +1992,9 @@ export function ImageEditBar({
       width: clampUnit((box.xmax - box.xmin) / 1000),
       height: clampUnit((box.ymax - box.ymin) / 1000),
     }));
+    const lockedPolygons = prepared.editPolygons.map(poly =>
+      poly.points.map(pt => [clampUnit(pt.x / 1000), clampUnit(pt.y / 1000)] as const),
+    );
 
     const cancelFlight = () => {
       if (token.aborted) return;
@@ -1894,6 +2022,7 @@ export function ImageEditBar({
       modelLabel,
       scope: effectiveScope,
       lockedBoxes,
+      lockedPolygons,
       chips,
       nextBadge,
       cancel: cancelFlight,
@@ -1912,6 +2041,7 @@ export function ImageEditBar({
         model: prepared.model,
         size: prepared.size,
         editBoxes: prepared.editBoxes,
+        editPolygons: prepared.editPolygons,
         cropEdit: prepared.cropEdit,
         expandPadding: prepared.expandPadding,
         name: null,
@@ -2048,6 +2178,9 @@ export function ImageEditBar({
       width: clampUnit((box.xmax - box.xmin) / 1000),
       height: clampUnit((box.ymax - box.ymin) / 1000),
     }));
+    const lockedPolygons = prepared.editPolygons.map(poly =>
+      poly.points.map(pt => [clampUnit(pt.x / 1000), clampUnit(pt.y / 1000)] as const),
+    );
 
     const cancelFlight = () => {
       if (token.aborted) return;
@@ -2075,6 +2208,7 @@ export function ImageEditBar({
       modelLabel,
       scope: prepared.scope,
       lockedBoxes,
+      lockedPolygons,
       chips: prepared.chips,
       nextBadge,
       cancel: cancelFlight,
@@ -2093,6 +2227,7 @@ export function ImageEditBar({
         model: prepared.model,
         size: prepared.size,
         editBoxes: prepared.editBoxes,
+        editPolygons: prepared.editPolygons,
         cropEdit: prepared.cropEdit,
         expandPadding: prepared.expandPadding,
         name: null,
@@ -2444,7 +2579,7 @@ export function ImageEditBar({
       </span>}
 
       {hasMarks && <span className="cc-iedit-count" title={dimensions ? `Base ${dimensions}` : undefined}>
-        {`${editBoxes.length}/${MAX_EDIT_BOXES}`}
+        {`${markCount}/${MAX_EDIT_BOXES}`}
       </span>}
 
       <div className={`cc-iedit-help-wrap${helpOpen ? " open" : ""}`}>
@@ -2506,39 +2641,43 @@ export function ImageEditBar({
       ><StopSquareIcon /></button>
     </div> : (hasMarks && !isExpand) ? <div className="cc-iedit-foot">
       <div className="cc-iedit-regions" role="list" aria-label="Marked region edits">
-        {history.regions.map(region => <div key={region.id} className="cc-iedit-region-row" role="listitem">
-          <button
-            type="button"
-            className="cc-iedit-color-chip"
-            style={{ background: region.color.stroke }}
-            aria-label={`Change ${region.color.label.toLowerCase()} box color`}
-            title="Click to cycle box color"
-            onClick={() => setHistory(prev => updateColorRegion(prev, region.id, { color: cycleRegionColor(region.color) }, true))}
-          >{region.color.label}</button>
-          <input
-            ref={el => {
-              if (el) regionInputs.current.set(region.id, el);
-              else regionInputs.current.delete(region.id);
-            }}
-            type="text"
-            className="cc-iedit-region-input"
-            aria-label={`${region.color.label} box modification`}
-            placeholder={`What should change in the ${region.color.label.toLowerCase()} box?`}
-            value={region.note}
-            onChange={e => {
-              const val = e.currentTarget.value;
-              setHistory(prev => updateColorRegion(prev, region.id, { note: val }));
-            }}
-            onKeyDown={onEnterSubmit}
-          />
-          <button
-            type="button"
-            className="cc-iedit-region-del"
-            aria-label={`Remove ${region.color.label.toLowerCase()} box`}
-            title="Remove region"
-            onClick={() => setHistory(prev => removeColorRegion(prev, region.id))}
-          ><Icon name="x" size={11} /></button>
-        </div>)}
+        {history.regions.map(region => {
+          const lasso = isLassoRegion(region);
+          const shapeWord = lasso ? "lasso" : "box";
+          return <div key={region.id} className="cc-iedit-region-row" role="listitem">
+            <button
+              type="button"
+              className="cc-iedit-color-chip"
+              style={{ background: region.color.stroke }}
+              aria-label={`Change ${region.color.label.toLowerCase()} ${shapeWord} color`}
+              title={`Click to cycle ${shapeWord} color`}
+              onClick={() => setHistory(prev => updateColorRegion(prev, region.id, { color: cycleRegionColor(region.color) }, true))}
+            >{lasso ? `${region.color.label} lasso` : region.color.label}</button>
+            <input
+              ref={el => {
+                if (el) regionInputs.current.set(region.id, el);
+                else regionInputs.current.delete(region.id);
+              }}
+              type="text"
+              className="cc-iedit-region-input"
+              aria-label={`${region.color.label} ${shapeWord} modification`}
+              placeholder={`What should change in the ${region.color.label.toLowerCase()} ${shapeWord}?`}
+              value={region.note}
+              onChange={e => {
+                const val = e.currentTarget.value;
+                setHistory(prev => updateColorRegion(prev, region.id, { note: val }));
+              }}
+              onKeyDown={onEnterSubmit}
+            />
+            <button
+              type="button"
+              className="cc-iedit-region-del"
+              aria-label={`Remove ${region.color.label.toLowerCase()} ${shapeWord}`}
+              title="Remove region"
+              onClick={() => setHistory(prev => removeColorRegion(prev, region.id))}
+            ><Icon name="x" size={11} /></button>
+          </div>;
+        })}
         {brushColors.map(color => <div key={`brush:${color.id}`} className="cc-iedit-region-row" role="listitem">
           <span className="cc-iedit-color-chip static" style={{ background: color.stroke }}>{`${color.label} brush`}</span>
           <input
@@ -3271,6 +3410,7 @@ function ImageStudioView({
       cropEdit: false,
       size: null,
       editBoxes: [],
+      editPolygons: [],
       expandPadding: null,
       parentKey: null,
       fileId: picture.file?.id ?? null,
@@ -3747,5 +3887,13 @@ function ReuseMarksIcon() {
     <path d="M4 15v3a2 2 0 0 0 2 2h3" />
     <path d="M14 15l-3 3 3 3" />
     <path d="M11 18h6a3 3 0 0 0 3-3v-1" />
+  </svg>;
+}
+
+function LassoIcon() {
+  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M7 18a8.5 6.5 0 1 0-3.2-5.1" strokeDasharray="4 2" />
+    <circle cx="7" cy="18" r="2.5" />
+    <path d="M7 20.5v2" />
   </svg>;
 }

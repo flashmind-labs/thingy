@@ -2210,6 +2210,8 @@ requests! {
         #[serde(default)]
         edit_boxes: Vec<ImageEditBox>,
         #[serde(default)]
+        edit_polygons: Vec<ImageEditPolygon>,
+        #[serde(default)]
         crop_edit: bool,
         #[serde(default)]
         name: Option<String>,

@@ -565,6 +565,7 @@ async fn direct_edit_image_bypasses_chat_llm_and_drops_empty_failed_sessions() {
                 ymax: 500,
                 xmax: 500,
             }],
+            edit_polygons: Vec::new(),
             crop_edit: true,
             name: None,
             mentions: Vec::new(),

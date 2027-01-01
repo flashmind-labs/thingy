@@ -155,8 +155,8 @@ function extractWholePromptNote(prompt: string): string {
   return summarizeEditPrompt(prompt).trim();
 }
 
-const DIRECT_BOX_RE = /^-\s*Inside the\s+([a-z]+)\s+box in image 2(?:\s*\[\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*\])?:\s*(.+)$/i;
-const LEGACY_BOX_RE = /^-\s*([a-z]+)\s+box(?:\s*\[\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*\])?:\s*(.+)$/i;
+const DIRECT_BOX_RE = /^-\s*Inside the\s+([a-z]+)\s+(box|lasso) in image 2(?:\s*\[\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*\])?:\s*(.+)$/i;
+const LEGACY_BOX_RE = /^-\s*([a-z]+)\s+(box|lasso)(?:\s*\[\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*\])?:\s*(.+)$/i;
 const DIRECT_BRUSH_RE = /^-\s*Inside the\s+([a-z]+)\s+highlight in image 2(?:\s*\[\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*\])?:\s*(.+)$/i;
 const LEGACY_BRUSH_RE = /^-\s*([a-z]+)\s+highlight:\s*(.+)$/i;
 
@@ -167,12 +167,13 @@ export function reconstructIterationDraft(item: ImageIteration): ReconstructedIt
     && item.model === null
     && item.parentKey === null
     && !item.lockedPixels
-    && item.editBoxes.length === 0;
+    && item.editBoxes.length === 0
+    && item.editPolygons.length === 0;
   if (isUserOriginal) return null;
-  if (!item.prompt.trim() && item.editBoxes.length === 0) return null;
+  if (!item.prompt.trim() && item.editBoxes.length === 0 && item.editPolygons.length === 0) return null;
 
   const lines = item.prompt.split("\n").map(line => line.trim()).filter(Boolean);
-  const parsedBoxes: { color: RegionColor; box: EditBox1000 | null; note: string }[] = [];
+  const parsedBoxes: { color: RegionColor; shape: "box" | "lasso"; box: EditBox1000 | null; note: string }[] = [];
   const parsedBrushes: { color: RegionColor; box: EditBox1000 | null; note: string }[] = [];
 
   for (const line of lines) {
@@ -180,8 +181,9 @@ export function reconstructIterationDraft(item: ImageIteration): ReconstructedIt
     if (directBox) {
       parsedBoxes.push({
         color: matchRegionColor(directBox[1]) ?? REGION_COLORS[parsedBoxes.length % REGION_COLORS.length],
-        box: parseInlineBox1000(directBox[2], directBox[3], directBox[4], directBox[5]),
-        note: directBox[6].trim(),
+        shape: directBox[2].toLowerCase() === "lasso" ? "lasso" : "box",
+        box: parseInlineBox1000(directBox[3], directBox[4], directBox[5], directBox[6]),
+        note: directBox[7].trim(),
       });
       continue;
     }
@@ -202,8 +204,9 @@ export function reconstructIterationDraft(item: ImageIteration): ReconstructedIt
       if (color) {
         parsedBoxes.push({
           color,
-          box: parseInlineBox1000(legacyBox[2], legacyBox[3], legacyBox[4], legacyBox[5]),
-          note: legacyBox[6].trim(),
+          shape: legacyBox[2].toLowerCase() === "lasso" ? "lasso" : "box",
+          box: parseInlineBox1000(legacyBox[3], legacyBox[4], legacyBox[5], legacyBox[6]),
+          note: legacyBox[7].trim(),
         });
         continue;
       }
@@ -224,16 +227,35 @@ export function reconstructIterationDraft(item: ImageIteration): ReconstructedIt
 
   const markedScope: EditScope = item.cropEdit
     ? "crop"
-    : ((item.lockedPixels || item.editBoxes.length > 0) ? "lock" : "full");
+    : ((item.lockedPixels || item.editBoxes.length > 0 || item.editPolygons.length > 0) ? "lock" : "full");
 
   if (parsedBoxes.length > 0 || parsedBrushes.length > 0) {
+    let lassoIdx = 0;
+    let boxIdx = 0;
     const regions: ColorRegion[] = parsedBoxes.slice(0, MAX_EDIT_BOXES).map((step, index) => {
-      const resolvedBox = step.box ?? item.editBoxes[index] ?? null;
-      const rect = resolvedBox ? box1000ToUnitRect(resolvedBox) : fallbackUnitRect(index);
+      const poly = step.shape === "lasso" ? (item.editPolygons[lassoIdx++] ?? null) : null;
+      const points = poly
+        ? poly.points.map(pt => [clampUnit(pt.x / 1000), clampUnit(pt.y / 1000)] as const)
+        : null;
+      const fallbackSavedBox = step.shape === "box" ? (item.editBoxes[boxIdx++] ?? null) : null;
+      const resolvedBox = step.box ?? fallbackSavedBox;
+      const rect = points && points.length >= 3
+        ? (() => {
+            let minU = 1, minV = 1, maxU = 0, maxV = 0;
+            for (const [u, v] of points) {
+              if (u < minU) minU = u;
+              if (v < minV) minV = v;
+              if (u > maxU) maxU = u;
+              if (v > maxV) maxV = v;
+            }
+            return { left: minU, top: minV, width: Math.max(0.01, maxU - minU), height: Math.max(0.01, maxV - minV) };
+          })()
+        : (resolvedBox ? box1000ToUnitRect(resolvedBox) : fallbackUnitRect(index));
       return {
         id: `reuse-${index + 1}`,
         color: step.color,
         ...rect,
+        points,
         note: step.note,
       };
     });

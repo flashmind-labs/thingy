@@ -1,7 +1,11 @@
 //! `image_gen`, `video_gen` and `media_models`.
 
 use super::{
-    crop::{self, Crop, ExpandPadding, ExpandedCanvas, LockedBoxes},
+    crop::{
+        self, Crop, EditPolygon, ExpandPadding, ExpandedCanvas, LockedBoxes,
+        MAX_EDIT_POLYGON_POINTS, MAX_EDIT_POLYGONS, MIN_EDIT_POLYGON_POINTS,
+        validate_edit_polygons,
+    },
     input::{self, LoadedPicture, Picture, SentPictures},
     job::{Made, first_file, first_file_with},
     providers::normalize_usd,
@@ -288,6 +292,8 @@ struct ImageArgs {
     #[serde(default)]
     edit_boxes: Vec<EditBox>,
     #[serde(default)]
+    edit_polygons: Vec<EditPolygon>,
+    #[serde(default)]
     crop_edit: bool,
     #[serde(default)]
     expand_padding: Option<ExpandPadding>,
@@ -396,6 +402,32 @@ impl Tool for ImageTool {
                     "required": ["top", "right", "bottom", "left"],
                     "additionalProperties": false
                 },
+                "edit_polygons": {
+                    "type": "array",
+                    "maxItems": MAX_EDIT_POLYGONS,
+                    "description": "Normalized 0..1000 closed polygons on `image 1` whose feathered interiors may change while pixels outside stay locked",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "points": {
+                                "type": "array",
+                                "minItems": MIN_EDIT_POLYGON_POINTS,
+                                "maxItems": MAX_EDIT_POLYGON_POINTS,
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "x": { "type": "integer", "minimum": 0, "maximum": EDIT_BOX_SCALE },
+                                        "y": { "type": "integer", "minimum": 0, "maximum": EDIT_BOX_SCALE }
+                                    },
+                                    "required": ["x", "y"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        },
+                        "required": ["points"],
+                        "additionalProperties": false
+                    }
+                },
                 "mask": input::schema("Optional PNG mask for a model that supports masks. Use without markup."),
                 "markup": input::schema("Optional transparent PNG overlay matching image 1 for markup-capable editors. Never pass a full marked guide copy here. Use without mask."),
                 "model": { "type": "string", "description": "As service:model (for example fal:alibaba/qwen-image-3.5/edit or venice:qwen-image-3-5-edit). Leave out for the default; pass it whenever the user specifies a model" },
@@ -458,6 +490,19 @@ impl Tool for ImageTool {
             }
         }
 
+        if !args.edit_polygons.is_empty() {
+            if args.images.is_empty() {
+                return Ok(ToolResult::failure(
+                    id,
+                    "edit_polygons requires at least one base picture in `images`.",
+                ));
+            }
+
+            if let Err(reason) = validate_edit_polygons(&args.edit_polygons) {
+                return Ok(ToolResult::failure(id, reason));
+            }
+        }
+
         if args.mask.is_some() && args.markup.is_some() {
             return Ok(ToolResult::failure(id, "Choose either mask or markup."));
         }
@@ -509,9 +554,12 @@ impl Tool for ImageTool {
         } else {
             (overlay, None)
         };
-        let locked_pixels = !args.edit_boxes.is_empty() || args.expand_padding.is_some();
+        let locked_pixels = !args.edit_boxes.is_empty()
+            || !args.edit_polygons.is_empty()
+            || args.expand_padding.is_some();
         let saved_crop = args.crop_edit;
         let saved_boxes = args.edit_boxes.clone();
+        let saved_polygons = args.edit_polygons.clone();
         let saved_expand = args.expand_padding;
         let saved_size = args.size.clone();
         let requested_format = args.output_format;
@@ -576,13 +624,14 @@ impl Tool for ImageTool {
                 ),
                 Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
             }
-        } else if !args.edit_boxes.is_empty() {
+        } else if !args.edit_boxes.is_empty() || !args.edit_polygons.is_empty() {
             let base_url = images.first().cloned().unwrap_or_default();
             let boxes = args.edit_boxes;
+            let polygons = args.edit_polygons;
             let prompt_in = args.prompt;
             let spec_cl = spec.clone();
             match tokio::task::spawn_blocking(move || {
-                let locked = LockedBoxes::prepare(&base_url, boxes)?;
+                let locked = LockedBoxes::prepare(&base_url, boxes, polygons)?;
                 let adapted =
                     crop::adapt_input_references(images, &prompt_in, &spec_cl, requires_png)?;
                 anyhow::Ok((adapted, locked))
@@ -681,6 +730,9 @@ impl Tool for ImageTool {
                 if !saved_boxes.is_empty() {
                     output["edit_boxes"] = json!(saved_boxes);
                 }
+                if !saved_polygons.is_empty() {
+                    output["edit_polygons"] = json!(saved_polygons);
+                }
             }
 
             if let Some(expand_padding) = saved_expand {
@@ -751,6 +803,7 @@ pub(crate) struct DirectImageEdit {
     pub(crate) model: Option<String>,
     pub(crate) size: Option<String>,
     pub(crate) edit_boxes: Vec<EditBox>,
+    pub(crate) edit_polygons: Vec<EditPolygon>,
     pub(crate) crop_edit: bool,
     pub(crate) expand_padding: Option<ExpandPadding>,
     pub(crate) name: Option<String>,
@@ -789,6 +842,10 @@ pub(crate) async fn run_direct_edit(
 
     if !req.edit_boxes.is_empty() {
         validate_edit_boxes(&req.edit_boxes)?;
+    }
+
+    if !req.edit_polygons.is_empty() {
+        validate_edit_polygons(&req.edit_polygons)?;
     }
 
     if req.crop_edit {
@@ -846,9 +903,12 @@ pub(crate) async fn run_direct_edit(
         Some(pic) => Some(media.load(pic).await?),
         None => None,
     };
-    let locked_pixels = !req.edit_boxes.is_empty() || req.expand_padding.is_some();
+    let locked_pixels = !req.edit_boxes.is_empty()
+        || !req.edit_polygons.is_empty()
+        || req.expand_padding.is_some();
     let saved_crop = req.crop_edit;
     let saved_boxes = req.edit_boxes.clone();
+    let saved_polygons = req.edit_polygons.clone();
     let saved_expand = req.expand_padding;
     let saved_size = req.size.clone();
     let images: Vec<String> = loaded.into_iter().map(|pic| pic.url).collect();
@@ -874,6 +934,9 @@ pub(crate) async fn run_direct_edit(
     }
     if !req.edit_boxes.is_empty() {
         tool_arguments["edit_boxes"] = json!(req.edit_boxes);
+    }
+    if !req.edit_polygons.is_empty() {
+        tool_arguments["edit_polygons"] = json!(req.edit_polygons);
     }
     if locked_pixels {
         tool_arguments["locked_pixels"] = json!(true);
@@ -938,13 +1001,14 @@ pub(crate) async fn run_direct_edit(
             ),
             Err(error) => return Err(format!("{error:#}")),
         }
-    } else if !req.edit_boxes.is_empty() {
+    } else if !req.edit_boxes.is_empty() || !req.edit_polygons.is_empty() {
         let base_url = images.first().cloned().unwrap_or_default();
         let boxes = req.edit_boxes;
+        let polygons = req.edit_polygons;
         let prompt_in = prompt.clone();
         let spec_cl = spec.clone();
         match tokio::task::spawn_blocking(move || {
-            let locked = LockedBoxes::prepare(&base_url, boxes)?;
+            let locked = LockedBoxes::prepare(&base_url, boxes, polygons)?;
             let mut refs = images;
             if let Some(url) = reference_url {
                 refs.push(url);
@@ -1023,6 +1087,9 @@ pub(crate) async fn run_direct_edit(
             output["locked_pixels"] = json!(true);
             if !saved_boxes.is_empty() {
                 output["edit_boxes"] = json!(saved_boxes);
+            }
+            if !saved_polygons.is_empty() {
+                output["edit_polygons"] = json!(saved_polygons);
             }
         }
         if let Some(expand_padding) = saved_expand {

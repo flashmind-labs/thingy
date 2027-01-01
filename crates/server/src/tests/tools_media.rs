@@ -707,6 +707,7 @@ async fn direct_edit_reports_safety_refusals_without_saving_files() {
                 model: Some("google:gemini-nano-banana-3".into()),
                 size: None,
                 edit_boxes: Vec::new(),
+                edit_polygons: Vec::new(),
                 crop_edit: false,
                 expand_padding: None,
                 name: None,
@@ -1431,6 +1432,7 @@ async fn direct_edit_captures_google_tokens_and_cost_and_preserves_jpeg_profile(
                 ymax: 600,
                 xmax: 600,
             }],
+            edit_polygons: Vec::new(),
             crop_edit: false,
             expand_padding: None,
             name: None,
@@ -1596,6 +1598,7 @@ async fn expand_padding_outpaints_margins_and_preserves_locked_interior_pixels()
                 } else {
                     Vec::new()
                 },
+                edit_polygons: Vec::new(),
                 crop_edit: bad_crop,
                 expand_padding: Some(bad_padding),
                 name: None,
@@ -1746,6 +1749,7 @@ async fn expand_padding_outpaints_margins_and_preserves_locked_interior_pixels()
             model: Some("openrouter:google/gemini-nano-banana-3".into()),
             size: None,
             edit_boxes: Vec::new(),
+            edit_polygons: Vec::new(),
             crop_edit: false,
             expand_padding: Some(padding),
             name: None,
@@ -1786,4 +1790,233 @@ async fn expand_padding_outpaints_margins_and_preserves_locked_interior_pixels()
             .iter()
             .any(|(nr, seg)| *nr == 2 && seg.ends_with(icc_tag))
     );
+}
+
+#[tokio::test]
+async fn polygon_pixel_lock_edits_diamond_interior_and_keeps_bounding_box_corners_untouched() {
+    use crate::tools::media::crop::{EditPoint, EditPolygon, validate_edit_polygons};
+    use jpeg_encoder::{ColorType as JpegColor, Encoder as JpegEnc, SamplingFactor};
+
+    // Validation bounds: 3..=256 points, <= 16 polygons, 0..=1000 coords, non-zero width & height.
+    assert!(
+        validate_edit_polygons(&[EditPolygon {
+            points: vec![EditPoint { x: 100, y: 100 }, EditPoint { x: 500, y: 500 }]
+        }])
+        .is_err()
+    );
+    assert!(
+        validate_edit_polygons(&[EditPolygon {
+            points: (0..257)
+                .map(|i| EditPoint {
+                    x: (i % 900) as u16,
+                    y: ((i * 7) % 900) as u16
+                })
+                .collect()
+        }])
+        .is_err()
+    );
+    assert!(
+        validate_edit_polygons(&[EditPolygon {
+            points: vec![
+                EditPoint { x: 100, y: 100 },
+                EditPoint { x: 1001, y: 500 },
+                EditPoint { x: 500, y: 800 },
+            ]
+        }])
+        .is_err()
+    );
+    assert!(
+        validate_edit_polygons(&[EditPolygon {
+            points: vec![
+                EditPoint { x: 300, y: 100 },
+                EditPoint { x: 300, y: 500 },
+                EditPoint { x: 300, y: 800 },
+            ]
+        }])
+        .is_err()
+    );
+    let valid_poly = EditPolygon {
+        points: vec![
+            EditPoint { x: 500, y: 150 },
+            EditPoint { x: 850, y: 500 },
+            EditPoint { x: 500, y: 850 },
+            EditPoint { x: 150, y: 500 },
+        ],
+    };
+    assert!(validate_edit_polygons(&vec![valid_poly.clone(); 17]).is_err());
+    assert!(validate_edit_polygons(std::slice::from_ref(&valid_poly)).is_ok());
+
+    let edited_color = Rgba([10, 230, 180, 255]);
+    let setup = Setup::new(solid_image(200, 200, edited_color)).await;
+    let base = pattern_image(200, 200);
+    let base_id = setup.keep_png("diamond-base.png", &base).await;
+
+    let openrouter = Arc::new(OpenRouterProvider::new("test-key".into()).with_base_url({
+        let state = setup.state.clone();
+        let app = Router::new()
+            .route(
+                "/images/models",
+                get(|| async { Json(json!({"data": []})) }),
+            )
+            .route(
+                "/images",
+                post(
+                    |State(state): State<Arc<FakeState>>, Json(body): Json<Value>| async move {
+                        state.requests.lock().unwrap().push(body);
+                        let png = encode_png(&state.reply_patch.lock().unwrap());
+                        Json(json!({
+                            "data": [{
+                                "b64_json": STANDARD.encode(png),
+                                "media_type": "image/png"
+                            }]
+                        }))
+                    },
+                ),
+            )
+            .with_state(state);
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        url.parse().unwrap()
+    }));
+    let media = Media {
+        user: setup.user.clone(),
+        chat: setup.chat,
+        services: Services::for_test(vec![(Service::OpenRouter, openrouter.clone())], openrouter),
+        sent: SentPictures::default(),
+        voices: Arc::new(NoVoices),
+    };
+
+    let cancel = CancellationToken::new();
+    let outcome = run_direct_edit(
+        &media,
+        DirectImageEdit {
+            base_file_id: Some(base_id),
+            guide_attached: false,
+            reference_file_id: None,
+            reference_sent_place: None,
+            reference_user_place: None,
+            prompt: "Inside the red lasso: turn the diamond emerald".into(),
+            model: Some("openrouter:google/gemini-nano-banana-3".into()),
+            size: None,
+            edit_boxes: Vec::new(),
+            edit_polygons: vec![valid_poly.clone()],
+            crop_edit: false,
+            expand_padding: None,
+            name: None,
+        },
+        &cancel,
+    )
+    .await
+    .expect("polygon direct edit succeeds");
+
+    let (file, tool_arguments, tool_output) = match outcome {
+        DirectEditOutcome::Saved {
+            file,
+            tool_arguments,
+            tool_output,
+            ..
+        } => (file, tool_arguments, tool_output),
+        _ => panic!("expected DirectEditOutcome::Saved"),
+    };
+
+    let expected_polys = json!([{
+        "points": [
+            { "x": 500, "y": 150 },
+            { "x": 850, "y": 500 },
+            { "x": 500, "y": 850 },
+            { "x": 150, "y": 500 }
+        ]
+    }]);
+    assert_eq!(tool_output["locked_pixels"], json!(true));
+    assert_eq!(tool_output["edit_polygons"], expected_polys);
+    assert_eq!(tool_arguments["edit_polygons"], expected_polys);
+
+    let saved = setup.read_kept_png(&file.id).await;
+    assert_eq!(saved.dimensions(), (200, 200));
+
+    // Interior diamond pixels are 100% replaced by edited_color.
+    for (ix, iy) in [(100, 100), (100, 55), (145, 100), (100, 145), (55, 100)] {
+        assert_eq!(
+            *saved.get_pixel(ix, iy),
+            edited_color,
+            "interior diamond pixel ({ix}, {iy}) must receive the edit"
+        );
+    }
+
+    // All 4 corners INSIDE the [30..170] x [30..170] bounding box but OUTSIDE the diamond
+    // (distance ~41.7 px > pad 8 px + feather 12 px = 20 px) remain 100% untouched!
+    for (cx, cy) in [(38, 38), (162, 38), (38, 162), (162, 162)] {
+        assert_eq!(
+            saved.get_pixel(cx, cy),
+            base.get_pixel(cx, cy),
+            "bounding-box corner ({cx}, {cy}) outside diamond polygon must stay 100% untouched"
+        );
+    }
+
+    // Native YCbCr JPEG splicing with polygon pixel-lock also leaves bounding-box corners untouched.
+    let mut rgb = Vec::with_capacity(200 * 200 * 3);
+    for y in 0..200u32 {
+        for x in 0..200u32 {
+            rgb.extend_from_slice(&[((x + 20) & 0xff) as u8, ((y + 40) & 0xff) as u8, 80]);
+        }
+    }
+    let mut orig_jpeg = Vec::new();
+    let mut enc = JpegEnc::new(&mut orig_jpeg, 88);
+    enc.set_sampling_factor(SamplingFactor::R_4_2_0);
+    enc.encode(&rgb, 200, 200, JpegColor::Rgb).unwrap();
+    let orig_jpeg_decoded = image::load_from_memory(&orig_jpeg).unwrap().into_rgba8();
+    let jpeg_id = setup
+        .user
+        .save_file(setup.chat, "diamond.jpg", "image/jpeg", &orig_jpeg)
+        .await
+        .unwrap();
+
+    let jpeg_outcome = run_direct_edit(
+        &media,
+        DirectImageEdit {
+            base_file_id: Some(jpeg_id),
+            guide_attached: false,
+            reference_file_id: None,
+            reference_sent_place: None,
+            reference_user_place: None,
+            prompt: "Turn diamond emerald".into(),
+            model: Some("openrouter:google/gemini-nano-banana-3".into()),
+            size: None,
+            edit_boxes: Vec::new(),
+            edit_polygons: vec![valid_poly],
+            crop_edit: false,
+            expand_padding: None,
+            name: None,
+        },
+        &cancel,
+    )
+    .await
+    .expect("JPEG polygon direct edit succeeds");
+
+    let jpeg_file = match jpeg_outcome {
+        DirectEditOutcome::Saved { file, .. } => file,
+        _ => panic!("expected saved JPEG"),
+    };
+    assert_eq!(jpeg_file.mime, "image/jpeg");
+    let saved_jpeg_bytes = setup
+        .user
+        .file_part(&jpeg_file.id, 0, files::MAX_FILE)
+        .await
+        .unwrap()
+        .unwrap()
+        .data;
+    let saved_jpeg_decoded = image::load_from_memory(&saved_jpeg_bytes)
+        .unwrap()
+        .into_rgba8();
+    assert!(saved_jpeg_decoded.get_pixel(100, 100).0[1] > 200);
+    for (cx, cy) in [(36, 36), (164, 36), (36, 164), (164, 164)] {
+        assert_eq!(
+            saved_jpeg_decoded.get_pixel(cx, cy),
+            orig_jpeg_decoded.get_pixel(cx, cy),
+            "JPEG bounding-box corner ({cx}, {cy}) outside diamond polygon must stay untouched"
+        );
+    }
 }

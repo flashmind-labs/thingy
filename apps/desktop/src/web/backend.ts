@@ -1262,6 +1262,7 @@ export async function webInvoke<T = unknown>(
         model: optStrArg(args, "model"),
         size: optStrArg(args, "size"),
         edit_boxes: Array.isArray(args.editBoxes) ? args.editBoxes : [],
+        edit_polygons: Array.isArray(args.editPolygons) ? args.editPolygons : [],
         crop_edit: boolArg(args, "cropEdit"),
         name: optStrArg(args, "name"),
         mentions: Array.isArray(args.mentions) ? args.mentions : [],

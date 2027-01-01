@@ -389,6 +389,7 @@ test("self-contained image editor keeps New chat layout steady and supports mode
   await page.evaluate(({ samplePngUri }) => {
     const baseInvoke = window.__TAURI__.core.invoke;
     let createdTurns: unknown[] | null = null;
+    let nextTurnAt = 2;
     window.__TAURI__.core.invoke = async <T>(called: string, args?: Record<string, unknown>) => {
       if (called === "picture") return samplePngUri as T;
       if (called === "edit_image") {
@@ -399,7 +400,7 @@ test("self-contained image editor keeps New chat layout steady and supports mode
             role: "user",
             text: userMessage,
             html: `<p>${userMessage}</p>`,
-            at: 2,
+            at: nextTurnAt++,
             images: [{ id: "pic-orig", mime: "image/png", width: 240, height: 180 }],
             mentions: [],
             model: String(args?.model ?? ""),
@@ -626,14 +627,73 @@ test("self-contained image editor keeps New chat layout steady and supports mode
   });
   expect(editCall.editBoxes).toHaveLength(1);
   expect(String(editCall.prompt)).toContain("Lighten this spot");
+
+  // Freeform Lasso tool draws a closed polygon loop, supports drag-to-move + Cmd+Z undo + color cycle,
+  // and passes `editPolygons` (with `editBoxes: []`) in `Lock rest` mode.
+  await studio.getByRole("button", { name: "Draw a freeform colored lasso" }).click();
+  const lassoCanvasBox = await canvas.boundingBox();
+  if (!lassoCanvasBox) throw new Error("Missing canvas for lasso");
+  await page.mouse.move(lassoCanvasBox.x + lassoCanvasBox.width * 0.5, lassoCanvasBox.y + lassoCanvasBox.height * 0.2);
+  await page.mouse.down();
+  await page.mouse.move(lassoCanvasBox.x + lassoCanvasBox.width * 0.8, lassoCanvasBox.y + lassoCanvasBox.height * 0.5, { steps: 4 });
+  await page.mouse.move(lassoCanvasBox.x + lassoCanvasBox.width * 0.5, lassoCanvasBox.y + lassoCanvasBox.height * 0.8, { steps: 4 });
+  await page.mouse.move(lassoCanvasBox.x + lassoCanvasBox.width * 0.2, lassoCanvasBox.y + lassoCanvasBox.height * 0.5, { steps: 4 });
+  await page.mouse.up();
+
+  const lassoEl = studio.locator(".cc-iedit-region.lasso").first();
+  await expect(lassoEl).toBeVisible();
+  await expect(studio.locator(".cc-iedit-rh")).toHaveCount(0);
+  const redLassoInput = studio.getByPlaceholder("What should change in the red lasso?");
+  await expect(redLassoInput).toBeVisible();
+
+  const beforeMove = await lassoEl.boundingBox();
+  if (!beforeMove) throw new Error("Missing lasso bounding box");
+  await page.mouse.move(beforeMove.x + beforeMove.width * 0.5, beforeMove.y + beforeMove.height * 0.5);
+  await page.mouse.down();
+  await page.mouse.move(beforeMove.x + beforeMove.width * 0.5 + 24, beforeMove.y + beforeMove.height * 0.5 + 16, { steps: 4 });
+  await page.mouse.up();
+  const afterMove = await lassoEl.boundingBox();
+  expect(afterMove !== null && afterMove.x > beforeMove.x + 12).toBe(true);
+
+  await redLassoInput.focus();
+  await page.keyboard.press("Meta+z");
+  const undoneMove = await lassoEl.boundingBox();
+  expect(undoneMove !== null && Math.abs(undoneMove.x - beforeMove.x) < 3).toBe(true);
+
+  await studio.getByRole("button", { name: "Change red lasso color" }).last().click();
+  const blueLassoInput = studio.getByPlaceholder("What should change in the blue lasso?");
+  await expect(blueLassoInput).toBeVisible();
+  await scopeGroup.getByRole("button", { name: "Lock rest" }).click();
+  await blueLassoInput.fill("Turn the diamond emerald");
+  await blueLassoInput.press("Enter");
+
+  await expect.poll(async () => (await edits(page)).length).toBe(2);
+  const lassoCall = (await edits(page))[1] as {
+    baseFileId: string | null;
+    guideImage: string | null;
+    cropEdit: boolean;
+    editBoxes: unknown[];
+    editPolygons: { points: { x: number; y: number }[] }[];
+    userMessage: string;
+    prompt: string;
+  };
+  expect(lassoCall.baseFileId).toBe("pic-edited");
+  expect(lassoCall.guideImage).toMatch(/^data:image\/jpeg;base64,/);
+  expect(lassoCall.cropEdit).toBe(false);
+  expect(lassoCall.editBoxes).toEqual([]);
+  expect(lassoCall.editPolygons).toHaveLength(1);
+  expect(lassoCall.editPolygons[0].points.length).toBeGreaterThanOrEqual(4);
+  expect(lassoCall.userMessage).toContain("- Blue lasso: Turn the diamond emerald");
+  expect(lassoCall.prompt).toContain("Inside the blue lasso in image 2");
+
   // Image Studio stays open after the generation completes; pressing Escape closes it cleanly.
   await expect(studio).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(studio).toHaveCount(0);
 
   const bubble = page.locator(".dcoderen.user .said").last();
-  await expect(bubble).toContainText("Lighten this spot");
-  await expect(bubble).not.toContainText("Blue box");
+  await expect(bubble).toContainText("Turn the diamond emerald");
+  await expect(bubble).not.toContainText("Blue lasso");
   await expect(bubble).not.toContainText("Use image 1");
   await expect(bubble).not.toContainText("edit_boxes");
   await expect(page.locator(".dpicwrap")).toHaveCount(1);

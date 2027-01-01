@@ -6,7 +6,13 @@ import type { ListedMediaModel } from "../settings/models-state.ts";
 import { MOBILE } from "../ui/platform.ts";
 import type { Rect } from "./annotate-state.ts";
 import type { PicFile, ViewerPic } from "./media.ts";
+import {
+  collectEditPolygons, isLassoRegion, parsePolygon1000, scaleLassoPointsToBox,
+  type EditPoint1000, type EditPolygon1000, type LassoPoint,
+} from "./image-lasso.ts";
 import { mediaServiceKeyForId } from "./model-state.ts";
+
+export { collectEditPolygons, isLassoRegion, type EditPoint1000, type EditPolygon1000, type LassoPoint };
 
 // ---------- Wire lineage ----------
 
@@ -25,6 +31,7 @@ export interface GeneratedMeta {
   cropEdit: boolean;
   size: EditResolution | null;
   editBoxes: readonly EditBox1000[];
+  editPolygons: readonly EditPolygon1000[];
   expandPadding: ExpandPadding1000 | null;
   sources: readonly ImageInputRef[];
 }
@@ -103,7 +110,14 @@ export function parseGeneratedMeta(raw: unknown): GeneratedMeta | null {
     }
   }
   const expandPadding = parseExpandPadding1000(raw.expand_padding);
-  if (editBoxes.length === 0 && lockedPixels && expandPadding === null) {
+  const editPolygons: EditPolygon1000[] = [];
+  if (Array.isArray(raw.edit_polygons)) {
+    for (const item of raw.edit_polygons) {
+      const poly = parsePolygon1000(item);
+      if (poly && editPolygons.length < MAX_EDIT_BOXES) editPolygons.push(poly);
+    }
+  }
+  if (editBoxes.length === 0 && editPolygons.length === 0 && lockedPixels && expandPadding === null) {
     editBoxes.push(...extractBoxesFromPrompt(prompt));
   }
   const sources: ImageInputRef[] = [];
@@ -136,6 +150,7 @@ export function parseGeneratedMeta(raw: unknown): GeneratedMeta | null {
     cropEdit,
     size,
     editBoxes,
+    editPolygons,
     expandPadding,
     sources,
     costUsd,
@@ -173,6 +188,7 @@ export type ChatPictureEntry =
       cropEdit?: boolean;
       size?: EditResolution | null;
       editBoxes?: readonly EditBox1000[];
+      editPolygons?: readonly EditPolygon1000[];
       expandPadding?: ExpandPadding1000 | null;
       sources: readonly ImageInputRef[];
     };
@@ -192,6 +208,7 @@ export interface ImageIteration {
   cropEdit: boolean;
   size: EditResolution | null;
   editBoxes: readonly EditBox1000[];
+  editPolygons: readonly EditPolygon1000[];
   expandPadding: ExpandPadding1000 | null;
   parentKey: string | null;
   fileId: string | null;
@@ -330,6 +347,7 @@ export function analyzeIterations(entries: readonly ChatPictureEntry[]): Iterati
           cropEdit: false,
           size: null,
           editBoxes: [],
+          editPolygons: [],
           expandPadding: null,
           parentKey,
           fileId: entry.fileId,
@@ -352,6 +370,7 @@ export function analyzeIterations(entries: readonly ChatPictureEntry[]): Iterati
         cropEdit: entry.cropEdit ?? false,
         size: entry.size ?? null,
         editBoxes: entry.editBoxes ?? [],
+        editPolygons: entry.editPolygons ?? [],
         expandPadding: entry.expandPadding ?? null,
         parentKey,
         fileId: entry.file.id,
@@ -494,7 +513,7 @@ export function summarizeEditPrompt(prompt: string): string {
       extracted.push(wholeMatch[1].trim());
       continue;
     }
-    const insideMatch = /^-\s*Inside the\s+([a-z]+)\s+(?:box|highlight)\s+in image 2(?:\s*\[[^\]]*\])?:\s*(.+)$/i.exec(line);
+    const insideMatch = /^-\s*Inside the\s+([a-z]+)\s+(?:box|lasso|highlight)\s+in image 2(?:\s*\[[^\]]*\])?:\s*(.+)$/i.exec(line);
     if (insideMatch) {
       const colorWord = insideMatch[1];
       const color = REGION_COLORS.find(c => c.promptWord.toLowerCase() === colorWord.toLowerCase());
@@ -502,7 +521,7 @@ export function summarizeEditPrompt(prompt: string): string {
       extracted.push(`${prefix}${insideMatch[2].trim()}`);
       continue;
     }
-    const userBoxMatch = /^-\s*([A-Za-z]+)\s+(?:box|highlight):\s*(.+)$/i.exec(line);
+    const userBoxMatch = /^-\s*([A-Za-z]+)\s+(?:box|lasso|highlight):\s*(.+)$/i.exec(line);
     if (userBoxMatch) {
       extracted.push(`${userBoxMatch[1]}: ${userBoxMatch[2].trim()}`);
       continue;
@@ -521,7 +540,7 @@ export function summarizeEditPrompt(prompt: string): string {
 
 // ---------- Color-coded region boxes & brush highlights ----------
 
-export type EditMarkTool = "region" | "brush" | "eraser";
+export type EditMarkTool = "region" | "lasso" | "brush" | "eraser";
 
 export type EditScope = "full" | "lock" | "crop" | "expand";
 
@@ -677,6 +696,7 @@ export interface ColorRegion {
   readonly width: number;
   readonly height: number;
   readonly note: string;
+  readonly points?: readonly (readonly [number, number])[] | null;
 }
 
 export const DEFAULT_POINT_SPAN = 0.16;
@@ -750,6 +770,7 @@ export function createPointRegion(
     width: size,
     height: size,
     note: "",
+    points: null,
   };
 }
 
@@ -844,7 +865,7 @@ export function addColorRegion(history: HighlightHistory, region: ColorRegion): 
 export function updateColorRegion(
   history: HighlightHistory,
   id: string,
-  patch: Partial<Pick<ColorRegion, "left" | "top" | "width" | "height" | "note" | "color">>,
+  patch: Partial<Pick<ColorRegion, "left" | "top" | "width" | "height" | "note" | "color" | "points">>,
   recordUndo = false,
 ): HighlightHistory {
   const next = history.regions.map(region => region.id === id ? { ...region, ...patch } : region);
@@ -1143,10 +1164,11 @@ function brushMarkToBox1000(mark: Extract<HighlightMark, { kind: "brush" }>): Ed
 
 export const MAX_EDIT_BOXES = 16;
 
-export function collectEditBoxes(history: HighlightHistory): EditBox1000[] {
+export function collectEditBoxes(history: HighlightHistory, includeLassos = false): EditBox1000[] {
   const out: EditBox1000[] = [];
 
   for (const region of history.regions) {
+    if (!includeLassos && isLassoRegion(region)) continue;
     const box = unitRectToBox1000(region);
     if (box) out.push(box);
   }
@@ -1554,7 +1576,7 @@ export function createClampedPointRegion(
   }
   const left = clampUnit(Math.min(maxLeft, Math.max(minLeft, u - w / 2)));
   const top = clampUnit(Math.min(maxTop, Math.max(minTop, v - h / 2)));
-  return { id, color, left, top, width: w, height: h, note: "" };
+  return { id, color, left, top, width: w, height: h, note: "", points: null };
 }
 
 /// Clamps an 8-way box resize handle drag to the selected model's maximum supported square tile.
@@ -1678,14 +1700,16 @@ export function clampHistoryToCropLimit(
   const minW = Math.min(0.04, limit.maxSpanU);
   const minH = Math.min(0.04, limit.maxSpanV);
 
-  const transformBox = <T extends { left: number; top: number; width: number; height: number }>(box: T): T => {
+  const transformBox = <T extends { left: number; top: number; width: number; height: number; points?: readonly (readonly [number, number])[] | null }>(box: T): T => {
     const newW = Math.min(limit.maxSpanU, Math.max(minW, box.width * scaleU));
     const newH = Math.min(limit.maxSpanV, Math.max(minH, box.height * scaleV));
     const boxCenterU = centerU + ((box.left + box.width / 2) - centerU) * scaleU;
     const boxCenterV = centerV + ((box.top + box.height / 2) - centerV) * scaleV;
     const left = clampUnit(Math.min(1 - newW, Math.max(0, boxCenterU - newW / 2)));
     const top = clampUnit(Math.min(1 - newH, Math.max(0, boxCenterV - newH / 2)));
-    return { ...box, left, top, width: newW, height: newH };
+    const nextBox = { left, top, width: newW, height: newH };
+    const points = isLassoRegion(box) ? scaleLassoPointsToBox(box.points, box, nextBox) : box.points;
+    return { ...box, ...nextBox, ...(points !== undefined ? { points } : {}) };
   };
 
   return {
@@ -1894,7 +1918,7 @@ export function computeModelInputFrame(
     };
   }
 
-  const boxes = [...collectEditBoxes(history)];
+  const boxes = [...collectEditBoxes(history, scope === "crop")];
   if (draftBox && draftBox.width > 0 && draftBox.height > 0) {
     const draft1000 = unitRectToBox1000(draftBox);
     if (draft1000) boxes.push(draft1000);
@@ -2068,9 +2092,10 @@ export function prepareImageEditPrompt(input: PreparedEditInput): string {
     r => r.note.trim().length > 0 || totalTargets === 1 || overall.length > 0,
   );
   const hasGuide = input.history.regions.length > 0 || input.history.marks.length > 0;
-  const boxes = input.lockPixels && hasGuide ? collectEditBoxes(input.history) : [];
-  if (boxes.length > MAX_EDIT_BOXES) {
-    throw new RangeError(`Up to ${MAX_EDIT_BOXES} marked boxes can lock pixels (got ${boxes.length}).`);
+  const boxes = input.lockPixels && hasGuide ? collectEditBoxes(input.history, input.crop) : [];
+  const polygons = input.lockPixels && hasGuide && !input.crop ? collectEditPolygons(input.history) : [];
+  if (boxes.length + polygons.length > MAX_EDIT_BOXES) {
+    throw new RangeError(`Up to ${MAX_EDIT_BOXES} marked boxes can lock pixels (got ${boxes.length + polygons.length}).`);
   }
   const crop = input.crop && boxes.length > 0;
   const chosenModel = input.model?.trim() || null;
@@ -2084,9 +2109,10 @@ export function prepareImageEditPrompt(input: PreparedEditInput): string {
 
   for (const region of filledRegions) {
     const bounds = unitRectToBox1000(region);
+    const shape = isLassoRegion(region) ? "lasso" : "box";
     const boxTag = bounds && !crop ? ` [${bounds.ymin}, ${bounds.xmin}, ${bounds.ymax}, ${bounds.xmax}]` : "";
     const change = region.note.trim() || overall || "apply the requested edit here";
-    summaryLines.push(`- ${region.color.label} box${boxTag}: ${change}`);
+    summaryLines.push(`- ${region.color.label} ${shape}${boxTag}: ${change}`);
   }
 
   for (const color of brushColors) {
@@ -2123,6 +2149,9 @@ export function prepareImageEditPrompt(input: PreparedEditInput): string {
   if (boxes.length > 0) {
     directives.push(`Lock unmarked pixels by passing \`edit_boxes\`: \`${JSON.stringify(boxes)}\`.`);
   }
+  if (polygons.length > 0) {
+    directives.push(`Lock unmarked pixels outside lassos by passing \`edit_polygons\`: \`${JSON.stringify(polygons)}\`.`);
+  }
 
   return [...summaryLines, directives.join(" ")].filter(line => line.length > 0).join("\n");
 }
@@ -2151,6 +2180,7 @@ export interface PreparedDirectEdit {
   readonly model: string | null;
   readonly size: string | null;
   readonly editBoxes: readonly EditBox1000[];
+  readonly editPolygons: readonly EditPolygon1000[];
   readonly cropEdit: boolean;
   readonly expandPadding: ExpandPadding1000 | null;
 }
@@ -2167,9 +2197,10 @@ export function prepareDirectImageEdit(input: PreparedEditInput): PreparedDirect
     r => r.note.trim().length > 0 || totalTargets === 1 || overall.length > 0,
   );
   const hasGuide = !expandPadding && (input.history.regions.length > 0 || input.history.marks.length > 0);
-  const boxes = !expandPadding && input.lockPixels && hasGuide ? collectEditBoxes(input.history) : [];
-  if (boxes.length > MAX_EDIT_BOXES) {
-    throw new RangeError(`Up to ${MAX_EDIT_BOXES} marked boxes can lock pixels (got ${boxes.length}).`);
+  const boxes = !expandPadding && input.lockPixels && hasGuide ? collectEditBoxes(input.history, input.crop) : [];
+  const polygons = !expandPadding && input.lockPixels && hasGuide && !input.crop ? collectEditPolygons(input.history) : [];
+  if (boxes.length + polygons.length > MAX_EDIT_BOXES) {
+    throw new RangeError(`Up to ${MAX_EDIT_BOXES} marked boxes can lock pixels (got ${boxes.length + polygons.length}).`);
   }
   const crop = !expandPadding && input.crop && boxes.length > 0;
   const chosenModel = input.model?.trim() || null;
@@ -2193,12 +2224,13 @@ export function prepareDirectImageEdit(input: PreparedEditInput): PreparedDirect
   const promptSteps: string[] = [];
   for (const region of filledRegions) {
     const bounds = unitRectToBox1000(region);
+    const shape = isLassoRegion(region) ? "lasso" : "box";
     const change = region.note.trim() || overall || "apply the requested edit here";
-    userLines.push(`- ${region.color.label} box: ${change}`);
+    userLines.push(`- ${region.color.label} ${shape}: ${change}`);
     const loc = bounds && !crop
       ? ` [${bounds.ymin}, ${bounds.xmin}, ${bounds.ymax}, ${bounds.xmax}]`
       : "";
-    promptSteps.push(`- Inside the ${region.color.promptWord} box in image 2${loc}: ${change}`);
+    promptSteps.push(`- Inside the ${region.color.promptWord} ${shape} in image 2${loc}: ${change}`);
   }
 
   for (const color of brushColors) {
@@ -2230,6 +2262,7 @@ export function prepareDirectImageEdit(input: PreparedEditInput): PreparedDirect
     model: chosenModel,
     size,
     editBoxes: boxes,
+    editPolygons: polygons,
     cropEdit: crop,
     expandPadding,
   };
@@ -2251,6 +2284,7 @@ export interface PreparedVersionRetry {
   readonly model: string | null;
   readonly size: string | null;
   readonly editBoxes: readonly EditBox1000[];
+  readonly editPolygons: readonly EditPolygon1000[];
   readonly cropEdit: boolean;
   readonly expandPadding: ExpandPadding1000 | null;
   readonly guideBoxes: readonly RetryColorBox[];
@@ -2287,27 +2321,29 @@ export function prepareIterationRetry(
   const expandPadding = hasExpandPadding(item.expandPadding) ? item.expandPadding : null;
   const editBoxes = !expandPadding && item.lockedPixels ? item.editBoxes : [];
   const cropEdit = !expandPadding && item.cropEdit && editBoxes.length > 0;
+  const editPolygons = !expandPadding && !cropEdit && item.lockedPixels ? item.editPolygons : [];
   const scope: EditScope = expandPadding
     ? "expand"
-    : (cropEdit ? "crop" : (editBoxes.length > 0 ? "lock" : "full"));
+    : (cropEdit ? "crop" : ((editBoxes.length > 0 || editPolygons.length > 0) ? "lock" : "full"));
 
   const lines = item.prompt.split("\n").map(line => line.trim()).filter(Boolean);
-  const parsedBoxSteps: { color: RegionColor; box: EditBox1000 | null; note: string }[] = [];
+  const parsedBoxSteps: { color: RegionColor; shape: "box" | "lasso"; box: EditBox1000 | null; note: string }[] = [];
   const parsedBrushSteps: { color: RegionColor; note: string }[] = [];
 
   for (const line of lines) {
-    const boxHit = /^-\s*Inside the\s+([a-z]+)\s+box in image 2(?:\s*\[\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*\])?:\s*(.+)$/i.exec(line);
+    const boxHit = /^-\s*Inside the\s+([a-z]+)\s+(box|lasso) in image 2(?:\s*\[\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*\])?:\s*(.+)$/i.exec(line);
     if (boxHit) {
       const color = matchRegionColorName(boxHit[1]) ?? REGION_COLORS[0];
-      const box = boxHit[2] !== undefined
+      const shape = boxHit[2].toLowerCase() === "lasso" ? "lasso" : "box";
+      const box = boxHit[3] !== undefined
         ? parseBox1000({
-            ymin: Number(boxHit[2]),
-            xmin: Number(boxHit[3]),
-            ymax: Number(boxHit[4]),
-            xmax: Number(boxHit[5]),
+            ymin: Number(boxHit[3]),
+            xmin: Number(boxHit[4]),
+            ymax: Number(boxHit[5]),
+            xmax: Number(boxHit[6]),
           })
         : null;
-      parsedBoxSteps.push({ color, box, note: boxHit[6].trim() });
+      parsedBoxSteps.push({ color, shape, box, note: boxHit[7].trim() });
       continue;
     }
     const brushHit = /^-\s*Inside the\s+([a-z]+)\s+highlight in image 2:\s*(.+)$/i.exec(line);
@@ -2336,7 +2372,7 @@ export function prepareIterationRetry(
   if (parentMentionTag) userLines.push(`Edit ${parentMentionTag}`);
   if (parsedBoxSteps.length > 0 || parsedBrushSteps.length > 0) {
     for (const step of parsedBoxSteps) {
-      userLines.push(`- ${step.color.label} box: ${step.note}`);
+      userLines.push(`- ${step.color.label} ${step.shape}: ${step.note}`);
     }
     for (const step of parsedBrushSteps) {
       userLines.push(`- ${step.color.label} highlight: ${step.note}`);
@@ -2388,6 +2424,7 @@ export function prepareIterationRetry(
     model: chosenModel,
     size,
     editBoxes,
+    editPolygons,
     cropEdit,
     expandPadding,
     guideBoxes,
@@ -2406,7 +2443,7 @@ function matchRegionColorName(raw: string): RegionColor | null {
   return REGION_COLORS.find(c => c.label.toLowerCase() === lower || c.promptWord === lower) ?? null;
 }
 
-const MARKED_EDIT_LINE_RE = /^-\s+([A-Za-z]+)\s+(?:box(?:\s*\[\d{1,4},\s*\d{1,4},\s*\d{1,4},\s*\d{1,4}\])?|highlight):\s*(.+)$/i;
+const MARKED_EDIT_LINE_RE = /^-\s+([A-Za-z]+)\s+(?:(?:box|lasso)(?:\s*\[\d{1,4},\s*\d{1,4},\s*\d{1,4},\s*\d{1,4}\])?|highlight):\s*(.+)$/i;
 
 /// Extracts structured human-readable edit lines from a direct or legacy `image_gen` edit prompt
 /// so user chat bubbles show colored edit targets instead of `@use-image-1` or `Red box:` boilerplate.
