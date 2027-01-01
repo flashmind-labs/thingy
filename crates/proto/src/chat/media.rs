@@ -320,6 +320,8 @@ ffi_structs! {
     pub struct EditImageReply {
         pub session_id: Uuid,
         pub file: Option<FileRef>,
+        #[serde(default)]
+        pub extra_files: Vec<FileRef>,
         pub model: Option<String>,
         pub cost_usd: Option<String>,
         pub failure: Option<ImageEditFailure>,

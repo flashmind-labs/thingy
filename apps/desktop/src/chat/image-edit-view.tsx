@@ -23,7 +23,7 @@ import { chatAsk } from "./chat-shell.tsx";
 import { openSession, refreshSession } from "./history.ts";
 import {
   DEFAULT_EXPAND_PROMPT, EDIT_RESOLUTIONS, type EditResolution, EMPTY_HIGHLIGHTS, HIGHLIGHT_SIZES,
-  MAX_EDIT_BOXES, REGION_COLORS, RESIZE_DIRS,
+  MAX_COMPARE_MODELS, MAX_EDIT_BOXES, REGION_COLORS, RESIZE_DIRS,
   addColorRegion, addHighlightMark, analyzeIterations, availableEditModels,
   brushOutline, canRetryIteration, clampHistoryToCropLimit, clampMovedUnitPosition,
   clampNewUnitBox, clampResizedUnitBox, clampUnit, clearHighlights,
@@ -36,8 +36,8 @@ import {
   prepareDirectImageEdit, prepareIterationRetry, promoteImageStudioToFile,
   rebindImageStudioChatSession, recordHighlightSnapshot, redoHighlight,
   removeBrushColor, removeColorRegion, replaceImageStudioPictures,
-  resolveEditModelOption, setImageStudioCompanion, shortModelLabel, snapshotOf,
-  summarizeEditPrompt, swapImageStudioCompanion, trimMarksWithEraser,
+  resolveEditModelOption, setImageStudioCompanion, shortModelLabel, siblingIterationsFor,
+  snapshotOf, summarizeEditPrompt, swapImageStudioCompanion, trimMarksWithEraser,
   undoHighlight, updateBrushNote, updateColorRegion, userPictureKey,
   type ChatPictureEntry, type ColorRegion, type EditImageReplyInfo, type EditMarkTool,
   type EditScope, type ExpandPadding1000, type HighlightHistory, type HighlightMark, type HighlightPoint,
@@ -56,6 +56,11 @@ import {
   lassoBounds, lassoClipPath, moveLassoRegion, paintLassoRegion, pointInLasso,
   type LassoPoint,
 } from "./image-lasso.ts";
+import {
+  MultiModelCompareGrid,
+  resolveMultiCompareItems,
+  type MultiBatchEntry,
+} from "./image-multi-compare.tsx";
 import {
   copyPic, copyUrl, fileKind, fileSize, loadPic, openViewer,
   savePic, saveUrl, type PicFile, type PicRef, type ViewerPic,
@@ -1647,6 +1652,7 @@ export interface ReusedEditDraft {
 }
 
 export function ImageEditBar({
+  allowMultiCompare = false,
   attachedAt = null,
   attachedUrl = null,
   companion = null,
@@ -1656,6 +1662,7 @@ export function ImageEditBar({
   picture,
   iteration,
   nextBadge = "v1",
+  stageKey = "single",
   history,
   setHistory,
   focusedRegionId,
@@ -1667,6 +1674,7 @@ export function ImageEditBar({
   onFlightChange,
   onSent,
 }: {
+  allowMultiCompare?: boolean;
   container: RefObject<HTMLDivElement | null>;
   group?: IterationGroup | null;
   picture: ViewerPic;
@@ -1676,6 +1684,7 @@ export function ImageEditBar({
   companionContainer?: RefObject<HTMLDivElement | null>;
   iteration: ImageIteration | null;
   nextBadge?: string;
+  stageKey?: string;
   history: HighlightHistory;
   setHistory(next: HighlightHistory | ((prev: HighlightHistory) => HighlightHistory)): void;
   focusedRegionId?: string | null;
@@ -1685,14 +1694,25 @@ export function ImageEditBar({
   onClearRetryTarget?: () => void;
   onModelConstraintChange?: (constraint: ModelCanvasConstraint | null) => void;
   onFlightChange?: (flight: EditFlightState | null) => void;
-  onSent(saved: { sessionId: string; file: PicFile }): void;
+  onSent(saved: {
+    sessionId: string;
+    file: PicFile;
+    extraFiles: readonly PicFile[];
+    models: readonly (string | null)[];
+  }): void;
 }) {
   const { models, recent } = useImageEditModels();
   const mediaPrices = useStore(chatModels, state => state.mediaPrices);
   useEffect(() => { ensureChatModelsLoaded(); }, []);
 
   const [pickedModel, setSelectedModel] = useState<string | null | undefined>(undefined);
+  const [compareModels, setCompareModels] = useState<readonly string[]>([]);
   const resolvedModel = pickedModel === undefined ? recent : pickedModel;
+  const activeCompareModels = useMemo(() => {
+    if (!allowMultiCompare) return [];
+    if (compareModels.length > 0) return compareModels;
+    return resolvedModel ? [resolvedModel] : [];
+  }, [allowMultiCompare, compareModels, resolvedModel]);
   const [userScope, setUserScope] = useState<EditScope | null>(null);
   const [expandPadding, setExpandPadding] = useState<ExpandPadding1000>(() => (
     computeExpandPaddingForPreset("+25%", null)
@@ -1734,7 +1754,7 @@ export function ImageEditBar({
       host.removeEventListener("load", measure, true);
       mo.disconnect();
     };
-  }, [container, picture]);
+  }, [container, picture, stageKey]);
 
   const preservesOriginal = Boolean(iteration?.fileId ?? picture.file?.id)
     || (!picture.file && picture.url.startsWith("data:"));
@@ -1884,7 +1904,12 @@ export function ImageEditBar({
     setError(null);
     setFailure(null);
 
-    const chosenModel = modelOverride !== undefined ? modelOverride : resolvedModel;
+    const isMultiBatch = modelOverride === undefined && allowMultiCompare && activeCompareModels.length >= 2;
+    const chosenModel = modelOverride !== undefined
+      ? modelOverride
+      : (isMultiBatch ? activeCompareModels[0] : resolvedModel);
+    const extraModels = isMultiBatch ? activeCompareModels.slice(1, MAX_COMPARE_MODELS) : [];
+    const batchModels: readonly (string | null)[] = [chosenModel, ...extraModels];
     const fileId = iteration?.fileId ?? picture.file?.id ?? null;
     const targetName = picture.file?.name ?? iteration?.name ?? pictureName(picture);
     const inPlace = (attachedUrl !== null || attachedAt !== null) && fileId === null;
@@ -1953,8 +1978,10 @@ export function ImageEditBar({
     const token = { aborted: false };
     flightTokenRef.current = token;
 
-    const modelOption = models.find(item => item.id === chosenModel);
-    const modelLabel = modelOption?.label ?? shortModelLabel(chosenModel) ?? "Auto model";
+    const modelLabel = batchModels
+      .map(id => models.find(item => item.id === id)?.label ?? shortModelLabel(id) ?? "Auto model")
+      .join(" + ");
+    const flightBadge = extraModels.length > 0 ? `${batchModels.length} models` : nextBadge;
     const chips: FlightChip[] = isExpand
       ? [{
           key: "expand",
@@ -2024,7 +2051,7 @@ export function ImageEditBar({
       lockedBoxes,
       lockedPolygons,
       chips,
-      nextBadge,
+      nextBadge: flightBadge,
       cancel: cancelFlight,
     });
 
@@ -2039,6 +2066,7 @@ export function ImageEditBar({
         userMessage: prepared.userMessage,
         prompt: prepared.modelPrompt,
         model: prepared.model,
+        extraModels,
         size: prepared.size,
         editBoxes: prepared.editBoxes,
         editPolygons: prepared.editPolygons,
@@ -2064,14 +2092,18 @@ export function ImageEditBar({
         return;
       }
 
+      for (let i = extraModels.length - 1; i >= 0; i--) {
+        rememberModel(extraModels[i]);
+      }
       rememberModel(chosenModel);
       const sessionId = reply.session_id;
       const savedFile = reply.file;
+      const extraFiles = reply.extra_files ?? [];
       const consumedPrimaryUrl = attachedUrl ?? (inPlace && attachedAt !== null ? (attached.pics[attachedAt] ?? null) : null);
       const consumedCompanionUrl = companion?.attachedUrl ?? null;
 
       rebindImageStudioChatSession(sessionId);
-      onSent({ sessionId, file: savedFile });
+      onSent({ sessionId, file: savedFile, extraFiles, models: batchModels });
 
       if (inPlace) {
         if (consumedPrimaryUrl) unattachPictureUrl(consumedPrimaryUrl);
@@ -2255,7 +2287,7 @@ export function ImageEditBar({
       const savedFile = reply.file;
 
       rebindImageStudioChatSession(sessionId);
-      onSent({ sessionId, file: savedFile });
+      onSent({ sessionId, file: savedFile, extraFiles: [], models: [chosenModel] });
 
       if (mountedRef.current) {
         updateFlight(null);
@@ -2288,7 +2320,10 @@ export function ImageEditBar({
     setError(null);
     setFailure(null);
 
-    const chosenModel = resolvedModel;
+    const isMultiBatch = allowMultiCompare && activeCompareModels.length >= 2;
+    const chosenModel = isMultiBatch ? activeCompareModels[0] : resolvedModel;
+    const extraModels = isMultiBatch ? activeCompareModels.slice(1, MAX_COMPARE_MODELS) : [];
+    const batchModels: readonly (string | null)[] = [chosenModel, ...extraModels];
     const chosenOption = resolveEditModelOption(models, chosenModel);
     const fileId = iteration?.fileId ?? picture.file?.id ?? null;
     const targetName = picture.file?.name ?? iteration?.name ?? pictureName(picture);
@@ -2361,8 +2396,13 @@ export function ImageEditBar({
     const token = { aborted: false };
     flightTokenRef.current = token;
 
-    const modelOption = models.find(item => item.id === chosenModel);
-    const modelLabel = modelOption?.label ?? shortModelLabel(chosenModel) ?? "Auto model";
+    const modelLabel = batchModels
+      .map(id => models.find(item => item.id === id)?.label ?? shortModelLabel(id) ?? "Auto model")
+      .join(" + ");
+    const flightBadge = extraModels.length > 0 ? `${batchModels.length} models` : nextBadge;
+    const lockedPolygons = prepared.editPolygons.map(poly =>
+      poly.points.map(pt => [clampUnit(pt.x / 1000), clampUnit(pt.y / 1000)] as const),
+    );
 
     const cancelFlight = () => {
       if (token.aborted) return;
@@ -2390,8 +2430,9 @@ export function ImageEditBar({
       modelLabel,
       scope: plan.scope,
       lockedBoxes: plan.lockedBoxes,
+      lockedPolygons,
       chips: plan.chips,
-      nextBadge,
+      nextBadge: flightBadge,
       cancel: cancelFlight,
     });
 
@@ -2406,9 +2447,12 @@ export function ImageEditBar({
         userMessage: prepared.userMessage,
         prompt: prepared.modelPrompt,
         model: prepared.model,
+        extraModels,
         size: prepared.size,
         editBoxes: prepared.editBoxes,
+        editPolygons: prepared.editPolygons,
         cropEdit: prepared.cropEdit,
+        expandPadding: prepared.expandPadding,
         name: null,
         mentions,
         botId: S.botId ?? null,
@@ -2429,14 +2473,18 @@ export function ImageEditBar({
         return;
       }
 
+      for (let i = extraModels.length - 1; i >= 0; i--) {
+        rememberModel(extraModels[i]);
+      }
       rememberModel(chosenModel);
       const sessionId = reply.session_id;
       const savedFile = reply.file;
+      const extraFiles = reply.extra_files ?? [];
       const consumedPrimaryUrl = attachedUrl ?? (inPlace && attachedAt !== null ? (attached.pics[attachedAt] ?? null) : null);
       const consumedCompanionUrl = companion?.attachedUrl ?? null;
 
       rebindImageStudioChatSession(sessionId);
-      onSent({ sessionId, file: savedFile });
+      onSent({ sessionId, file: savedFile, extraFiles, models: batchModels });
 
       if (inPlace) {
         if (consumedPrimaryUrl) unattachPictureUrl(consumedPrimaryUrl);
@@ -2490,7 +2538,16 @@ export function ImageEditBar({
         images={models}
         mediaPrices={mediaPrices}
         modelOverride={retryTarget ? retryTarget.model : resolvedModel}
-        setModelPick={next => setSelectedModel(next)}
+        setModelPick={next => {
+          setSelectedModel(next);
+          setCompareModels(next ? [next] : []);
+        }}
+        compareModels={allowMultiCompare && !retryTarget ? activeCompareModels : undefined}
+        setCompareModels={allowMultiCompare && !retryTarget ? (next => {
+          const capped = next.slice(0, MAX_COMPARE_MODELS);
+          setCompareModels(capped);
+          setSelectedModel(capped[0] ?? null);
+        }) : undefined}
         openRequest={retryOpenSeq}
         dialogLabel={retryTarget ? `Retry ${retryTarget.badge} with model` : undefined}
         searchPlaceholder={retryTarget ? `Retry ${retryTarget.badge} with model…` : undefined}
@@ -2498,6 +2555,7 @@ export function ImageEditBar({
           const target = retryTarget;
           onClearRetryTarget?.();
           setSelectedModel(picked);
+          setCompareModels(picked ? [picked] : []);
           void commitVersionRetry(target, picked);
         }) : undefined}
         onCancelRetry={retryTarget ? onClearRetryTarget : undefined}
@@ -2749,6 +2807,9 @@ export function IterationsStrip({
   comparing,
   setComparing,
   compareTarget,
+  multiCompareCount = 0,
+  multiComparing = false,
+  onToggleMultiCompare,
   flight = null,
   onSelect,
   onRequestRetry,
@@ -2759,6 +2820,9 @@ export function IterationsStrip({
   comparing: boolean;
   setComparing(on: boolean): void;
   compareTarget: ImageIteration | null;
+  multiCompareCount?: number;
+  multiComparing?: boolean;
+  onToggleMultiCompare?: () => void;
   flight?: EditFlightState | null;
   onSelect(index: number): void;
   onRequestRetry?: (item: ImageIteration) => void;
@@ -2811,6 +2875,18 @@ export function IterationsStrip({
             : `Reuse ${active.badge} marks and prompt`}
           onClick={() => onReuseIteration(active)}
         ><ReuseMarksIcon /></button>}
+        {onToggleMultiCompare && multiCompareCount >= 2 && <button
+          type="button"
+          className="cc-beside-act cc-iters-cmp"
+          data-studio="multi-toggle"
+          aria-label={`Compare ${multiCompareCount} models`}
+          aria-pressed={multiComparing}
+          disabled={flight !== null}
+          title={multiComparing
+            ? "Return to single-stage editor"
+            : `Compare ${multiCompareCount} sibling versions side by side`}
+          onClick={onToggleMultiCompare}
+        ><MultiCompareIcon /></button>}
         {compareTarget && <button
           type="button"
           className="cc-beside-act cc-iters-cmp"
@@ -3046,8 +3122,11 @@ function ImageStudioView({
     || live.group.iterations[0]?.model !== null
   );
 
+  const { models: editModels } = useImageEditModels();
   const [comparing, setComparing] = useState(false);
   const [sbsCompare, setSbsCompare] = useState(false);
+  const [multiCompareOpen, setMultiCompareOpen] = useState(false);
+  const [multiBatch, setMultiBatch] = useState<readonly MultiBatchEntry[] | null>(null);
   const [syncZoom, setSyncZoom] = useState(true);
   const [dropHover, setDropHover] = useState<StudioDropHover | null>(null);
   const [secondaryZoomPct, setSecondaryZoomPct] = useState(100);
@@ -3073,9 +3152,25 @@ function ImageStudioView({
   flightRef.current = flight;
 
   const companionPic = studio.companion?.picture ?? null;
-  const secondPic = companionPic ?? (sbsCompare && live.compareIteration ? live.compareIteration.viewerPic : null);
+  const siblingCandidates = useMemo(
+    () => siblingIterationsFor(live.group, live.activeIteration),
+    [live.group, live.activeIteration],
+  );
+  const multiItems = useMemo(
+    () => resolveMultiCompareItems({
+      batch: multiBatch,
+      group: live.group,
+      activeIteration: live.activeIteration,
+      models: editModels,
+    }),
+    [multiBatch, live.group, live.activeIteration, editModels],
+  );
+  const showingMultiCompare = multiCompareOpen && flight === null && multiItems.length >= 2;
+  const secondPic = !showingMultiCompare
+    ? (companionPic ?? (sbsCompare && live.compareIteration ? live.compareIteration.viewerPic : null))
+    : null;
   const sideBySide = secondPic !== null;
-  const compareTarget = !sideBySide ? live.compareIteration : null;
+  const compareTarget = !sideBySide && !showingMultiCompare ? live.compareIteration : null;
   const peeking = useHoldToPeek(!minimized && flight === null && compareTarget !== null);
   const wipeActive = compareTarget !== null && comparing;
   const peekOnly = compareTarget !== null && !comparing && peeking;
@@ -3381,6 +3476,10 @@ function ImageStudioView({
   };
 
   const onToggleSideBySide = () => {
+    if (showingMultiCompare) {
+      setMultiCompareOpen(false);
+      setMultiBatch(null);
+    }
     if (companionPic) {
       setImageStudioCompanion(null);
       return;
@@ -3561,10 +3660,31 @@ function ImageStudioView({
       </header>
 
       <div
-        className={`cc-studio-stage${sideBySide ? " sbs" : ""}${wipeActive || peekOnly ? " wipe" : ""}`}
+        className={`cc-studio-stage${showingMultiCompare ? " multi" : `${sideBySide ? " sbs" : ""}${wipeActive || peekOnly ? " wipe" : ""}`}`}
         data-zoom-sync={wipeActive || peekOnly || syncZoom ? "1" : "0"}
       >
-        <div
+        {showingMultiCompare ? <MultiModelCompareGrid
+          items={multiItems}
+          activeKey={live.activeIteration?.key ?? (picture.file ? `file:${picture.file.id}` : null)}
+          syncZoom={syncZoom}
+          onToggleSyncZoom={() => setSyncZoom(on => !on)}
+          onUseItem={item => {
+            setMultiCompareOpen(false);
+            setMultiBatch(null);
+            setComparing(false);
+            if (item.picture.file) {
+              promoteImageStudioToFile(S.session, item.picture.file);
+            }
+            if (item.fileId) {
+              live.selectFileId(item.fileId);
+            }
+          }}
+          onExit={() => {
+            setMultiCompareOpen(false);
+            setMultiBatch(null);
+          }}
+          onContextMenu={(event, targetPic) => openPicContextMenu(event, targetPic, false)}
+        /> : <div
           ref={primaryPaneRef}
           className="cc-studio-pane primary"
           data-studio-pane="primary"
@@ -3627,7 +3747,7 @@ function ImageStudioView({
               onClick={() => live.selectIndex(at + 1)}
             ><NextArrowIcon /></button>}
           </>}
-        </div>
+        </div>}
 
         {sideBySide && secondPic && <div
           ref={secondaryPaneRef}
@@ -3724,6 +3844,7 @@ function ImageStudioView({
       </div>
 
       <ImageEditBar
+        allowMultiCompare
         attachedAt={studio.attachedAt}
         attachedUrl={studio.attachedUrl}
         companion={studio.companion}
@@ -3733,6 +3854,7 @@ function ImageStudioView({
         picture={picture}
         iteration={live.activeIteration}
         nextBadge={upcomingBadge}
+        stageKey={showingMultiCompare ? "multi" : "single"}
         history={highlights}
         setHistory={setHighlights}
         focusedRegionId={focusedRegionId}
@@ -3741,14 +3863,31 @@ function ImageStudioView({
         retryOpenSeq={retryOpenSeq}
         onClearRetryTarget={() => setRetryTarget(null)}
         onModelConstraintChange={setModelConstraint}
-        onFlightChange={next => {
-          if (next) setComparing(false);
-          setFlight(next);
+        onFlightChange={nextFlight => {
+          if (nextFlight) {
+            setComparing(false);
+            setMultiCompareOpen(false);
+            setMultiBatch(null);
+          }
+          setFlight(nextFlight);
         }}
-        onSent={({ sessionId, file }) => {
+        onSent={({ sessionId, file, extraFiles, models: batchModels }) => {
           setComparing(false);
           promoteImageStudioToFile(sessionId, file);
           live.selectFileId(file.id);
+          if (extraFiles.length > 0) {
+            const allFiles = [file, ...extraFiles];
+            setSbsCompare(false);
+            setSyncZoom(true);
+            setMultiBatch(allFiles.map((saved, idx) => ({
+              file: saved,
+              modelId: batchModels[idx] ?? null,
+            })));
+            setMultiCompareOpen(true);
+          } else {
+            setMultiBatch(null);
+            setMultiCompareOpen(false);
+          }
         }}
       />
 
@@ -3757,13 +3896,35 @@ function ImageStudioView({
         at={live.group ? at : 0}
         comparing={comparing}
         setComparing={on => {
-          if (on && sbsCompare) setSbsCompare(false);
+          if (on) {
+            if (sbsCompare) setSbsCompare(false);
+            setMultiCompareOpen(false);
+            setMultiBatch(null);
+          }
           setComparing(on);
         }}
         compareTarget={live.compareIteration}
+        multiCompareCount={multiBatch && multiBatch.length >= 2 ? multiBatch.length : siblingCandidates.length}
+        multiComparing={showingMultiCompare}
+        onToggleMultiCompare={() => {
+          setComparing(false);
+          setSbsCompare(false);
+          if (showingMultiCompare) {
+            setMultiCompareOpen(false);
+            setMultiBatch(null);
+          } else {
+            setSyncZoom(true);
+            setMultiCompareOpen(true);
+          }
+        }}
         flight={flight}
         onSelect={index => {
           setComparing(false);
+          const target = syntheticGroup.iterations[index];
+          if (showingMultiCompare && target && !multiItems.some(item => item.key === target.key)) {
+            setMultiCompareOpen(false);
+            setMultiBatch(null);
+          }
           live.selectIndex(index);
         }}
         onRequestRetry={beginRetryFor}
@@ -3870,6 +4031,13 @@ export function CompareSplitIcon() {
     <path d="M12 2v20" />
     <path d="M8.5 10 6.5 12l2 2" />
     <path d="m15.5 10 2 2-2 2" />
+  </svg>;
+}
+
+function MultiCompareIcon() {
+  return <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3" y="4" width="18" height="16" rx="2.5" />
+    <path d="M9 4v16M15 4v16" />
   </svg>;
 }
 

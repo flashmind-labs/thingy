@@ -341,3 +341,59 @@ mod model_choices {
         assert_eq!(fallback.media_prices[0].unit, MediaPriceUnit::Unknown);
     }
 }
+
+mod edit_image {
+    use serde::{Deserialize, Serialize};
+    use thingy_proto::{
+        EditImageReply, FileRef, ImageEditFailure,
+        http::{decode, encode},
+    };
+    use uuid::Uuid;
+
+    #[test]
+    fn edit_image_reply_stays_compatible_across_extra_files() {
+        #[derive(Serialize, Deserialize)]
+        struct ReleasedReply {
+            session_id: Uuid,
+            file: Option<FileRef>,
+            model: Option<String>,
+            cost_usd: Option<String>,
+            failure: Option<ImageEditFailure>,
+        }
+
+        let session_id = Uuid::nil();
+        let older = ReleasedReply {
+            session_id,
+            file: Some(FileRef {
+                id: "f1".to_owned(),
+                name: "edit-1.png".to_owned(),
+                mime: "image/png".to_owned(),
+                size: 128,
+            }),
+            model: Some("fal:alibaba/qwen-image-3.5/edit".to_owned()),
+            cost_usd: Some("0.02".to_owned()),
+            failure: None,
+        };
+        let decoded: EditImageReply = decode(&encode(&older).unwrap()).unwrap();
+        assert!(decoded.extra_files.is_empty());
+
+        let multi = EditImageReply {
+            session_id,
+            file: older.file,
+            extra_files: vec![FileRef {
+                id: "f2".to_owned(),
+                name: "edit-2.png".to_owned(),
+                mime: "image/png".to_owned(),
+                size: 256,
+            }],
+            model: older.model,
+            cost_usd: older.cost_usd,
+            failure: None,
+            input_tokens: Some(100),
+            output_tokens: Some(200),
+            total_tokens: Some(300),
+        };
+        let released: ReleasedReply = decode(&encode(&multi).unwrap()).unwrap();
+        assert_eq!(released.file.unwrap().id, "f1");
+    }
+}

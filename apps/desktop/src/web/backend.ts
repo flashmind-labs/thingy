@@ -1242,9 +1242,13 @@ export async function webInvoke<T = unknown>(
 
     case "edit_image": {
       const sessionId = optStrArg(args, "session") ?? randomUuid();
+      const extraModels = Array.isArray(args.extraModels)
+        ? args.extraModels.filter((item): item is string => typeof item === "string")
+        : [];
       const raw = await client.call<{
         session_id: Uint8Array | string;
         file: unknown;
+        extra_files?: unknown[];
         model: string | null;
         cost_usd: string | null;
         failure: unknown;
@@ -1270,6 +1274,7 @@ export async function webInvoke<T = unknown>(
         reference_file_id: optStrArg(args, "referenceFileId"),
         reference_image: optStrArg(args, "referenceImage"),
         expand_padding: args.expandPadding ?? null,
+        extra_models: extraModels,
       });
       const resolvedId = raw.session_id instanceof Uint8Array
         ? uuidText(raw.session_id)
@@ -1278,6 +1283,7 @@ export async function webInvoke<T = unknown>(
       return {
         session_id: resolvedId,
         file: raw.file ?? null,
+        extra_files: Array.isArray(raw.extra_files) ? raw.extra_files : [],
         model: raw.model ?? null,
         cost_usd: raw.cost_usd ?? null,
         failure: raw.failure ?? null,

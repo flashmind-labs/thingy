@@ -87,6 +87,7 @@ pub async fn edit_image(
     user_message: String,
     prompt: String,
     model: Option<String>,
+    extra_models: Option<Vec<String>>,
     size: Option<String>,
     edit_boxes: Vec<ImageEditBox>,
     edit_polygons: Option<Vec<ImageEditPolygon>>,
@@ -130,6 +131,7 @@ pub async fn edit_image(
                 reference_file_id,
                 reference_image,
                 expand_padding,
+                extra_models: extra_models.unwrap_or_default(),
             },
             IMAGE_EDIT_TIMEOUT,
         )

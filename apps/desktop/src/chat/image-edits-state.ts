@@ -421,6 +421,39 @@ export function findIterationForPic(
   return null;
 }
 
+export const MAX_COMPARE_MODELS = 3;
+
+/// Toggles `modelId` in an ordered compare list capped at `MAX_COMPARE_MODELS` (3).
+export function toggleCompareModel(
+  current: readonly string[],
+  modelId: string,
+): readonly string[] {
+  const trimmed = modelId.trim();
+  if (!trimmed) return current;
+  if (current.includes(trimmed)) {
+    return current.filter(id => id !== trimmed);
+  }
+  if (current.length >= MAX_COMPARE_MODELS) {
+    return current;
+  }
+  return [...current, trimmed];
+}
+
+/// Up to `MAX_COMPARE_MODELS` sibling versions sharing `active.parentKey` (including `active`).
+export function siblingIterationsFor(
+  group: IterationGroup | null,
+  active: ImageIteration | null,
+): readonly ImageIteration[] {
+  if (!group || !active || active.parentKey === null) return [];
+  const siblings = group.iterations.filter(item => item.parentKey === active.parentKey);
+  if (siblings.length < 2) return [];
+  if (siblings.length <= MAX_COMPARE_MODELS) return siblings;
+  const activeIndex = siblings.findIndex(item => item.key === active.key);
+  const anchor = activeIndex >= 0 ? activeIndex : siblings.length - 1;
+  const start = Math.max(0, Math.min(siblings.length - MAX_COMPARE_MODELS, anchor - 1));
+  return siblings.slice(start, start + MAX_COMPARE_MODELS);
+}
+
 /// Short model display name from `service:vendor/model`.
 export function shortModelLabel(model: string | null): string | null {
   if (!model) return null;
@@ -2166,6 +2199,7 @@ export interface ImageEditFailureInfo {
 export interface EditImageReplyInfo {
   readonly session_id: string;
   readonly file: PicFile | null;
+  readonly extra_files?: readonly PicFile[];
   readonly model: string | null;
   readonly cost_usd: string | null;
   readonly failure: ImageEditFailureInfo | null;

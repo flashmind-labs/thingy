@@ -12,7 +12,7 @@ use crate::{
         steps::{self, TurnsByTime},
     },
     apps::permissions,
-    protocol::{ApiError, EditImage, EditImageReply, RESTARTING, Run, RunEvent},
+    protocol::{ApiError, EditImage, EditImageReply, FileRef, RESTARTING, Run, RunEvent},
     store::{
         BotRow, BotTool, CreateRun, FinishedTurn, NewRun, PicturesOf, RunStatus, SessionRef,
         TurnRecord,
@@ -33,6 +33,49 @@ use uuid::Uuid;
 struct CancelOnDrop {
     cancel: CancellationToken,
     armed: bool,
+}
+
+struct SavedDirectEdit {
+    file: FileRef,
+    model: String,
+    cost_usd: Option<String>,
+    input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+    total_tokens: Option<u64>,
+    tool_arguments: serde_json::Value,
+    tool_output: serde_json::Value,
+}
+
+const MAX_COMPARE_MODELS: usize = 3;
+
+fn collect_requested_models(primary: Option<&str>, extras: &[String]) -> Vec<Option<String>> {
+    let primary_clean = primary
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let mut selected = vec![primary_clean];
+
+    for extra in extras {
+        if selected.len() >= MAX_COMPARE_MODELS {
+            break;
+        }
+
+        let trimmed = extra.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        if selected
+            .iter()
+            .any(|existing| existing.as_deref() == Some(trimmed))
+        {
+            continue;
+        }
+
+        selected.push(Some(trimmed.to_owned()));
+    }
+
+    selected
 }
 
 impl CancelOnDrop {
@@ -244,93 +287,120 @@ impl App {
 
         let expand_padding = req.expand_padding.map(media::ExpandPadding::from);
 
-        let outcome = media::run_direct_edit(
-            &media,
-            DirectImageEdit {
-                base_file_id,
-                guide_attached,
-                reference_file_id,
-                reference_sent_place,
-                reference_user_place,
-                prompt: req.prompt,
-                model: req.model,
-                size: req.size,
-                edit_boxes,
-                edit_polygons,
-                crop_edit: req.crop_edit,
-                expand_padding,
-                name: req.name,
-            },
-            &live.cancel,
-        )
-        .await;
+        let selected_models = collect_requested_models(req.model.as_deref(), &req.extra_models);
+        let edit_futures = selected_models.into_iter().map(|model| {
+            media::run_direct_edit(
+                &media,
+                DirectImageEdit {
+                    base_file_id: base_file_id.clone(),
+                    guide_attached,
+                    reference_file_id: reference_file_id.clone(),
+                    reference_sent_place,
+                    reference_user_place,
+                    prompt: req.prompt.clone(),
+                    model,
+                    size: req.size.clone(),
+                    edit_boxes: edit_boxes.clone(),
+                    edit_polygons: edit_polygons.clone(),
+                    crop_edit: req.crop_edit,
+                    expand_padding,
+                    name: req.name.clone(),
+                },
+                &live.cancel,
+            )
+        });
+        let outcomes = futures::future::join_all(edit_futures).await;
 
-        let (
-            file,
-            model,
-            cost_usd,
-            input_tokens,
-            output_tokens,
-            total_tokens,
-            tool_arguments,
-            tool_output,
-        ) = match outcome {
-            Ok(DirectEditOutcome::Saved {
-                file,
-                model,
-                cost_usd,
-                input_tokens,
-                output_tokens,
-                total_tokens,
-                tool_arguments,
-                tool_output,
-            }) => (
-                file,
-                model,
-                cost_usd,
-                input_tokens,
-                output_tokens,
-                total_tokens,
-                tool_arguments,
-                tool_output,
-            ),
-            Ok(DirectEditOutcome::Failed(failure)) => {
-                let _ = user.finish(run, None, RunStatus::Failed).await;
-                live.push(RunEvent::RunFinished {
-                    status: RunStatus::Failed.as_ref().to_owned(),
-                    updated_at: None,
-                });
-                return Ok(EditImageReply {
-                    session_id: chat,
-                    file: None,
-                    model: Some(failure.model.clone()),
-                    cost_usd: None,
-                    failure: Some(failure),
-                    input_tokens: None,
-                    output_tokens: None,
-                    total_tokens: None,
-                });
+        if live.cancel.is_cancelled() {
+            let status = self.stopped();
+            let _ = user.finish(run, None, status).await;
+            live.push(RunEvent::RunFinished {
+                status: status.as_ref().to_owned(),
+                updated_at: None,
+            });
+            return Err(ApiError::Conflict {
+                message: "cancelled".into(),
+            });
+        }
+
+        let mut saved_edits = Vec::new();
+        let mut first_non_saved = None;
+
+        for outcome in outcomes {
+            match outcome {
+                Ok(DirectEditOutcome::Saved {
+                    file,
+                    model,
+                    cost_usd,
+                    input_tokens,
+                    output_tokens,
+                    total_tokens,
+                    tool_arguments,
+                    tool_output,
+                }) => {
+                    saved_edits.push(SavedDirectEdit {
+                        file,
+                        model,
+                        cost_usd,
+                        input_tokens,
+                        output_tokens,
+                        total_tokens,
+                        tool_arguments,
+                        tool_output,
+                    });
+                }
+                other => {
+                    if first_non_saved.is_none() {
+                        first_non_saved = Some(other);
+                    }
+                }
             }
-            Ok(DirectEditOutcome::Cancelled) => {
-                let status = self.stopped();
-                let _ = user.finish(run, None, status).await;
-                live.push(RunEvent::RunFinished {
-                    status: status.as_ref().to_owned(),
-                    updated_at: None,
-                });
-                return Err(ApiError::Conflict {
-                    message: "cancelled".into(),
-                });
+        }
+
+        if saved_edits.is_empty() {
+            match first_non_saved {
+                Some(Ok(DirectEditOutcome::Failed(failure))) => {
+                    let _ = user.finish(run, None, RunStatus::Failed).await;
+                    live.push(RunEvent::RunFinished {
+                        status: RunStatus::Failed.as_ref().to_owned(),
+                        updated_at: None,
+                    });
+                    return Ok(EditImageReply {
+                        session_id: chat,
+                        file: None,
+                        extra_files: Vec::new(),
+                        model: Some(failure.model.clone()),
+                        cost_usd: None,
+                        failure: Some(failure),
+                        input_tokens: None,
+                        output_tokens: None,
+                        total_tokens: None,
+                    });
+                }
+                Some(Ok(DirectEditOutcome::Cancelled)) => {
+                    let status = self.stopped();
+                    let _ = user.finish(run, None, status).await;
+                    live.push(RunEvent::RunFinished {
+                        status: status.as_ref().to_owned(),
+                        updated_at: None,
+                    });
+                    return Err(ApiError::Conflict {
+                        message: "cancelled".into(),
+                    });
+                }
+                Some(Err(reason)) => {
+                    let _ = user.finish(run, None, RunStatus::Failed).await;
+                    live.push(RunEvent::RunFinished {
+                        status: RunStatus::Failed.as_ref().to_owned(),
+                        updated_at: None,
+                    });
+                    return Err(ApiError::bad_request(reason));
+                }
+                None | Some(Ok(DirectEditOutcome::Saved { .. })) => {
+                    return Err(ApiError::Internal {});
+                }
             }
-            Err(reason) => {
-                let _ = user.finish(run, None, RunStatus::Failed).await;
-                live.push(RunEvent::RunFinished {
-                    status: RunStatus::Failed.as_ref().to_owned(),
-                    updated_at: None,
-                });
-                return Err(ApiError::bad_request(reason));
-            }
-        };
+        }
 
         let stored_context = user.context(chat).await?;
         let mut conversation =
@@ -346,27 +416,46 @@ impl App {
         let user_ms = user_entry.timestamp.timestamp_millis();
         conversation.add(user_entry);
 
-        let call_id = format!("direct-edit-{}", Uuid::new_v4().simple());
-        conversation.add(ConversationEntry::assistant_with_tool_calls(
-            String::new(),
-            vec![ToolCall {
+        let mut tool_calls = Vec::with_capacity(saved_edits.len());
+        let mut tool_outputs = Vec::with_capacity(saved_edits.len());
+        let mut descriptions = HashMap::with_capacity(saved_edits.len());
+
+        for item in &saved_edits {
+            let call_id = format!("direct-edit-{}", Uuid::new_v4().simple());
+            descriptions.insert(call_id.clone(), "Making a picture…".to_owned());
+            tool_calls.push(ToolCall {
                 id: call_id.clone(),
                 name: media::IMAGE.to_owned(),
-                arguments: tool_arguments,
-            }],
+                arguments: item.tool_arguments.clone(),
+            });
+            tool_outputs.push((call_id, item.tool_output.to_string()));
+        }
+
+        conversation.add(ConversationEntry::assistant_with_tool_calls(
+            String::new(),
+            tool_calls,
             None,
         ));
-        conversation.add(ConversationEntry::tool(&call_id, tool_output.to_string()));
+
+        for (call_id, output) in tool_outputs {
+            conversation.add(ConversationEntry::tool(&call_id, output));
+        }
 
         let calls = steps::CallNotes {
-            descriptions: HashMap::from([(call_id, "Making a picture…".to_owned())]),
+            descriptions,
             ..steps::CallNotes::default()
         };
+        let mut iter = saved_edits.into_iter();
+        let first = iter
+            .next()
+            .expect("saved_edits was checked non-empty above");
+        let extra_files: Vec<FileRef> = iter.map(|item| item.file).collect();
+
         let mut turns = TurnsByTime::new();
         turns.insert(
             user_ms,
             TurnRecord {
-                model: model.clone(),
+                model: first.model.clone(),
                 ..TurnRecord::default()
             },
         );
@@ -417,13 +506,14 @@ impl App {
 
         Ok(EditImageReply {
             session_id: chat,
-            file: Some(file),
-            model: Some(model),
-            cost_usd,
+            file: Some(first.file),
+            extra_files,
+            model: Some(first.model),
+            cost_usd: first.cost_usd,
             failure: None,
-            input_tokens,
-            output_tokens,
-            total_tokens,
+            input_tokens: first.input_tokens,
+            output_tokens: first.output_tokens,
+            total_tokens: first.total_tokens,
         })
     }
 }

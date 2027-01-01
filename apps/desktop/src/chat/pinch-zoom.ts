@@ -24,7 +24,7 @@ export function usePinchZoom() {
   useLayoutEffect(() => {
     const img = image.current;
     if (!img) return;
-    const host = img.closest<HTMLElement>(".cc-studio-pane, .cc-studio-stage, .cc-beside-body, .vi, .ph-stage") ?? img.parentElement ?? img;
+    const host = img.closest<HTMLElement>(".cc-multi-card, .cc-studio-pane, .cc-studio-stage, .cc-beside-body, .vi, .ph-stage") ?? img.parentElement ?? img;
     const stage = img.closest<HTMLElement>(".cc-studio-stage, .vi");
     const touches: Touches = new Map();
     let view: ImageView = { scale: 1, x: 0, y: 0, fit: true };
@@ -34,7 +34,10 @@ export function usePinchZoom() {
 
     const isStageSyncActive = (target: HTMLElement | null): target is HTMLElement =>
       target !== null
-      && (target.classList.contains("wipe") || (target.classList.contains("sbs") && target.dataset.zoomSync !== "0"));
+      && (
+        target.classList.contains("wipe")
+        || ((target.classList.contains("sbs") || target.classList.contains("multi")) && target.dataset.zoomSync !== "0")
+      );
 
     const broadcastSync = () => {
       const syncRoot = host.closest<HTMLElement>(".cc-studio-stage, .vi");
@@ -80,7 +83,7 @@ export function usePinchZoom() {
 
     const wheel = (event: WheelEvent) => {
       if (event.defaultPrevented) return;
-      if ((event.target as Element | null)?.closest(".cc-iedit-tools")) return;
+      if ((event.target as Element | null)?.closest(".cc-iedit-tools, .cc-multi-toolbar, .cc-multi-head, .cc-multi-foot")) return;
       const dx = wheelDeltaPx(event.deltaX, event.deltaMode);
       const dy = wheelDeltaPx(event.deltaY, event.deltaMode);
 

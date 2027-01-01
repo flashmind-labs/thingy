@@ -2,7 +2,7 @@
 // compact pill opening a three-column popover with providers on the left,
 // searchable single-line models in the middle and thinking levels on the right.
 
-import { shortModelLabel, type ImageEditModelOption } from "./image-edits-state.ts";
+import { MAX_COMPARE_MODELS, shortModelLabel, toggleCompareModel, type ImageEditModelOption } from "./image-edits-state.ts";
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Icon, providerMark } from "../ui/icons.tsx";
 import { PANE } from "../bar/core.ts";
@@ -65,6 +65,13 @@ function Check() {
   return <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12l5 5 9-10" /></svg>;
 }
 
+function CompareColumnsIcon() {
+  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3" y="4" width="18" height="16" rx="2.5" />
+    <path d="M9 4v16M15 4v16" />
+  </svg>;
+}
+
 export function bare(id: string): ListedModel {
   return { id, name: id, context_length: null, input_price: null, output_price: null, images: false, audio: false, suggested: true, first_token_ms: null, reasoning: null };
 }
@@ -108,6 +115,8 @@ interface ImagePicker extends PickerSelection {
   openRequest?: number;
   onPickForRetry?: (model: string | null) => void;
   onCancelRetry?: () => void;
+  compareModels?: readonly string[];
+  setCompareModels?: (models: readonly string[]) => void;
 }
 
 export function ModelPicker(props: ConversationPicker | ImagePicker) {
@@ -131,6 +140,15 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
   const [service, setService] = useState("");
   const [lit, setLit] = useState<Lit | null>(null);
   const [place, setPlace] = useState<PickerPlacement | null>(null);
+  const [compareMode, setCompareMode] = useState(false);
+  const canCompare = Boolean(
+    imageProps
+      && !imageProps.onPickForRetry
+      && imageProps.compareModels !== undefined
+      && imageProps.setCompareModels !== undefined,
+  );
+  const compareModels = canCompare ? (imageProps?.compareModels ?? []) : [];
+  const multiActive = canCompare && (compareMode || compareModels.length >= 2);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
@@ -240,6 +258,7 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
     const nextProvider = initialPickerProvider(activeId, rail, mediaPick);
     if (images) setService(activeImage?.service ?? images[0]?.service ?? "");
     else setProvider(nextProvider);
+    if (canCompare) setCompareMode(compareModels.length >= 2);
     setQuery(initialQuery);
     setLit(null);
     setPlace(initialPlace(Boolean(images) || nextProvider === "images" || nextProvider === "video"));
@@ -339,6 +358,13 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
     if (row.kind === "video") return mediaPick?.kind === "video" && mediaPick.id === row.id;
     if (row.kind === "normal_chat") return mediaPick === null;
     if (mediaPick !== null) return false;
+    if (canCompare && compareModels.length > 0) {
+      switch (row.kind) {
+        case "default": return false;
+        case "listed": return compareModels.includes(row.model.id);
+        case "typed": return compareModels.includes(row.id);
+      }
+    }
     switch (row.kind) {
       case "default": return isDefaultModel;
       case "listed": return !isDefaultModel && activeId === row.model.id;
@@ -346,7 +372,7 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
     }
   };
 
-  const pickRow = (row: ChatModelRow) => {
+  const pickRow = (row: ChatModelRow, shiftHeld = false) => {
     if (row.kind === "image") {
       const label = row.label.startsWith("Use ") ? row.id : row.label;
       chat?.setMediaPick?.({ kind: "image", id: row.id, label });
@@ -368,6 +394,22 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
     if (imageProps?.onPickForRetry) {
       imageProps.onPickForRetry(chosen);
       close("ask", true);
+      return;
+    }
+    if (canCompare && (multiActive || shiftHeld)) {
+      if (!chosen) {
+        setCompareMode(false);
+        setModelPick(null);
+        close("ask", true);
+        return;
+      }
+      setCompareMode(true);
+      const base = compareModels.length > 0
+        ? compareModels
+        : (modelOverride ? [modelOverride] : []);
+      const next = toggleCompareModel(base, chosen);
+      imageProps?.setCompareModels?.(next);
+      if (!MOBILE) search.current?.focus({ preventScroll: true });
       return;
     }
     chat?.setMediaPick?.(null);
@@ -414,7 +456,7 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
         if (event.metaKey) return;
         event.preventDefault();
         const row = rows[highlight] ?? rows[0];
-        if (row) pickRow(row);
+        if (row) pickRow(row, event.shiftKey);
         break;
       }
     }
@@ -427,6 +469,17 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
       close("ask");
     }
   };
+
+  const comparePrimaryId = canCompare && compareModels.length >= 2 ? compareModels[0] : null;
+  const comparePrimaryLabel = comparePrimaryId
+    ? (images?.find(item => item.id === comparePrimaryId)?.label ?? shortModelLabel(comparePrimaryId) ?? comparePrimaryId)
+    : null;
+  const comparePillText = comparePrimaryLabel && compareModels.length >= 2
+    ? `${comparePrimaryLabel} + ${compareModels.length - 1}`
+    : null;
+  const comparePillTitle = canCompare && compareModels.length >= 2
+    ? `Comparing ${compareModels.length} models: ${compareModels.map(id => images?.find(item => item.id === id)?.label ?? shortModelLabel(id) ?? id).join(", ")}`
+    : null;
 
   const pill = mediaPick
     ? {
@@ -441,14 +494,14 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
     }
     : modelPillView(
       images
-        ? (isDefaultModel ? "Auto" : (activeImage?.label ?? shortModelLabel(modelOverride) ?? modelOverride ?? "Auto"))
+        ? (comparePillText ?? (isDefaultModel ? "Auto" : (activeImage?.label ?? shortModelLabel(modelOverride) ?? modelOverride ?? "Auto")))
         : activeChatShort,
-      !isDefaultModel,
+      comparePillText !== null || !isDefaultModel,
       activeThinking,
       !isDefaultThinking,
       reasons,
     );
-  const pillBadgeId = mediaPick ? mediaPick.id : activeId;
+  const pillBadgeId = mediaPick ? mediaPick.id : (comparePrimaryId ?? activeId);
   const thinkingChoices = THINKING_PICKS.filter(choice => takesThinking(activeListed, choice.pick) || choice.pick === activeThinking);
   const dialogStyle: CSSProperties | undefined = place
     ? {
@@ -468,7 +521,7 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
       aria-haspopup="dialog"
       aria-expanded={open}
       aria-label={pill.ariaLabel}
-      title={images ? "Choose an image editing model" : pill.title}
+      title={comparePillTitle ?? (images ? "Choose an image editing model" : pill.title)}
       onClick={() => (open ? close("pill") : openWith(""))}
       onKeyDown={event => {
         if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Enter" || event.key === " ") {
@@ -551,6 +604,33 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
             onChange={event => { setQuery(event.currentTarget.value); setLit(null); }}
             onKeyDown={onSearchKeyDown}
           />
+          {canCompare && <button
+            type="button"
+            className="dmodel-cmp-btn"
+            data-picker="compare-toggle"
+            aria-label="Compare models (up to 3)"
+            aria-pressed={multiActive}
+            title={multiActive
+              ? `Compare mode on (${compareModels.length}/${MAX_COMPARE_MODELS} models) · click for single model`
+              : "Compare up to 3 models concurrently (or Shift+click)"}
+            onMouseDown={event => event.preventDefault()}
+            onClick={() => {
+              if (multiActive) {
+                setCompareMode(false);
+                const primary = compareModels[0] ?? modelOverride ?? null;
+                setModelPick(primary);
+              } else {
+                setCompareMode(true);
+                if (compareModels.length === 0 && modelOverride) {
+                  imageProps?.setCompareModels?.([modelOverride]);
+                }
+              }
+              search.current?.focus();
+            }}
+          >
+            <CompareColumnsIcon />
+            {compareModels.length > 1 && <span>{`${compareModels.length}/${MAX_COMPARE_MODELS}`}</span>}
+          </button>}
         </div>
         <div className="dmodel-rows" role="listbox" id={listId} ref={list} aria-label="Model for this turn">
           {rows.map((row, index) => {
@@ -574,7 +654,7 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
                   if (index !== highlight && (event.movementX || event.movementY)) setLit({ key, by: "pointer" });
                 }}
                 onMouseDown={event => event.preventDefault()}
-                onClick={() => pickRow(row)}
+                onClick={event => pickRow(row, event.shiftKey)}
               >
                 <Badge id={badgeId} />
                 <span className="dmodel-rlbl">{row.label}</span>
@@ -638,6 +718,7 @@ export function ModelPicker(props: ConversationPicker | ImagePicker) {
       <div className="dmodel-foot" aria-hidden="true">
         <span><kbd>↑</kbd><kbd>↓</kbd>move</span>
         <span><kbd><Icon name="ret" size={11} /></kbd>choose</span>
+        {canCompare && <span><kbd>⇧</kbd>click compare</span>}
         <span><kbd>esc</kbd>close</span>
       </div>
     </div>}

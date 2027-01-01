@@ -2792,3 +2792,37 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 .cc-expand-handle-w { left: -9px }
 .cc-expand-handle-e i, .cc-expand-handle-w i { width: 6px; height: 26px }
 .cc-expand-hint { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); z-index: 8; padding: 4px 12px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); font-size: 12px; color: var(--fg); width: max-content; max-width: calc(100% - 20px); text-align: center; box-sizing: border-box; pointer-events: none }
+
+/* ---------- Parallel multi-model image comparison ---------- */
+.dmodel-find:has(.dmodel-cmp-btn) { display: flex; align-items: center; gap: 6px }
+.dmodel-find:has(.dmodel-cmp-btn) .dmodel-search { flex: 1; min-width: 0 }
+.dmodel-cmp-btn { all: unset; box-sizing: border-box; flex: none; height: 26px; padding: 0 7px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--elev); color: var(--muted); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; transition: border-color .12s, background .12s, color .12s }
+.dmodel-cmp-btn:hover { border-color: var(--border-hi); color: var(--fg); background: var(--hover) }
+.dmodel-cmp-btn[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 52%, var(--border)); background: color-mix(in srgb, var(--accent) 16%, var(--elev)); color: var(--accent) }
+.dmodel-cmp-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+
+.cc-studio-stage.multi { padding: 10px; align-items: stretch }
+.cc-multi { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px }
+.cc-multi-toolbar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 6px 4px 12px; border-radius: 999px; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 88%, var(--ink)); backdrop-filter: blur(6px) }
+.cc-multi-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 600; color: var(--muted) }
+.cc-multi-acts { flex: none; display: flex; align-items: center; gap: 4px }
+.cc-multi-reset { height: 24px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--elev); color: var(--fg); font: inherit; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer }
+.cc-multi-reset:hover { border-color: var(--accent); color: var(--accent) }
+.cc-multi-grid { flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
+.cc-multi-grid[data-columns="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+.cc-multi-card { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-radius: 12px; border: 1px solid var(--border); background: color-mix(in srgb, var(--ink) 52%, var(--surface)); overflow: hidden; transition: border-color .12s, box-shadow .12s }
+.cc-multi-card.active { border-color: color-mix(in srgb, var(--accent) 48%, var(--border)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent) }
+.cc-multi-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent); background: color-mix(in srgb, var(--surface) 78%, var(--ink)) }
+.cc-multi-id { min-width: 0; display: flex; align-items: center; gap: 7px }
+.cc-multi-id .dvendor { width: 16px; height: 16px; flex: none }
+.cc-multi-id .dvendor svg, .cc-multi-id .dvendor img, .cc-multi-id .dvendor i { width: 15px; height: 15px }
+.cc-multi-names { min-width: 0; display: flex; flex-direction: column; line-height: 1.2 }
+.cc-multi-name { font-size: 12px; font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.cc-multi-svc { font-size: 10.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.cc-multi-meta { flex: none; display: flex; align-items: center; gap: 5px }
+.cc-multi-usage { padding: 2px 6px; border-radius: 999px; background: color-mix(in srgb, var(--fg) 7%, transparent); font-size: 10.5px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap }
+.cc-multi-badge { padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border); background: var(--elev); font-size: 10.5px; font-weight: 600; color: var(--fg); white-space: nowrap }
+.cc-multi-pic { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 10px; overflow: hidden }
+.cc-multi-pic img { max-width: 100%; max-height: 100%; width: 100%; height: 100%; object-fit: contain; border-radius: var(--radius-sm); touch-action: none; transform-origin: 0 0; -webkit-user-select: none; user-select: none; -webkit-user-drag: none }
+.cc-multi-foot { flex: none; display: flex; align-items: center; justify-content: flex-end; padding: 7px 10px; border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent); background: color-mix(in srgb, var(--surface) 74%, var(--ink)) }
+.cc-multi-use { width: 100%; justify-content: center; height: 28px; font-size: 12px; font-weight: 600 }

@@ -1688,9 +1688,72 @@ test("inline chat overlay opens on click, Esc closes, right-click opens side pan
       if (called === "edit_image") {
         await baseInvoke(called, args);
         const sessionId = String(args?.session ?? "chat-draft");
+        const extraModels = Array.isArray(args?.extraModels)
+          ? args.extraModels.map(item => String(item))
+          : [];
+        const chosenModel = String(args?.model ?? "google:gemini-nano-banana-3");
+        if (extraModels.length > 0 && draftTurns) {
+          const allModels = [chosenModel, ...extraModels];
+          const files = allModels.map((_, idx) => ({
+            id: `draft-multi-${idx + 1}`,
+            name: `multi-${idx + 1}.png`,
+            mime: "image/png",
+            size: 5300 + idx * 100,
+          }));
+          draftTurns = [
+            ...draftTurns,
+            {
+              role: "user",
+              text: String(args?.userMessage ?? ""),
+              at: 14,
+              images: [],
+              model: "",
+              thinking: "",
+            },
+            {
+              role: "assistant",
+              at: 15,
+              steps: allModels.map((m, idx) => ({
+                kind: "tool",
+                name: "image_gen",
+                label: "Made an image",
+                success: true,
+                route: null,
+                shown: null,
+                file: null,
+                images: [{
+                  file: files[idx],
+                  caption: "",
+                  generated: {
+                    prompt: String(args?.prompt ?? ""),
+                    model: m,
+                    locked_pixels: true,
+                    cost_usd: (0.02 + idx * 0.03).toFixed(2),
+                    sources: [{ file_id: String(args?.baseFileId ?? "draft-v2") }],
+                  },
+                }],
+                products: null,
+                cards: null,
+                chart: null,
+                agent: null,
+                output: "",
+                arguments: null,
+              })),
+              replies: [],
+              model: chosenModel,
+            },
+          ];
+          return {
+            session_id: sessionId,
+            file: files[0],
+            extra_files: files.slice(1),
+            model: chosenModel,
+            cost_usd: "0.02",
+            failure: null,
+          } as T;
+        }
         const isRetry = args?.baseFileId === "draft-orig";
         const newId = isRetry ? "draft-v2" : "draft-v1";
-        const chosenModel = String(args?.model ?? "google:gemini-nano-banana-3");
         if (isRetry && draftTurns) {
           draftTurns = [
             ...draftTurns,
@@ -2005,6 +2068,71 @@ test("inline chat overlay opens on click, Esc closes, right-click opens side pan
   await expect(modelFrame).toContainText("100 × 100 crop · max 100");
   const afterClamp = await regionLoc.boundingBox();
   expect(beforeClamp !== null && afterClamp !== null && afterClamp.width < beforeClamp.width * 0.6).toBe(true);
+
+  // Parallel Multi-Model Compare: toggle Compare mode + Shift+click up to 3 models, run concurrently,
+  // inspect synced Cmd+scroll zoom across the 3-up stage grid, and pick "Use this" to resume single-stage editing.
+  await studio.locator("#imageEditModel").click();
+  const multiPicker = page.getByRole("dialog", { name: "Image editing model" });
+  await multiPicker.locator('[data-picker="compare-toggle"]').click();
+  await expect(multiPicker.locator('[data-picker="compare-toggle"]')).toHaveAttribute("aria-pressed", "true");
+  await multiPicker.getByRole("option", { name: /Riverflow V2\.7 Pro/ }).click();
+  await expect(studio.locator("#imageEditModel")).toContainText("Square Compact + 1");
+  await multiPicker.getByRole("option", { name: /Nano Banana 3/ }).click({ modifiers: ["Shift"] });
+  await expect(studio.locator("#imageEditModel")).toContainText("Square Compact + 2");
+  await expect(multiPicker.getByRole("option", { selected: true })).toHaveCount(3);
+  await page.keyboard.press("Escape");
+
+  const redNote = studio.getByLabel("Red box modification");
+  await redNote.fill("Sharpen details");
+  await redNote.press("Enter");
+
+  await expect.poll(async () => (await edits(page)).length).toBe(3);
+  const multiEditCall = (await edits(page))[2] as {
+    model: string | null;
+    extraModels: string[];
+  };
+  expect(multiEditCall.model).toBe("openrouter:recraft/square-compact");
+  expect(multiEditCall.extraModels).toEqual([
+    "openrouter:sourceful/riverflow-v2.7-pro",
+    "openrouter:google/gemini-nano-banana-3",
+  ]);
+
+  await expect(studio.locator('.cc-studio-stage.multi .cc-multi-grid[data-columns="3"]')).toBeVisible();
+  const multiCards = studio.locator(".cc-multi-card");
+  await expect(multiCards).toHaveCount(3);
+  await expect(multiCards.nth(0)).toContainText("Square Compact");
+  await expect(multiCards.nth(1)).toContainText("Riverflow V2.7 Pro");
+  await expect(multiCards.nth(2)).toContainText("Nano Banana 3");
+
+  // Synced Cmd+scroll zoom on card 1 zooms all 3 comparison cards together via `.multi` in `pinch-zoom.ts`.
+  await page.evaluate(() => {
+    const firstCard = document.querySelector<HTMLElement>(".cc-multi-card")!;
+    const box = firstCard.getBoundingClientRect();
+    firstCard.dispatchEvent(new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      metaKey: true,
+      deltaY: -140,
+      clientX: box.left + box.width * 0.5,
+      clientY: box.top + box.height * 0.5,
+    }));
+  });
+  await expect.poll(async () => page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>(".cc-multi-card")].map(el => Number(el.dataset.zoomPct || "100")),
+  )).toEqual([expect.any(Number), expect.any(Number), expect.any(Number)]);
+  const cardZooms = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>(".cc-multi-card")].map(el => Number(el.dataset.zoomPct || "100")),
+  );
+  expect(cardZooms[0]).toBeGreaterThan(100);
+  expect(cardZooms[1]).toBe(cardZooms[0]);
+  expect(cardZooms[2]).toBe(cardZooms[0]);
+
+  // 1-click "Use this" selects that version as the active single-stage picture, and the sibling toggle reopens the 3-up grid.
+  await multiCards.nth(1).getByRole("button", { name: "Use this" }).click();
+  await expect(studio.locator(".cc-studio-stage.multi")).toHaveCount(0);
+  await expect(studio.getByRole("tab", { name: /^v4\b/ })).toHaveAttribute("aria-selected", "true");
+  await studio.locator('[data-studio="multi-toggle"]').click();
+  await expect(studio.locator('.cc-studio-stage.multi .cc-multi-grid[data-columns="3"]')).toBeVisible();
 
   expect(errors).toEqual([]);
 });
