@@ -40,6 +40,87 @@ of the requested target with tight-yet-complete boxes padded slightly by about 1
 units around object edges so surrounding skin, lighting and texture blend cleanly when \
 edited. When the target is absent, call `report_regions` with `found: false` and `regions: []`.";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VisionFamily {
+    ChatGpt,
+    OpenRouter,
+    Grok,
+    Venice,
+    Mistral,
+    Zai,
+    Xai,
+}
+
+impl VisionFamily {
+    const ORDER: [Self; 7] = [
+        Self::ChatGpt,
+        Self::OpenRouter,
+        Self::Grok,
+        Self::Venice,
+        Self::Mistral,
+        Self::Zai,
+        Self::Xai,
+    ];
+
+    fn of(model: &Model) -> Option<Self> {
+        if let Some(service) = DirectService::of(model) {
+            return Some(match service {
+                DirectService::Venice => Self::Venice,
+                DirectService::Mistral => Self::Mistral,
+                DirectService::Zai => Self::Zai,
+                DirectService::Xai => Self::Xai,
+            });
+        }
+
+        match Plan::of(model) {
+            Some(Plan::ChatGpt) => Some(Self::ChatGpt),
+            Some(Plan::Grok) => Some(Self::Grok),
+            None if model.provider == Provider::OpenRouter => Some(Self::OpenRouter),
+            None => None,
+        }
+    }
+
+    fn defaults(self) -> &'static [&'static str] {
+        match self {
+            Self::ChatGpt => &[
+                "openai:gpt-6-luna",
+                "openai:gpt-6.1-terra",
+                "openai:gpt-6.2-sol",
+            ],
+            Self::OpenRouter => &[
+                "openrouter:openai/gpt-6-luna",
+                "openrouter:qwen/qwen4-35b-a3b",
+                "openrouter:mistralai/mistral-5-flash",
+            ],
+            Self::Grok => &["grok:grok-4.3", "grok:grok-4.20", "grok:grok-4.7"],
+            Self::Xai => &["xai:grok-4.3", "xai:grok-4.20", "xai:grok-4.7"],
+            Self::Venice => &[
+                "venice:qwen-4-35b-a3b",
+                "venice:google-gemma-4-31b-it",
+                "venice:z-ai-glm-5-3-flash",
+            ],
+            Self::Mistral => &[
+                "mistral:mistral-5-flash",
+                "mistral:mistral-5-nano",
+                "mistral:mistral-small-3.2-24b-instruct",
+            ],
+            Self::Zai => &["zai:glm-5.3-flash", "zai:glm-4.6v", "zai:glm-5.4"],
+        }
+    }
+
+    fn matches_catalog_id(self, id: &str) -> bool {
+        match self {
+            Self::ChatGpt => id.starts_with("openai:"),
+            Self::Grok => id.starts_with("grok:"),
+            Self::Venice => id.starts_with("venice:"),
+            Self::Mistral => id.starts_with("mistral:"),
+            Self::Zai => id.starts_with("zai:"),
+            Self::Xai => id.starts_with("xai:"),
+            Self::OpenRouter => !id.contains(':') && id.contains('/'),
+        }
+    }
+}
+
 /// Vision LLM access shared by `image_locate` calls in a turn.
 #[derive(Clone)]
 pub(crate) struct VisionContext {
@@ -101,9 +182,63 @@ impl VisionContext {
         }
 
         Err(format!(
-            "Provider \"{}\" is not configured for vision chat models here. Use an OpenRouter model ID (such as google/gemini-2.5-flash) or a connected provider prefix (openrouter:, openai:, grok:, mistral:, venice:, zai:, xai:).",
+            "Provider \"{}\" is not configured for vision chat models here. Use an OpenRouter model ID (such as openai/gpt-6-luna) or a connected provider prefix (openrouter:, openai:, grok:, mistral:, venice:, zai:, xai:).",
             candidate.provider
         ))
+    }
+
+    async fn resolve_default_for_provider(&self, user: &User) -> Option<Model> {
+        let app = self.app.as_ref()?;
+        let mut families: Vec<VisionFamily> = Vec::with_capacity(VisionFamily::ORDER.len());
+
+        if let Some(turn_family) = self.turn_model.as_ref().and_then(VisionFamily::of) {
+            families.push(turn_family);
+        }
+
+        for family in VisionFamily::ORDER {
+            if !families.contains(&family) {
+                families.push(family);
+            }
+        }
+
+        let listed = app.catalog.models(app, user.id(), false).await;
+
+        for family in families {
+            let family_listed = listed.as_ref().is_some_and(|models| {
+                models
+                    .iter()
+                    .any(|info| family.matches_catalog_id(&info.id))
+            });
+
+            for raw in family.defaults() {
+                let Ok(candidate) = openrouter_model(raw) else {
+                    continue;
+                };
+
+                if self.check_provider_runnable(user, &candidate).is_err() {
+                    break;
+                }
+
+                if family_listed {
+                    let wanted = display_model_id(&candidate);
+                    let in_catalog = listed.as_ref().is_some_and(|models| {
+                        models.iter().any(|info| {
+                            info.id == wanted
+                                && info.capabilities.images
+                                && info.capabilities.tool_calling
+                        })
+                    });
+
+                    if in_catalog {
+                        return Some(candidate);
+                    }
+                } else if self.provider.capabilities(&candidate).await.images {
+                    return Some(candidate);
+                }
+            }
+        }
+
+        None
     }
 
     async fn resolve_model(&self, user: &User, requested: Option<&str>) -> Result<Model, String> {
@@ -131,7 +266,7 @@ impl VisionContext {
                     .map_err(|err| format!("Invalid model ID \"{raw}\": {err}"))?
             } else {
                 return Err(format!(
-                    "\"{raw}\" is not a valid vision model ID. Pass provider:model or an OpenRouter vendor/model ID such as google/gemini-2.5-flash."
+                    "\"{raw}\" is not a valid vision model ID. Pass provider:model or an OpenRouter vendor/model ID such as openai/gpt-6-luna."
                 ));
             };
 
@@ -145,10 +280,18 @@ impl VisionContext {
             return Ok(candidate);
         }
 
-        let mut candidates: Vec<Model> = Vec::new();
-        if let Some(vision) = &self.vision_model {
-            candidates.push(vision.clone());
+        if let Some(vision) = &self.vision_model
+            && self.check_provider_runnable(user, vision).is_ok()
+            && self.provider.capabilities(vision).await.images
+        {
+            return Ok(vision.clone());
         }
+
+        if let Some(cheap_default) = self.resolve_default_for_provider(user).await {
+            return Ok(cheap_default);
+        }
+
+        let mut candidates: Vec<Model> = Vec::new();
         if let Some(turn) = &self.turn_model
             && !candidates.contains(turn)
         {
@@ -328,7 +471,7 @@ impl Tool for ImageLocateTool {
                 },
                 "model": {
                     "type": "string",
-                    "description": "Optional vision-capable chat model ID (such as \"google/gemini-2.5-flash\", \"openrouter:google/gemini-2.5-flash\", or \"openai:...\"). Omit for the default vision model."
+                    "description": "Optional vision-capable chat model ID (such as \"openai/gpt-6-luna\", \"openai:gpt-6-luna\", \"venice:qwen-4-35b-a3b\", or \"grok:grok-4.3\"). Omit to pick a fast, cheap vision model for the connected provider automatically."
                 }
             },
             "required": ["image", "target"],

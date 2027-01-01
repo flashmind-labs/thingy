@@ -1039,12 +1039,24 @@ impl App {
 
             // An agent reads no secret typed into the chat's sessions either.
             let plain = tools::sessions::scrub_tools(plain, self, &owner, &vault);
-            let agent_app_tools =
+            let mut agent_app_tools =
                 tools::sessions::scrub_tools(agent_app_tools, self, &owner, &vault);
+
+            for name in [media::LOCATE, media::EDIT] {
+                if let Some(tool) = registry.get(name).cloned() {
+                    agent_app_tools.push(tool);
+                }
+            }
 
             agents::Toolkit {
                 app_tools: agent_app_tools,
-                groups: composio.groups.iter().chain(&mcp.groups).cloned().collect(),
+                groups: composio
+                    .groups
+                    .iter()
+                    .chain(&mcp.groups)
+                    .cloned()
+                    .chain(shelf::built_in_groups())
+                    .collect(),
                 devices: devices.clone(),
                 guard: guard.clone(),
                 commands: runs_commands,

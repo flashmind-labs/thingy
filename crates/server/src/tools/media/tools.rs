@@ -91,7 +91,7 @@ pub(crate) fn register(
         }));
     }
 
-    if (pictures || edits) && media.vision.is_some() {
+    if media.vision.is_some() {
         registry.register(Arc::new(ImageLocateTool {
             media: media.clone(),
         }));
