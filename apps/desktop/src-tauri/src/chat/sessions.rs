@@ -19,10 +19,9 @@ use thingy_proto::{
     FindSiteIcon, GetChatDraft, GetChatPick, GetContextUsage, GetRouteCard, GetSessionAgents,
     GetSessionFiles, GetSessionMemories, GetSessionSources, GetShownCard, ImageEditBox,
     ImageEditPolygon, ImageExpandPadding, ListActiveRuns, Mention, PinSession, ReadSession,
-    ReasoningLevel,
-    RenameSession, ReorderPinnedSessions, RouteCard, SentFiles, Session, SessionMatch,
-    SetChatDraft, SetChatPick, ShownCard, SteerRun, SteerRunWith, Steered, StockChart, StopAgent,
-    TurnAgent, TurnMemories, TurnSources, UnreadSession,
+    ReasoningLevel, RenameSession, ReorderPinnedSessions, RouteCard, SentFiles, Session,
+    SessionMatch, SetChatDraft, SetChatPick, ShownCard, SteerRun, SteerRunWith, Steered,
+    StockChart, StopAgent, TurnAgent, TurnMemories, TurnSources, UnreadSession,
 };
 use uuid::Uuid;
 
