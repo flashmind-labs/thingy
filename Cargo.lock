@@ -1768,9 +1768,9 @@ dependencies = [
 
 [[package]]
 name = "flashmind-llm"
-version = "0.9.7"
+version = "0.9.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3daee4bea14e8fe8fedc7c049fe4ad7b5dd65799a9d3c5ede6c8e62ffbfe80d6"
+checksum = "7c8c72147b4b674833f5bf0208e75e83dc0368a740e1d4fd92e7f9d38d50ff72"
 dependencies = [
  "anyhow",
  "async-stream",
