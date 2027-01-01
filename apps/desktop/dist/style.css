@@ -900,9 +900,10 @@ button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .cc-iedit-zoom { position: absolute; right: 12px; bottom: 10px; z-index: 9; height: 26px; padding: 0 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; gap: 5px; box-shadow: var(--shadow-card); cursor: pointer; pointer-events: auto }
 .cc-iedit-zoom:hover { border-color: var(--accent); color: var(--accent) }
 .cc-iedit-canvas { position: absolute; z-index: 7; cursor: crosshair; touch-action: none; pointer-events: auto }
-.cc-iedit-mframe { position: absolute; z-index: 6; box-sizing: border-box; border-radius: 7px; pointer-events: none; transition: left .14s ease, top .14s ease, width .14s ease, height .14s ease }
-.cc-iedit-mframe.crop { border: 1.5px dashed var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); box-shadow: 0 0 0 9999px rgba(8, 9, 13, .28) }
-.cc-iedit-mframe.padded { border: 1.5px dashed var(--accent); background: repeating-linear-gradient(-45deg, rgba(255, 255, 255, .045) 0 6px, rgba(0, 0, 0, .14) 6px 12px) }
+.cc-iedit-mframe { position: absolute; z-index: 6; box-sizing: border-box; border-radius: 7px; overflow: hidden; pointer-events: none; transition: left .14s ease, top .14s ease, width .14s ease, height .14s ease }
+.cc-iedit-mframe.crop { border: 1.5px dashed var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); overflow: visible; box-shadow: 0 0 0 9999px rgba(8, 9, 13, .28) }
+.cc-iedit-mframe.padded { border: 1.5px dashed var(--accent); background: transparent }
+.cc-iedit-mframe-pad { position: absolute; pointer-events: none; background: repeating-linear-gradient(-45deg, rgba(255, 255, 255, .055) 0 6px, rgba(0, 0, 0, .2) 6px 12px) }
 .cc-iedit-mframe.scaled { border: 1.5px dashed color-mix(in srgb, var(--accent) 65%, var(--border-hi)) }
 .cc-iedit-mframe.native { border: 0 }
 .cc-iedit-mframe-tag { position: absolute; left: 7px; bottom: 7px; padding: 2px 7px; border-radius: 5px; background: color-mix(in srgb, var(--surface) 92%, transparent); border: 1px solid var(--border-hi); color: var(--fg); font-size: 10.5px; font-weight: 600; line-height: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; box-shadow: var(--shadow-sm, 0 2px 8px rgba(0, 0, 0, .26)) }
@@ -976,7 +977,7 @@ button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .cc-iters-model { font-size: 11px; color: var(--muted); font-family: var(--mono) }
 .cc-iters-cmp { width: 28px; height: 28px }
 .cc-iters-track { display: flex; align-items: center; gap: 8px; overflow-x: auto; padding: 2px; scrollbar-width: thin }
-.cc-iter-tile { position: relative; flex: none; width: 92px; height: 62px; padding: 0; border-radius: var(--radius-sm); border: 1.5px solid var(--border); background: var(--elev); overflow: hidden; cursor: pointer }
+.cc-iter-tile { position: relative; flex: none; width: 108px; height: 62px; padding: 0; border-radius: var(--radius-sm); border: 1.5px solid var(--border); background: var(--elev); overflow: hidden; cursor: pointer }
 .cc-iter-tile:hover { border-color: var(--border-hi) }
 .cc-iter-tile.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
 .cc-iter-tile img { display: block; width: 100%; height: 100%; object-fit: cover }

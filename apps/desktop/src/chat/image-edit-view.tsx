@@ -1299,11 +1299,24 @@ export function ImageHighlightOverlay({
     return modelConstraint.frame;
   }, [modelConstraint, draftPreviewRect, history]);
 
+  const minorIdleAlignment = Boolean(
+    activeFrame
+      && (activeFrame.kind === "padded" || activeFrame.kind === "scaled")
+      && modelConstraint?.model.maxImages !== 1
+      && Math.abs(activeFrame.width - 1) < 0.05
+      && Math.abs(activeFrame.height - 1) < 0.05,
+  );
+
   const showModelFrame = Boolean(
     !inFlight
       && imgRect
       && activeFrame
-      && (activeFrame.kind !== "native" || anyMarks || draftPreviewRect !== null),
+      && (
+        anyMarks
+        || draftPreviewRect !== null
+        || modelConstraint?.scope === "crop"
+        || (activeFrame.kind !== "native" && !minorIdleAlignment)
+      ),
   );
   const renderedFrameRect = useMemo(() => {
     if (!imgRect || !activeFrame) return null;
@@ -1539,6 +1552,21 @@ export function ImageHighlightOverlay({
         height: renderedFrameRect.height,
       }}
     >
+      {activeFrame.kind === "padded" && imgRect && (() => {
+        const innerLeft = Math.max(0, Math.min(renderedFrameRect.width, imgRect.left - renderedFrameRect.left));
+        const innerTop = Math.max(0, Math.min(renderedFrameRect.height, imgRect.top - renderedFrameRect.top));
+        const innerRight = Math.max(innerLeft, Math.min(renderedFrameRect.width, imgRect.left + imgRect.width - renderedFrameRect.left));
+        const innerBottom = Math.max(innerTop, Math.min(renderedFrameRect.height, imgRect.top + imgRect.height - renderedFrameRect.top));
+        const rightWidth = renderedFrameRect.width - innerRight;
+        const bottomHeight = renderedFrameRect.height - innerBottom;
+        const middleHeight = innerBottom - innerTop;
+        return <>
+          {innerTop >= 2 && <span className="cc-iedit-mframe-pad" style={{ left: 0, top: 0, width: renderedFrameRect.width, height: innerTop }} />}
+          {bottomHeight >= 2 && <span className="cc-iedit-mframe-pad" style={{ left: 0, top: innerBottom, width: renderedFrameRect.width, height: bottomHeight }} />}
+          {innerLeft >= 2 && middleHeight > 0 && <span className="cc-iedit-mframe-pad" style={{ left: 0, top: innerTop, width: innerLeft, height: middleHeight }} />}
+          {rightWidth >= 2 && middleHeight > 0 && <span className="cc-iedit-mframe-pad" style={{ left: innerRight, top: innerTop, width: rightWidth, height: middleHeight }} />}
+        </>;
+      })()}
       <span className="cc-iedit-mframe-tag">{activeFrame.badge}</span>
     </div>}
 
@@ -3040,8 +3068,7 @@ export function IterationsStrip({
       <span className="cc-iters-prompt" title={summary || active.name}>
         <b>{active.badge}</b>
         {activeParentBadge && <span className="cc-iter-parent inline">{`from ${activeParentBadge}`}</span>}
-        {active.lockedPixels ? " · Locked pixels" : ""}
-        {summary ? ` · ${summary}` : ` · ${active.name}`}
+        {summary ? ` · ${summary}` : (active.step > 0 ? ` · ${active.name}` : "")}
       </span>
       <span className="cc-iters-right">
         {modelLabel && <small className="cc-iters-model">{modelLabel}</small>}

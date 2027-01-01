@@ -31,8 +31,9 @@ import { ChartView } from "./chart-view.tsx";
 import { AudioPlayer, PendingVideo, VideoPlayer } from "./player.tsx";
 import { panelKind, openPanel } from "./panel.ts";
 import { isInteractivePage, pageTitle, playableAs } from "./panel-state.ts";
-import { copyPic, copyUrl, fileKind, fileSize, GONE, GONE_PIC, loadPicThumb, openFile, openViewer, picMime, pictures, pictureThumbs, savePic, savePicturesZip, saveSentFile, saveUrl, type PicRef, type ProductCard, type SentFile, type SentImage, type ViewerPic } from "./media.ts";
+import { copyPic, copyUrl, fileKind, fileSize, GONE, GONE_PIC, isPicGone, loadPicThumb, openFile, openViewer, picMime, pictures, pictureThumbs, savePic, savePicturesZip, saveSentFile, saveUrl, type PicRef, type ProductCard, type SentFile, type SentImage, type ViewerPic } from "./media.ts";
 import { canRetryIteration, findIterationByKey, formatImageUsage, parseDisplayedImageEdit, parseGeneratedMeta, userPictureKey, type DisplayedEditItem } from "./image-edits-state.ts";
+import { useIterationPrefs, visibleGroupIterations } from "./image-lineage.ts";
 import { cleanMediaDirectiveHtml } from "./model-state.ts";
 import { CompareSplitIcon, isTransientGuidePicture, latestAlbumViewerPics, openAlbumPicture, openChatPicture, openChatPictureForRetry, openChatPictureInSidePanel, openPictureInSidePanel, openPictureWithIterations, sentImagesToViewerPics, useIterationAnalysis, useIterationGroups } from "./image-edit-view.tsx";
 import { turnState } from "./turn-state.ts";
@@ -704,8 +705,28 @@ function ReplyPicture({ image, images, index }: { image: SentImage; images: read
   useEffect(() => {
     if (!file) return;
     let active = true;
-    void loadPicThumb(file.id, file.mime).then(url => { if (active) { if (url) setSrc(url); else setGone(true); } });
-    return () => { active = false; };
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    setGone(false);
+
+    const attempt = (retriesLeft: number) => {
+      void loadPicThumb(file.id, file.mime).then(url => {
+        if (!active) return;
+        if (url) {
+          setSrc(url);
+          setGone(false);
+        } else if (isPicGone(file.id) || retriesLeft <= 0) {
+          setGone(true);
+        } else {
+          retryTimer = setTimeout(() => attempt(retriesLeft - 1), 1200);
+        }
+      });
+    };
+
+    attempt(2);
+    return () => {
+      active = false;
+      if (retryTimer !== null) clearTimeout(retryTimer);
+    };
   }, [file?.id, file?.mime]);
 
   const compareFile = compareIteration?.viewerPic.file ?? null;
@@ -815,19 +836,34 @@ function ReplyAlbumTile({
   extraCount: number;
   onDownloadZip(): void;
 }) {
-  const file = image.file;
-  const held = useHeldFile(file ?? null);
+  const baseFile = image.file;
+  const held = useHeldFile(baseFile ?? null);
   const groups = useIterationGroups();
-  const hit = file && !held ? findIterationByKey(groups, `file:${file.id}`) : null;
-  const activeIteration = hit ? hit.group.iterations[hit.index] : null;
+  const hit = baseFile && !held ? findIterationByKey(groups, `file:${baseFile.id}`) : null;
+  const { hidden } = useIterationPrefs(hit?.group ?? null);
+  const resolvedEntry = useMemo(() => {
+    if (!hit || hit.group.iterations.length === 0) return null;
+    if (hit.group.iterations.length <= 1) {
+      return { item: hit.group.iterations[hit.index], index: hit.index };
+    }
+    const visible = visibleGroupIterations(hit.group, hidden).visible;
+    return visible.at(-1) ?? {
+      item: hit.group.iterations[hit.group.iterations.length - 1],
+      index: hit.group.iterations.length - 1,
+    };
+  }, [hit, hidden]);
+  const activeIteration = resolvedEntry?.item ?? null;
+  const activeIndex = resolvedEntry?.index ?? 0;
+  const file = (!held && activeIteration?.viewerPic.file) ? activeIteration.viewerPic.file : baseFile;
+  const directUrl: string | null = file ? null : (activeIteration?.viewerPic.url ?? image.url ?? null);
   const compareIteration = hit && activeIteration && activeIteration.step > 0
     ? ((activeIteration.parentKey
       ? hit.group.iterations.find(it => it.key === activeIteration.parentKey)
-      : null) ?? (hit.index > 0 ? hit.group.iterations[hit.index - 1] : null))
+      : null) ?? (activeIndex > 0 ? hit.group.iterations[activeIndex - 1] : null))
     : null;
   const totalVersions = hit && hit.group.iterations.length > 1 ? hit.group.iterations.length : 0;
 
-  const [src, setSrc] = useState<string | null>(file ? null : image.url);
+  const [src, setSrc] = useState<string | null>(directUrl);
   const [compareSrc, setCompareSrc] = useState<string | null>(null);
   const [wantsCompare, setWantsCompare] = useState(false);
   const [holdingCompare, setHoldingCompare] = useState(false);
@@ -835,16 +871,35 @@ function ReplyAlbumTile({
   const [waiting, setWaiting] = useState(true);
 
   useEffect(() => {
-    if (!file) return;
+    if (!file) {
+      setSrc(directUrl);
+      setGone(false);
+      return;
+    }
     let active = true;
-    void loadPicThumb(file.id, file.mime).then(url => {
-      if (active) {
-        if (url) setSrc(url);
-        else setGone(true);
-      }
-    });
-    return () => { active = false; };
-  }, [file?.id, file?.mime]);
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    setGone(false);
+
+    const attempt = (retriesLeft: number) => {
+      void loadPicThumb(file.id, file.mime).then(url => {
+        if (!active) return;
+        if (url) {
+          setSrc(url);
+          setGone(false);
+        } else if (isPicGone(file.id) || retriesLeft <= 0) {
+          setGone(true);
+        } else {
+          retryTimer = setTimeout(() => attempt(retriesLeft - 1), 1200);
+        }
+      });
+    };
+
+    attempt(2);
+    return () => {
+      active = false;
+      if (retryTimer !== null) clearTimeout(retryTimer);
+    };
+  }, [file?.id, file?.mime, directUrl]);
 
   const compareFile = compareIteration?.viewerPic.file ?? null;
   const compareDirectUrl = compareFile ? null : (compareIteration?.viewerPic.url ?? null);
@@ -1097,8 +1152,24 @@ function Picture({ image, versionCount, open, openSide, edit }: { image: PicRef;
       return;
     }
     let active = true;
-    void loadPicThumb(id, mime).then(url => { if (active) setLoaded(url); });
-    return () => { active = false; };
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const attempt = (retriesLeft: number) => {
+      void loadPicThumb(id, mime).then(url => {
+        if (!active) return;
+        if (url !== null || isPicGone(id) || retriesLeft <= 0) {
+          setLoaded(url);
+        } else {
+          retryTimer = setTimeout(() => attempt(retriesLeft - 1), 1200);
+        }
+      });
+    };
+
+    attempt(2);
+    return () => {
+      active = false;
+      if (retryTimer !== null) clearTimeout(retryTimer);
+    };
   }, [id, mime, "url" in image ? image.url : ""]);
   if (typeof loaded === "string") {
     return <span

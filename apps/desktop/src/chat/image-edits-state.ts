@@ -609,6 +609,38 @@ export function formatImageUsage(
   };
 }
 
+const QUICK_ACTION_PROMPT_LABELS: readonly (readonly [string, string])[] = [
+  [
+    "remove the marked object completely and reconstruct the background to match surrounding textures, perspective, and lighting",
+    "Remove marked object",
+  ],
+  [
+    "sharpen and restore crisp natural details, clean edges, and realistic surface texture inside this area",
+    "Fix detail",
+  ],
+  [
+    "isolate the main foreground subject and replace the background with a clean solid neutral studio backdrop while keeping exact subject edges, hair, and lighting",
+    "Remove background",
+  ],
+  [
+    "increase clarity, fine surface texture, natural lighting balance, and crisp high-resolution detail while keeping the exact composition, colors, and subjects unchanged",
+    "Enhance detail",
+  ],
+  [
+    "extend the scene naturally to fill the expanded canvas.",
+    "Expand canvas",
+  ],
+];
+
+function compactInstructionPhrase(raw: string): string {
+  const trimmed = raw.trim();
+  const lower = trimmed.toLowerCase();
+  for (const [needle, label] of QUICK_ACTION_PROMPT_LABELS) {
+    if (lower === needle) return label;
+  }
+  return trimmed;
+}
+
 /// Extracts a concise human-readable description from a Set-of-Mark or whole-image `image_gen` prompt.
 export function summarizeEditPrompt(prompt: string): string {
   const lines = prompt
@@ -624,7 +656,7 @@ export function summarizeEditPrompt(prompt: string): string {
     }
     const wholeMatch = /^(?:Edit image 1|Extend image 1 outward into the expanded margins(?:\s*\([^)]*\))?):\s*(.+)$/i.exec(line);
     if (wholeMatch) {
-      extracted.push(wholeMatch[1].trim());
+      extracted.push(compactInstructionPhrase(wholeMatch[1]));
       continue;
     }
     const insideMatch = /^-\s*Inside the\s+([a-z]+)\s+(?:box|lasso|highlight)\s+in image 2(?:\s*\[[^\]]*\])?:\s*(.+)$/i.exec(line);
@@ -632,19 +664,20 @@ export function summarizeEditPrompt(prompt: string): string {
       const colorWord = insideMatch[1];
       const color = REGION_COLORS.find(c => c.promptWord.toLowerCase() === colorWord.toLowerCase());
       const prefix = color ? `${color.label}: ` : "";
-      extracted.push(`${prefix}${insideMatch[2].trim()}`);
+      extracted.push(`${prefix}${compactInstructionPhrase(insideMatch[2])}`);
       continue;
     }
     const userBoxMatch = /^-\s*([A-Za-z]+)\s+(?:box|lasso|highlight):\s*(.+)$/i.exec(line);
     if (userBoxMatch) {
-      extracted.push(`${userBoxMatch[1]}: ${userBoxMatch[2].trim()}`);
+      extracted.push(`${userBoxMatch[1]}: ${compactInstructionPhrase(userBoxMatch[2])}`);
       continue;
     }
-    extracted.push(line);
+    extracted.push(compactInstructionPhrase(line));
   }
 
   if (extracted.length === 0) {
-    return lines[0].replace(/^Use image 1[^.;]*[.;]\s*/i, "").trim() || lines[0];
+    const fallback = lines[0].replace(/^Use image 1[^.;]*[.;]\s*/i, "").trim() || lines[0];
+    return compactInstructionPhrase(fallback);
   }
   if (extracted.length === 1) {
     return extracted[0].replace(/^[A-Za-z]+:\s*/, "") || extracted[0];

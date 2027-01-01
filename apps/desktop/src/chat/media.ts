@@ -153,6 +153,10 @@ export function loadPic(id: string, mime: string): Promise<string | null> {
   return Promise.resolve(got);
 }
 
+export function isPicGone(id: string): boolean {
+  return pictureThumbs.get(id) === null || pictures.get(id) === null;
+}
+
 export function loadPicThumb(id: string, mime: string): Promise<string | null> {
   let got = pictureThumbs.get(id);
 
@@ -163,6 +167,11 @@ export function loadPicThumb(id: string, mime: string): Promise<string | null> {
   }
 
   if (got === undefined) {
+    if (pictures.get(id) === null) {
+      pictureThumbs.set(id, null);
+      return Promise.resolve(null);
+    }
+
     const fallbackToFull = () => loadPic(id, mime).then(full => {
       if (typeof full === "string" && full.length > 0) {
         storeBoundedPicture(pictureThumbs, MAX_PICTURE_THUMBS, id, full);
@@ -181,10 +190,15 @@ export function loadPicThumb(id: string, mime: string): Promise<string | null> {
       }
       return fallbackToFull();
     }, e => {
-      if (isUnsupportedThumbCommand(e)) return fallbackToFull();
-      if (String(e) === GONE) pictureThumbs.set(id, null);
-      else pictureThumbs.delete(id);
-      return null;
+      if (String(e) === GONE) {
+        pictureThumbs.set(id, null);
+        return null;
+      }
+      if (isUnsupportedThumbCommand(e) || pictures.get(id) !== undefined) {
+        return fallbackToFull();
+      }
+      pictureThumbs.delete(id);
+      return fallbackToFull();
     });
     pictureThumbs.set(id, got);
   }

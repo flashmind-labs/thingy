@@ -880,10 +880,11 @@ impl Thingy {
     }
 
     /// Downloads a sent file to `dest`, part by part. It lands under a
-    /// `.part` name first, so a cut-off download is never opened.
+    /// unique `.part` name first, so concurrent downloads never collide and a
+    /// cut-off download is never opened.
     pub async fn download(&self, id: &str, dest: &Path) -> Result<()> {
         let mut partial = dest.as_os_str().to_owned();
-        partial.push(".part");
+        partial.push(format!(".{}.part", Uuid::new_v4()));
         let partial = PathBuf::from(partial);
         let mut result = self.download_to(id, &partial).await;
 

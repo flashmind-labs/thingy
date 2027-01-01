@@ -16,12 +16,38 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
 };
 use thingy_proto::ApiError;
+use tokio::sync::Mutex as AsyncMutex;
 use uuid::Uuid;
 
 /// What the bar shows for a file or picture the server no longer has.
 pub const GONE: &str = "No longer available";
+
+type DownloadGates = Mutex<HashMap<PathBuf, Arc<AsyncMutex<()>>>>;
+
+static IN_FLIGHT_DOWNLOADS: OnceLock<DownloadGates> = OnceLock::new();
+
+fn download_gate(path: &Path) -> Arc<AsyncMutex<()>> {
+    let gates = IN_FLIGHT_DOWNLOADS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut map = gates.lock().unwrap_or_else(PoisonError::into_inner);
+    map.entry(path.to_path_buf())
+        .or_insert_with(|| Arc::new(AsyncMutex::new(())))
+        .clone()
+}
+
+fn release_download_gate(path: &Path, gate: &Arc<AsyncMutex<()>>) {
+    let Some(gates) = IN_FLIGHT_DOWNLOADS.get() else {
+        return;
+    };
+    let mut map = gates.lock().unwrap_or_else(PoisonError::into_inner);
+
+    // One reference in `map` and one in the caller means no other task is waiting.
+    if Arc::strong_count(gate) <= 2 {
+        map.remove(path);
+    }
+}
 
 /// Whether `id` names a file and nothing else, so it is safe in a path.
 fn file_id(id: &str) -> bool {
@@ -29,15 +55,28 @@ fn file_id(id: &str) -> bool {
 }
 
 /// Downloads file `id` to `path` unless an earlier download left it there.
+/// Concurrent callers for the same `path` share one download.
 async fn cached(thingy: &Thingy, id: &str, path: &Path) -> Result<()> {
     if path.exists() {
         return Ok(());
     }
 
-    match thingy.download(id, path).await {
-        Err(DesktopError::Api(ApiError::NotFound {})) => Err(DesktopError::BadRequest(GONE.into())),
-        other => other,
-    }
+    let gate = download_gate(path);
+    let result = {
+        let _guard = gate.lock().await;
+        if path.exists() {
+            Ok(())
+        } else {
+            match thingy.download(id, path).await {
+                Err(DesktopError::Api(ApiError::NotFound {})) => {
+                    Err(DesktopError::BadRequest(GONE.into()))
+                }
+                other => other,
+            }
+        }
+    };
+    release_download_gate(path, &gate);
+    result
 }
 
 /// File `id` in the app's cache folder `cache`, downloaded the first time it
