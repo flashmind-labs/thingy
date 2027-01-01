@@ -8,6 +8,7 @@ fn message(id: i64, body: MessageBody) -> ChatMessage {
         timestamp: id * 1000,
         body,
         copied: false,
+        posted: false,
         mentions: Vec::new(),
     }
 }

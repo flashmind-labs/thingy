@@ -1650,6 +1650,10 @@ requests! {
         chat_id: Option<String>,
         #[serde(default)]
         bot_id: Option<String>,
+        /// Posts each call to a chat, with no model. `SameChat` without a `chat_id` makes an
+        /// empty chat for it.
+        #[serde(default)]
+        post: Option<WebhookPost>,
     } => Call<CreatedWebhook>
     /// Updates an inbound webhook owned by the caller.
     488 UpdateWebhook {
@@ -1674,6 +1678,15 @@ requests! {
         clear_bot: bool,
         #[serde(default)]
         enabled: Option<bool>,
+        /// Changes which chat calls are posted to; `None` keeps it. `SameChat` without a
+        /// `chat_id` makes a new empty chat.
+        #[serde(default)]
+        post: Option<WebhookPost>,
+        #[serde(default)]
+        chat_id: Option<String>,
+        /// Goes back to Thingy reading each call.
+        #[serde(default)]
+        clear_post: bool,
     } => Call<WebhookInfo>
     /// Deletes an inbound webhook owned by the caller.
     489 DeleteWebhook { id: String } => Call<()>

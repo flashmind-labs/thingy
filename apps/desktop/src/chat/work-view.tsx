@@ -77,7 +77,8 @@ export function TranscriptView({ store, body }: { store: StoreApi<TranscriptStat
   const waiting = dock ? turns.findLast(view => view.approval && !showsAll(view.approval.action)) ?? null : null;
   // A prompt cannot be edited while the chat answers or waits on a card.
   const locked = turns.some(view => view.work?.running || view.approval);
-  const lastCopied = turns.findLastIndex(view => view.copied);
+  // A webhook's post is no part of a shared chat.
+  const lastCopied = turns.findLastIndex(view => view.copied && !view.posted);
   return <Session value={session}>{turns.map((view, index) => <Fragment key={view.turn.key}><TurnRow view={view} turnIndex={index} locked={locked} docked={view === waiting} shared={shared} />{index === lastCopied && <div className="dshared-end" role="separator" aria-label={SHARED_END}>{SHARED_END}</div>}</Fragment>)}{dock && <DockedApproval value={waiting?.approval ?? null} host={dock} />}{background && <div className="dworkq dgrid8"><BackgroundView value={background} /></div>}<SyncChatTail session={session} hasTurns={turns.length > 0} locked={locked} /></Session>;
 }
 
@@ -107,7 +108,7 @@ function linkMenu(event: React.MouseEvent) {
 }
 
 const TurnRow = memo(function TurnRow({ view, turnIndex, locked, docked, shared }: { view: TurnView; turnIndex: number; locked: boolean; docked: boolean; shared: boolean }) {
-  const { turn, copied } = view;
+  const { turn, copied, posted } = view;
   const origin: TextOrigin = copied ? "shared" : shared ? "beside_shared" : "own", replyOrigin = origin === "own" && view.readShared ? "beside_shared" : origin;
   // What comes after the turn was seen running arrives; a turn read back is there at once.
   const live = useRef(false);
@@ -115,14 +116,14 @@ const TurnRow = memo(function TurnRow({ view, turnIndex, locked, docked, shared 
   const actions = view.actions && <Arriving live={live.current} className="dreplyacts"><ReplyActionsView value={view.actions} /></Arriving>;
   const promptText = turnState(turn).question ?? "";
 
-  return <div className={`turn dcoderlog${copied ? " copied" : ""}`} data-at={view.at ?? undefined} onContextMenu={linkMenu} ref={element => placeTurnElement(turn, element)}>
+  return <div className={`turn dcoderlog${copied ? " copied" : ""}${posted ? " posted" : ""}`} data-at={view.at ?? undefined} onContextMenu={linkMenu} ref={element => placeTurnElement(turn, element)}>
     {view.system !== null && <div className="dsystem" role="separator">{view.system}</div>}
     {view.prompt !== null && <Prompt sources={view.sources} turn={turn} html={view.prompt} mentions={view.mentions} origin={origin} fresh={view.fresh} locked={locked} onShown={() => setView(turn, { fresh: false })} />}
     {view.steered && <div className="dmuted dsteered">Sent during the reply</div>}
     {view.pictures && <PromptPictures images={view.pictures} turnIndex={turnIndex} promptText={promptText} />}
     {view.files && <div className="dachips"><Files files={view.files} /></div>}
     {view.at !== null && <MessageTime at={view.at} />}
-    {view.work && <WorkFlow sources={view.sources} value={view.work} origin={replyOrigin} />}
+    {view.work && <WorkFlow sources={view.sources} value={view.work} origin={replyOrigin} posted={posted} />}
     {view.videos.map(video => view.approval?.queryId === video.call ? null : <PendingVideo key={video.call} card={video} />)}
     {view.sent && <HoldPictures value={holdsPictures(replyOrigin)}><SentBox sent={view.sent} live={live.current} /></HoldPictures>}
     {view.sources.length > 0 && <Arriving live={live.current} className="dsources" label="Sources"><Sources items={view.sources} open={url => void invoke("open_url", { url }).catch(() => {})} /></Arriving>}
@@ -339,7 +340,7 @@ function Prompt({ sources, turn, html, mentions, origin, fresh, locked, onShown 
 /// it. The heading heads the first box, the live line ends the last, or
 /// follows the text or question that came after it. While the turn writes
 /// its last text, a caret breathes at that text's end.
-function WorkFlow({ value, origin, sources }: { sources: readonly Source[]; value: WorkView; origin: TextOrigin }) {
+function WorkFlow({ value, origin, sources, posted }: { sources: readonly Source[]; value: WorkView; origin: TextOrigin; posted: boolean }) {
   const endsInText = value.blocks.at(-1)?.kind === "text";
   const trailing = value.live !== null && value.blocks.at(-1)?.kind !== "work";
   const writing = value.running && value.live === null && endsInText;
@@ -347,9 +348,9 @@ function WorkFlow({ value, origin, sources }: { sources: readonly Source[]; valu
   const last = value.blocks.length - 1;
   const draw = (block: WorkBlock, index: number) => {
     switch (block.kind) {
-      case "text": return <Reply sources={sources} key={block.key} html={block.html} origin={origin} face={block.face && origin !== "shared"} writing={writing && index === last} last={index === last} running={value.running && index === last} />;
+      case "text": return <Reply sources={sources} key={block.key} html={block.html} origin={origin} face={block.face && origin !== "shared" && !posted} whole={posted} writing={writing && index === last} last={index === last} running={value.running && index === last} />;
       case "choice": return <AnsweredChoiceCard key={block.key} choice={block.choice} />;
-      case "work": return <WorkBox key={block.key} box={block.key} work={value} rows={block.rows} heading={index === 0 ? value.heading : null} fold={block.fold} live={index === lastWork ? value.live : null} />;
+      case "work": return <WorkBox key={block.key} box={block.key} work={value} rows={block.rows} heading={index === 0 && !posted ? value.heading : null} fold={block.fold} live={index === lastWork ? value.live : null} />;
     }
   };
   return <>{value.blocks.map(draw)}
@@ -363,7 +364,7 @@ const NO_ROWS: readonly WorkRow[] = [];
 /// in a block, not a `display: contents` box: WebKit finds no paragraph end
 /// through one, so a triple click ran on into the next blocks. While it is
 /// written it types out, and goes on to its end unless something follows it.
-const Reply = memo(function Reply({ html: written, sources, origin, face, writing, last, running }: { sources: readonly Source[]; html: string; origin: TextOrigin; face: boolean; writing: boolean; last: boolean; running: boolean }) {
+const Reply = memo(function Reply({ html: written, sources, origin, face, whole, writing, last, running }: { sources: readonly Source[]; html: string; origin: TextOrigin; face: boolean; whole: boolean; writing: boolean; last: boolean; running: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const held = holdsPictures(origin);
   const html = useMemo(() => {
@@ -381,8 +382,10 @@ const Reply = memo(function Reply({ html: written, sources, origin, face, writin
     return () => { if (element) { stopTyping(element); dropOpenUi(element); dropCodeBlocks(element); } };
   }, []);
 
-  const parts = useReplySections(box, running);
-  const items = useReplyItems(box);
+  // A webhook's post reads whole, never folded to one item or section at a time.
+  const unfolded = useRef<HTMLDivElement>(null);
+  const parts = useReplySections(whole ? unfolded : box, running);
+  const items = useReplyItems(whole ? unfolded : box);
 
   return <div className={`dcoderen agent md${writing ? " writing" : ""}${running ? " running" : ""}${parts ? " sectioned" : ""}`}>
     {face && <ReplyFace />}

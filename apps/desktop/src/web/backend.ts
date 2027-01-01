@@ -583,11 +583,19 @@ async function openHistory(id: string): Promise<unknown[]> {
   return shapeHistory(Array.isArray(entries) ? entries : [], until, read);
 }
 
+/// Whether `entries[index]` is a webhook's post, which `GetSession` does not mark: a reply that no
+/// model made, right after a routine's line.
+function isPosted(entries: readonly unknown[], index: number): boolean {
+  const entry = entries[index], before = entries[index - 1];
+  return Array.isArray(entry) && entry[0] === 1 && Array.isArray(before) && before[0] === 2
+    && Array.isArray(entry[3]) && entry[3].length === 0 && !entry[5] && !entry[6];
+}
+
 function shapeHistory(entries: unknown[], copiedUntil: number | null, readShared: (at: number | null) => boolean): unknown[] {
   const copied = (at: unknown) => copiedUntil !== null && typeof at === "number" && at <= copiedUntil;
   const turns: unknown[] = [];
 
-  for (const raw of entries) {
+  for (const [index, raw] of entries.entries()) {
     if (Array.isArray(raw)) {
       const tag = raw[0];
       if (tag === 0) {
@@ -612,6 +620,7 @@ function shapeHistory(entries: unknown[], copiedUntil: number | null, readShared
         const tools = Array.isArray(raw[3]) ? raw[3] : [];
         const reasoning = typeof raw[5] === "string" ? raw[5] : "";
         const model = typeof raw[6] === "string" ? raw[6] : "";
+        const outside = copied(raw[2]) || isPosted(entries, index);
         const steps: unknown[] = [];
 
         if (reasoning) {
@@ -643,7 +652,7 @@ function shapeHistory(entries: unknown[], copiedUntil: number | null, readShared
         }
 
         if (content) {
-          steps.push({ kind: "text", html: renderMarkdownHtml(content, copied(raw[2]) ? "other" : "thingy") });
+          steps.push({ kind: "text", html: renderMarkdownHtml(content, outside ? "other" : "thingy") });
         }
 
         turns.push({
@@ -654,7 +663,8 @@ function shapeHistory(entries: unknown[], copiedUntil: number | null, readShared
           model,
           cut_short: false,
           stopped: null,
-          copied: copied(raw[2]),
+          copied: outside,
+          posted: isPosted(entries, index),
           read_shared: readShared(at),
         });
       } else if (tag === 2) {
@@ -1624,8 +1634,11 @@ export async function webInvoke<T = unknown>(
     case "query_dashboard_tool":
       return (await client.call("QueryDashboardTool", args)) as T;
 
-    case "list_webhooks":
-      return (await client.call("ListWebhooks", {})) as T;
+    case "list_webhooks": {
+      const state = await client.call<{ webhooks: { post?: unknown }[] }>("ListWebhooks", {});
+      // A server from before posting to a chat says nothing of it.
+      return { ...state, webhooks: state.webhooks.map(webhook => ({ ...webhook, post: webhook.post ?? null })) } as T;
+    }
     case "create_webhook":
       return (await client.call("CreateWebhook", {
         name: strArg(args, "name"),
@@ -1633,8 +1646,9 @@ export async function webInvoke<T = unknown>(
         secret: optStrArg(args, "secret"),
         generate_secret: boolArg(args, "generateSecret"),
         prompt: optStrArg(args, "prompt"),
-        chat_id: null,
+        chat_id: optStrArg(args, "chatId"),
         bot_id: optStrArg(args, "botId"),
+        post: optStrArg(args, "post"),
       })) as T;
     case "update_webhook":
       return (await client.call("UpdateWebhook", {
@@ -1649,6 +1663,9 @@ export async function webInvoke<T = unknown>(
         bot_id: optStrArg(args, "botId"),
         clear_bot: boolArg(args, "clearBot"),
         enabled: typeof args.enabled === "boolean" ? args.enabled : null,
+        post: optStrArg(args, "post"),
+        chat_id: optStrArg(args, "chatId"),
+        clear_post: args.clearPost === true,
       })) as T;
     case "delete_webhook":
       return (await client.call("DeleteWebhook", { id: strArg(args, "id") })) as T;

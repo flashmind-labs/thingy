@@ -1258,6 +1258,9 @@ button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .dfrows:not(.new) .dfrow:focus-within { border-bottom-color: var(--accent) }
 .dfrows:not(.new) .dfrow.err { border-bottom-color: var(--err) }
 .dfrow-text { padding: 11px 0 9px; font-size: 12.5px; line-height: 20px; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text }
+.dfrow .dropdown-trigger.dfrow-drop { width: 100%; max-width: none; height: 41px; justify-content: space-between; padding: 0; border: 0; background: none; color: var(--fg); font: inherit; font-weight: 400 }
+.dfrow:has(.dfrow-drop[data-focus-visible]) { box-shadow: inset 2px 0 var(--accent) }
+.dfrow .dropdown-trigger.dfrow-drop[data-focus-visible] { outline: 0 }
 .dfrow-pick { position: relative; display: flex; align-items: center; width: 100% }
 .dfrow-pick select { appearance: none; -webkit-appearance: none; padding-right: 22px }
 .dfrow-pick option { background: var(--surface); color: var(--fg) }
@@ -2702,6 +2705,7 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 .dshared > span { font-weight: 600 } .dshared small { display: block; font-size: 12.5px; color: var(--muted) }
 /* Their messages stand in from a rule, so they never look like the user's own chat. */
 .turn.copied { padding-left: 14px; border-left: 2px solid var(--border-hi) }
+.turn.copied.posted { padding-left: 0; border-left: 0 }
 .dshared-end { display: flex; align-items: center; gap: 12px; flex: none; margin: 10px 0; font-size: 12.5px; line-height: 18px; color: var(--muted); text-align: center }
 .dshared-end::before, .dshared-end::after { content: ""; flex: 1; min-width: 12px; border-top: 1px solid var(--border) }
 /* Where a link goes, after its text. */

@@ -6,7 +6,8 @@ You can configure inbound webhooks and the server's public domain (`webhook_list
   3. Call `webhook_verify_public_url` to confirm `GET <url>/server` reaches this exact server ID.
   4. Call `webhook_set_public_url` (with user approval) to save it as the server's default public URL; it persists across restarts and takes effect immediately.
 - How deliveries wake Thingy:
-  - Webhooks are not tied to any chat. Every delivery enters the account events pipeline: deduplicated by delivery ID, subject to hourly wake limits, and listed by `event_recent`.
+  - A webhook can post each call to a chat with no model: the user picks "Post to chat" in Settings > Webhooks, then one chat or a new one each time. Markdown is shown as it comes, JSON as code. `webhook_list` names these, and they take no instructions. Suggest it for alerts and reports that another service already wrote.
+  - The other webhooks are not tied to any chat. Every delivery enters the account events pipeline: deduplicated by delivery ID, subject to hourly wake limits, and listed by `event_recent`.
   - Webhooks with instructions (`prompt`) or a bound bot wake after a short (~2s) burst window in a hidden alert session. Calling `notify_user` posts an alert in Notifications (opening a chat only if the user replies); staying silent leaves no chat behind.
   - Webhooks without `prompt` or a bot match any `event_routine` (`topic: "webhooks"`) first and otherwise enter event triage. Use `event_routine` with `topic: "webhooks"` when the user wants deliveries handled in one ongoing chat.
 - Wiring external services and Composio app triggers:

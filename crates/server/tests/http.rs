@@ -424,6 +424,7 @@ async fn a_webhook_logs_its_calls_for_seven_days() {
             generate_secret: false,
             prompt: None,
             chat_id: None,
+            post: None,
             bot_id: None,
         })
         .await
@@ -457,6 +458,9 @@ async fn a_webhook_logs_its_calls_for_seven_days() {
         clear_secret: false,
         prompt: None,
         clear_prompt: false,
+        post: None,
+        chat_id: None,
+        clear_post: false,
         bot_id: None,
         clear_bot: false,
         enabled: Some(false),

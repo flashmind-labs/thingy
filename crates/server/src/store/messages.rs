@@ -225,6 +225,8 @@ pub struct StoredMessage {
     /// It came with a chat that another person shared: neither the user nor
     /// Thingy wrote it, whatever its body says.
     pub copied: bool,
+    /// A webhook posted it; whether its call was signed.
+    pub post_signed: Option<bool>,
     pub body: StoredBody,
     /// The pictures sent with it, in order.
     pub images: Vec<ImageRef>,
@@ -358,7 +360,9 @@ impl StoredMessage {
             id: self.id,
             turn_id: self.turn_id,
             timestamp: self.timestamp(),
-            copied: self.copied,
+            // A signed caller is trusted to be drawn as a reply.
+            copied: self.copied && self.post_signed != Some(true),
+            posted: self.post_signed.is_some(),
             mentions: self.mentions.clone(),
             body,
         }
@@ -369,7 +373,7 @@ impl StoredMessage {
 const COLUMNS: &str = "m.id, m.chat_id, m.turn_id, m.sent_at, m.author_id, m.author_name,
     m.role::text, m.content, t.model, t.auto_thinking::text, t.reasoning, t.memory_score,
     c.call_id, c.name, c.output, c.success, a.query_id, a.app, a.action,
-    c.description, t.thoughts, a.arguments, c.arguments, m.copied, t.read_shared, m.mentions";
+    c.description, t.thoughts, a.arguments, c.arguments, m.copied, t.read_shared, m.mentions, m.post_signed";
 
 const JOINS: &str = "messages m
     LEFT JOIN turns t ON t.message_id = m.id
@@ -473,6 +477,7 @@ fn stored(row: &PgRow) -> Result<StoredMessage> {
         sent_at: row.try_get(3)?,
         author_id: row.try_get(4)?,
         copied: row.try_get(23)?,
+        post_signed: row.try_get(26)?,
         body,
         images: Vec::new(),
         mentions: read_mentions(row.try_get(25)?),
@@ -669,10 +674,16 @@ async fn insert_step(
 /// The newest turn of `chat`, the one an answered approval carries on.
 pub(super) async fn latest_turn(tx: &mut PgConnection, chat: Uuid) -> Result<Option<i64>> {
     Ok(
-        sqlx::query_scalar("SELECT max(id) FROM messages WHERE chat_id = $1 AND turn_id = id")
-            .bind(chat)
-            .fetch_one(&mut *tx)
-            .await?,
+        // A webhook can post between a card and its answer; that turn is not the run's.
+        sqlx::query_scalar(
+            "SELECT max(m.id) FROM messages m WHERE m.chat_id = $1 AND m.turn_id = m.id
+                 AND NOT EXISTS (SELECT 1 FROM messages p
+                     WHERE p.chat_id = $1 AND p.turn_id = m.id AND p.copied
+                         AND m.role = 'scheduled')",
+        )
+        .bind(chat)
+        .fetch_one(&mut *tx)
+        .await?,
     )
 }
 
@@ -909,7 +920,7 @@ impl Store {
                 AND (turn_id = id OR turn_id IS NULL) ORDER BY id DESC LIMIT $4
              )
              SELECT p.id, COALESCE(max(u.update_id), 0), count(*), array_agg(m.id),
-                 bool_or(m.copied), COALESCE(bool_or(t.read_shared), FALSE)
+                 bool_or(m.copied AND m.post_signed IS NOT TRUE), COALESCE(bool_or(t.read_shared), FALSE)
              FROM page p JOIN messages m ON m.chat_id = $1 AND
                  (m.turn_id = p.id OR (m.turn_id IS NULL AND m.id = p.id))
              LEFT JOIN turns t ON t.message_id = m.id

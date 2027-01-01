@@ -8,7 +8,7 @@ use crate::{
     app::App,
     apps::permissions::{self, ApprovalPayload, Approved},
     protocol::{
-        Approval, ApprovalField,
+        Approval, ApprovalField, WebhookPost,
         http::{SERVER_PATH, ServerInfo, decode as decode_msgpack},
     },
     store::{NewWebhook, UpdateWebhook, WebhookRow},
@@ -195,6 +195,13 @@ fn format_webhook(row: &WebhookRow, public_url: Option<&str>) -> String {
     )];
     if let Some(domain) = &row.custom_domain {
         lines.push(format!("  custom domain: {domain}"));
+    }
+    match row.post {
+        Some(WebhookPost::NewChat) => {
+            lines.push("  posts each call to a new chat, with no model".into())
+        }
+        Some(_) => lines.push("  posts each call to one chat, with no model".into()),
+        None => {}
     }
     if let Some(prompt) = &row.prompt {
         lines.push(format!("  instructions: {prompt}"));
@@ -423,6 +430,8 @@ impl Tool for CreateWebhookTool {
                     custom_domain: custom_domain.as_deref(),
                     prompt: prompt.as_deref(),
                     bot_id: None,
+                    post: None,
+                    chat_id: None,
                 },
             )
             .await
@@ -582,6 +591,14 @@ impl Tool for UpdateWebhookTool {
             Some(None) => Some(None),
             None => None,
         };
+        if existing.post.is_some() && matches!(prompt, Some(Some(_))) {
+            return Ok(ToolResult::failure(
+                id,
+                "Not updated: this webhook posts calls to a chat and takes no instructions. The \
+                 user can change that in Settings > Webhooks.",
+            ));
+        }
+
         if self.approved.take(self.name(), id, &ctx.args).is_none() {
             let mut fields = vec![approval_field(
                 "Webhook",
@@ -645,6 +662,7 @@ impl Tool for UpdateWebhookTool {
                     custom_domain: custom_domain.as_ref().map(|opt| opt.as_deref()),
                     prompt: prompt.as_ref().map(|opt| opt.as_deref()),
                     bot_id: None,
+                    post: None,
                     enabled: args.enabled,
                 },
             )

@@ -674,6 +674,9 @@ ffi_structs! {
         /// As `SyncedTurn::copied`.
         #[serde(default)]
         pub copied: bool,
+        /// A webhook posted it, with no run.
+        #[serde(default)]
+        pub posted: bool,
         /// `@` picks attached to this message, in order; empty on non-user messages or older servers.
         #[serde(default)]
         pub mentions: Vec<Mention>,

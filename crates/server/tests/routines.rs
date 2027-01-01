@@ -1164,6 +1164,7 @@ async fn a_webhook_reads_added_mcp_tools_without_waiting_for_a_busy_chat() {
             generate_secret: false,
             prompt: Some("Verify via Twilio".into()),
             chat_id: Some(chat.to_string()),
+            post: None,
             bot_id: None,
         })
         .await
@@ -1329,6 +1330,7 @@ async fn routine_chats_archive_when_idle_and_restore_on_new_events() {
             generate_secret: false,
             prompt: Some("news:deployed DEPLOY_DONE".into()),
             chat_id: Some(hook_chat.to_string()),
+            post: None,
             bot_id: None,
         })
         .await

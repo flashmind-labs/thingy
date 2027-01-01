@@ -9,6 +9,7 @@ export interface Webhook {
   prompt: string | null;
   chat_id: string | null;
   bot_id: string | null;
+  post: "new_chat" | "same_chat" | "unknown" | null;
   enabled: boolean;
   last_triggered_at: number | null;
   created_at: number;
@@ -68,6 +69,21 @@ export function outcomeText(outcome: CallOutcome): string {
 /// What a form does with the signing secret: `keep` leaves an added webhook's as it is.
 export type Signing = { kind: "generate" } | { kind: "own"; secret: string } | { kind: "none" } | { kind: "keep" };
 
+/// What a webhook does with a call: Thingy reads it, or it is posted to a chat with no model.
+/// `chat` of `same_chat` is null for a new empty one.
+export type Delivery = { kind: "agent" } | { kind: "new_chat" } | { kind: "same_chat"; chat: string | null };
+
+export function deliveryOf(webhook: Webhook): Delivery {
+  switch (webhook.post) {
+    case "same_chat": return { kind: "same_chat", chat: webhook.chat_id };
+    case "new_chat":
+    case "unknown": return { kind: "new_chat" };
+    case null: return { kind: "agent" };
+  }
+}
+
+const chatOf = (delivery: Delivery) => delivery.kind === "same_chat" ? delivery.chat : null;
+
 /// The add and edit forms as typed.
 export interface WebhookDraft {
   name: string;
@@ -75,6 +91,7 @@ export interface WebhookDraft {
   signing: Signing;
   prompt: string;
   bot_id: string | null;
+  delivery: Delivery;
 }
 
 export type WebhookField = "name" | "custom_domain" | "secret" | "prompt" | "public_url";
@@ -92,6 +109,8 @@ export interface CreateWebhookRequest {
   generateSecret: boolean;
   prompt: string | null;
   botId: string | null;
+  post: "new_chat" | "same_chat" | null;
+  chatId: string | null;
 }
 
 /// What `update_webhook` takes; null keeps that part, and a `clear` flag removes it.
@@ -107,6 +126,10 @@ export interface UpdateWebhookRequest {
   botId: string | null;
   clearBot: boolean;
   enabled: boolean | null;
+  /// Null keeps how calls are delivered.
+  post: "new_chat" | "same_chat" | null;
+  chatId: string | null;
+  clearPost: boolean;
 }
 
 export type Checked<T> =
@@ -156,7 +179,7 @@ function draftProblem(draft: WebhookDraft): WebhookError | null {
   if (domain !== null) return { field: "custom_domain", message: domain };
 
   if (draft.signing.kind === "own" && draft.signing.secret.trim() === "") return { field: "secret", message: "Paste the secret, or pick another option." };
-  if (draft.prompt.trim().length > MAX_PROMPT_LEN) return { field: "prompt", message: `Keep instructions under ${MAX_PROMPT_LEN} characters.` };
+  if (draft.delivery.kind === "agent" && draft.prompt.trim().length > MAX_PROMPT_LEN) return { field: "prompt", message: `Keep instructions under ${MAX_PROMPT_LEN} characters.` };
   return null;
 }
 
@@ -166,6 +189,8 @@ export function checkCreate(draft: WebhookDraft): Checked<CreateWebhookRequest> 
   const error = draftProblem(draft);
   if (error !== null) return { kind: "invalid", error };
 
+  // A webhook that posts takes no instructions or bot, whatever was typed before.
+  const agent = draft.delivery.kind === "agent";
   return {
     kind: "send",
     request: {
@@ -173,8 +198,10 @@ export function checkCreate(draft: WebhookDraft): Checked<CreateWebhookRequest> 
       customDomain: normalizeUrl(draft.custom_domain),
       secret: ownSecret(draft.signing),
       generateSecret: draft.signing.kind === "generate",
-      prompt: draft.prompt.trim() || null,
-      botId: draft.bot_id,
+      prompt: agent ? draft.prompt.trim() || null : null,
+      botId: agent ? draft.bot_id : null,
+      post: draft.delivery.kind === "agent" ? null : draft.delivery.kind,
+      chatId: chatOf(draft.delivery),
     },
   };
 }
@@ -182,7 +209,7 @@ export function checkCreate(draft: WebhookDraft): Checked<CreateWebhookRequest> 
 /// An update of webhook `id` that changes nothing yet.
 const noChange = (id: string): UpdateWebhookRequest => ({
   id, name: null, customDomain: null, clearCustomDomain: false, secret: null, clearSecret: false,
-  prompt: null, clearPrompt: false, botId: null, clearBot: false, enabled: null,
+  prompt: null, clearPrompt: false, botId: null, clearBot: false, enabled: null, post: null, chatId: null, clearPost: false,
 });
 
 export function enabledRequest(webhook: Webhook, enabled: boolean): UpdateWebhookRequest {
@@ -194,11 +221,14 @@ export function checkEdit(webhook: Webhook, draft: WebhookDraft): Checked<Update
   if (error !== null) return { kind: "invalid", error };
 
   const name = draft.name.trim(), domain = normalizeUrl(draft.custom_domain), prompt = draft.prompt.trim() || null;
+  const agent = draft.delivery.kind === "agent";
+  const before = deliveryOf(webhook);
+  const deliveryChanged = draft.delivery.kind !== before.kind || chatOf(draft.delivery) !== chatOf(before);
   const domainChanged = domain !== webhook.custom_domain;
-  const promptChanged = prompt !== webhook.prompt;
-  const botChanged = draft.bot_id !== webhook.bot_id;
+  const promptChanged = agent && prompt !== webhook.prompt;
+  const botChanged = agent && draft.bot_id !== webhook.bot_id;
   const signingChanged = draft.signing.kind === "own" || draft.signing.kind === "none";
-  if (name === webhook.name && !domainChanged && !promptChanged && !botChanged && !signingChanged) return { kind: "unchanged" };
+  if (name === webhook.name && !domainChanged && !promptChanged && !botChanged && !signingChanged && !deliveryChanged) return { kind: "unchanged" };
 
   return {
     kind: "send",
@@ -213,6 +243,9 @@ export function checkEdit(webhook: Webhook, draft: WebhookDraft): Checked<Update
       clearPrompt: promptChanged && prompt === null,
       botId: botChanged ? draft.bot_id : null,
       clearBot: botChanged && draft.bot_id === null,
+      post: deliveryChanged && draft.delivery.kind !== "agent" ? draft.delivery.kind : null,
+      chatId: deliveryChanged ? chatOf(draft.delivery) : null,
+      clearPost: deliveryChanged && draft.delivery.kind === "agent",
     },
   };
 }

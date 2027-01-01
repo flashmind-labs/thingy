@@ -1,13 +1,14 @@
 //! Inbound HTTP webhook receiver (`POST /webhooks/{token}`).
 
 use crate::{
+    account::user::User,
     api::{Reply, router::Cx},
     app::App,
     memory::memories::clip,
     protocol::{
         ApiError, CreateWebhook, CreatedWebhook, DeleteWebhook, ListWebhookCalls, ListWebhooks,
         SetPublicUrl, UpdateWebhook as UpdateWebhookReq, WebhookCallOutcome, WebhookCalls,
-        WebhookInfo, WebhooksState,
+        WebhookInfo, WebhookPost, WebhooksState,
     },
     routines::callback::{self, Ended},
     routines::events::{AppEvent, DedupeKey, EventApp, EventKind, Source, accept},
@@ -37,6 +38,8 @@ const PREVIEW_CHARS: usize = 500;
 const LOGGED_PAYLOAD_CHARS: usize = 4000;
 /// Maximum characters of the caller's program and of the event name kept in the log.
 const LOGGED_CHARS: usize = 200;
+/// The most characters of a call that its posted message holds.
+const POSTED_CHARS: usize = 50_000;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -113,7 +116,6 @@ pub(crate) async fn receive(
     }
 
     let delivery_id = delivery_id(&headers);
-    let event = build_event(&webhook, &delivery_id, event_name.as_deref(), raw);
 
     if let Err(error) = app.store.touch_webhook_triggered(&webhook.id).await {
         log::warn!("webhooks: failed to update last_triggered_at: {error:#}");
@@ -126,8 +128,16 @@ pub(crate) async fn receive(
         );
         WebhookCallOutcome::Failed
     } else if let Some(user) = app.user(&webhook.user_id) {
-        match accept(&app, &user, event).await {
-            Ok(_) => WebhookCallOutcome::Accepted,
+        let taken = match webhook.post {
+            Some(_) => post(&app, &user, &webhook, &delivery_id, &body).await,
+            None => {
+                let event = build_event(&webhook, &delivery_id, event_name.as_deref(), raw);
+                accept(&app, &user, event).await.map(|_| ())
+            }
+        };
+
+        match taken {
+            Ok(()) => WebhookCallOutcome::Accepted,
             Err(error) => {
                 log::warn!(
                     "webhooks: failed to accept webhook {}: {error:#}",
@@ -361,6 +371,73 @@ fn delivery_id(headers: &HeaderMap) -> String {
         .unwrap_or_else(|| Uuid::new_v4().to_string())
 }
 
+/// Posts a call to the webhook's chat and tells the user's devices, with no model.
+async fn post(
+    app: &App,
+    user: &User,
+    webhook: &WebhookRow,
+    delivery_id: &str,
+    body: &[u8],
+) -> anyhow::Result<()> {
+    if !user.event_topics().await?.is_on(EventKind::Webhook.topic()) {
+        return Ok(());
+    }
+
+    let text = post_text(body);
+    let posted = app
+        .store
+        .post_webhook_call(
+            user.id(),
+            &webhook.id,
+            delivery_id,
+            // A call with a secret reaches here only once it was verified.
+            webhook.secret.is_some(),
+            &text,
+        )
+        .await?;
+
+    if let Some(posted) = posted {
+        app.notify_webhook_post(user, posted.chat, &webhook.name, &text);
+    }
+
+    Ok(())
+}
+
+/// A call's body as the Markdown of its message: JSON in a JSON block, other text as
+/// it came. An object with only a `text` string, as Slack takes it, is that text.
+fn post_text(body: &[u8]) -> String {
+    let (text, json) = match serde_json::from_slice::<Value>(body) {
+        Ok(Value::Object(object))
+            if object.len() == 1 && object.get("text").is_some_and(Value::is_string) =>
+        {
+            (
+                object["text"].as_str().unwrap_or_default().to_owned(),
+                false,
+            )
+        }
+        Ok(value) => (format!("{value:#}"), true),
+        Err(_) => (String::from_utf8_lossy(body).into_owned(), false),
+    };
+
+    if text.trim().is_empty() {
+        return "(empty call)".to_owned();
+    }
+
+    let shown: String = text.chars().take(POSTED_CHARS).collect();
+    let cut = shown.len() < text.len();
+    let mut message = if json {
+        format!("```json\n{shown}\n```")
+    } else {
+        shown
+    };
+
+    if cut {
+        message.push_str("\n\n*(cut short: the call was longer)*");
+    }
+
+    message
+}
+
 /// What the caller names the event it sends, in a header or the payload.
 fn event_name(headers: &HeaderMap, raw: &Value) -> Option<String> {
     header_str(headers, "x-github-event")
@@ -433,8 +510,9 @@ fn webhook_info(row: WebhookRow, public_url: Option<&str>) -> WebhookInfo {
         custom_domain: row.custom_domain,
         has_secret: row.secret.is_some(),
         prompt: row.prompt,
-        chat_id: None,
+        chat_id: row.chat_id.map(|chat| chat.to_string()),
         bot_id: row.bot_id,
+        post: row.post,
         enabled: row.enabled,
         last_triggered_at: row.last_triggered_at.map(SystemTime::from),
         created_at: SystemTime::from(row.created_at),
@@ -455,6 +533,38 @@ pub(super) async fn list_webhooks(cx: Cx, _: ListWebhooks) -> Reply<WebhooksStat
         http_listen: cx.app.http_listen().map(|addr| format!("http://{addr}")),
         webhooks,
     })
+}
+
+/// The chat `post` sends to: for `SameChat`, `chat_id` if it is the user's, else a new
+/// empty one titled `title`.
+async fn post_chat(
+    cx: &Cx,
+    post: WebhookPost,
+    chat_id: Option<&str>,
+    title: &str,
+) -> Result<Option<Uuid>, ApiError> {
+    match post {
+        WebhookPost::NewChat => Ok(None),
+        WebhookPost::Unknown => Err(ApiError::bad_request("Unknown way to post.")),
+        WebhookPost::SameChat => match chat_id.map(str::trim).filter(|id| !id.is_empty()) {
+            None => Ok(Some(
+                cx.app
+                    .store
+                    .create_webhook_chat(cx.user.id(), title)
+                    .await?,
+            )),
+            Some(id) => {
+                let chat =
+                    Uuid::parse_str(id).map_err(|_| ApiError::bad_request("Chat not found."))?;
+
+                if !cx.user.owns_session(chat).await? {
+                    return Err(ApiError::bad_request("Chat not found."));
+                }
+
+                Ok(Some(chat))
+            }
+        },
+    }
 }
 
 pub(super) async fn create_webhook(cx: Cx, req: CreateWebhook) -> Reply<CreatedWebhook> {
@@ -517,6 +627,17 @@ pub(super) async fn create_webhook(cx: Cx, req: CreateWebhook) -> Reply<CreatedW
         None => None,
     };
 
+    if req.post.is_some() && (prompt.is_some() || bot_id.is_some()) {
+        return Err(ApiError::bad_request(
+            "A webhook that posts to a chat takes no instructions or bot.",
+        ));
+    }
+
+    let chat_id = match req.post {
+        Some(post) => post_chat(&cx, post, req.chat_id.as_deref(), name).await?,
+        None => None,
+    };
+
     let row = cx
         .app
         .store
@@ -528,6 +649,8 @@ pub(super) async fn create_webhook(cx: Cx, req: CreateWebhook) -> Reply<CreatedW
                 custom_domain: custom_domain.as_deref(),
                 prompt,
                 bot_id,
+                post: req.post,
+                chat_id,
             },
         )
         .await?;
@@ -614,6 +737,38 @@ pub(super) async fn update_webhook(cx: Cx, req: UpdateWebhookReq) -> Reply<Webho
         None
     };
 
+    let Some(existing) = cx
+        .app
+        .store
+        .get_webhook(cx.user.id(), req.id.trim())
+        .await?
+    else {
+        return Err(ApiError::NotFound {});
+    };
+    let posts = !req.clear_post && (req.post.is_some() || existing.post.is_some());
+    let sets_agent = prompt.as_ref().is_some_and(Option::is_some)
+        || bot_id.as_ref().is_some_and(Option::is_some);
+
+    if posts && sets_agent {
+        return Err(ApiError::bad_request(
+            "A webhook that posts to a chat takes no instructions or bot.",
+        ));
+    }
+
+    let post = if req.clear_post {
+        Some((None, None))
+    } else if let Some(post) = req.post {
+        let title = name.as_deref().unwrap_or(&existing.name);
+        let chat_id = post_chat(&cx, post, req.chat_id.as_deref(), title).await?;
+        Some((Some(post), chat_id))
+    } else {
+        None
+    };
+    // Posting leaves nothing for instructions or a bot to do.
+    let turns_to_post = matches!(post, Some((Some(_), _)));
+    let prompt = if turns_to_post { Some(None) } else { prompt };
+    let bot_id = if turns_to_post { Some(None) } else { bot_id };
+
     let updated = cx
         .app
         .store
@@ -626,6 +781,7 @@ pub(super) async fn update_webhook(cx: Cx, req: UpdateWebhookReq) -> Reply<Webho
                 custom_domain: custom_domain.as_ref().map(|opt| opt.as_deref()),
                 prompt: prompt.as_ref().map(|opt| opt.as_deref()),
                 bot_id: bot_id.as_ref().map(|opt| opt.as_deref()),
+                post,
                 enabled: req.enabled,
             },
         )

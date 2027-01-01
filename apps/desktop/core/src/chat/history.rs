@@ -104,6 +104,8 @@ pub enum Turn {
         stopped: Option<Stopped>,
         /// It came with a chat another person shared.
         copied: bool,
+        /// A webhook posted it.
+        posted: bool,
         /// Its turn read a chat that another person shared, or can have, so it
         /// can hold text of theirs.
         read_shared: bool,
@@ -1205,6 +1207,7 @@ fn turn(entry: HistoryEntry, pictures: &mut Pictures, whose: &Whose) -> Turn {
                     .unwrap_or_default(),
                 model,
                 copied,
+                posted: false,
                 read_shared: whose.read_shared(timestamp),
             }
         }

@@ -72,6 +72,8 @@ export interface TurnView {
   videos: readonly VideoCard[];
   /// Another person wrote it: it came with a chat they shared.
   copied: boolean;
+  /// A webhook posted it: its line names the webhook, and no run made the text.
+  posted: boolean;
   /// It read a chat that another person shared, or can have, so its reply can repeat theirs.
   readShared: boolean;
   /// When the prompt was sent. The saved time replaces the local one on sync.
@@ -170,7 +172,7 @@ function update(body: ChatBody, change: (state: TranscriptState) => Partial<Tran
 export function createTurn(body: ChatBody, view: Partial<Omit<TurnView, "turn">> = {}): Turn {
   const turn: Turn = { key: ++nextKey, body };
   views.set(turn, {
-    turn, videos: [], copied: false, readShared: false, at: null, system: null, prompt: null, mentions: [], fresh: false, steered: false, pictures: null, files: null, work: null,
+    turn, videos: [], copied: false, posted: false, readShared: false, at: null, system: null, prompt: null, mentions: [], fresh: false, steered: false, pictures: null, files: null, work: null,
     sent: null, sources: [], memories: [], approval: null, answered: null, secret: null, choice: null, error: null, stopped: null, actions: null, replies: null, ...view,
   });
   return turn;

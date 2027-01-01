@@ -19,12 +19,12 @@ use thingy_server::{
     agent::subagents::Pool,
     api::http::Local,
     app::{App, ServerTools, UserNotice},
-    protocol::Session,
+    protocol::{Session, WebhookPost},
     push::Pulse,
     routines::events::{
         self, Accepted, AppEvent, EventApp, Settings, Topic, Urgency, Verdict, normalize,
     },
-    store::{EventState, NewWebhook, SignIn, TestDb},
+    store::{EventState, NewWebhook, SignIn, StoredBody, TestDb},
 };
 use tokio::{
     sync::broadcast,
@@ -541,6 +541,8 @@ async fn inbound_webhooks_flow_through_events_and_land_as_alerts() {
                 custom_domain: None,
                 prompt: Some("Summarize failed builds"),
                 bot_id: None,
+                post: None,
+                chat_id: None,
             },
         )
         .await
@@ -594,6 +596,8 @@ async fn inbound_webhooks_flow_through_events_and_land_as_alerts() {
                 custom_domain: None,
                 prompt: None,
                 bot_id: None,
+                post: None,
+                chat_id: None,
             },
         )
         .await
@@ -626,6 +630,86 @@ async fn inbound_webhooks_flow_through_events_and_land_as_alerts() {
         .await
         .unwrap();
     assert_eq!(res.status(), 202);
+    assert_eq!(
+        alice
+            .recent_events(Utc::now() - chrono::Duration::hours(1), 10)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // 4. A webhook that posts to one chat: no run, no event, a retry posts once, and
+    // the outside text is marked as someone else's.
+    alice.set_event_topic(Topic::Webhooks, true).await.unwrap();
+    let slack = h
+        .app
+        .store
+        .create_webhook(
+            alice.id(),
+            NewWebhook {
+                name: "Alerts",
+                secret: None,
+                custom_domain: None,
+                prompt: None,
+                bot_id: None,
+                post: Some(WebhookPost::SameChat),
+                chat_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    let slack_url = format!("{}/webhooks/{}", local.url(), slack.token);
+    let calls = [
+        ("a", r#"{"text":"**Disk** is full"}"#),
+        ("a", r#"{"text":"**Disk** is full"}"#),
+        ("b", r#"{"host":"build-box","load":9}"#),
+        ("c", "# Deploy done"),
+    ];
+    for (delivery, body) in calls {
+        let res = http
+            .post(&slack_url)
+            .header("webhook-id", delivery)
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 202);
+    }
+
+    let mut chats = Vec::new();
+    for _ in 0..3 {
+        chats.push(next_notice(&mut notices).await.notice.session_id);
+    }
+    assert!(chats.iter().all(|chat| *chat == chats[0]), "one chat");
+    let chat = Uuid::parse_str(&chats[0]).unwrap();
+    let listed = alice.chats().await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].title, "Alerts");
+
+    let posted: Vec<(String, bool)> = h
+        .app
+        .store
+        .chat_messages(chat)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter_map(|message| match message.body {
+            StoredBody::Assistant { content } => Some((content, message.copied)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        posted,
+        [
+            ("**Disk** is full".to_owned(), true),
+            (
+                "```json\n{\n  \"host\": \"build-box\",\n  \"load\": 9\n}\n```".to_owned(),
+                true
+            ),
+            ("# Deploy done".to_owned(), true),
+        ]
+    );
     assert_eq!(
         alice
             .recent_events(Utc::now() - chrono::Duration::hours(1), 10)

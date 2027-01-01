@@ -110,7 +110,7 @@ export type HistoryTurn =
   /// `stopped`: the user stopped it or a restart cut it off.
   /// `copied`, here and above: it came with a chat that another person shared.
   /// `read_shared`: its turn read such a chat, or can have, so it can repeat it.
-  | { role: "assistant"; at: number | null; steps: ReplyStep[]; replies: string[]; model: string; cut_short: boolean; stopped: StoppedWhy | null; copied: boolean; read_shared: boolean }
+  | { role: "assistant"; at: number | null; steps: ReplyStep[]; replies: string[]; model: string; cut_short: boolean; stopped: StoppedWhy | null; copied: boolean; posted?: boolean; read_shared: boolean }
   | { role: "scheduled"; label: string }
   | ({ role: "approval" } & Asking);
 
@@ -286,7 +286,7 @@ export function drawHistory(id: string, turns: HistoryTurn[]) {
   const start = kept >= 0 ? kept : windowStart(turns.map(t => t.role), HISTORY_CHUNK);
   undrawn.set(b, turns.slice(0, start));
   setSession(b, id);
-  if (senders.getState()[id] || turns.some(t => "copied" in t && t.copied === true)) setShared(b);
+  if (senders.getState()[id] || turns.some(t => "copied" in t && t.copied === true && !("posted" in t && t.posted === true))) setShared(b);
 
   if (!watching.has(b)) {
     watching.add(b);
@@ -366,7 +366,7 @@ function buildTurns(id: string, b: ChatBody, turns: HistoryTurn[]) {
     } else if (t.role === "assistant") {
       turn ??= drawTurn("");
       const copied = t.copied === true;
-      setView(turn, { copied, readShared: viewOf(turn).readShared || t.read_shared === true });
+      setView(turn, { copied, posted: t.posted === true, readShared: viewOf(turn).readShared || t.read_shared === true });
       // Another person's text gets its copy controls as it is drawn (`drawnHtml`).
       const steps = t.steps.map((x): ReplyStep => x.kind === "text" && !copied ? { kind: "text", html: answerHtml(x.html) } : x);
       turnState(turn).steps.push(...savedSteps(steps, savedCall));
@@ -479,6 +479,7 @@ function mergeTurn(old: Turn, fresh: Turn) {
 
   setView(old, {
     copied: next.copied,
+    posted: next.posted,
     readShared: turnState(old).readShared || next.readShared,
     system: next.system === null ? was.system : changedPart(was.system, next.system),
     prompt: was.prompt ?? next.prompt,
@@ -583,7 +584,7 @@ export async function loadReplyMemories(id: string, b: ChatBody) {
     for (const turn of turnsOf(b)) {
       const state = turnState(turn), view = viewOf(turn);
       const at = state.messageAt ?? result.times?.get(turn) ?? null;
-      const complete = state.done && !state.cutShort && !view.stopped && !view.approval && !view.copied;
+      const complete = state.done && !state.cutShort && !view.stopped && !view.approval && !view.copied && !view.posted;
       const memories = complete && at !== null ? result.byTime.get(at) ?? [] : [];
 
       if (memories.length || view.memories.length) setView(turn, { memories: changedPart(view.memories, memories) });

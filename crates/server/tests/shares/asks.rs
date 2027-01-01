@@ -28,10 +28,10 @@ use thingy_server::{
     app::{Draws, Message},
     memory::watchers::{self, WatchersConfig},
     protocol::{
-        ActiveRun, AnswerApproval, Approval, ApprovalDecision, Chat, DeleteCron, DeleteTurn,
-        DeviceKind, DeviceQuery, Event as StreamEvent, GetEvents, GetUpdates, HistoryEntry,
-        ListMemories, MessageBody, PermissionLevel, RunCron, RunEvent, SteerRun, Steered,
-        SyncSession, Update,
+        ActiveRun, AnswerApproval, Approval, ApprovalDecision, Chat, CreateWebhook, DeleteCron,
+        DeleteTurn, DeviceKind, DeviceQuery, Event as StreamEvent, GetEvents, GetUpdates,
+        HistoryEntry, ListMemories, MessageBody, PermissionLevel, RunCron, RunEvent, SteerRun,
+        Steered, SyncSession, Update, WebhookPost,
         client::Replies,
         desktop::{
             Access, CommandRun, DESKTOP_ALPN, Held, LocalMcpContent, LocalMcpServer, LocalMcpTool,
@@ -761,6 +761,69 @@ async fn a_turn_that_read_a_shared_chat_asks_in_any_chat() {
         let memory = memory.expect("the tool");
         assert!(!memory.description.contains("shows the user this call"));
     }
+}
+
+#[tokio::test]
+async fn a_webhook_post_in_a_chat_leaves_its_runs_as_they_were() {
+    let h = Harness::new().await;
+    let own = h.chat_of(vec![asked("hi")]).await;
+    let made = h
+        .client()
+        .call(&CreateWebhook {
+            name: "Alerts".into(),
+            custom_domain: None,
+            secret: None,
+            generate_secret: false,
+            prompt: None,
+            chat_id: Some(own.to_string()),
+            post: Some(WebhookPost::SameChat),
+            bot_id: None,
+        })
+        .await
+        .expect("the webhook is made")
+        .webhook;
+    let path = &made.url[made.url.find("/webhooks/").expect("a webhook path")..];
+    let url = format!("{}{path}", h.apps.url());
+
+    // A call arrives while a card waits in the chat.
+    h.say(own, r#"webhook_create {"name": "Second"}"#).await;
+    let (query, _) = h.card(own).await.expect("a card");
+    let _ = thingy_proto::https::crypto_provider().install_default();
+    let posted = reqwest::Client::new()
+        .post(&url)
+        .body("**down**")
+        .send()
+        .await;
+    assert_eq!(posted.expect("an answer").status(), 202);
+    h.answer_card(own, &query, ApprovalDecision::Allow {}).await;
+
+    // The reply after the answer goes to the card's turn, not to the posted one.
+    let sync = SyncSession {
+        id: own,
+        before: None,
+        turns: None,
+        known: Vec::new(),
+    };
+    let page = h.client().call(&sync).await.expect("the chat");
+    let posted: Vec<_> = page.turns.iter().filter(|turn| turn.copied).collect();
+    assert_eq!(posted.len(), 1);
+    assert_eq!(posted[0].entries.as_ref().map(Vec::len), Some(2));
+
+    // The web app tells a post by this: no model made the reply after the webhook's line.
+    let history = h.history(own).await;
+    let line = history.iter().position(
+        |entry| matches!(entry, HistoryEntry::Scheduled { label, .. } if label == "Alerts"),
+    );
+    assert!(matches!(
+        &history[line.expect("the webhook's line") + 1],
+        HistoryEntry::Assistant { content, model, tools, .. }
+            if content == "**down**" && model.is_empty() && tools.is_empty()
+    ));
+
+    // The post is no text of another person: a later turn saves without a card.
+    h.say(own, &store("one")).await;
+    assert!(h.card(own).await.is_none());
+    assert_eq!(h.memories().await.len(), 1);
 }
 
 /// The call that saves `text` as a memory.

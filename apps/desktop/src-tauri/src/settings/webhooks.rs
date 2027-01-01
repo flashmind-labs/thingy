@@ -11,7 +11,7 @@ use thingy_desktop_core::thingy::epoch_ms;
 use thingy_proto::{
     ApiError, CloudflarePublished, CloudflareState, CreateWebhook, CreatedWebhook, DeleteWebhook,
     ListWebhookCalls, ListWebhooks, SecretText, SetPublicUrl, UpdateWebhook, WebhookCall,
-    WebhookCallOutcome, WebhookCalls, WebhookInfo, WebhooksState,
+    WebhookCallOutcome, WebhookCalls, WebhookInfo, WebhookPost, WebhooksState,
 };
 
 /// One inbound webhook as Settings lists it. Times are epoch milliseconds.
@@ -25,6 +25,7 @@ pub struct WebhookView {
     pub prompt: Option<String>,
     pub chat_id: Option<String>,
     pub bot_id: Option<String>,
+    pub post: Option<WebhookPost>,
     pub enabled: bool,
     pub last_triggered_at: Option<u64>,
     pub created_at: u64,
@@ -42,6 +43,7 @@ impl From<WebhookInfo> for WebhookView {
             prompt: info.prompt,
             chat_id: info.chat_id,
             bot_id: info.bot_id,
+            post: info.post,
             enabled: info.enabled,
             last_triggered_at: info.last_triggered_at.map(epoch_ms),
             created_at: epoch_ms(info.created_at),
@@ -147,6 +149,8 @@ pub async fn create_webhook(
     generate_secret: bool,
     prompt: Option<String>,
     bot_id: Option<String>,
+    post: Option<WebhookPost>,
+    chat_id: Option<String>,
 ) -> Result<CreatedWebhookView> {
     let request = CreateWebhook {
         name: name.trim().to_owned(),
@@ -154,8 +158,9 @@ pub async fn create_webhook(
         secret: secret.and_then(tidy_secret),
         generate_secret,
         prompt: tidy_text(prompt),
-        chat_id: None,
+        chat_id: tidy_text(chat_id),
         bot_id: tidy_text(bot_id),
+        post,
     };
 
     plain(thingy.call(request).await).map(CreatedWebhookView::from)
@@ -176,6 +181,9 @@ pub async fn update_webhook(
     bot_id: Option<String>,
     clear_bot: Option<bool>,
     enabled: Option<bool>,
+    post: Option<WebhookPost>,
+    chat_id: Option<String>,
+    clear_post: Option<bool>,
 ) -> Result<WebhookView> {
     let request = UpdateWebhook {
         id,
@@ -189,6 +197,9 @@ pub async fn update_webhook(
         bot_id: tidy_text(bot_id),
         clear_bot: clear_bot.unwrap_or(false),
         enabled,
+        post,
+        chat_id: tidy_text(chat_id),
+        clear_post: clear_post.unwrap_or(false),
     };
 
     plain(thingy.call(request).await).map(WebhookView::from)

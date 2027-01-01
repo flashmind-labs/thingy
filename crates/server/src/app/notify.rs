@@ -6,6 +6,7 @@ use crate::{
     protocol::{Notice, Run},
     store::RunStatus,
 };
+use uuid::Uuid;
 
 impl App {
     /// Tells the phone a scheduled run finished, showing its reply when it completed.
@@ -44,6 +45,29 @@ impl App {
                 title,
                 body,
                 session_id: run.session_id.clone(),
+                app: None,
+                approval: None,
+                changed: false,
+                group: false,
+                waiting: false,
+            },
+            desktop: None,
+            to: Reach::Everyone,
+        };
+        // Best-effort: ignore send errors (no active receivers).
+        let _ = self.notifications.send(notice);
+    }
+}
+
+impl App {
+    /// Tells the user's devices that webhook `name` posted `text` in `chat`.
+    pub(crate) fn notify_webhook_post(&self, user: &User, chat: Uuid, name: &str, text: &str) {
+        let notice = UserNotice {
+            user: user.id().to_owned(),
+            notice: Notice {
+                title: name.to_owned(),
+                body: notification_text(text),
+                session_id: chat.to_string(),
                 app: None,
                 approval: None,
                 changed: false,

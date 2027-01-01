@@ -109,6 +109,30 @@ pub enum ModelUse {
     Unknown,
 }
 
+/// Which chat a webhook that runs no model posts its calls to.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::IntoStaticStr,
+    strum::EnumString,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum WebhookPost {
+    /// A new chat for each call.
+    NewChat,
+    /// One chat for every call, `WebhookInfo::chat_id`.
+    SameChat,
+    /// A way this app does not know.
+    #[serde(other)]
+    Unknown,
+}
+
 /// What came of a call of a webhook.
 #[derive(
     Debug,
@@ -390,6 +414,9 @@ ffi_structs! {
         pub chat_id: Option<String>,
         #[serde(default)]
         pub bot_id: Option<String>,
+        /// `None` when Thingy reads each call and follows up.
+        #[serde(default)]
+        pub post: Option<WebhookPost>,
         pub enabled: bool,
         #[serde(default)]
         pub last_triggered_at: Option<SystemTime>,

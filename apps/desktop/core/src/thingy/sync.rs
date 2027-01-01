@@ -909,6 +909,7 @@ fn turns<'a>(
                 }
 
                 open.copied |= message.copied;
+                open.posted |= message.posted;
                 open.think_before(message.id);
                 open.steps.push(ReplyStep::Text {
                     html: history::reply_html(content, message.copied),
@@ -1018,6 +1019,8 @@ struct OpenTurn {
     steered: bool,
     /// Its reply came with a chat another person shared.
     copied: bool,
+    /// A webhook posted it.
+    posted: bool,
     /// Its reply can hold text of a chat that another person shared.
     read_shared: bool,
 }
@@ -1061,8 +1064,10 @@ impl OpenTurn {
         self.think(rest);
         let mut turn = mem::take(self);
         // Another person's text can end as the note of a stopped turn does.
-        let cut_short = !turn.copied && (turn.steered || history::cut_short(&turn.steps));
-        let stopped = if turn.copied {
+        // A posted text can too.
+        let written = turn.copied || turn.posted;
+        let cut_short = !written && (turn.steered || history::cut_short(&turn.steps));
+        let stopped = if written {
             None
         } else {
             history::take_stopped(&mut turn.steps)
@@ -1077,6 +1082,7 @@ impl OpenTurn {
                 replies: turn.replies,
                 model: turn.model,
                 copied: turn.copied,
+                posted: turn.posted,
                 read_shared: turn.read_shared,
             });
         }

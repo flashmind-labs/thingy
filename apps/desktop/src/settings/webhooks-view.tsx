@@ -1,13 +1,15 @@
 import { useEffect, useState } from "react";
 import { invoke } from "../ui/tauri.ts";
 import { Icon } from "../ui/icons.tsx";
+import { Dropdown } from "../ui/dropdown.tsx";
+import type { SessionSummary } from "../chat/chats.ts";
 import { CopyAction, FormEnd, FormRow, IconAction, Segments, Spinner } from "../ui/kit.tsx";
 import { cachedBots, loadBotsCache } from "../lists/bots.ts";
 import type { Bot } from "../lists/bots-state.ts";
 import type { CloudflareState } from "./cloudflare-state.ts";
 import {
-  checkCreate, checkEdit, checkPublicUrl, enabledRequest, normalizeUrl, outcomeText, refusal, withPage, withPublicUrl, withSavedWebhook, withoutWebhook,
-  type CallLog, type CreatedWebhook, type Signing, type UpdateWebhookRequest, type Webhook, type WebhookCalls, type WebhookDraft, type WebhookError, type WebhooksState,
+  checkCreate, checkEdit, deliveryOf, checkPublicUrl, enabledRequest, normalizeUrl, outcomeText, refusal, withPage, withPublicUrl, withSavedWebhook, withoutWebhook,
+  type CallLog, type CreatedWebhook, type Delivery, type Signing, type UpdateWebhookRequest, type Webhook, type WebhookCalls, type WebhookDraft, type WebhookError, type WebhooksState,
 } from "./webhooks-state.ts";
 
 type StateEdit = (edit: (state: WebhooksState) => WebhooksState) => void;
@@ -15,11 +17,19 @@ type StateEdit = (edit: (state: WebhooksState) => WebhooksState) => void;
 /// The signing choices a form offers, in order.
 type SigningOptions = readonly (readonly [Signing["kind"], string])[];
 
+const HANDLING = [["agent", "Thingy reads it"], ["post", "Post to chat"]] as const;
+const CHATS = [["same_chat", "Same chat"], ["new_chat", "New chat each time"]] as const;
+/// Dropdown choices that are no bot or chat id.
+const THINGY = "thingy", NEW_CHAT = "new";
+
 const NEW_SIGNING: SigningOptions = [["generate", "Generate"], ["own", "Paste"], ["none", "None"]];
 const SIGNED: SigningOptions = [["keep", "Keep"], ["own", "Replace"], ["none", "Remove"]];
 const UNSIGNED: SigningOptions = [["keep", "None"], ["own", "Paste"]];
 
-const EMPTY: WebhookDraft = { name: "", custom_domain: "", signing: { kind: "generate" }, prompt: "", bot_id: null };
+const EMPTY: WebhookDraft = { name: "", custom_domain: "", signing: { kind: "generate" }, prompt: "", bot_id: null, delivery: { kind: "agent" } };
+
+/// A server from before posting to a chat keeps the webhook but drops that part.
+const OLD_SERVER = "Update the server to post to a chat.";
 
 /// Settings > Webhooks: the server's public URL, the user's webhooks, and a form to add one,
 /// open from the start when there are none.
@@ -37,6 +47,13 @@ export function WebhooksView({ state, update, openCloudflare, startAdding }: { s
     return () => { live = false; };
     // Once each time the page opens; `update` is a new function on every draw.
   }, []);
+  const [chats, setChats] = useState<SessionSummary[]>([]);
+  // Saving can make a chat, so they are read again when the webhooks change.
+  useEffect(() => {
+    let live = true;
+    invoke<SessionSummary[] | null>("list_sessions").then(next => { if (live && next !== null) setChats(next.filter(chat => !chat.archived)); }, e => console.warn(e));
+    return () => { live = false; };
+  }, [state.webhooks]);
   const none = state.webhooks.length === 0;
 
   const created = (made: CreatedWebhook) => {
@@ -45,14 +62,14 @@ export function WebhooksView({ state, update, openCloudflare, startAdding }: { s
   };
 
   return <>
-    <div className="dmuted dmodels-intro">Other services can send events to a webhook. Thingy reads each one and follows up.</div>
+    <div className="dmuted dmodels-intro">Other services can send events to a webhook. Thingy reads each one and follows up, or posts it to a chat as it is.</div>
     <h3 className="dsec-title">Server</h3>
     {/* Drawn anew when the address changes, to show it. */}
     <PublicUrlForm key={state.public_url ?? ""} state={state} update={update} cloudflare={cloudflare} openCloudflare={openCloudflare} />
     <div className="dsec-title dsplit"><h3>{none ? "Add a webhook" : "Your webhooks"}</h3>{!none && !adding && <IconAction icon="plus" label="Add a webhook" disabled={false} run={() => setAdding(true)} />}</div>
     {revealed && <NewSecret name={revealed.name} secret={revealed.secret} dismiss={() => setRevealed(null)} />}
-    {(none || adding) && <AddForm bots={bots} update={update} close={none ? null : () => setAdding(false)} created={created} />}
-    {!none && <div className="dfrows new">{state.webhooks.map(webhook => <WebhookRow key={webhook.id} webhook={webhook} bots={bots} update={update} />)}</div>}
+    {(none || adding) && <AddForm bots={bots} chats={chats} update={update} close={none ? null : () => setAdding(false)} created={created} />}
+    {!none && <div className="dfrows new">{state.webhooks.map(webhook => <WebhookRow key={webhook.id} webhook={webhook} bots={bots} chats={chats} update={update} />)}</div>}
   </>;
 }
 
@@ -102,7 +119,7 @@ function NewSecret({ name, secret, dismiss }: { name: string; secret: string; di
   </div>;
 }
 
-function AddForm({ bots, update, close, created }: { bots: Bot[]; update: StateEdit; close: (() => void) | null; created(made: CreatedWebhook): void }) {
+function AddForm({ bots, chats, update, close, created }: { bots: Bot[]; chats: SessionSummary[]; update: StateEdit; close: (() => void) | null; created(made: CreatedWebhook): void }) {
   const [draft, setDraft] = useState<WebhookDraft>(EMPTY);
   const [error, setError] = useState<WebhookError | null>(null);
   const [busy, setBusy] = useState(false);
@@ -115,6 +132,10 @@ function AddForm({ bots, update, close, created }: { bots: Bot[]; update: StateE
     setError(null);
     try {
       const made = await invoke<CreatedWebhook>("create_webhook", { ...checked.request });
+      if (checked.request.post !== null && !made.webhook.post) {
+        await invoke("delete_webhook", { id: made.webhook.id });
+        throw new Error(OLD_SERVER);
+      }
       update(prev => withSavedWebhook(prev, made.webhook));
       setDraft(EMPTY);
       created(made);
@@ -123,7 +144,7 @@ function AddForm({ bots, update, close, created }: { bots: Bot[]; update: StateE
   };
 
   return <form className="dfrows new" aria-label="Add a webhook" onSubmit={e => { e.preventDefault(); void add(); }}>
-    <WebhookFields id="webhook" draft={draft} signing={NEW_SIGNING} bots={bots} busy={busy} error={error} focus={close !== null} change={setDraft} />
+    <WebhookFields id="webhook" draft={draft} signing={NEW_SIGNING} bots={bots} chats={chats} busy={busy} error={error} focus={close !== null} change={setDraft} />
     <FormEnd submit="Add webhook" busy={busy ? "Adding…" : null} ready={true} error={mistake(error, "form")} cancel={close} />
   </form>;
 }
@@ -133,7 +154,7 @@ function AddForm({ bots, update, close, created }: { bots: Bot[]; update: StateE
 type RowMode = { kind: "view" } | { kind: "log" } | { kind: "edit"; draft: WebhookDraft } | { kind: "delete" };
 
 /// One webhook: its name, URL and state, with Copy, Log, Edit, Delete and whether it is on.
-function WebhookRow({ webhook, bots, update }: { webhook: Webhook; bots: Bot[]; update: StateEdit }) {
+function WebhookRow({ webhook, bots, chats, update }: { webhook: Webhook; bots: Bot[]; chats: SessionSummary[]; update: StateEdit }) {
   const [mode, setMode] = useState<RowMode>({ kind: "view" });
   const [error, setError] = useState<WebhookError | null>(null);
   const [busy, setBusy] = useState(false);
@@ -145,6 +166,7 @@ function WebhookRow({ webhook, bots, update }: { webhook: Webhook; bots: Bot[]; 
     try {
       const saved = await invoke<Webhook>("update_webhook", { ...request });
       update(prev => withSavedWebhook(prev, saved));
+      if (request.post !== null && !saved.post) throw new Error(OLD_SERVER);
       close();
     } catch (e) { setError(refusal(e)); }
     finally { setBusy(false); }
@@ -168,12 +190,13 @@ function WebhookRow({ webhook, bots, update }: { webhook: Webhook; bots: Bot[]; 
 
   const edit = () => {
     setError(null);
-    setMode({ kind: "edit", draft: { name: webhook.name, custom_domain: webhook.custom_domain ?? "", signing: { kind: "keep" }, prompt: webhook.prompt ?? "", bot_id: webhook.bot_id } });
+    setMode({ kind: "edit", draft: { name: webhook.name, custom_domain: webhook.custom_domain ?? "", signing: { kind: "keep" }, prompt: webhook.prompt ?? "", bot_id: webhook.bot_id, delivery: deliveryOf(webhook) } });
   };
 
   const facts = [
     webhook.has_secret ? "Signed" : "Unsigned",
     webhook.last_triggered_at === null ? "Never triggered" : `Last hit ${formatDate(webhook.last_triggered_at)}`,
+    ...postsTo(deliveryOf(webhook), chats),
     ...webhook.bot_id === null ? [] : [`Runs as ${bots.find(bot => bot.id === webhook.bot_id)?.name ?? webhook.bot_id}`],
   ].join(" · ");
 
@@ -193,7 +216,7 @@ function WebhookRow({ webhook, bots, update }: { webhook: Webhook; bots: Bot[]; 
     {(mode.kind === "view" || mode.kind === "log") && error && <div className="derr dsecret-under" role="alert">{error.message}</div>}
     {mode.kind === "log" && <CallsLog id={webhook.id} />}
     {mode.kind === "edit" && <form className="dsecret-edit" aria-label={`Edit ${webhook.name}`} onSubmit={e => { e.preventDefault(); save(mode.draft); }}>
-      <WebhookFields id={`webhook-${webhook.id}`} draft={mode.draft} signing={webhook.has_secret ? SIGNED : UNSIGNED} bots={bots} busy={busy} error={error} focus={true} change={draft => setMode({ kind: "edit", draft })} />
+      <WebhookFields id={`webhook-${webhook.id}`} draft={mode.draft} signing={webhook.has_secret ? SIGNED : UNSIGNED} bots={bots} chats={chats} busy={busy} error={error} focus={true} change={draft => setMode({ kind: "edit", draft })} />
       <FormEnd submit="Save" busy={busy ? "Saving…" : null} ready={true} error={mistake(error, "form")} cancel={close} />
     </form>}
     {mode.kind === "delete" && <div className="dfrows-end">
@@ -264,8 +287,10 @@ function CallsLog({ id }: { id: string }) {
 }
 
 /// The fields of the add and edit forms.
-function WebhookFields({ id, draft, signing, bots, busy, error, focus, change }: { id: string; draft: WebhookDraft; signing: SigningOptions; bots: Bot[]; busy: boolean; error: WebhookError | null; focus: boolean; change(draft: WebhookDraft): void }) {
+function WebhookFields({ id, draft, signing, bots, chats, busy, error, focus, change }: { id: string; draft: WebhookDraft; signing: SigningOptions; bots: Bot[]; chats: SessionSummary[]; busy: boolean; error: WebhookError | null; focus: boolean; change(draft: WebhookDraft): void }) {
   const own = draft.signing.kind === "own" ? draft.signing : null;
+  const agent = draft.delivery.kind === "agent";
+  const handle = (kind: "agent" | "post") => change({ ...draft, delivery: kind === "agent" ? { kind } : { kind: "same_chat", chat: null } });
   const pick = (kind: Signing["kind"]) => change({ ...draft, signing: kind === "own" ? { kind, secret: "" } : { kind } });
 
   return <>
@@ -273,10 +298,22 @@ function WebhookFields({ id, draft, signing, bots, busy, error, focus, change }:
       <input id={`${id}-name`} maxLength={120} placeholder="GitHub Deploy" autoComplete="off" autoFocus={focus} disabled={busy}
         value={draft.name} onChange={e => change({ ...draft, name: e.currentTarget.value })} />
     </FormRow>
-    <FormRow title="Instructions" id={`${id}-prompt`} error={mistake(error, "prompt")} note={null}>
+    <FormRow title="Each call" id={null} error="" note={agent ? null : "No AI. Markdown shows as Markdown, JSON as code. With a signing secret it shows like a reply; without one, links show their address and pictures wait for a click."}>
+      <Segments title="Each call" options={HANDLING} value={agent ? "agent" : "post"} disabled={() => busy} pick={handle} />
+    </FormRow>
+    {draft.delivery.kind !== "agent" && <FormRow title="Chat" id={null} error="" note={null}>
+      <Segments title="Chat" options={CHATS} value={draft.delivery.kind} disabled={() => busy}
+        pick={kind => change({ ...draft, delivery: kind === "same_chat" ? { kind, chat: null } : { kind } })} />
+    </FormRow>}
+    {draft.delivery.kind === "same_chat" && <FormRow title="Post in" id={null} error="" note={null}>
+      <Dropdown label="Post in" className="dfrow-drop" placement="bottom start" disabled={busy}
+        options={[{ id: NEW_CHAT, label: "New empty chat" }, ...chats.map(chat => ({ id: chat.id, label: chat.title || "New chat" }))]}
+        value={draft.delivery.chat ?? NEW_CHAT} onChange={chat => change({ ...draft, delivery: { kind: "same_chat", chat: chat === NEW_CHAT ? null : chat } })} />
+    </FormRow>}
+    {agent && <FormRow title="Instructions" id={`${id}-prompt`} error={mistake(error, "prompt")} note={null}>
       <textarea id={`${id}-prompt`} rows={1} maxLength={2000} placeholder="Optional, such as: summarize failed builds and alert me" disabled={busy}
         value={draft.prompt} onChange={e => change({ ...draft, prompt: e.currentTarget.value })} />
-    </FormRow>
+    </FormRow>}
     <FormRow title="Signing secret" id={null} error={own ? "" : mistake(error, "secret")} note={draft.signing.kind === "generate" ? "Shown once, after you add the webhook." : null}>
       <Segments title="Signing secret" options={signing} value={draft.signing.kind} disabled={() => busy} pick={pick} />
     </FormRow>
@@ -288,13 +325,21 @@ function WebhookFields({ id, draft, signing, bots, busy, error, focus, change }:
       <input id={`${id}-domain`} className="url" maxLength={512} placeholder="Optional, in place of the public URL" autoComplete="off" spellCheck={false} disabled={busy}
         value={draft.custom_domain} onChange={e => change({ ...draft, custom_domain: e.currentTarget.value })} />
     </FormRow>
-    {bots.length > 0 && <FormRow title="Run as" id={`${id}-bot`} error="" note={null}>
-      <span className="dfrow-pick"><select id={`${id}-bot`} disabled={busy} value={draft.bot_id ?? ""} onChange={e => change({ ...draft, bot_id: e.currentTarget.value || null })}>
-        <option value="">Thingy</option>
-        {bots.map(bot => <option key={bot.id} value={bot.id}>{bot.name}{bot.enabled ? "" : " (disabled)"}</option>)}
-      </select><Icon name="caretDown" size={14} /></span>
+    {agent && bots.length > 0 && <FormRow title="Run as" id={null} error="" note={null}>
+      <Dropdown label="Run as" className="dfrow-drop" placement="bottom start" disabled={busy}
+        options={[{ id: THINGY, label: "Thingy" }, ...bots.map(bot => ({ id: bot.id, label: bot.enabled ? bot.name : `${bot.name} (disabled)` }))]}
+        value={draft.bot_id ?? THINGY} onChange={bot => change({ ...draft, bot_id: bot === THINGY ? null : bot })} />
     </FormRow>}
   </>;
+}
+
+/// Where a webhook that posts sends its calls, as its row says it.
+function postsTo(delivery: Delivery, chats: SessionSummary[]): string[] {
+  switch (delivery.kind) {
+    case "agent": return [];
+    case "new_chat": return ["Posts to a new chat each time"];
+    case "same_chat": return [`Posts to ${chats.find(chat => chat.id === delivery.chat)?.title || "one chat"}`];
+  }
 }
 
 /// The mistake on `field`, or nothing.

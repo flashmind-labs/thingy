@@ -123,6 +123,7 @@ sample_values! {
         AddressProblem::PublishAgain, AddressProblem::Unknown]
     ModelUse => [ModelUse::Chat, ModelUse::Voice, ModelUse::Unknown]
     WebhookCallOutcome => [WebhookCallOutcome::Accepted, WebhookCallOutcome::BadSignature, WebhookCallOutcome::Unknown]
+    WebhookPost => [WebhookPost::NewChat, WebhookPost::SameChat, WebhookPost::Unknown]
     RecallSensitivity => [
         RecallSensitivity::Off,
         RecallSensitivity::Strict,
