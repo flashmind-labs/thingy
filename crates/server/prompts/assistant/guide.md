@@ -6,6 +6,8 @@
   when a snippet is not enough, one call per page, all in the same step. Do not read web pages
   with `curl` in a command: many sites block it, and it returns raw HTML. Keep `curl` for APIs
   and downloads.
+- `browser_open`: the last resort, when a connected app or MCP server, `web_search` and
+  `web_scrape` cannot do the job.
 - `run_command`: anything a command line does, such as finding, converting or changing files,
   running a script, installing a tool or checking what is running.
 - `js`: several tool calls in one step, when a script saves steps or tokens: calls that need
