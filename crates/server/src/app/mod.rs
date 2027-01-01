@@ -105,7 +105,7 @@ pub struct App {
     /// The models each person picked, over the config's.
     picked: RwLock<HashMap<Seat, owner_models::Picked>>,
     /// OpenRouter's models, kept a while for the picker.
-    catalog: owner_models::Catalog,
+    pub(crate) catalog: owner_models::Catalog,
     /// The server's OpenRouter balance, kept a few seconds for the app's header.
     credits: credits::OpenRouterCredits,
     /// The server's ElevenLabs subscription balance, kept briefly for the app's header.
@@ -769,6 +769,31 @@ impl App {
             model,
             user: user.id().to_owned(),
         })
+    }
+
+    /// Vision model access for `image_locate` in a chat turn.
+    pub(crate) fn vision_context(
+        self: &Arc<Self>,
+        user: &User,
+        kind: TurnKind,
+        turn_model: &Model,
+    ) -> crate::tools::media::VisionContext {
+        let work = crate::agent::metering::Work {
+            job: Some(kind.into()),
+            agent: Some(AgentName::ChatTurn),
+        };
+        let provider = Arc::new(crate::agent::metering::ForJob::new(
+            self.provider.clone(),
+            work,
+            user.id(),
+        ));
+        crate::tools::media::VisionContext {
+            provider,
+            app: Some(self.clone()),
+            vision_model: self.vision_model.clone(),
+            turn_model: Some(turn_model.clone()),
+            fallback_models: self.models.all().cloned().collect(),
+        }
     }
 
     /// How full the context of `user`'s chat `session` is; `None` when they

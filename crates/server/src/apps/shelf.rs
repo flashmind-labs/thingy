@@ -143,6 +143,13 @@ pub(crate) fn built_in_groups() -> impl Iterator<Item = Group> {
                 "listener_delete",
             ],
         ),
+        (
+            "picture_editing",
+            "Picture editing",
+            "Locate objects or regions in pictures (`0..1000` boxes) with any vision model and edit, \
+             inpaint, crop-edit, or outpaint pictures while locking untouched pixels",
+            &[crate::tools::media::LOCATE, crate::tools::media::EDIT],
+        ),
     ]
     .into_iter()
     .map(|(id, label, about, tools)| Group {

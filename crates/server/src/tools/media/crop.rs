@@ -668,6 +668,7 @@ pub(super) fn adapt_prompt_for_single_image(prompt: &str) -> String {
             continue;
         }
         let rewritten = line
+            .replace(" boxes in image 2", " regions in image 1")
             .replace(" box in image 2", " region in image 1")
             .replace(" lasso in image 2", " region in image 1")
             .replace(" highlight in image 2", " region in image 1")
@@ -2316,6 +2317,208 @@ fn tile_url(crop: &RgbaImage) -> Result<String> {
         "data:image/png;base64,{}",
         STANDARD.encode(png(crop)?)
     ))
+}
+
+const GUIDE_RED: image::Rgba<u8> = image::Rgba([0xff, 0x3b, 0x30, 0xff]);
+
+/// Renders crisp `#ff3b30` red outlines for `boxes` and `polygons` onto a PNG data-URL copy
+/// of `base_data_url` (`image 2`) for Set-of-Mark visual grounding.
+pub(crate) fn render_server_guide_overlay(
+    base_data_url: &str,
+    boxes: &[EditBox],
+    polygons: &[EditPolygon],
+) -> Result<String> {
+    ensure!(
+        !boxes.is_empty() || !polygons.is_empty(),
+        "guide overlay requires edit_boxes or edit_polygons"
+    );
+    if !boxes.is_empty() {
+        validate_edit_boxes(boxes).map_err(anyhow::Error::msg)?;
+    }
+    if !polygons.is_empty() {
+        validate_edit_polygons(polygons).map_err(anyhow::Error::msg)?;
+    }
+
+    let decoded = picture(base_data_url, MAX_SOURCE_PIXELS).context("image 1")?;
+    let (orig_w, orig_h) = decoded.dimensions();
+    let mut guide = if u64::from(orig_w) * u64::from(orig_h) > u64::from(MAX_TILE_PIXELS) {
+        let safe_budget = f64::from(MAX_TILE_PIXELS.saturating_sub(8192));
+        let scale = (safe_budget / (f64::from(orig_w) * f64::from(orig_h))).sqrt();
+        let gw = ((f64::from(orig_w) * scale).round() as u32).clamp(1, MAX_SIDE);
+        let gh = ((f64::from(orig_h) * scale).round() as u32).clamp(1, MAX_SIDE);
+        resize(&decoded, gw, gh, FilterType::Triangle)
+    } else {
+        decoded
+    };
+
+    let (width, height) = guide.dimensions();
+    let max_dim = width.max(height);
+    let stroke = if max_dim >= 600 {
+        ((max_dim as f32 * 0.0035).round() as u32).clamp(3, 16)
+    } else {
+        2
+    };
+    let scale = u64::from(EDIT_BOX_SCALE);
+
+    for bounds in boxes {
+        let x0 = ((u64::from(bounds.xmin) * u64::from(width)) / scale)
+            .min(u64::from(width.saturating_sub(1))) as u32;
+        let y0 = ((u64::from(bounds.ymin) * u64::from(height)) / scale)
+            .min(u64::from(height.saturating_sub(1))) as u32;
+        let x1 = ((u64::from(bounds.xmax) * u64::from(width)).div_ceil(scale) as u32)
+            .clamp(x0 + 1, width);
+        let y1 = ((u64::from(bounds.ymax) * u64::from(height)).div_ceil(scale) as u32)
+            .clamp(y0 + 1, height);
+
+        let top_end = (y0 + stroke).min(y1);
+        let bottom_start = y1.saturating_sub(stroke).max(y0);
+        let left_end = (x0 + stroke).min(x1);
+        let right_start = x1.saturating_sub(stroke).max(x0);
+
+        for y in y0..top_end {
+            for x in x0..x1 {
+                guide.put_pixel(x, y, GUIDE_RED);
+            }
+        }
+        for y in bottom_start..y1 {
+            for x in x0..x1 {
+                guide.put_pixel(x, y, GUIDE_RED);
+            }
+        }
+        for y in top_end..bottom_start {
+            for x in x0..left_end {
+                guide.put_pixel(x, y, GUIDE_RED);
+            }
+            for x in right_start..x1 {
+                guide.put_pixel(x, y, GUIDE_RED);
+            }
+        }
+    }
+
+    let radius = (stroke as f32 * 0.5).max(1.0);
+    let radius_sq = radius * radius;
+    let fscale = f32::from(EDIT_BOX_SCALE);
+
+    for polygon in polygons {
+        let n = polygon.points.len();
+        if n < MIN_EDIT_POLYGON_POINTS {
+            continue;
+        }
+        let vertices: Vec<(f32, f32)> = polygon
+            .points
+            .iter()
+            .map(|pt| {
+                (
+                    (f32::from(pt.x) / fscale) * (width as f32),
+                    (f32::from(pt.y) / fscale) * (height as f32),
+                )
+            })
+            .collect();
+
+        let mut j = n - 1;
+        for i in 0..n {
+            let (ax, ay) = vertices[j];
+            let (bx, by) = vertices[i];
+            let min_x = (ax.min(bx) - radius).floor().max(0.0) as u32;
+            let max_x = ((ax.max(bx) + radius).ceil().max(0.0) as u32).min(width);
+            let min_y = (ay.min(by) - radius).floor().max(0.0) as u32;
+            let max_y = ((ay.max(by) + radius).ceil().max(0.0) as u32).min(height);
+            let abx = bx - ax;
+            let aby = by - ay;
+            let len_sq = abx * abx + aby * aby;
+
+            for y in min_y..max_y {
+                let fy = y as f32 + 0.5;
+                for x in min_x..max_x {
+                    let fx = x as f32 + 0.5;
+                    let d_sq = if len_sq <= 1e-12 {
+                        let dx = fx - ax;
+                        let dy = fy - ay;
+                        dx * dx + dy * dy
+                    } else {
+                        let t = (((fx - ax) * abx + (fy - ay) * aby) / len_sq).clamp(0.0, 1.0);
+                        let dx = fx - (ax + t * abx);
+                        let dy = fy - (ay + t * aby);
+                        dx * dx + dy * dy
+                    };
+                    if d_sq <= radius_sq {
+                        guide.put_pixel(x, y, GUIDE_RED);
+                    }
+                }
+            }
+            j = i;
+        }
+    }
+
+    if has_transparency(&guide) {
+        return tile_url(&guide);
+    }
+
+    let rgb = DynamicImage::ImageRgba8(guide).into_rgb8();
+    Ok(format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(png_rgb(&rgb)?)
+    ))
+}
+
+/// Wraps an edit prompt in a Set-of-Mark grounding instruction referencing `image 1` (clean base)
+/// and `image 2` (server-rendered red guide overlay) when the caller did not already refer to `image 2`.
+pub(super) fn wrap_server_guide_prompt(
+    prompt: &str,
+    boxes: &[EditBox],
+    polygons: &[EditPolygon],
+    crop_edit: bool,
+    single_image_only: bool,
+) -> String {
+    let trimmed = prompt.trim();
+    if (boxes.is_empty() && polygons.is_empty()) || trimmed.to_ascii_lowercase().contains("image 2")
+    {
+        return trimmed.to_owned();
+    }
+
+    if crop_edit {
+        if single_image_only {
+            return trimmed.to_owned();
+        }
+        return format!(
+            "Use image 1 as the clean base image and image 2 only as a visual location guide showing colored boxes or highlights; do not copy or draw any red box outline in the output.\n- Inside the red box in image 2: {trimmed}\nKeep everything outside the marked regions identical to image 1."
+        );
+    }
+
+    let target_line = if !boxes.is_empty() && polygons.is_empty() {
+        if boxes.len() == 1 {
+            let b = boxes[0];
+            format!(
+                "- Inside the red box in image 2 [{}, {}, {}, {}]: {trimmed}",
+                b.ymin, b.xmin, b.ymax, b.xmax
+            )
+        } else {
+            let coords = boxes
+                .iter()
+                .map(|b| format!("[{}, {}, {}, {}]", b.ymin, b.xmin, b.ymax, b.xmax))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("- Inside the red boxes in image 2 ({coords}): {trimmed}")
+        }
+    } else if boxes.is_empty() {
+        format!("- Inside the red lasso in image 2: {trimmed}")
+    } else {
+        let coords = boxes
+            .iter()
+            .map(|b| format!("[{}, {}, {}, {}]", b.ymin, b.xmin, b.ymax, b.xmax))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("- Inside the red box and lasso in image 2 ({coords}): {trimmed}")
+    };
+
+    let dual = format!(
+        "Use image 1 as the clean base image and image 2 only as a visual location guide showing colored boxes or highlights; do not copy or draw any red guide outlines in the output.\n{target_line}\nKeep everything outside the marked regions identical to image 1."
+    );
+    if single_image_only {
+        adapt_prompt_for_single_image(&dual)
+    } else {
+        dual
+    }
 }
 
 fn region(bounds: EditBox, width: u32, height: u32) -> Result<Rect> {

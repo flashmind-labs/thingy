@@ -1,4 +1,4 @@
-//! `image_gen`, `video_gen` and `media_models`.
+//! `image_gen`, `image_edit`, `video_gen` and `media_models`.
 
 use super::{
     crop::{
@@ -8,6 +8,7 @@ use super::{
     },
     input::{self, LoadedPicture, Picture, SentPictures},
     job::{Made, first_file, first_file_with},
+    locate::{ImageLocateTool, VisionContext},
     providers::normalize_usd,
     services::{Making, Picked, Services, VoiceList},
     speech::{AudioTool, VoicesTool},
@@ -40,6 +41,7 @@ use uuid::Uuid;
 
 /// The names the apps have drawn results of since before these tools.
 pub(crate) const IMAGE: &str = "image_gen";
+pub(crate) const EDIT: &str = "image_edit";
 pub(crate) const VIDEO: &str = "video_gen";
 const MODELS: &str = "media_models";
 
@@ -61,6 +63,7 @@ pub(crate) struct Media {
     pub(crate) services: Services,
     pub(crate) sent: SentPictures,
     pub(crate) voices: Arc<dyn VoiceList>,
+    pub(crate) vision: Option<VisionContext>,
 }
 
 /// Registers the tools the services can do, none without a key. Only a turn someone
@@ -72,11 +75,24 @@ pub(crate) fn register(
     approved: Approved,
 ) {
     let pictures = media.services.can(Making::Picture);
+    let edits = media.services.can(Making::Edit);
     let speech = media.services.can(Making::Speech);
     let media = Arc::new(media);
 
     if pictures {
         registry.register(Arc::new(ImageTool {
+            media: media.clone(),
+        }));
+    }
+
+    if edits {
+        registry.register(Arc::new(ImageEditTool {
+            media: media.clone(),
+        }));
+    }
+
+    if (pictures || edits) && media.vision.is_some() {
+        registry.register(Arc::new(ImageLocateTool {
             media: media.clone(),
         }));
     }
@@ -92,7 +108,7 @@ pub(crate) fn register(
 
     let videos = videos && media.services.can(Making::Video);
 
-    if pictures || speech || videos {
+    if pictures || edits || speech || videos {
         registry.register(Arc::new(ModelsTool {
             services: media.services.clone(),
         }));
@@ -150,6 +166,28 @@ impl Media {
 
         output["model"] = json!(format!("{}:{}", picked.service.as_ref(), picked.model));
         Ok((kept, output))
+    }
+
+    /// Resolves kept file metadata for any `Picture::FileId` in `sources` so clients can
+    /// reconstruct `Original -> v1` lineage when a base picture was never attached in chat.
+    async fn resolve_source_files(&self, sources: &[Picture]) -> Vec<FileRef> {
+        let mut out: Vec<FileRef> = Vec::new();
+
+        for source in sources {
+            let Picture::FileId(fid) = source else {
+                continue;
+            };
+
+            if out.iter().any(|existing| existing.id == *fid) {
+                continue;
+            }
+
+            if let Ok(Some(file)) = self.user.kept_file(self.chat, fid).await {
+                out.push(file);
+            }
+        }
+
+        out
     }
 }
 
@@ -350,87 +388,21 @@ impl Tool for ImageTool {
     }
 
     fn description(&self) -> &str {
-        "Make a picture from a description, or change or combine pictures: give them as `images`. \
-         Refer to `images` in order as `image 1`, `image 2` in `prompt`. When the user marks \
-         colored boxes or regions on a guide copy, pass the clean base picture first (`image 1`) \
-         and the marked guide second (`image 2`), name the actual objects inside each colored \
-         region (`Inside the red box in image 2, replace the wooden sign with...`), state only \
-         the requested operations rather than re-describing the whole scene, and end with a \
-         positive preservation clause (`Keep everything outside those regions identical to \
-         image 1.`) without negative prompts. Pass `edit_boxes` (normalized 0..1000 bounds) when \
-         the user locks unmarked pixels so untouched areas stay lossless. The user sees the \
-         result in the chat, so do not send it again; its file id lets you change it further. \
-         One picture per call."
+        "Create a new picture from a description, optionally guided by up to 4 style or subject \
+         reference pictures in `images` (referred to in `prompt` as `image 1`, `image 2`, ...). \
+         To modify an existing picture, lock pixels, crop-edit, outpaint, or remove/replace \
+         objects, find and call image_edit (and image_locate to detect target coordinates). \
+         The user sees the result in the chat, so do not send it again; its file id lets you \
+         edit it further. One picture per call."
     }
 
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "prompt": { "type": "string", "minLength": 1, "description": "For a new picture, what it shows; with `images`, the specific operations on `image 1` (using `image 2` color regions when present) and a positive clause keeping unmarked parts identical to `image 1`" },
-                "images": { "type": "array", "maxItems": 4, "items": input::schema("A picture to work from"), "description": "Pictures in order (`image 1`, `image 2`, ...): clean base picture first, optional color-marked guide second" },
-                "crop_edit": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "When requested, edit only a crop around edit_boxes. Give the clean base and optionally an aligned guide. Keep full-image coordinates out of prompt. Use size for the patch where supported. Omit mask, markup, aspect_ratio and style. Saves a full-size PNG with every pixel outside the boxes unchanged."
-                },
-                "edit_boxes": {
-                    "type": "array",
-                    "maxItems": MAX_EDIT_BOXES,
-                    "description": "Normalized 0..1000 boxes on `image 1` whose interiors may change. Edges are exact for crop_edit and feathered otherwise. Give only for local region edits when locking unmarked pixels, never for whole-image lighting or style changes",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "ymin": { "type": "integer", "minimum": 0, "maximum": EDIT_BOX_SCALE },
-                            "xmin": { "type": "integer", "minimum": 0, "maximum": EDIT_BOX_SCALE },
-                            "ymax": { "type": "integer", "minimum": 0, "maximum": EDIT_BOX_SCALE },
-                            "xmax": { "type": "integer", "minimum": 0, "maximum": EDIT_BOX_SCALE }
-                        },
-                        "required": ["ymin", "xmin", "ymax", "xmax"],
-                        "additionalProperties": false
-                    }
-                },
-                "expand_padding": {
-                    "type": "object",
-                    "description": "Normalized 0..2000 expansion margins (in thousandths of image 1's width and height) to outpaint around image 1 while keeping image 1's interior pixels locked. Do not combine with crop_edit.",
-                    "properties": {
-                        "top": { "type": "integer", "minimum": 0, "maximum": crop::MAX_EXPAND_PADDING },
-                        "right": { "type": "integer", "minimum": 0, "maximum": crop::MAX_EXPAND_PADDING },
-                        "bottom": { "type": "integer", "minimum": 0, "maximum": crop::MAX_EXPAND_PADDING },
-                        "left": { "type": "integer", "minimum": 0, "maximum": crop::MAX_EXPAND_PADDING }
-                    },
-                    "required": ["top", "right", "bottom", "left"],
-                    "additionalProperties": false
-                },
-                "edit_polygons": {
-                    "type": "array",
-                    "maxItems": MAX_EDIT_POLYGONS,
-                    "description": "Normalized 0..1000 closed polygons on `image 1` whose feathered interiors may change while pixels outside stay locked",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "points": {
-                                "type": "array",
-                                "minItems": MIN_EDIT_POLYGON_POINTS,
-                                "maxItems": MAX_EDIT_POLYGON_POINTS,
-                                "items": {
-                                    "type": "object",
-                                    "properties": {
-                                        "x": { "type": "integer", "minimum": 0, "maximum": EDIT_BOX_SCALE },
-                                        "y": { "type": "integer", "minimum": 0, "maximum": EDIT_BOX_SCALE }
-                                    },
-                                    "required": ["x", "y"],
-                                    "additionalProperties": false
-                                }
-                            }
-                        },
-                        "required": ["points"],
-                        "additionalProperties": false
-                    }
-                },
-                "mask": input::schema("Optional PNG mask for a model that supports masks. Use without markup."),
-                "markup": input::schema("Optional transparent PNG overlay matching image 1 for markup-capable editors. Never pass a full marked guide copy here. Use without mask."),
-                "model": { "type": "string", "description": "As service:model (for example fal:alibaba/qwen-image-3.5/edit or venice:qwen-image-3-5-edit). Leave out for the default; pass it whenever the user specifies a model" },
+                "prompt": { "type": "string", "minLength": 1, "description": "What the new picture shows: subject, composition, lighting and style; when `images` are given, refer to them in order as `image 1`, `image 2`, ..." },
+                "images": { "type": "array", "maxItems": 4, "items": input::schema("A reference picture that guides style or subject"), "description": "Optional reference pictures (`image 1`, `image 2`, ...) that guide style or subject when generating a new picture" },
+                "model": { "type": "string", "description": "As service:model (for example openrouter:google/gemini-3.1-flash-image-preview or fal:fal-ai/flux-2). Leave out for the default; pass it whenever the user specifies a model" },
                 "aspect_ratio": { "type": "string", "description": "Such as 1:1, 16:9 or 9:16" },
                 "size": { "type": "string", "description": "Such as 1024x1024 or 2K, where the model takes one" },
                 "quality": { "type": "string", "description": "Quality tier such as standard, hd or high, where the model takes one" },
@@ -723,6 +695,536 @@ impl Tool for ImageTool {
 
             if !sources.is_empty() {
                 output["sources"] = json!(sources);
+                let source_files = self.media.resolve_source_files(&sources).await;
+                if !source_files.is_empty() {
+                    output["source_files"] = json!(source_files);
+                }
+            }
+
+            if locked_pixels {
+                output["locked_pixels"] = json!(true);
+                if !saved_boxes.is_empty() {
+                    output["edit_boxes"] = json!(saved_boxes);
+                }
+                if !saved_polygons.is_empty() {
+                    output["edit_polygons"] = json!(saved_polygons);
+                }
+            }
+
+            if let Some(expand_padding) = saved_expand {
+                output["expand_padding"] = json!(expand_padding);
+            }
+
+            if saved_crop {
+                output["crop_edit"] = json!(true);
+            }
+
+            if let Some(size) = saved_size {
+                output["size"] = json!(size);
+            }
+
+            anyhow::Ok(output)
+        };
+        Ok(match made.await {
+            Ok(output) => ToolResult::success(id, output.to_string()),
+            Err(error) => failed(id, &picked, &error),
+        })
+    }
+}
+
+fn edit_boxes_schema() -> Value {
+    json!({
+        "type": "array",
+        "maxItems": MAX_EDIT_BOXES,
+        "description": "Normalized 0..1000 boxes on `image` whose interiors may change (pass `edit_boxes` directly from `image_locate`). Edges are exact for `crop_edit` and feathered otherwise.",
+        "items": {
+            "type": "object",
+            "properties": {
+                "ymin": { "type": "integer", "minimum": 0, "maximum": EDIT_BOX_SCALE },
+                "xmin": { "type": "integer", "minimum": 0, "maximum": EDIT_BOX_SCALE },
+                "ymax": { "type": "integer", "minimum": 0, "maximum": EDIT_BOX_SCALE },
+                "xmax": { "type": "integer", "minimum": 0, "maximum": EDIT_BOX_SCALE }
+            },
+            "required": ["ymin", "xmin", "ymax", "xmax"],
+            "additionalProperties": false
+        }
+    })
+}
+
+fn edit_polygons_schema() -> Value {
+    json!({
+        "type": "array",
+        "maxItems": MAX_EDIT_POLYGONS,
+        "description": "Normalized 0..1000 closed polygons on `image` whose feathered interiors may change while pixels outside stay locked",
+        "items": {
+            "type": "object",
+            "properties": {
+                "points": {
+                    "type": "array",
+                    "minItems": MIN_EDIT_POLYGON_POINTS,
+                    "maxItems": MAX_EDIT_POLYGON_POINTS,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "x": { "type": "integer", "minimum": 0, "maximum": EDIT_BOX_SCALE },
+                            "y": { "type": "integer", "minimum": 0, "maximum": EDIT_BOX_SCALE }
+                        },
+                        "required": ["x", "y"],
+                        "additionalProperties": false
+                    }
+                }
+            },
+            "required": ["points"],
+            "additionalProperties": false
+        }
+    })
+}
+
+fn expand_padding_schema() -> Value {
+    json!({
+        "type": "object",
+        "description": "Normalized 0..2000 expansion margins (in thousandths of `image`'s width and height) to outpaint around `image` while keeping interior pixels locked. Do not combine with `crop_edit`.",
+        "properties": {
+            "top": { "type": "integer", "minimum": 0, "maximum": crop::MAX_EXPAND_PADDING },
+            "right": { "type": "integer", "minimum": 0, "maximum": crop::MAX_EXPAND_PADDING },
+            "bottom": { "type": "integer", "minimum": 0, "maximum": crop::MAX_EXPAND_PADDING },
+            "left": { "type": "integer", "minimum": 0, "maximum": crop::MAX_EXPAND_PADDING }
+        },
+        "required": ["top", "right", "bottom", "left"],
+        "additionalProperties": false
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImageEditArgs {
+    image: Picture,
+    prompt: String,
+    #[serde(default)]
+    edit_boxes: Vec<EditBox>,
+    #[serde(default)]
+    edit_polygons: Vec<EditPolygon>,
+    #[serde(default)]
+    crop_edit: bool,
+    #[serde(default)]
+    expand_padding: Option<ExpandPadding>,
+    guide_image: Option<Picture>,
+    reference_image: Option<Picture>,
+    mask: Option<Picture>,
+    markup: Option<Picture>,
+    model: Option<String>,
+    size: Option<String>,
+    quality: Option<String>,
+    output_format: Option<ImageOutputFormat>,
+    name: Option<String>,
+}
+
+struct ImageEditTool {
+    media: Arc<Media>,
+}
+
+#[async_trait]
+impl Tool for ImageEditTool {
+    fn name(&self) -> &str {
+        EDIT
+    }
+
+    fn description(&self) -> &str {
+        "Edit an existing picture: remove or replace objects, retouch local regions, crop-edit, \
+         or outpaint margins while locking untouched pixels. For local edits, call `image_locate` \
+         first to find normalized `0..1000` `edit_boxes`, then pass `image` and `edit_boxes` \
+         here. When `edit_boxes` or `edit_polygons` are passed without `guide_image`, the server \
+         renders the red Set-of-Mark guide overlay (`image 2`) and grounds the edit prompt \
+         automatically, so write `prompt` as a direct human-readable instruction. The user sees \
+         the result in the chat, so do not send it again; its file id lets you chain further \
+         edits."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "image": input::schema("The base picture to edit (pass `image` from image_locate or `{\"file_id\": ...}` / `{\"attached\": 1}`)"),
+                "prompt": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "What to change in the picture (for example \"Remove the tattoo on the wrist, leaving natural skin texture and lighting\")"
+                },
+                "edit_boxes": edit_boxes_schema(),
+                "edit_polygons": edit_polygons_schema(),
+                "crop_edit": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Crop tightly around `edit_boxes` so the edit model only sees the local patch and every outside pixel stays bit-exact. Requires `edit_boxes`; omit `expand_padding`, `mask` and `markup`."
+                },
+                "expand_padding": expand_padding_schema(),
+                "guide_image": input::schema("Optional color-marked guide copy aligned with `image` when already drawn; omit to let the server draw red outlines from `edit_boxes` and `edit_polygons`"),
+                "reference_image": input::schema("Optional secondary picture that guides style or subject"),
+                "mask": input::schema("Optional PNG mask for a model that supports masks. Use without markup."),
+                "markup": input::schema("Optional transparent PNG overlay matching `image` for markup-capable editors. Never pass a full marked guide copy here. Use without mask."),
+                "model": {
+                    "type": "string",
+                    "description": "As service:model (from an @model mention or `media_models` with `makes: \"picture_edit\"`). Leave out for the default edit model."
+                },
+                "size": {
+                    "type": "string",
+                    "description": "Such as 1K, 2K, 4K or 1024x1024, where the model takes one"
+                },
+                "quality": {
+                    "type": "string",
+                    "description": "Quality tier such as standard, hd or high, where the model takes one"
+                },
+                "output_format": {
+                    "type": "string",
+                    "enum": ["png", "jpeg", "webp"],
+                    "description": "Output image format; defaults to the base picture's format"
+                },
+                "name": {
+                    "type": "string",
+                    "maxLength": 100,
+                    "description": "A short file name; from the prompt when left out"
+                }
+            },
+            "required": ["image", "prompt"],
+            "additionalProperties": false
+        })
+    }
+
+    fn timeout_secs(&self) -> Option<u64> {
+        Some(PICTURE_SECS)
+    }
+
+    fn humanize(&self, _args: &Value) -> String {
+        "Editing a picture…".into()
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
+        let id = ctx.tool_call_id;
+        let args: ImageEditArgs = match ctx.parse_args(EDIT) {
+            Ok(args) => args,
+            Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
+        };
+
+        let saved_prompt = args.prompt.trim().to_owned();
+        if saved_prompt.is_empty() {
+            return Ok(ToolResult::failure(id, "The edit prompt is empty."));
+        }
+
+        if let Some(padding) = args.expand_padding
+            && let Err(reason) = crop::validate_expand_padding(padding, args.crop_edit)
+        {
+            return Ok(ToolResult::failure(id, reason));
+        }
+
+        if args.crop_edit {
+            if args.edit_boxes.is_empty() {
+                return Ok(ToolResult::failure(id, "crop_edit requires edit_boxes."));
+            }
+            if args.mask.is_some() || args.markup.is_some() {
+                return Ok(ToolResult::failure(
+                    id,
+                    "Omit mask and markup for crop_edit.",
+                ));
+            }
+            if args
+                .size
+                .as_deref()
+                .is_some_and(|size| !crop::valid_size(size))
+            {
+                return Ok(ToolResult::failure(
+                    id,
+                    "Give crop_edit a size such as 1K, 2K, 4K or 1024x1024 (at most 8192 per side and 16777216 pixels).",
+                ));
+            }
+        }
+
+        if !args.edit_boxes.is_empty()
+            && let Err(reason) = validate_edit_boxes(&args.edit_boxes)
+        {
+            return Ok(ToolResult::failure(id, reason));
+        }
+
+        if !args.edit_polygons.is_empty()
+            && let Err(reason) = validate_edit_polygons(&args.edit_polygons)
+        {
+            return Ok(ToolResult::failure(id, reason));
+        }
+
+        if args.mask.is_some() && args.markup.is_some() {
+            return Ok(ToolResult::failure(id, "Choose either mask or markup."));
+        }
+
+        let picked = match self
+            .media
+            .services
+            .pick(args.model.as_deref(), Making::Edit)
+        {
+            Ok(picked) => picked,
+            Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
+        };
+        let profile = ImageEditProfile::for_model(&picked.client.provider(), &picked.model);
+        if args.markup.is_some() && !profile.supports_markup {
+            return Ok(ToolResult::failure(
+                id,
+                "This model does not support markup. Pass edit_boxes, edit_polygons, or guide_image instead.",
+            ));
+        }
+
+        let base_loaded = match input::load(
+            &self.media.user,
+            self.media.chat,
+            &self.media.sent,
+            &args.image,
+        )
+        .await
+        {
+            Ok(pic) => pic,
+            Err(reason) => return Ok(ToolResult::failure(id, reason)),
+        };
+
+        let guide_loaded = match &args.guide_image {
+            Some(pic) => {
+                match input::load(&self.media.user, self.media.chat, &self.media.sent, pic).await {
+                    Ok(loaded) => Some(loaded),
+                    Err(reason) => return Ok(ToolResult::failure(id, reason)),
+                }
+            }
+            None => None,
+        };
+
+        let reference_loaded = match &args.reference_image {
+            Some(pic) => {
+                match input::load(&self.media.user, self.media.chat, &self.media.sent, pic).await {
+                    Ok(loaded) => Some(loaded),
+                    Err(reason) => return Ok(ToolResult::failure(id, reason)),
+                }
+            }
+            None => None,
+        };
+
+        let overlay = match args.mask.as_ref().or(args.markup.as_ref()) {
+            Some(picture) => match self.media.load(picture).await {
+                Ok(url) => {
+                    if !url.starts_with("data:image/png;") {
+                        return Ok(ToolResult::failure(
+                            id,
+                            "The mask or markup must be a PNG picture.",
+                        ));
+                    }
+                    Some(url)
+                }
+                Err(reason) => return Ok(ToolResult::failure(id, reason)),
+            },
+            None => None,
+        };
+        let (mask, markup) = if args.markup.is_some() {
+            (None, overlay)
+        } else {
+            (overlay, None)
+        };
+
+        let locked_pixels = !args.edit_boxes.is_empty()
+            || !args.edit_polygons.is_empty()
+            || args.expand_padding.is_some();
+        let saved_crop = args.crop_edit;
+        let saved_boxes = args.edit_boxes.clone();
+        let saved_polygons = args.edit_polygons.clone();
+        let saved_expand = args.expand_padding;
+        let saved_size = args.size.clone();
+        let requested_format = args.output_format;
+
+        let mut sources = vec![base_loaded.source];
+        if let Some(guide) = &guide_loaded {
+            sources.push(guide.source.clone());
+        }
+        if let Some(reference) = &reference_loaded {
+            sources.push(reference.source.clone());
+        }
+
+        let base_url = base_loaded.url;
+        let manual_guide_url = guide_loaded.map(|g| g.url);
+        let reference_url = reference_loaded.map(|r| r.url);
+        let base_encoding = crop::BaseEncoding::from_data_url(&base_url);
+        let requires_png = picked.service == super::services::Service::OpenAi
+            && picked.model.to_ascii_lowercase().contains("dall-e-2");
+        let (params, spec) = self.media.services.image_parameters_and_spec(&picked).await;
+
+        let auto_guide = manual_guide_url.is_none()
+            && args.expand_padding.is_none()
+            && (!args.edit_boxes.is_empty() || !args.edit_polygons.is_empty());
+
+        let (images, effective_prompt, adapted_aspect, post) = if args.crop_edit {
+            let has_guide = manual_guide_url.is_some() || auto_guide;
+            let single_only = spec.max_images == Some(1)
+                && (1 + usize::from(has_guide) + usize::from(reference_url.is_some())) > 1;
+            let model = crop::TileModel {
+                provider: picked.client.provider(),
+                model: picked.model.clone(),
+                max_images: spec.max_images,
+                parameters: params,
+            };
+            let max_imgs = spec.max_images;
+            let req_prompt = if auto_guide {
+                crop::wrap_server_guide_prompt(
+                    &saved_prompt,
+                    &saved_boxes,
+                    &saved_polygons,
+                    true,
+                    spec.max_images == Some(1),
+                )
+            } else if single_only {
+                crop::adapt_prompt_for_single_image(&saved_prompt)
+            } else {
+                saved_prompt.clone()
+            };
+            let boxes = args.edit_boxes;
+            let polygons = args.edit_polygons;
+            match tokio::task::spawn_blocking(move || {
+                let mut pair = vec![base_url.clone()];
+                if let Some(guide) = manual_guide_url {
+                    pair.push(guide);
+                } else if auto_guide && model.max_images != Some(1) {
+                    pair.push(crop::render_server_guide_overlay(
+                        &base_url, &boxes, &polygons,
+                    )?);
+                }
+                let (mut crops, crop) = Crop::prepare(pair, boxes, &model)?;
+                if let Some(url) = reference_url {
+                    let can_add = max_imgs.is_none_or(|limit| crops.len() < limit as usize);
+                    if can_add {
+                        crops.extend(crop::fit_input_references(vec![url])?);
+                    }
+                }
+                anyhow::Ok((crops, crop))
+            })
+            .await?
+            {
+                Ok((images, crop)) => (images, req_prompt, None, PostComposite::Crop(crop)),
+                Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
+            }
+        } else if let Some(padding) = args.expand_padding {
+            let prompt_in = saved_prompt.clone();
+            let spec_cl = spec.clone();
+            match tokio::task::spawn_blocking(move || {
+                let mut refs = vec![base_url];
+                if let Some(url) = reference_url {
+                    refs.push(url);
+                }
+                ExpandedCanvas::prepare(refs, padding, &prompt_in, &spec_cl, requires_png)
+            })
+            .await?
+            {
+                Ok((adapted, expanded)) => (
+                    adapted.images,
+                    adapted.prompt,
+                    adapted.aspect_ratio,
+                    PostComposite::Expanded(expanded, adapted.pad),
+                ),
+                Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
+            }
+        } else if !args.edit_boxes.is_empty() || !args.edit_polygons.is_empty() {
+            let boxes = args.edit_boxes;
+            let polygons = args.edit_polygons;
+            let prompt_in = if auto_guide {
+                crop::wrap_server_guide_prompt(
+                    &saved_prompt,
+                    &boxes,
+                    &polygons,
+                    false,
+                    spec.max_images == Some(1),
+                )
+            } else {
+                saved_prompt.clone()
+            };
+            let spec_cl = spec.clone();
+            match tokio::task::spawn_blocking(move || {
+                let mut refs = vec![base_url.clone()];
+                if let Some(guide) = manual_guide_url {
+                    refs.push(guide);
+                } else if auto_guide && spec_cl.max_images != Some(1) {
+                    refs.push(crop::render_server_guide_overlay(
+                        &base_url, &boxes, &polygons,
+                    )?);
+                }
+                if let Some(url) = reference_url {
+                    refs.push(url);
+                }
+                let locked = LockedBoxes::prepare(&base_url, boxes, polygons)?;
+                let adapted =
+                    crop::adapt_input_references(refs, &prompt_in, &spec_cl, requires_png)?;
+                anyhow::Ok((adapted, locked))
+            })
+            .await?
+            {
+                Ok((adapted, locked)) => (
+                    adapted.images,
+                    adapted.prompt,
+                    adapted.aspect_ratio,
+                    PostComposite::Locked(locked, adapted.pad),
+                ),
+                Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
+            }
+        } else {
+            let prompt_in = saved_prompt.clone();
+            let spec_cl = spec.clone();
+            match tokio::task::spawn_blocking(move || {
+                let mut refs = vec![base_url];
+                if let Some(guide) = manual_guide_url {
+                    refs.push(guide);
+                }
+                if let Some(url) = reference_url {
+                    refs.push(url);
+                }
+                crop::adapt_input_references(refs, &prompt_in, &spec_cl, requires_png)
+            })
+            .await?
+            {
+                Ok(adapted) => (
+                    adapted.images,
+                    adapted.prompt,
+                    adapted.aspect_ratio,
+                    PostComposite::Normalize(base_encoding, adapted.pad),
+                ),
+                Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
+            }
+        };
+
+        let name = file_name(args.name.as_deref(), &saved_prompt);
+        let effective_resolution =
+            spec.adapt_resolution(args.size.as_deref(), profile.supports_resolution);
+        let effective_aspect = adapted_aspect.filter(|_| profile.supports_aspect_ratio);
+        let stream = picked.client.edit_image_with_options(
+            ImageEditRequest {
+                model: picked.model.clone(),
+                prompt: effective_prompt,
+                images,
+                resolution: effective_resolution,
+                aspect_ratio: effective_aspect,
+                quality: args.quality.filter(|_| profile.supports_quality),
+                mask,
+                output_format: requested_format.filter(|_| profile.supports_output_format),
+                edit_boxes: Vec::new(),
+            },
+            ImageEditOptions {
+                markup,
+                ..Default::default()
+            },
+        );
+
+        let made = async {
+            let mut made = first_file(stream, &ctx).await?;
+            if made.cost.is_none() {
+                let dims = crop::dimensions(&made.data);
+                made.cost = self.media.services.estimate_image_cost(&picked, dims).await;
+            }
+            let made =
+                tokio::task::spawn_blocking(move || post.apply(made, requested_format)).await??;
+            let mut output = self.media.keep(made, &name, &picked).await?;
+            output["prompt"] = json!(saved_prompt);
+            output["sources"] = json!(sources);
+            let source_files = self.media.resolve_source_files(&sources).await;
+            if !source_files.is_empty() {
+                output["source_files"] = json!(source_files);
             }
 
             if locked_pixels {
@@ -910,6 +1412,10 @@ pub(crate) async fn run_direct_edit(
     let saved_polygons = req.edit_polygons.clone();
     let saved_expand = req.expand_padding;
     let saved_size = req.size.clone();
+    let mut file_sources: Vec<Picture> = loaded.iter().map(|pic| pic.source.clone()).collect();
+    if let Some(ref_pic) = &reference_for_load {
+        file_sources.push(ref_pic.clone());
+    }
     let images: Vec<String> = loaded.into_iter().map(|pic| pic.url).collect();
     let base_encoding = images
         .first()
@@ -1082,6 +1588,10 @@ pub(crate) async fn run_direct_edit(
         let (file, mut output) = media.keep_with_ref(made, &name, &picked).await?;
         output["prompt"] = json!(prompt);
         output["sources"] = json!([lineage_source]);
+        let source_files = media.resolve_source_files(&file_sources).await;
+        if !source_files.is_empty() {
+            output["source_files"] = json!(source_files);
+        }
         if locked_pixels {
             output["locked_pixels"] = json!(true);
             if !saved_boxes.is_empty() {
@@ -1429,9 +1939,10 @@ impl Tool for ModelsTool {
     }
 
     fn description(&self) -> &str {
-        "List the models image_gen, video_gen and audio_gen can use now, from every service this server has \
-         a key for, newest first. Use it when the user names a model, a maker or a service, or \
-         when the usual model refuses. Give the ID it returns as `model`."
+        "List the models image_gen (`makes: \"picture\"`), image_edit (`makes: \"picture_edit\"`), \
+         video_gen and audio_gen can use now, from every service this server has a key for, \
+         newest first. Use it when the user names a model, a maker or a service, or when the \
+         usual model refuses. Give the ID it returns as `model`."
     }
 
     fn parameters(&self) -> Value {

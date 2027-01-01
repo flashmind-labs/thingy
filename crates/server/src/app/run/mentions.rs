@@ -103,12 +103,12 @@ async fn line(app: &App, user: &User, chat: Uuid, mention: &Mention) -> Result<O
                     mention.name.as_str()
                 };
                 format!(
-                    "- Picture {label:?}: file_id {:?} kept in this chat. Pass \
-                     {{\"file_id\": {:?}}} first in image_gen's images (`image 1`); if the user \
-                     also attached a color-marked guide picture, pass {{\"attached\": 1}} second \
-                     (`image 2`), name the marked objects from `image 2` in prompt, and pass \
-                     `edit_boxes` when locking unmarked pixels.",
-                    file.id, file.id
+                    "- Picture {label:?}: file_id {:?} kept in this chat. To edit it, load \
+                     `image_edit` (and `image_locate` to detect target coordinates) and pass \
+                     `image`: {{\"file_id\": {:?}}} (plus `guide_image`: {{\"attached\": 1}} if \
+                     the user attached a color-marked guide picture); to use it as a reference \
+                     for a new picture, pass {{\"file_id\": {:?}}} in `image_gen`'s `images`.",
+                    file.id, file.id, file.id
                 )
             }),
         MentionKind::Model => Some(model_line(app, user, mention).await),
@@ -123,6 +123,7 @@ async fn model_line(app: &App, user: &User, mention: &Mention) -> String {
     let services = app.media_services(user);
 
     if let Err(error) = services.check(id, Making::Picture)
+        && services.check(id, Making::Edit).is_err()
         && services.check(id, Making::Video).is_err()
     {
         return format!(
@@ -140,26 +141,44 @@ async fn model_line(app: &App, user: &User, mention: &Mention) -> String {
         .iter()
         .flat_map(|catalog| catalog.models.iter())
         .filter(|model| model.id == id)
-        .map(|model| {
-            let (what, tool, from_pictures) = match model.kind {
-                MediaModelKind::Image => ("picture", "image_gen", "in `images`"),
-                _ => ("video", "video_gen", "as `first_frame`"),
-            };
-            let sibling = model
-                .from_image_id
-                .as_deref()
-                .filter(|sibling| *sibling != id);
-            let with_pictures = sibling.map_or_else(String::new, |sibling| {
-                format!(" With a picture {from_pictures}, use model {sibling:?} instead.")
-            });
-            format!(" For a {what}, call {tool} with model {id:?}.{with_pictures}")
+        .map(|model| match model.kind {
+            MediaModelKind::Image => {
+                let edit_id = model.from_image_id.as_deref();
+                match (model.from_text, edit_id) {
+                    (true, Some(edit)) => format!(
+                        " For a new picture, call image_gen with model {id:?}; to edit an \
+                         existing picture, call image_edit with model {edit:?}."
+                    ),
+                    (true, None) => {
+                        format!(" For a new picture, call image_gen with model {id:?}.")
+                    }
+                    (false, Some(edit)) => {
+                        format!(
+                            " To edit an existing picture, call image_edit with model {edit:?}."
+                        )
+                    }
+                    (false, None) => {
+                        format!(" For a picture, call image_gen with model {id:?}.")
+                    }
+                }
+            }
+            _ => {
+                let sibling = model
+                    .from_image_id
+                    .as_deref()
+                    .filter(|sibling| *sibling != id);
+                let with_pictures = sibling.map_or_else(String::new, |sibling| {
+                    format!(" With a picture as `first_frame`, use model {sibling:?} instead.")
+                });
+                format!(" For a video, call video_gen with model {id:?}.{with_pictures}")
+            }
         })
         .collect();
 
     if uses.is_empty() {
         return format!(
-            "- Model {name:?}: call image_gen or video_gen, whichever makes what this message \
-             asks for, with model {id:?}."
+            "- Model {name:?}: call image_gen (new picture), image_edit (edit an existing \
+             picture) or video_gen, whichever makes what this message asks for, with model {id:?}."
         );
     }
 

@@ -156,6 +156,7 @@ impl Setup {
             services,
             sent: sent.clone(),
             voices: Arc::new(NoVoices),
+            vision: None,
         };
         let mut tools = ToolRegistry::new();
         register(&mut tools, media, false, Approved::default());
@@ -175,6 +176,12 @@ impl Setup {
         let cancel = CancellationToken::new();
         let ctx = ToolContext::new("call-img", args, None, &cancel);
         self.tools.get(IMAGE).unwrap().execute(ctx).await.unwrap()
+    }
+
+    async fn call_edit(&self, args: Value) -> ToolResult {
+        let cancel = CancellationToken::new();
+        let ctx = ToolContext::new("call-edit", args, None, &cancel);
+        self.tools.get(EDIT).unwrap().execute(ctx).await.unwrap()
     }
 
     async fn keep_png(&self, name: &str, image: &RgbaImage) -> String {
@@ -693,6 +700,7 @@ async fn direct_edit_reports_safety_refusals_without_saving_files() {
             services,
             sent: SentPictures::default(),
             voices: Arc::new(NoVoices),
+            vision: None,
         };
         let cancel = CancellationToken::new();
         let outcome = run_direct_edit(
@@ -1432,6 +1440,7 @@ async fn direct_edit_captures_google_tokens_and_cost_and_preserves_jpeg_profile(
         services,
         sent: SentPictures::default(),
         voices: Arc::new(NoVoices),
+        vision: None,
     };
 
     let cancel = CancellationToken::new();
@@ -1558,6 +1567,7 @@ async fn expand_padding_outpaints_margins_and_preserves_locked_interior_pixels()
         ),
         sent: SentPictures::default(),
         voices: Arc::new(NoVoices),
+        vision: None,
     };
 
     let base_png = pattern_image(80, 60);
@@ -1749,6 +1759,7 @@ async fn expand_padding_outpaints_margins_and_preserves_locked_interior_pixels()
         ),
         sent: SentPictures::default(),
         voices: Arc::new(NoVoices),
+        vision: None,
     };
 
     let padding = ExpandPadding {
@@ -1907,6 +1918,7 @@ async fn polygon_pixel_lock_edits_diamond_interior_and_keeps_bounding_box_corner
         services: Services::for_test(vec![(Service::OpenRouter, openrouter.clone())], openrouter),
         sent: SentPictures::default(),
         voices: Arc::new(NoVoices),
+        vision: None,
     };
 
     let cancel = CancellationToken::new();
@@ -2039,4 +2051,778 @@ async fn polygon_pixel_lock_edits_diamond_interior_and_keeps_bounding_box_corner
             "JPEG bounding-box corner ({cx}, {cy}) outside diamond polygon must stay untouched"
         );
     }
+}
+
+#[derive(Clone)]
+enum MockVisionReply {
+    ToolCall(Value),
+    Prose(String),
+}
+
+struct MockVisionProvider {
+    seen_models: Mutex<Vec<String>>,
+    seen_tool_names: Mutex<Vec<Vec<String>>>,
+    seen_images: Mutex<usize>,
+    reply: Mutex<MockVisionReply>,
+}
+
+impl MockVisionProvider {
+    fn new(reply: MockVisionReply) -> Self {
+        Self {
+            seen_models: Mutex::new(Vec::new()),
+            seen_tool_names: Mutex::new(Vec::new()),
+            seen_images: Mutex::new(0),
+            reply: Mutex::new(reply),
+        }
+    }
+
+    fn set_reply(&self, reply: MockVisionReply) {
+        *self.reply.lock().unwrap() = reply;
+    }
+}
+
+#[async_trait]
+impl LlmProvider for MockVisionProvider {
+    fn name(&self) -> &str {
+        "openrouter"
+    }
+
+    fn provider(&self) -> Provider {
+        Provider::OpenRouter
+    }
+
+    async fn capabilities(
+        &self,
+        model: &flashmind::types::Model,
+    ) -> flashmind::types::ModelCapabilities {
+        let is_vision = !model.name().contains("blind");
+        flashmind::types::ModelCapabilities {
+            tool_calling: true,
+            images: is_vision,
+            ..Default::default()
+        }
+    }
+
+    fn complete(&self, request: CompletionRequest) -> CompletionStream {
+        self.seen_models
+            .lock()
+            .unwrap()
+            .push(request.model.to_string());
+        self.seen_tool_names
+            .lock()
+            .unwrap()
+            .push(request.tools.iter().map(|tool| tool.name.clone()).collect());
+        let image_parts = request
+            .messages
+            .iter()
+            .flat_map(|msg| msg.parts.iter().flatten())
+            .filter(|part| matches!(part, flashmind::types::ContentPart::Image { .. }))
+            .count();
+        *self.seen_images.lock().unwrap() += image_parts;
+
+        assert_eq!(request.tools.len(), 1);
+        assert_eq!(request.tools[0].name, "report_regions");
+        assert_eq!(
+            request.tools[0].parameters["additionalProperties"],
+            json!(false)
+        );
+
+        let reply = self.reply.lock().unwrap().clone();
+        match reply {
+            MockVisionReply::ToolCall(payload) => Box::pin(futures::stream::iter([
+                Ok(StreamEvent::ToolCallStart {
+                    index: 0,
+                    id: "call-regions".into(),
+                    name: "report_regions".into(),
+                }),
+                Ok(StreamEvent::ToolCallDelta {
+                    index: 0,
+                    arguments: payload.to_string(),
+                }),
+                Ok(StreamEvent::Finished(FinishReason::ToolCalls)),
+            ])),
+            MockVisionReply::Prose(text) => Box::pin(futures::stream::iter([
+                Ok(StreamEvent::ContentDelta(text)),
+                Ok(StreamEvent::Finished(FinishReason::Stop)),
+            ])),
+        }
+    }
+}
+
+#[tokio::test]
+async fn shelf_defers_picture_editing_group_while_keeping_image_gen_eager_and_focused() {
+    use crate::{
+        apps::shelf::{self, Shelf},
+        tools::media::{LOCATE, VisionContext},
+    };
+    use flashmind::{
+        core::Conversation,
+        types::{ContentPart, Model},
+    };
+
+    let setup = Setup::new(solid_image(64, 64, Rgba([0, 0, 0, 255]))).await;
+    let vision_provider = Arc::new(MockVisionProvider::new(MockVisionReply::ToolCall(json!({
+        "found": false,
+        "regions": []
+    }))));
+    let default_vision: Model = "openrouter:google/gemini-2.5-flash".parse().unwrap();
+    let media = Media {
+        user: setup.user.clone(),
+        chat: setup.chat,
+        services: Services::for_test(
+            vec![(
+                Service::OpenRouter,
+                Arc::new(OpenRouterProvider::new("test-key".into())),
+            )],
+            Arc::new(OpenRouterProvider::new("test-key".into())),
+        ),
+        sent: SentPictures::default(),
+        voices: Arc::new(NoVoices),
+        vision: Some(VisionContext {
+            provider: vision_provider,
+            app: None,
+            vision_model: Some(default_vision),
+            turn_model: None,
+            fallback_models: Vec::new(),
+        }),
+    };
+    let mut registry = ToolRegistry::new();
+    register(&mut registry, media, false, Approved::default());
+
+    let gen_tool = registry.get(IMAGE).expect("image_gen registered");
+    assert!(
+        gen_tool.description().contains("image_edit")
+            && gen_tool.description().contains("image_locate"),
+        "image_gen description directs editing to image_edit and image_locate"
+    );
+    let gen_props = gen_tool.parameters()["properties"]
+        .as_object()
+        .expect("image_gen properties object")
+        .clone();
+    for kept in [
+        "prompt",
+        "images",
+        "model",
+        "aspect_ratio",
+        "size",
+        "quality",
+        "style",
+        "output_format",
+        "name",
+    ] {
+        assert!(gen_props.contains_key(kept), "missing {kept} on image_gen");
+    }
+    for removed in [
+        "edit_boxes",
+        "edit_polygons",
+        "crop_edit",
+        "expand_padding",
+        "mask",
+        "markup",
+    ] {
+        assert!(
+            !gen_props.contains_key(removed),
+            "{removed} should be removed from eager image_gen schema"
+        );
+    }
+
+    let shelf = Shelf::take(
+        &mut registry,
+        shelf::built_in_groups().collect(),
+        &Conversation::new(),
+    );
+    assert!(
+        !registry.get(IMAGE).unwrap().deferred(),
+        "image_gen stays eager"
+    );
+    let locate_tool = registry.get(LOCATE).expect("image_locate registered");
+    let edit_tool = registry.get(EDIT).expect("image_edit registered");
+    assert!(locate_tool.deferred(), "image_locate is deferred");
+    assert!(locate_tool.concurrent(), "image_locate runs concurrently");
+    assert!(edit_tool.deferred(), "image_edit is deferred");
+    assert_eq!(
+        locate_tool.namespace().map(|ns| ns.name.as_str()),
+        Some("picture_editing")
+    );
+    assert_eq!(
+        edit_tool.namespace().map(|ns| ns.name.as_str()),
+        Some("picture_editing")
+    );
+
+    let context = shelf.shelved_context().expect("shelved context exists");
+    assert!(
+        context.contains("Picture editing (`image_`, 2 tools)"),
+        "expected Picture editing group line in: {context}"
+    );
+
+    let cancel = CancellationToken::new();
+    let search_res = registry
+        .get(shelf::NAME)
+        .expect("tool_search registered")
+        .execute(ToolContext::new(
+            "call-search",
+            json!({ "query": "select:image_locate,image_edit" }),
+            None,
+            &cancel,
+        ))
+        .await
+        .unwrap();
+    assert!(search_res.is_success());
+    let loaded_refs: Vec<&str> = search_res
+        .content()
+        .iter()
+        .filter_map(|part| match part {
+            ContentPart::ToolReference { tool_name } => Some(tool_name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(loaded_refs, vec!["image_locate", "image_edit"]);
+}
+
+#[tokio::test]
+async fn image_locate_validates_report_regions_models_and_runs_concurrently() {
+    use crate::tools::media::{LOCATE, VisionContext};
+    use flashmind::types::Model;
+
+    let setup = Setup::new(solid_image(64, 64, Rgba([0, 0, 0, 255]))).await;
+    let base = pattern_image(160, 120);
+    let base_id = setup.keep_png("wrist.png", &base).await;
+
+    let mock = Arc::new(MockVisionProvider::new(MockVisionReply::ToolCall(json!({
+        "found": true,
+        "regions": [{
+            "label": "wrist tattoo",
+            "ymin": 300,
+            "xmin": 400,
+            "ymax": 600,
+            "xmax": 700,
+            "padding_recommended": 20
+        }]
+    }))));
+    let blind_default: Model = "openrouter:vendor/blind-text-only".parse().unwrap();
+    let turn_vision: Model = "openrouter:google/gemini-2.5-flash".parse().unwrap();
+    let media = Media {
+        user: setup.user.clone(),
+        chat: setup.chat,
+        services: Services::for_test(
+            vec![(
+                Service::OpenRouter,
+                Arc::new(OpenRouterProvider::new("test-key".into())),
+            )],
+            Arc::new(OpenRouterProvider::new("test-key".into())),
+        ),
+        sent: setup.sent.clone(),
+        voices: Arc::new(NoVoices),
+        vision: Some(VisionContext {
+            provider: mock.clone(),
+            app: None,
+            // Non-vision configured model falls back to vision-capable turn_model.
+            vision_model: Some(blind_default),
+            turn_model: Some(turn_vision),
+            fallback_models: Vec::new(),
+        }),
+    };
+    let mut tools = ToolRegistry::new();
+    register(&mut tools, media, false, Approved::default());
+    let locate = tools.get(LOCATE).expect("image_locate registered").clone();
+    let cancel = CancellationToken::new();
+
+    // 1. Default model fallback + valid structured report_regions tool call.
+    let ok = locate
+        .execute(ToolContext::new(
+            "loc-1",
+            json!({
+                "image": { "file_id": base_id },
+                "target": "tattoo on wrist"
+            }),
+            None,
+            &cancel,
+        ))
+        .await
+        .unwrap();
+    assert!(ok.is_success(), "{}", ok.output());
+    let parsed: Value = serde_json::from_str(&ok.output()).unwrap();
+    assert_eq!(parsed["found"], true);
+    assert_eq!(parsed["file_id"], base_id);
+    assert_eq!(parsed["image"], json!({ "file_id": base_id }));
+    assert_eq!(parsed["model"], "google/gemini-2.5-flash");
+    assert_eq!(
+        parsed["edit_boxes"],
+        json!([{ "ymin": 300, "xmin": 400, "ymax": 600, "xmax": 700 }])
+    );
+    assert_eq!(parsed["regions"][0]["label"], "wrist tattoo");
+    assert_eq!(parsed["regions"][0]["padding_recommended"], 20);
+
+    // 2. Concurrent execution across 10 photos in parallel with an explicit model slug.
+    let batch = futures::future::join_all((0..10).map(|idx| {
+        let locate = locate.clone();
+        let base_id = base_id.clone();
+        let cancel = cancel.clone();
+        async move {
+            locate
+                .execute(ToolContext::new(
+                    &format!("loc-batch-{idx}"),
+                    json!({
+                        "image": { "file_id": base_id },
+                        "target": "tattoo on wrist",
+                        "model": "anthropic/claude-sonnet-4.5"
+                    }),
+                    None,
+                    &cancel,
+                ))
+                .await
+                .unwrap()
+        }
+    }))
+    .await;
+    assert!(batch.iter().all(ToolResult::is_success));
+    assert_eq!(*mock.seen_images.lock().unwrap(), 11);
+
+    // 3. Target absent -> found: false, empty edit_boxes and regions.
+    mock.set_reply(MockVisionReply::ToolCall(json!({
+        "found": false,
+        "regions": []
+    })));
+    let absent = locate
+        .execute(ToolContext::new(
+            "loc-absent",
+            json!({
+                "image": { "file_id": base_id },
+                "target": "sunglasses"
+            }),
+            None,
+            &cancel,
+        ))
+        .await
+        .unwrap();
+    assert!(absent.is_success(), "{}", absent.output());
+    let absent_json: Value = serde_json::from_str(&absent.output()).unwrap();
+    assert_eq!(absent_json["found"], false);
+    assert_eq!(absent_json["file_id"], base_id);
+    assert_eq!(absent_json["edit_boxes"], json!([]));
+    assert_eq!(absent_json["regions"], json!([]));
+
+    // 4. Rejects non-vision models, unconfigured providers, prose-only answers, and invalid boxes.
+    let non_vision = locate
+        .execute(ToolContext::new(
+            "loc-blind",
+            json!({
+                "image": { "file_id": base_id },
+                "target": "tattoo",
+                "model": "vendor/blind-llm"
+            }),
+            None,
+            &cancel,
+        ))
+        .await
+        .unwrap();
+    assert!(!non_vision.is_success());
+    assert!(non_vision.output().contains("no vision support"));
+
+    let bad_provider = locate
+        .execute(ToolContext::new(
+            "loc-unconfigured",
+            json!({
+                "image": { "file_id": base_id },
+                "target": "tattoo",
+                "model": "ollama:llava"
+            }),
+            None,
+            &cancel,
+        ))
+        .await
+        .unwrap();
+    assert!(!bad_provider.is_success());
+    assert!(bad_provider.output().contains("not configured"));
+
+    mock.set_reply(MockVisionReply::Prose(
+        r#"{"found":true,"regions":[{"label":"x","ymin":10,"xmin":10,"ymax":50,"xmax":50}]}"#
+            .into(),
+    ));
+    let prose_only = locate
+        .execute(ToolContext::new(
+            "loc-prose",
+            json!({
+                "image": { "file_id": base_id },
+                "target": "tattoo"
+            }),
+            None,
+            &cancel,
+        ))
+        .await
+        .unwrap();
+    assert!(
+        !prose_only.is_success(),
+        "prose JSON must never be parsed when report_regions was not called"
+    );
+    assert!(prose_only.output().contains("did not call report_regions"));
+
+    mock.set_reply(MockVisionReply::ToolCall(json!({
+        "found": true,
+        "regions": [{
+            "label": "inverted",
+            "ymin": 700,
+            "xmin": 200,
+            "ymax": 300,
+            "xmax": 500
+        }]
+    })));
+    let bad_boxes = locate
+        .execute(ToolContext::new(
+            "loc-bad-box",
+            json!({
+                "image": { "file_id": base_id },
+                "target": "tattoo"
+            }),
+            None,
+            &cancel,
+        ))
+        .await
+        .unwrap();
+    assert!(!bad_boxes.is_success());
+    assert!(bad_boxes.output().contains("invalid box coordinates"));
+}
+
+#[tokio::test]
+async fn image_locate_feeds_image_edit_with_server_guide_overlay_source_files_and_step_projection()
+{
+    use crate::{
+        agent::{
+            live::LiveRun,
+            steps::{self, CallNotes, Scripted, TurnsByTime},
+        },
+        protocol::RunEvent,
+        store::StepBody,
+        tools::{
+            media::{LOCATE, VisionContext},
+            renamed::for_apps,
+        },
+    };
+    use flashmind::{
+        core::{Conversation, ConversationEntry},
+        types::{Model, ToolCall},
+    };
+
+    let edited_color = Rgba([235, 195, 165, 255]);
+    let setup = Setup::new(solid_image(54, 54, edited_color)).await;
+
+    // Keep a photo read from disk (never attached in a user message) with low red values so the
+    // server-rendered `#ff3b30` red guide outline stands out unmistakably.
+    let base = RgbaImage::from_fn(120, 80, |x, y| {
+        Rgba([
+            (20 + (x % 40)) as u8,
+            (80 + (y % 60)) as u8,
+            (130 + ((x + y) % 50)) as u8,
+            255,
+        ])
+    });
+    let base_bytes = encode_png(&base);
+    let base_size = base_bytes.len() as u64;
+    let base_id = setup
+        .user
+        .save_file(setup.chat, "wrist-photo.png", "image/png", &base_bytes)
+        .await
+        .unwrap();
+
+    // Run `image_locate` first to obtain `{ image, file_id, edit_boxes }`.
+    let mock = Arc::new(MockVisionProvider::new(MockVisionReply::ToolCall(json!({
+        "found": true,
+        "regions": [{
+            "label": "wrist tattoo",
+            "ymin": 250,
+            "xmin": 250,
+            "ymax": 500,
+            "xmax": 550
+        }]
+    }))));
+    let vision_model: Model = "openrouter:google/gemini-2.5-flash".parse().unwrap();
+    let locate_media = Media {
+        user: setup.user.clone(),
+        chat: setup.chat,
+        services: Services::for_test(
+            vec![(
+                Service::OpenRouter,
+                Arc::new(OpenRouterProvider::new("test-key".into())),
+            )],
+            Arc::new(OpenRouterProvider::new("test-key".into())),
+        ),
+        sent: setup.sent.clone(),
+        voices: Arc::new(NoVoices),
+        vision: Some(VisionContext {
+            provider: mock,
+            app: None,
+            vision_model: Some(vision_model),
+            turn_model: None,
+            fallback_models: Vec::new(),
+        }),
+    };
+    let mut locate_registry = ToolRegistry::new();
+    register(
+        &mut locate_registry,
+        locate_media,
+        false,
+        Approved::default(),
+    );
+    let cancel = CancellationToken::new();
+    let located = locate_registry
+        .get(LOCATE)
+        .unwrap()
+        .execute(ToolContext::new(
+            "call-locate",
+            json!({
+                "image": { "file_id": base_id },
+                "target": "tattoo on wrist"
+            }),
+            None,
+            &cancel,
+        ))
+        .await
+        .unwrap();
+    assert!(located.is_success(), "{}", located.output());
+    let located_json: Value = serde_json::from_str(&located.output()).unwrap();
+
+    // 1. Feed `image_locate`'s `image` and `edit_boxes` verbatim into `image_edit` with `crop_edit: true`.
+    let clean_prompt = "Remove the tattoo on the wrist, leaving natural skin texture and lighting";
+    let crop_args = json!({
+        "image": located_json["image"],
+        "prompt": clean_prompt,
+        "edit_boxes": located_json["edit_boxes"],
+        "crop_edit": true,
+        "size": "1K"
+    });
+    let crop_res = setup.call_edit(crop_args.clone()).await;
+    assert!(crop_res.is_success(), "{}", crop_res.output());
+
+    {
+        let requests = setup.state.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        let sent = &requests[0];
+        let sent_prompt = sent["prompt"].as_str().unwrap();
+        assert!(
+            sent_prompt.contains("Use image 1 as the clean base image")
+                && sent_prompt.contains("red box in image 2"),
+            "server wrapped crop_edit prompt with Set-of-Mark grounding: {sent_prompt}"
+        );
+        let refs = sent["input_references"].as_array().unwrap();
+        assert_eq!(
+            refs.len(),
+            2,
+            "multi-image model receives [crop_base, server_rendered_crop_guide]"
+        );
+        let crop_base = decode_data_url(refs[0]["image_url"]["url"].as_str().unwrap());
+        let crop_guide = decode_data_url(refs[1]["image_url"]["url"].as_str().unwrap());
+        assert_eq!(crop_base.dimensions(), (54, 54));
+        assert_eq!(crop_guide.dimensions(), (54, 54));
+
+        // Base crop has zero red marker pixels, while guide crop (`image 2`) has `#ff3b30` red outline pixels.
+        let is_guide_red = |px: &Rgba<u8>| px.0[0] > 220 && px.0[1] < 90 && px.0[2] < 80;
+        assert!(!crop_base.pixels().any(is_guide_red));
+        assert!(
+            crop_guide.pixels().any(is_guide_red),
+            "expected server-rendered #ff3b30 red box outline inside image 2 crop"
+        );
+    }
+
+    let crop_out: Value = serde_json::from_str(&crop_res.output()).unwrap();
+    assert_eq!(
+        crop_out["prompt"], clean_prompt,
+        "saved prompt stays clean and human-readable"
+    );
+    assert_eq!(crop_out["sources"], json!([{ "file_id": base_id }]));
+    assert_eq!(
+        crop_out["source_files"],
+        json!([{
+            "id": base_id,
+            "name": "wrist-photo.png",
+            "mime": "image/png",
+            "size": base_size,
+        }])
+    );
+
+    let saved_crop = setup
+        .read_kept_png(crop_out["file"]["id"].as_str().unwrap())
+        .await;
+    for y in 0..80 {
+        for x in 0..120 {
+            let in_box = (30..66).contains(&x) && (20..40).contains(&y);
+            if in_box {
+                assert_eq!(*saved_crop.get_pixel(x, y), edited_color);
+            } else {
+                assert_eq!(
+                    saved_crop.get_pixel(x, y),
+                    base.get_pixel(x, y),
+                    "outside pixel ({x}, {y}) must remain bit-exact"
+                );
+            }
+        }
+    }
+
+    // 2. Feed `image_locate` output into `image_edit` with `crop_edit: false` (feathered pixel-lock).
+    *setup.state.reply_patch.lock().unwrap() = solid_image(120, 80, edited_color);
+    let lock_res = setup
+        .call_edit(json!({
+            "image": located_json["image"],
+            "prompt": clean_prompt,
+            "edit_boxes": located_json["edit_boxes"],
+            "crop_edit": false
+        }))
+        .await;
+    assert!(lock_res.is_success(), "{}", lock_res.output());
+
+    {
+        let requests = setup.state.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        let sent = &requests[1];
+        let sent_prompt = sent["prompt"].as_str().unwrap();
+        assert!(sent_prompt.contains("Inside the red box in image 2 [250, 250, 500, 550]"));
+        let refs = sent["input_references"].as_array().unwrap();
+        assert_eq!(
+            refs.len(),
+            2,
+            "multi-image model receives [base, server_guide]"
+        );
+        let guide_img = decode_data_url(refs[1]["image_url"]["url"].as_str().unwrap());
+        assert_eq!(guide_img.dimensions(), (120, 80));
+        // Top border of box [ymin=250 -> y=20, xmin=250..550 -> x=30..66] is painted `#ff3b30`.
+        assert_eq!(*guide_img.get_pixel(45, 20), Rgba([0xff, 0x3b, 0x30, 0xff]));
+        // Far corner of guide copy matches clean base pixel.
+        assert_eq!(guide_img.get_pixel(5, 5), base.get_pixel(5, 5));
+    }
+
+    let lock_out: Value = serde_json::from_str(&lock_res.output()).unwrap();
+    assert_eq!(lock_out["prompt"], clean_prompt);
+    assert_eq!(lock_out["locked_pixels"], true);
+    assert_eq!(lock_out["source_files"][0]["id"], base_id);
+    let saved_lock = setup
+        .read_kept_png(lock_out["file"]["id"].as_str().unwrap())
+        .await;
+    assert_eq!(*saved_lock.get_pixel(48, 30), edited_color);
+    // Far pixels beyond pad (8px) + feather (12px) = 20px from box [30..66, 20..40] stay bit-exact.
+    assert_eq!(saved_lock.get_pixel(4, 4), base.get_pixel(4, 4));
+    assert_eq!(saved_lock.get_pixel(115, 75), base.get_pixel(115, 75));
+
+    // 3. Single-image model (`recraft/square-one-ref`, max_images = 1) automatically omits `image 2`
+    // and rewrites the prompt to `image 1`.
+    *setup.state.reply_patch.lock().unwrap() = solid_image(384, 384, edited_color);
+    let single_res = setup
+        .call_edit(json!({
+            "image": { "file_id": base_id },
+            "prompt": clean_prompt,
+            "model": "openrouter:recraft/square-one-ref",
+            "edit_boxes": located_json["edit_boxes"]
+        }))
+        .await;
+    assert!(single_res.is_success(), "{}", single_res.output());
+    {
+        let requests = setup.state.requests.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        let sent = &requests[2];
+        assert_eq!(sent["input_references"].as_array().unwrap().len(), 1);
+        let sent_prompt = sent["prompt"].as_str().unwrap();
+        assert!(!sent_prompt.contains("image 2"), "{sent_prompt}");
+        assert!(sent_prompt.contains("in image 1 [250, 250, 500, 550]"));
+    }
+
+    // 4. Wire compatibility: Conversation keeps `image_edit` for the LLM while `steps::steps`,
+    // `LiveRun::tool_started`, and `renamed::for_apps` project it as `image_gen` with `images`.
+    let mut conv = Conversation::new();
+    conv.add(ConversationEntry::user("Remove the wrist tattoo"));
+    conv.add(ConversationEntry::assistant_with_tool_calls(
+        "",
+        vec![
+            ToolCall {
+                id: "call-edit-1".into(),
+                name: EDIT.into(),
+                arguments: crop_args.clone(),
+            },
+            ToolCall {
+                id: "call-js-1".into(),
+                name: "js".into(),
+                arguments: json!({ "code": "image_edit(...)" }),
+            },
+        ],
+        None,
+    ));
+    conv.add(ConversationEntry::tool("call-edit-1", crop_res.output()));
+    conv.add(ConversationEntry::tool("call-js-1", "done"));
+
+    let mut notes = CallNotes::default();
+    notes.scripted.insert(
+        "call-js-1".into(),
+        vec![Scripted {
+            call: ToolCall {
+                id: "scripted-edit-1".into(),
+                name: EDIT.into(),
+                arguments: json!({
+                    "image": { "file_id": base_id },
+                    "reference_image": { "attached": 1 },
+                    "prompt": clean_prompt
+                }),
+            },
+            output: crop_res.output(),
+        }],
+    );
+
+    let projected = steps::steps(conv.entries(), None, &notes, &TurnsByTime::new());
+    let tool_steps: Vec<(&str, &str)> = projected
+        .steps
+        .iter()
+        .filter_map(|step| match &step.body {
+            StepBody::Tool {
+                name,
+                call_id,
+                arguments,
+                ..
+            } if call_id == "call-edit-1" || call_id == "scripted-edit-1" => {
+                Some((name.as_str(), arguments.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tool_steps.len(), 2);
+    assert_eq!(tool_steps[0].0, IMAGE);
+    let projected_args_0: Value = serde_json::from_str(tool_steps[0].1).unwrap();
+    assert_eq!(projected_args_0["images"], json!([{ "file_id": base_id }]));
+    assert_eq!(tool_steps[1].0, IMAGE);
+    let projected_args_1: Value = serde_json::from_str(tool_steps[1].1).unwrap();
+    assert_eq!(
+        projected_args_1["images"],
+        json!([{ "file_id": base_id }, { "attached": 1 }])
+    );
+    assert!(!steps::leaves_output(EDIT, "Editing a picture…"));
+
+    let live = LiveRun::new(CancellationToken::new());
+    live.tool_started(
+        EDIT.into(),
+        "live-edit-1".into(),
+        "Editing a picture…".into(),
+        &crop_args,
+    );
+    live.push(RunEvent::ToolResult {
+        name: EDIT.into(),
+        call_id: "live-edit-1".into(),
+        output: crop_res.output(),
+        success: true,
+    });
+    let streamed: Vec<RunEvent> = live
+        .subscribe(0)
+        .backlog
+        .into_iter()
+        .map(|ev| for_apps(ev.event))
+        .collect();
+    assert!(matches!(
+        &streamed[0],
+        RunEvent::ToolStarted { name, .. } if name == IMAGE
+    ));
+    match &streamed[1] {
+        RunEvent::ToolArguments { arguments, .. } => {
+            let live_args: Value = serde_json::from_str(arguments).unwrap();
+            assert_eq!(live_args["images"], json!([{ "file_id": base_id }]));
+        }
+        other => panic!("expected ToolArguments, got {other:?}"),
+    }
+    assert!(matches!(
+        &streamed[2],
+        RunEvent::ToolResult { name, .. } if name == IMAGE
+    ));
 }

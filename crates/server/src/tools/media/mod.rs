@@ -4,6 +4,7 @@
 mod crop;
 mod input;
 mod job;
+mod locate;
 mod meshy;
 mod providers;
 mod services;
@@ -12,9 +13,10 @@ mod tools;
 
 pub(crate) use crop::{EditPoint, EditPolygon, ExpandPadding};
 pub(crate) use input::SentPictures;
+pub(crate) use locate::{LOCATE, VisionContext};
 pub(crate) use meshy::{Meshy, makes_files, pays, register as register_meshy};
 pub(crate) use services::{Making, MediaCatalog, Service, Services, VoiceList};
 pub(crate) use speech::AUDIO;
 pub(crate) use tools::{
-    DirectEditOutcome, DirectImageEdit, IMAGE, Media, VIDEO, register, run_direct_edit,
+    DirectEditOutcome, DirectImageEdit, EDIT, IMAGE, Media, VIDEO, register, run_direct_edit,
 };

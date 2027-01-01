@@ -65,14 +65,25 @@ pub(crate) fn update_calls(conversation: &mut Conversation) {
     }
 }
 
-/// `event` as apps read it: the result of a tool they watch keeps the tool's old name.
+/// `event` as apps read it: the result of a tool they watch keeps the tool's old name,
+/// and `image_edit` events project as `image_gen` so released apps draw picture cards live.
 pub(crate) fn for_apps(mut event: RunEvent) -> RunEvent {
-    if let RunEvent::ToolResult { name, .. } = &mut event
-        && let Some((old, _)) = RENAMED
-            .iter()
-            .find(|(old, now)| *now == name.as_str() && WATCHED.contains(old))
-    {
-        *name = (*old).to_owned();
+    match &mut event {
+        RunEvent::ToolStarted { name, .. } if name == super::media::EDIT => {
+            *name = super::media::IMAGE.to_owned();
+        }
+        RunEvent::ToolResult { name, .. } if name == super::media::EDIT => {
+            *name = super::media::IMAGE.to_owned();
+        }
+        RunEvent::ToolResult { name, .. } => {
+            if let Some((old, _)) = RENAMED
+                .iter()
+                .find(|(old, now)| *now == name.as_str() && WATCHED.contains(old))
+            {
+                *name = (*old).to_owned();
+            }
+        }
+        _ => {}
     }
 
     event

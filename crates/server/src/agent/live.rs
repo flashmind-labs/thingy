@@ -236,6 +236,13 @@ impl LiveRun {
         description: String,
         arguments: &Value,
     ) {
+        let projected_args = if name == crate::tools::media::EDIT {
+            std::borrow::Cow::Owned(crate::agent::steps::normalize_image_edit_arguments(
+                arguments,
+            ))
+        } else {
+            std::borrow::Cow::Borrowed(arguments)
+        };
         self.push(RunEvent::ToolStarted {
             name,
             call_id: call_id.clone(),
@@ -243,7 +250,7 @@ impl LiveRun {
         });
         self.push(RunEvent::ToolArguments {
             call_id,
-            arguments: started_arguments(arguments),
+            arguments: started_arguments(&projected_args),
         });
     }
 

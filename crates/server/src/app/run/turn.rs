@@ -896,6 +896,7 @@ impl App {
                 services: self.media_services(user),
                 sent: sent_pictures.clone(),
                 voices: self.openrouter_voices(),
+                vision: Some(self.vision_context(user, kind, &model)),
             };
             media::register(&mut registry, media, !background, approved.clone());
 

@@ -262,6 +262,7 @@ impl App {
             services: self.media_services(user),
             sent,
             voices: self.openrouter_voices(),
+            vision: None,
         };
         let edit_boxes: Vec<EditBox> = req
             .edit_boxes

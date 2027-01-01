@@ -151,30 +151,28 @@ pub fn steps(
                 call_id, output, ..
             } => {
                 place(&mut out, &mut thought);
+                let raw_name = names.get(call_id.as_str()).copied().unwrap_or_default();
+                let (projected_name, projected_args) =
+                    project_tool_for_apps(raw_name, arguments.get(call_id.as_str()).copied());
                 out.steps.push(Step {
                     sent_at,
                     body: StepBody::Tool {
-                        name: names
-                            .get(call_id.as_str())
-                            .copied()
-                            .unwrap_or_default()
-                            .to_owned(),
+                        name: projected_name,
                         call_id: call_id.clone(),
                         output: cap(output, MAX_TOOL_OUTPUT),
                         success: !calls.failed.contains(call_id),
                         description: calls.descriptions.get(call_id).cloned().unwrap_or_default(),
-                        arguments: arguments
-                            .get(call_id.as_str())
-                            .map(|args| cap(&args.to_string(), MAX_TOOL_ARGUMENTS))
-                            .unwrap_or_default(),
+                        arguments: projected_args,
                     },
                 });
 
                 for Scripted { call, output } in calls.scripted.get(call_id).into_iter().flatten() {
+                    let (script_name, script_args) =
+                        project_tool_for_apps(&call.name, Some(&call.arguments));
                     out.steps.push(Step {
                         sent_at,
                         body: StepBody::Tool {
-                            name: call.name.clone(),
+                            name: script_name,
                             call_id: call.id.clone(),
                             output: cap(output, MAX_TOOL_OUTPUT),
                             success: !calls.failed.contains(&call.id),
@@ -183,7 +181,7 @@ pub fn steps(
                                 .get(&call.id)
                                 .cloned()
                                 .unwrap_or_default(),
-                            arguments: cap(&call.arguments.to_string(), MAX_TOOL_ARGUMENTS),
+                            arguments: script_args,
                         },
                     });
                 }
@@ -218,11 +216,51 @@ const SENT_TOOLS: &[&str] = &[
     tools::files::NAME,
     tools::file::NAME,
     tools::media::IMAGE,
+    tools::media::EDIT,
     tools::media::VIDEO,
     tools::media::AUDIO,
     // A tool the server no longer has, still in older chats.
     "3d_gen",
 ];
+
+/// Projects `image_edit` steps to `image_gen` with normalized `images` in saved arguments so
+/// released apps keep drawing generated picture cards and Image Studio lineage.
+pub(crate) fn project_tool_for_apps(name: &str, arguments: Option<&Value>) -> (String, String) {
+    if name == tools::media::EDIT {
+        let projected = arguments
+            .map(normalize_image_edit_arguments)
+            .map(|args| cap(&args.to_string(), MAX_TOOL_ARGUMENTS))
+            .unwrap_or_default();
+        return (tools::media::IMAGE.to_owned(), projected);
+    }
+
+    let raw = arguments
+        .map(|args| cap(&args.to_string(), MAX_TOOL_ARGUMENTS))
+        .unwrap_or_default();
+    (name.to_owned(), raw)
+}
+
+pub(crate) fn normalize_image_edit_arguments(args: &Value) -> Value {
+    let Some(obj) = args.as_object() else {
+        return args.clone();
+    };
+    if obj.contains_key("images") {
+        return args.clone();
+    }
+    let Some(base) = obj.get("image") else {
+        return args.clone();
+    };
+    let mut copy = obj.clone();
+    let mut images = vec![base.clone()];
+    if let Some(guide) = obj.get("guide_image").filter(|v| !v.is_null()) {
+        images.push(guide.clone());
+    }
+    if let Some(reference) = obj.get("reference_image").filter(|v| !v.is_null()) {
+        images.push(reference.clone());
+    }
+    copy.insert("images".to_owned(), Value::Array(images));
+    Value::Object(copy)
+}
 
 fn sends(tool: &str) -> bool {
     SENT_TOOLS.contains(&tool) || tools::media::makes_files(tool)
