@@ -10,6 +10,7 @@ import { HELD_FILE, heldPreviewOf, previewOf } from "./panel-state.ts";
 import { isHeldFile } from "../share/held-files.ts";
 import { invoke } from "../ui/tauri.ts";
 import { pushLayer } from "../ui/escape.ts";
+import { buildZipArchive, dataUrlToBytes, ensurePictureExtension, normalizeZipArchiveName, type ZipInputEntry } from "./zip.ts";
 import { writeClipboard } from "../ui/parts.ts";
 
 export { fileKind, fileSize } from "./file-label.ts";
@@ -271,6 +272,92 @@ export async function saveUrl(url: string, name: string) {
     notice(`Saved ${path.split("/").pop()} to Downloads`, { path });
   } catch (e) {
     notice(`Could not save it. ${e}`, { bad: true });
+  }
+}
+
+async function resolveViewerPicBytes(pic: ViewerPic, index: number): Promise<ZipInputEntry | null> {
+  if (pic.file) {
+    const mime = pic.file.mime || "image/png";
+    const entryName = ensurePictureExtension(pic.file.name || `photo-${index + 1}`, mime);
+    const loadedUrl = await loadPic(pic.file.id, mime);
+    if (loadedUrl) {
+      const decoded = dataUrlToBytes(loadedUrl);
+      if (decoded) return { name: entryName, data: decoded.bytes };
+    }
+    const b64 = await invoke<string | null>("file_data", {
+      id: pic.file.id,
+      name: pic.file.name,
+      mime: pic.file.mime || null,
+    }).catch(() => null);
+    if (typeof b64 === "string" && b64.length > 0) {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return { name: entryName, data: bytes };
+    }
+    return null;
+  }
+
+  const parsedData = dataUrlToBytes(pic.url);
+  if (parsedData) {
+    return {
+      name: ensurePictureExtension(pic.name || `photo-${index + 1}`, parsedData.mime),
+      data: parsedData.bytes,
+    };
+  }
+
+  const response = await fetch(pic.url);
+  if (!response.ok) return null;
+  const contentType = response.headers.get("content-type")?.split(";")[0]?.trim() || "image/png";
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return {
+    name: ensurePictureExtension(pic.name || `photo-${index + 1}`, contentType),
+    data: bytes,
+  };
+}
+
+/// Packages multiple pictures into a `.zip` archive in Downloads (via native Tauri or browser Blob fallback).
+export async function savePicturesZip(
+  pics: readonly ViewerPic[],
+  archiveNameRaw = "photos.zip",
+): Promise<boolean> {
+  if (pics.length === 0) return false;
+  const archiveName = normalizeZipArchiveName(archiveNameRaw);
+  const files = pics.map((pic, index) => (
+    pic.file
+      ? { id: pic.file.id, name: pic.file.name || `photo-${index + 1}`, mime: pic.file.mime || null, url: null }
+      : { id: null, name: pic.name || `photo-${index + 1}`, mime: null, url: pic.url }
+  ));
+
+  try {
+    const savedPath = await invoke<string | null>("save_files_zip", { name: archiveName, files });
+    if (typeof savedPath === "string" && savedPath.length > 0) {
+      const fileLabel = savedPath.split("/").pop() ?? archiveName;
+      notice(`Saved ${fileLabel} to Downloads`, savedPath.includes("/") ? { path: savedPath } : {});
+      return true;
+    }
+
+    const resolved = await Promise.all(pics.map((pic, idx) => resolveViewerPicBytes(pic, idx)));
+    const entries = resolved.filter((entry): entry is ZipInputEntry => entry !== null);
+    if (entries.length === 0) {
+      notice(GONE_PIC, { bad: true });
+      return false;
+    }
+    const zipBytes = buildZipArchive(entries);
+    if (typeof document !== "undefined") {
+      const blob = new Blob([zipBytes], { type: "application/zip" });
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = archiveName;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(href), 1000);
+    }
+    notice(`Saved ${archiveName} to Downloads`);
+    return true;
+  } catch (e) {
+    notice(String(e) === GONE ? GONE_PIC : `Could not save ZIP. ${e}`, { bad: true });
+    return false;
   }
 }
 

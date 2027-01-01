@@ -7,7 +7,9 @@ use crate::{
     thingy::Thingy,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::Deserialize;
 use std::{
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -172,6 +174,198 @@ pub fn save_text(downloads: &Path, name: &str, text: &str) -> Result<PathBuf> {
     let to = free_name(downloads, &file_name(name));
     fs::write(&to, text.as_bytes()).map_err(anyhow::Error::from)?;
     Ok(to)
+}
+
+const MAX_ZIP_FILES: usize = 200;
+const ZIP_DOS_TIME: u16 = 0;
+const ZIP_DOS_DATE: u16 = ((2026 - 1980) << 9) | (1 << 5) | 1;
+const ZIP_UTF8_FLAG: u16 = 0x0800;
+
+/// One chat file or `data:` picture included in a saved `.zip` archive.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ZipSourceFile {
+    #[serde(default)]
+    pub id: Option<String>,
+    pub name: String,
+    #[serde(default)]
+    pub mime: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+/// Packages `items` into a `.zip` archive in `downloads` under a free name and returns its path.
+pub async fn save_files_zip(
+    thingy: &Thingy,
+    cache: &Path,
+    downloads: &Path,
+    archive_name: &str,
+    items: &[ZipSourceFile],
+) -> Result<PathBuf> {
+    if items.is_empty() {
+        return Err(DesktopError::BadRequest("no files to save".into()));
+    }
+    if items.len() > MAX_ZIP_FILES {
+        return Err(DesktopError::BadRequest("too many files to save".into()));
+    }
+
+    let mut raw_names = Vec::with_capacity(items.len());
+    let mut payloads = Vec::with_capacity(items.len());
+
+    for item in items {
+        if let Some(id) = item.id.as_deref().filter(|value| !value.is_empty()) {
+            if !file_id(id) {
+                return Err(DesktopError::BadRequest("bad file".into()));
+            }
+            let entry_name = typed_name(&item.name, item.mime.as_deref());
+            let cached_pic = cache.join("pictures").join(id);
+            let path = if cached_pic.is_file() {
+                cached_pic
+            } else {
+                cached_file(thingy, cache, id, &item.name, item.mime.as_deref()).await?
+            };
+            let bytes = fs::read(&path).map_err(anyhow::Error::from)?;
+            raw_names.push(entry_name);
+            payloads.push(bytes);
+        } else if let Some(url) = item.url.as_deref() {
+            let (mime, data) = url
+                .strip_prefix("data:")
+                .and_then(|rest| rest.split_once(";base64,"))
+                .filter(|(mime, _)| image_mime(mime))
+                .ok_or_else(|| DesktopError::BadRequest("bad picture".into()))?;
+            let bytes = STANDARD
+                .decode(data)
+                .map_err(|_| DesktopError::BadRequest("bad picture".into()))?;
+            raw_names.push(picture_name(&item.name, mime));
+            payloads.push(bytes);
+        } else {
+            return Err(DesktopError::BadRequest("bad file".into()));
+        }
+    }
+
+    let unique_names = deduplicate_zip_names(&raw_names);
+    let entries: Vec<(String, Vec<u8>)> = unique_names.into_iter().zip(payloads).collect();
+    let archive_bytes = build_zip_archive(&entries)?;
+    save_download(
+        downloads,
+        archive_name,
+        Some("application/zip"),
+        &archive_bytes,
+    )
+}
+
+/// Deduplicates colliding archive filenames by numbering colliding entries `01-name`, `02-name`.
+pub(crate) fn deduplicate_zip_names(names: &[String]) -> Vec<String> {
+    let cleaned: Vec<String> = names.iter().map(|name| file_name(name)).collect();
+    let mut counts: HashMap<String, usize> = HashMap::with_capacity(cleaned.len());
+    for name in &cleaned {
+        *counts.entry(name.to_ascii_lowercase()).or_insert(0) += 1;
+    }
+
+    let mut used: HashSet<String> = HashSet::with_capacity(cleaned.len());
+    let mut next_seq: HashMap<String, usize> = HashMap::new();
+    let mut out = Vec::with_capacity(cleaned.len());
+
+    for name in cleaned {
+        let lower = name.to_ascii_lowercase();
+        if counts.get(&lower).copied().unwrap_or(0) == 1 && used.insert(lower.clone()) {
+            out.push(name);
+            continue;
+        }
+
+        let seq = next_seq.entry(lower).or_insert(0);
+        loop {
+            *seq += 1;
+            let candidate = format!("{seq:02}-{name}");
+            if used.insert(candidate.to_ascii_lowercase()) {
+                out.push(candidate);
+                break;
+            }
+        }
+    }
+
+    out
+}
+
+pub(crate) fn crc32_ieee(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFF_u32;
+
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+
+    !crc
+}
+
+pub(crate) fn build_zip_archive(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
+    let entry_count = u16::try_from(entries.len())
+        .map_err(|_| DesktopError::BadRequest("too many files".into()))?;
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+
+    for (name, data) in entries {
+        let local_offset = u32::try_from(out.len())
+            .map_err(|_| DesktopError::BadRequest("archive too large".into()))?;
+        let size = u32::try_from(data.len())
+            .map_err(|_| DesktopError::BadRequest("file too large".into()))?;
+        let name_bytes = name.as_bytes();
+        let name_len = u16::try_from(name_bytes.len())
+            .map_err(|_| DesktopError::BadRequest("file name too long".into()))?;
+        let crc = crc32_ieee(data);
+
+        out.extend_from_slice(&0x0403_4B50_u32.to_le_bytes());
+        out.extend_from_slice(&20_u16.to_le_bytes());
+        out.extend_from_slice(&ZIP_UTF8_FLAG.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes());
+        out.extend_from_slice(&ZIP_DOS_TIME.to_le_bytes());
+        out.extend_from_slice(&ZIP_DOS_DATE.to_le_bytes());
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes());
+        out.extend_from_slice(name_bytes);
+        out.extend_from_slice(data);
+
+        central.extend_from_slice(&0x0201_4B50_u32.to_le_bytes());
+        central.extend_from_slice(&20_u16.to_le_bytes());
+        central.extend_from_slice(&20_u16.to_le_bytes());
+        central.extend_from_slice(&ZIP_UTF8_FLAG.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&ZIP_DOS_TIME.to_le_bytes());
+        central.extend_from_slice(&ZIP_DOS_DATE.to_le_bytes());
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&name_len.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0_u32.to_le_bytes());
+        central.extend_from_slice(&local_offset.to_le_bytes());
+        central.extend_from_slice(name_bytes);
+    }
+
+    let cd_offset = u32::try_from(out.len())
+        .map_err(|_| DesktopError::BadRequest("archive too large".into()))?;
+    let cd_size = u32::try_from(central.len())
+        .map_err(|_| DesktopError::BadRequest("archive too large".into()))?;
+    out.extend_from_slice(&central);
+
+    out.extend_from_slice(&0x0605_4B50_u32.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&entry_count.to_le_bytes());
+    out.extend_from_slice(&entry_count.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+
+    Ok(out)
 }
 
 /// `name` as a file name, with the extension of `mime` when it has none.

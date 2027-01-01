@@ -1,12 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { distinctBrushColors, type ImageIteration, type IterationGroup } from "../src/chat/image-edits-state.ts";
+import {
+  analyzeIterations, distinctBrushColors, parseGeneratedMeta,
+  type ChatPictureEntry, type ImageIteration, type IterationGroup,
+} from "../src/chat/image-edits-state.ts";
 import {
   HIDDEN_VERSIONS_KEY, STARRED_VERSIONS_KEY,
   branchParentBadge, hideVersion, iterationPrefs, reconstructIterationDraft,
   syncIterationPrefs, toggleStarVersion, unhideGroupVersions, visibleGroupIterations,
 } from "../src/chat/image-lineage.ts";
+import {
+  buildZipArchive, computeCrc32, deduplicateZipNames, readZipArchive,
+} from "../src/chat/zip.ts";
 
 const { window } = new JSDOM("", { url: "https://thingy.local/" });
 Object.assign(globalThis, { localStorage: window.localStorage });
@@ -187,4 +193,123 @@ test("iteration preferences persist stars and hidden versions while protecting O
   unhideGroupVersions(userGroup.iterations.map(it => it.key));
   assert.equal(iterationPrefs.getState().hidden.has("file:v1"), false);
   assert.equal(iterationPrefs.getState().hidden.has("file:gen1"), true);
+});
+
+test("parseGeneratedMeta and analyzeIterations reconstruct Original -> v1 lineage for read_file agent edits", () => {
+  const meta = parseGeneratedMeta({
+    prompt: "Remove the tattoo on the wrist",
+    model: "venice:muse-image-2-edit",
+    cost_usd: "0.02",
+    sources: [{ file_id: "f-orig" }],
+    source_files: [{ id: "f-orig", name: "IMG_0042.jpg", mime: "image/jpeg", size: 51000 }],
+    locked_pixels: true,
+    crop_edit: true,
+    size: "1K",
+    edit_boxes: [{ ymin: 410, xmin: 620, ymax: 580, xmax: 790 }],
+    edit_polygons: [{ points: [{ x: 620, y: 410 }, { x: 790, y: 410 }, { x: 700, y: 580 }] }],
+    expand_padding: null,
+  });
+  assert.ok(meta);
+  assert.equal(meta.cropEdit, true);
+  assert.equal(meta.size, "1K");
+  assert.deepEqual(meta.editBoxes, [{ ymin: 410, xmin: 620, ymax: 580, xmax: 790 }]);
+  assert.equal(meta.editPolygons.length, 1);
+  assert.deepEqual(meta.sourceFiles, [{ id: "f-orig", name: "IMG_0042.jpg", mime: "image/jpeg", size: 51000 }]);
+
+  const entries: ChatPictureEntry[] = [{
+    kind: "generated",
+    file: { id: "f-edited", name: "wrist-clean.jpg", mime: "image/jpeg", size: 52000 },
+    caption: "",
+    turnIndex: 1,
+    prompt: meta.prompt,
+    costUsd: meta.costUsd,
+    inputTokens: meta.inputTokens,
+    outputTokens: meta.outputTokens,
+    totalTokens: meta.totalTokens,
+    model: meta.model,
+    lockedPixels: meta.lockedPixels,
+    cropEdit: meta.cropEdit,
+    size: meta.size,
+    editBoxes: meta.editBoxes,
+    editPolygons: meta.editPolygons,
+    expandPadding: meta.expandPadding,
+    sources: meta.sources,
+    sourceFiles: meta.sourceFiles,
+  }];
+
+  const { groups } = analyzeIterations(entries);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].rootKey, "file:f-orig");
+  assert.deepEqual(
+    groups[0].iterations.map(it => ({
+      key: it.key,
+      badge: it.badge,
+      name: it.name,
+      parentKey: it.parentKey,
+      cropEdit: it.cropEdit,
+      boxCount: it.editBoxes.length,
+    })),
+    [
+      {
+        key: "file:f-orig",
+        badge: "Original",
+        name: "IMG_0042.jpg",
+        parentKey: null,
+        cropEdit: false,
+        boxCount: 0,
+      },
+      {
+        key: "file:f-edited",
+        badge: "v1",
+        name: "wrist-clean.jpg",
+        parentKey: "file:f-orig",
+        cropEdit: true,
+        boxCount: 1,
+      },
+    ],
+  );
+
+  // Reconstructing draft from agent v1 reloads both box and polygon regions onto Original with Crop scope.
+  const draft = reconstructIterationDraft(groups[0].iterations[1]);
+  assert.ok(draft);
+  assert.equal(draft.scope, "crop");
+  assert.equal(draft.history.regions.length, 2);
+  assert.equal(draft.history.regions[0]?.note, "Remove the tattoo on the wrist");
+  assert.equal(draft.history.regions[0]?.left, 0.62);
+  assert.equal(draft.history.regions[0]?.top, 0.41);
+  assert.ok(draft.history.regions[1]?.points && draft.history.regions[1].points.length === 3);
+});
+
+test("buildZipArchive writes valid PKZIP headers, IEEE CRC32, deduplicated filenames, and round-trips bytes", () => {
+  const checkBytes = new TextEncoder().encode("123456789");
+  assert.equal(computeCrc32(checkBytes), 0xcbf43926);
+
+  assert.deepEqual(
+    deduplicateZipNames(["wrist.jpg", "../wrist.jpg", "WRIST.JPG", "unique.png"]),
+    ["01-wrist.jpg", "02-wrist.jpg", "03-WRIST.JPG", "unique.png"],
+  );
+
+  const imgOne = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x01, 0x02, 0x03]);
+  const imgTwo = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x10, 0x20]);
+  const imgThree = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x99]);
+
+  const zip = buildZipArchive([
+    { name: "edited.png", data: imgOne },
+    { name: "edited.png", data: imgTwo },
+    { name: "wrist-final.webp", data: imgThree },
+  ]);
+
+  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+  assert.equal(view.getUint32(0, true), 0x04034b50);
+  assert.equal(view.getUint32(zip.byteLength - 22, true), 0x06054b50);
+
+  const extracted = readZipArchive(zip);
+  assert.deepEqual(extracted.map(item => item.name), [
+    "01-edited.png",
+    "02-edited.png",
+    "wrist-final.webp",
+  ]);
+  assert.deepEqual(Array.from(extracted[0].data), Array.from(imgOne));
+  assert.deepEqual(Array.from(extracted[1].data), Array.from(imgTwo));
+  assert.deepEqual(Array.from(extracted[2].data), Array.from(imgThree));
 });

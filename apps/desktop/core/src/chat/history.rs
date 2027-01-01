@@ -18,7 +18,8 @@ use std::{
 };
 use thingy_proto::{
     Chart, GetSession, GetSessionImages, GetToolArguments, GetToolLabels, GetToolOutput,
-    HistoryEntry, ImageRef, ListChats, SPAWN_AGENT, SentImages, SyncSession, SyncedTurn,
+    HistoryEntry, ImageEditBox, ImageEditPolygon, ImageExpandPadding, ImageRef, ListChats,
+    SPAWN_AGENT, SentImages, SyncSession, SyncedTurn,
 };
 use thingy_report::RedactError;
 use tokio::join;
@@ -34,6 +35,8 @@ const SEND_FILE: &str = "send_file";
 const SEND_IMAGE: &str = "send_image";
 /// Its result lists the picture it made, the same as `send_image`'s.
 const IMAGE_GEN: &str = "image_gen";
+/// Agent-facing alias or sibling tool for picture edits, carrying the same result shape as `image_gen`.
+const IMAGE_EDIT: &str = "image_edit";
 /// Its result is a picture, listed the same as `send_image`'s, or any other
 /// file, named the same as `send_file`'s.
 const ATTACH_FILE: &str = "attach_file";
@@ -407,18 +410,19 @@ fn spawned_agent(name: &str, output: &str) -> Option<Box<SpawnedAgent>> {
 }
 
 /// A file Thingy sent in the chat, fetched with `GetFile` when opened.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SentFile {
     pub id: String,
     pub name: String,
     pub mime: String,
+    #[serde(default)]
     pub size: u64,
     /// Whether it is a web page Thingy wrote, which opens beside the chat by itself.
     #[serde(default)]
     pub opens: bool,
 }
 
-/// How an `image_gen` call named an input picture.
+/// How an `image_gen` or `image_edit` call named an input picture.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImageInputRef {
@@ -426,7 +430,7 @@ pub enum ImageInputRef {
     FileId(String),
 }
 
-/// Prompt, model and input lineage of a picture `image_gen` made.
+/// Prompt, model and input lineage of a picture `image_gen` or `image_edit` made.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GeneratedImage {
     #[serde(default)]
@@ -444,7 +448,19 @@ pub struct GeneratedImage {
     #[serde(default)]
     pub locked_pixels: bool,
     #[serde(default)]
+    pub crop_edit: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edit_boxes: Vec<ImageEditBox>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edit_polygons: Vec<ImageEditPolygon>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expand_padding: Option<ImageExpandPadding>,
+    #[serde(default)]
     pub sources: Vec<ImageInputRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_files: Vec<SentFile>,
 }
 
 /// A picture Thingy sent with `send_image` or made with `image_gen`.
@@ -811,7 +827,19 @@ struct ImagesOutput {
     #[serde(default)]
     locked_pixels: bool,
     #[serde(default)]
+    crop_edit: bool,
+    #[serde(default)]
+    size: Option<String>,
+    #[serde(default)]
+    edit_boxes: Vec<ImageEditBox>,
+    #[serde(default)]
+    edit_polygons: Vec<ImageEditPolygon>,
+    #[serde(default)]
+    expand_padding: Option<ImageExpandPadding>,
+    #[serde(default)]
     sources: Vec<ImageInputRef>,
+    #[serde(default)]
+    source_files: Vec<SentFile>,
 }
 
 #[derive(Deserialize)]
@@ -821,13 +849,31 @@ struct ImageGenArgs {
     #[serde(default)]
     model: String,
     #[serde(default)]
+    image: Option<ImageInputRef>,
+    #[serde(default)]
     images: Vec<ImageInputRef>,
+    #[serde(default)]
+    crop_edit: bool,
+    #[serde(default)]
+    size: Option<String>,
+    #[serde(default)]
+    edit_boxes: Vec<ImageEditBox>,
+    #[serde(default)]
+    edit_polygons: Vec<ImageEditPolygon>,
+    #[serde(default)]
+    expand_padding: Option<ImageExpandPadding>,
 }
 
-/// The pictures a `send_image`, `image_gen`, `send_file`, `attach_file` or a Meshy
-/// result lists, or none for any other tool.
+fn is_image_gen(name: &str) -> bool {
+    name == IMAGE_GEN || name == IMAGE_EDIT
+}
+
+/// The pictures a `send_image`, `image_gen`, `image_edit`, `send_file`, `attach_file`
+/// or a Meshy result lists, or none for any other tool.
 fn sent_images(name: &str, output: &str) -> Vec<SentImage> {
-    if ![SEND_IMAGE, IMAGE_GEN, SEND_FILE, ATTACH_FILE].contains(&name) && !is_meshy(name) {
+    if ![SEND_IMAGE, IMAGE_GEN, IMAGE_EDIT, SEND_FILE, ATTACH_FILE].contains(&name)
+        && !is_meshy(name)
+    {
         return Vec::new();
     }
 
@@ -835,7 +881,7 @@ fn sent_images(name: &str, output: &str) -> Vec<SentImage> {
         return Vec::new();
     };
 
-    if name != IMAGE_GEN {
+    if !is_image_gen(name) {
         return parsed.images;
     }
 
@@ -847,7 +893,13 @@ fn sent_images(name: &str, output: &str) -> Vec<SentImage> {
         prompt: parsed.prompt.unwrap_or_default(),
         model: parsed.model.unwrap_or_default(),
         locked_pixels: parsed.locked_pixels,
+        crop_edit: parsed.crop_edit,
+        size: parsed.size,
+        edit_boxes: parsed.edit_boxes,
+        edit_polygons: parsed.edit_polygons,
+        expand_padding: parsed.expand_padding,
         sources: parsed.sources,
+        source_files: parsed.source_files,
     };
     parsed
         .images
@@ -859,10 +911,10 @@ fn sent_images(name: &str, output: &str) -> Vec<SentImage> {
         .collect()
 }
 
-/// Fills missing `image_gen` lineage fields from the saved tool call arguments
-/// for turns recorded before `image_gen` echoed `prompt` and `sources`.
+/// Fills missing `image_gen` or `image_edit` lineage fields from the saved tool call
+/// arguments for turns recorded before the output echoed every edit parameter.
 fn fill_image_gen_arguments(step: &mut ToolStep, arguments: &str) {
-    if step.name != IMAGE_GEN || step.images.is_empty() {
+    if !is_image_gen(&step.name) || step.images.is_empty() {
         return;
     }
 
@@ -881,8 +933,32 @@ fn fill_image_gen_arguments(step: &mut ToolStep, arguments: &str) {
             generated.model.clone_from(&args.model);
         }
 
-        if generated.sources.is_empty() && !args.images.is_empty() {
-            generated.sources.clone_from(&args.images);
+        if generated.sources.is_empty() {
+            if !args.images.is_empty() {
+                generated.sources.clone_from(&args.images);
+            } else if let Some(single) = &args.image {
+                generated.sources.push(single.clone());
+            }
+        }
+
+        if !generated.crop_edit && args.crop_edit {
+            generated.crop_edit = true;
+        }
+
+        if generated.size.is_none() && args.size.is_some() {
+            generated.size.clone_from(&args.size);
+        }
+
+        if generated.edit_boxes.is_empty() && !args.edit_boxes.is_empty() {
+            generated.edit_boxes.clone_from(&args.edit_boxes);
+        }
+
+        if generated.edit_polygons.is_empty() && !args.edit_polygons.is_empty() {
+            generated.edit_polygons.clone_from(&args.edit_polygons);
+        }
+
+        if generated.expand_padding.is_none() && args.expand_padding.is_some() {
+            generated.expand_padding.clone_from(&args.expand_padding);
         }
     }
 }

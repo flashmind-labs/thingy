@@ -94,6 +94,19 @@ pub fn save_text(app: AppHandle, name: String, text: String) -> Result<PathBuf, 
     Ok(files::save_text(&app.path().download_dir()?, &name, &text)?)
 }
 
+/// Packages chat files or pictures into a `.zip` archive in Downloads and returns its saved path.
+#[tauri::command]
+pub async fn save_files_zip(
+    app: AppHandle,
+    thingy: Service<'_>,
+    name: String,
+    files: Vec<files::ZipSourceFile>,
+) -> Result<PathBuf, CommandError> {
+    let cache = app.path().app_cache_dir()?;
+    let downloads = app.path().download_dir()?;
+    Ok(files::save_files_zip(&thingy, &cache, &downloads, &name, &files).await?)
+}
+
 /// Copies the renderer's PNG through the native clipboard, without webview permissions.
 #[tauri::command]
 pub async fn copy_diagram_image(

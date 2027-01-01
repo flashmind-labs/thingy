@@ -6,7 +6,7 @@ import { hintModel } from "../bar/hints.ts";
 import { HintView } from "../bar/hints-view.tsx";
 import { invoke } from "../ui/tauri.ts";
 import { COPY_ICON, ICON, Icon } from "../ui/icons.tsx";
-import { closeViewer, drawViewer, fileKind, fileSize, GONE_PIC, loadPic, V, viewerAct, viewerKeys, type ViewerPic } from "./media.ts";
+import { closeViewer, drawViewer, fileKind, fileSize, GONE_PIC, loadPic, savePicturesZip, V, viewerAct, viewerKeys, type ViewerPic } from "./media.ts";
 import { useDialogRef } from "../ui/parts.ts";
 import { EMPTY_HIGHLIGHTS, type HighlightHistory } from "./image-edits-state.ts";
 import type { ModelCanvasConstraint } from "./image-edits-state.ts";
@@ -54,6 +54,7 @@ export function Viewer({
   const [focusedRegionId, setFocusedRegionId] = useState<string | null>(null);
   const [modelConstraint, setModelConstraint] = useState<ModelCanvasConstraint | null>(null);
   const [flight, setFlight] = useState<EditFlightState | null>(null);
+  const [zipping, setZipping] = useState(false);
   const close = useRef<HTMLButtonElement>(null);
   const stage = useRef<HTMLDivElement>(null);
 
@@ -115,6 +116,18 @@ export function Viewer({
         <button type="button" className="cc-beside-act" data-v="copy" aria-label="Copy picture" title="Copy (⌘C)" onClick={() => viewerAct("copy")} dangerouslySetInnerHTML={{ __html: COPY_ICON }} />
         <button type="button" className="cc-beside-act" data-v="save" aria-label="Save to Downloads" title="Save (⌘S)" onClick={() => viewerAct("save")} dangerouslySetInnerHTML={{ __html: ICON.save }} />
       </> : !picture.url.startsWith("data:") && <button type="button" className="cc-beside-act" data-v="open" aria-label="Open in browser" title="Open in browser" onClick={() => viewerAct("open")}><Icon name="globe" size={14} /></button>}
+      {pictures.length >= 2 && !hasIterations && <button
+        type="button"
+        className="cc-beside-act"
+        data-v="zip"
+        aria-label="Download ZIP"
+        title="Download all photos as ZIP"
+        disabled={zipping}
+        onClick={() => {
+          setZipping(true);
+          void savePicturesZip(pictures).finally(() => setZipping(false));
+        }}
+      >ZIP</button>}
       <button ref={close} type="button" className="cc-beside-act" data-v="close" aria-label="Close" title="Close (Esc)" onClick={() => viewerAct("close")} dangerouslySetInnerHTML={{ __html: ICON.x }} />
     </div>
     <div ref={stage} className={`vi${wipeActive || peekOnly ? " wipe" : ""}`}>

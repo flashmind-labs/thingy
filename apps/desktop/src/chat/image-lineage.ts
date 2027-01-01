@@ -284,26 +284,59 @@ export function reconstructIterationDraft(item: ImageIteration): ReconstructedIt
     };
   }
 
-  if (item.editBoxes.length > 0) {
+  if (item.editBoxes.length > 0 || item.editPolygons.length > 0) {
     const fallbackNote = extractWholePromptNote(item.prompt);
-    const regions: ColorRegion[] = item.editBoxes.slice(0, MAX_EDIT_BOXES).map((box, index) => ({
-      id: `reuse-${index + 1}`,
-      color: REGION_COLORS[index % REGION_COLORS.length],
-      ...box1000ToUnitRect(box),
-      note: index === 0 ? fallbackNote : "",
-    }));
+    const regions: ColorRegion[] = [];
 
-    return {
-      history: {
-        regions,
-        marks: [],
-        brushNotes: {},
-        past: [],
-        future: [],
-      },
-      wholeNote: "",
-      scope: item.cropEdit ? "crop" : "lock",
-    };
+    for (const box of item.editBoxes) {
+      if (regions.length >= MAX_EDIT_BOXES) break;
+      const index = regions.length;
+      regions.push({
+        id: `reuse-${index + 1}`,
+        color: REGION_COLORS[index % REGION_COLORS.length],
+        ...box1000ToUnitRect(box),
+        points: null,
+        note: index === 0 ? fallbackNote : "",
+      });
+    }
+
+    for (const poly of item.editPolygons) {
+      if (regions.length >= MAX_EDIT_BOXES) break;
+      const points = poly.points.map(pt => [clampUnit(pt.x / 1000), clampUnit(pt.y / 1000)] as const);
+      if (points.length < 3) continue;
+      let minU = 1, minV = 1, maxU = 0, maxV = 0;
+      for (const [u, v] of points) {
+        if (u < minU) minU = u;
+        if (v < minV) minV = v;
+        if (u > maxU) maxU = u;
+        if (v > maxV) maxV = v;
+      }
+      const index = regions.length;
+      regions.push({
+        id: `reuse-${index + 1}`,
+        color: REGION_COLORS[index % REGION_COLORS.length],
+        left: minU,
+        top: minV,
+        width: Math.max(0.01, maxU - minU),
+        height: Math.max(0.01, maxV - minV),
+        points,
+        note: index === 0 ? fallbackNote : "",
+      });
+    }
+
+    if (regions.length > 0) {
+      return {
+        history: {
+          regions,
+          marks: [],
+          brushNotes: {},
+          past: [],
+          future: [],
+        },
+        wholeNote: "",
+        scope: item.cropEdit ? "crop" : "lock",
+      };
+    }
   }
 
   const wholeNote = extractWholePromptNote(item.prompt);

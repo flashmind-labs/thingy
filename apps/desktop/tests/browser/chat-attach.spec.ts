@@ -1,5 +1,7 @@
+import { readFile } from "node:fs/promises";
 import { crc32, deflateSync } from "node:zlib";
 import { expect, test, type Page } from "@playwright/test";
+import { readZipArchive } from "../../src/chat/zip.ts";
 import { openDesktop, pageErrors, PHONE } from "./harness.ts";
 
 const responses = {
@@ -2134,5 +2136,181 @@ test("inline chat overlay opens on click, Esc closes, right-click opens side pan
   await studio.locator('[data-studio="multi-toggle"]').click();
   await expect(studio.locator('.cc-studio-stage.multi .cc-multi-grid[data-columns="3"]')).toBeVisible();
 
+  expect(errors).toEqual([]);
+});
+
+test("agent-edited multi-photo turn renders as a mosaic album, shows each photo's Original -> v1 lineage and edit square, steps 1 by 1, adjusts on Original, and downloads a valid ZIP", async ({ page }) => {
+  const errors = pageErrors(page);
+  const orig1 = makeIndexedPng(240, 180, { comment: "orig-wrist-1" });
+  const edit1 = makeIndexedPng(240, 180, { comment: "edit-wrist-1", patch: { x0: 48, y0: 36, x1: 120, y1: 108 } });
+  const orig2 = makeIndexedPng(240, 180, { comment: "orig-wrist-2" });
+  const edit2 = makeIndexedPng(240, 180, { comment: "edit-wrist-2", patch: { x0: 140, y0: 70, x1: 210, y1: 140 } });
+  const orig3 = makeIndexedPng(240, 180, { comment: "orig-wrist-3" });
+  const edit3 = makeIndexedPng(240, 180, { comment: "edit-wrist-3", patch: { x0: 30, y0: 90, x1: 110, y1: 160 } });
+
+  const toUri = (buf: Buffer) => `data:image/png;base64,${buf.toString("base64")}`;
+  const picMap: Record<string, string> = {
+    "picture:orig-1": toUri(orig1),
+    "picture:edit-1": toUri(edit1),
+    "picture:orig-2": toUri(orig2),
+    "picture:edit-2": toUri(edit2),
+    "picture:orig-3": toUri(orig3),
+    "picture:edit-3": toUri(edit3),
+  };
+
+  const makeAgentEditStep = (
+    idx: number,
+    origId: string,
+    origName: string,
+    editId: string,
+    editName: string,
+    prompt: string,
+    box: { ymin: number; xmin: number; ymax: number; xmax: number },
+  ) => ({
+    kind: "tool",
+    name: "image_edit",
+    label: "Edited an image",
+    success: true,
+    route: null,
+    shown: null,
+    file: null,
+    images: [{
+      file: { id: editId, name: editName, mime: "image/png", size: 4200 + idx * 100 },
+      caption: "",
+      generated: {
+        prompt,
+        model: "venice:muse-image-2-edit",
+        cost_usd: "0.02",
+        locked_pixels: true,
+        crop_edit: true,
+        size: "1K",
+        edit_boxes: [box],
+        sources: [{ file_id: origId }],
+        source_files: [{ id: origId, name: origName, mime: "image/png", size: 4000 + idx * 100 }],
+      },
+    }],
+    products: null,
+    cards: null,
+    chart: null,
+    agent: null,
+    output: "",
+    arguments: null,
+  });
+
+  await openDesktop(page, {
+    ...responses,
+    ...picMap,
+    list_sessions: [{ id: "chat-album", title: "Wrist photos", pinned: false, updated_at: Date.now() }],
+    open_session: [
+      {
+        role: "user",
+        text: "Read the 3 wrist photos from ~/Pictures/wrists and remove the tattoo on each one",
+        html: "<p>Read the 3 wrist photos from ~/Pictures/wrists and remove the tattoo on each one</p>",
+        at: 10,
+        images: [],
+        mentions: [],
+        model: "",
+        thinking: "",
+      },
+      {
+        role: "assistant",
+        at: 11,
+        steps: [
+          makeAgentEditStep(1, "orig-1", "IMG_0041.png", "edit-1", "wrist-1-clean.png", "Remove tattoo on left wrist", { ymin: 200, xmin: 200, ymax: 600, xmax: 500 }),
+          makeAgentEditStep(2, "orig-2", "IMG_0042.png", "edit-2", "wrist-2-clean.png", "Remove tattoo near watch band", { ymin: 390, xmin: 580, ymax: 780, xmax: 875 }),
+          makeAgentEditStep(3, "orig-3", "IMG_0043.png", "edit-3", "wrist-3-clean.png", "Remove tattoo on inner wrist", { ymin: 500, xmin: 125, ymax: 890, xmax: 460 }),
+          { kind: "text", html: "<p>Cleaned all three wrist photos.</p>" },
+        ],
+        replies: [],
+        model: "openai/gpt-6.3-astra",
+      },
+    ],
+  }, "simple");
+
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-album" } }));
+
+  // 1) Renders as a grouped Telegram-style 3-photo album mosaic in chat with "3 photos" and "Download ZIP".
+  const album = page.locator(".cc-album");
+  await expect(album).toBeVisible();
+  await expect(album).toHaveAttribute("data-album-count", "3");
+  await expect(album.locator(".cc-album-grid")).toHaveAttribute("data-layout", "3");
+  await expect(album.locator(".cc-album-tile")).toHaveCount(3);
+  await expect(album.locator(".cc-album-bar")).toContainText("3 photos");
+  await expect(album.locator('[data-album="download-zip"]')).toContainText("Download ZIP");
+
+  // Hold-to-compare badge on tile 1 previews the unattached read_file Original in place!
+  const tile1 = album.locator(".cc-album-tile").nth(0);
+  const tile1Compare = tile1.locator(".iter-badge");
+  await expect(tile1Compare).toHaveText("v1");
+  await expect(tile1.locator("img")).toHaveAttribute("src", picMap["picture:edit-1"]);
+  const cmpBox = await tile1Compare.boundingBox();
+  if (!cmpBox) throw new Error("Missing tile 1 compare badge");
+  await page.mouse.move(cmpBox.x + cmpBox.width / 2, cmpBox.y + cmpBox.height / 2);
+  await page.mouse.down();
+  await expect(tile1Compare).toHaveText("Original");
+  await expect(tile1.locator("img")).toHaveAttribute("src", picMap["picture:orig-1"]);
+  await page.mouse.up();
+  await expect(tile1.locator("img")).toHaveAttribute("src", picMap["picture:edit-1"]);
+
+  // 2) Clicking photo 1 opens Image Studio in Album Mode with Original + v1 and displays photo 1's exact edit square.
+  await tile1.locator(".pic").click();
+  const studio = page.locator("#image-studio");
+  await expect(studio).toBeVisible();
+  const albumBar = studio.locator('[data-studio="album-bar"]');
+  await expect(albumBar).toBeVisible();
+  await expect(albumBar).toContainText("Photo 1 of 3");
+  await expect(studio.locator('[data-studio="album-prev"]')).toBeDisabled();
+  await expect(studio.locator('[data-studio="album-next"]')).toBeEnabled();
+  await expect(studio.getByRole("tab")).toHaveCount(2);
+  await expect(studio.getByRole("tab").nth(0)).toContainText("Original");
+  await expect(studio.getByRole("tab").nth(1)).toContainText("v1");
+  await expect(studio.getByRole("tab").nth(1)).toHaveAttribute("aria-selected", "true");
+
+  const usedBox = studio.locator('[data-studio="used-box"]');
+  await expect(usedBox).toHaveCount(1);
+  await expect(usedBox).toHaveAttribute("data-box", "200,200,600,500");
+  await expect(studio.locator(".cc-used-pill")).toContainText("Crop area");
+  await expect(studio.locator('[data-studio="adjust-used-box"]')).toBeVisible();
+
+  // Header toggle hides and re-shows the edit square overlay cleanly.
+  const usedToggle = studio.locator('[data-studio="used-regions-toggle"]');
+  await expect(usedToggle).toHaveAttribute("aria-pressed", "true");
+  await usedToggle.click();
+  await expect(usedToggle).toHaveAttribute("aria-pressed", "false");
+  await expect(usedBox).toHaveCount(0);
+  await usedToggle.click();
+  await expect(usedBox).toHaveCount(1);
+
+  // Stepping 1-by-1 to photo 2 updates stage, Original -> v1 strip, and shows photo 2's edit square;
+  // clicking Adjust loads photo 2's exact square onto Original ready to iterate!
+  await studio.locator('[data-studio="album-next"]').click();
+  await expect(albumBar).toContainText("Photo 2 of 3");
+  await expect(studio.locator(".cc-studio-head .cc-studio-title b")).toHaveText("wrist-2-clean.png");
+  await expect(usedBox).toHaveAttribute("data-box", "390,580,780,875");
+
+  await studio.locator('[data-studio="adjust-used-box"]').click();
+  await expect(studio.getByRole("tab", { name: /^Original\b/ })).toHaveAttribute("aria-selected", "true");
+  await expect(studio.locator(".cc-studio-head .cc-studio-title b")).toHaveText("IMG_0042.png");
+  await expect(studio.locator(".cc-iedit-region")).toHaveCount(1);
+  await expect(studio.getByLabel("Red box modification")).toHaveValue("Remove tattoo near watch band");
+  await expect(studio.getByRole("group", { name: "Edit area" }).getByRole("button", { name: "Crop" })).toHaveAttribute("aria-pressed", "true");
+
+  // 3) Clicking Download ZIP triggers a valid PKZIP download containing all 3 edited images!
+  const downloadPromise = page.waitForEvent("download");
+  await studio.locator('[data-studio="album-zip"]').click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe("photos.zip");
+  const downloadedPath = await download.path();
+  expect(downloadedPath).toBeTruthy();
+  const zipBuffer = await readFile(downloadedPath!);
+  const extracted = readZipArchive(new Uint8Array(zipBuffer));
+  expect(extracted.map(entry => entry.name)).toEqual([
+    "wrist-1-clean.png",
+    "wrist-2-clean.png",
+    "wrist-3-clean.png",
+  ]);
+  expect(Buffer.from(extracted[0].data).equals(edit1)).toBe(true);
+  expect(Buffer.from(extracted[1].data).equals(edit2)).toBe(true);
+  expect(Buffer.from(extracted[2].data).equals(edit3)).toBe(true);
   expect(errors).toEqual([]);
 });

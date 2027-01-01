@@ -5,7 +5,7 @@ import { pushLayer } from "../ui/escape.ts";
 import { MOBILE, WINDOWS } from "../ui/platform.ts";
 import { skinChanged } from "../ui/skin.ts";
 import { invoke } from "../ui/tauri.ts";
-import { copyCodeText, copyPic, copyUrl, fileKind, fileSize, GONE, saveCodeText, savePic, saveSentFile, saveUrl, type SentFile, type ViewerPic } from "./media.ts";
+import { copyCodeText, copyPic, copyUrl, fileKind, fileSize, GONE, saveCodeText, savePic, savePicturesZip, saveSentFile, saveUrl, type SentFile, type ViewerPic } from "./media.ts";
 import { codeDownloadName, countCodeLines, languageForExtension, languageLabel } from "./code-state.ts";
 import { CodeStage } from "./code-view.tsx";
 import { CANNOT_SHOW, extensionOf, HELD_FILE, isInteractivePage, pageTitle, PANEL_MIN, panelMax, panelWidth, swipeCloses, type FilePreview, type PanelContent } from "./panel-state.ts";
@@ -413,6 +413,7 @@ function PicturesPage({
       {picture.file || picture.saves
         ? <><Act label="Copy" run={copy}><Icon name="copy" /></Act><Act label="Save to Downloads" run={save}><Icon name="save" /></Act></>
         : !picture.url.startsWith("data:") && <Act label="Open in browser" run={() => void invoke("open_url", { url: picture.url }).catch(() => {})}><OutIcon /></Act>}
+      {pictures.length >= 2 && !hasIterations && <Act label="Download ZIP" run={() => void savePicturesZip(pictures)}><span style={{ fontSize: 10.5, fontWeight: 700 }}>ZIP</span></Act>}
     </Head>
     <div ref={body} className="cc-beside-body">
       <div className="cc-beside-picture">

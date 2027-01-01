@@ -154,6 +154,7 @@ export const TOOL_LABELS: Record<string, string> = {
   wait_job: "Waiting for background work",
   cancel_job: "Stopping background work",
   image_gen: "Making an image",
+  image_edit: "Editing an image",
   video_gen: "Making a video",
   audio_gen: "Making audio",
   voices: "Looking up voices",
@@ -203,7 +204,7 @@ export const PAST: Record<string, string> = {
   drawing: "Drew", downloading: "Downloaded", mapping: "Mapped", asking: "Asked", ending: "Ended",
   following: "Followed", unfollowing: "Unfollowed", taking: "Took", answering: "Answered",
   clicking: "Clicked", typing: "Typed", pressing: "Pressed", scrolling: "Scrolled", writing: "Wrote",
-  linking: "Linked", copying: "Copied", typesetting: "Typeset", making: "Made",
+  linking: "Linked", copying: "Copied", typesetting: "Typeset", making: "Made", editing: "Edited",
   choosing: "Chose", connecting: "Connected", adding: "Added", installing: "Installed", removing: "Removed",
 };
 export function doneLabel(label: string) {

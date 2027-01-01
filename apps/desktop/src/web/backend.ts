@@ -1919,6 +1919,52 @@ export async function webInvoke<T = unknown>(
       return name as T;
     }
 
+    case "save_files_zip": {
+      const { buildZipArchive, dataUrlToBytes, ensurePictureExtension, normalizeZipArchiveName } = await import("../chat/zip.ts");
+      const archiveName = normalizeZipArchiveName(strArg(args, "name") || "photos.zip");
+      const rawFiles = Array.isArray(args.files) ? args.files : [];
+      const entries: { name: string; data: Uint8Array }[] = [];
+
+      for (let i = 0; i < rawFiles.length; i++) {
+        const raw = rawFiles[i];
+        if (!raw || typeof raw !== "object") continue;
+        const rec = raw as Record<string, unknown>;
+        const id = typeof rec.id === "string" && rec.id.length > 0 ? rec.id : null;
+        const rawName = typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : `photo-${i + 1}`;
+        const mime = typeof rec.mime === "string" && rec.mime.length > 0 ? rec.mime : "image/png";
+        const url = typeof rec.url === "string" && rec.url.length > 0 ? rec.url : null;
+
+        if (id !== null) {
+          const b64 = await fileData(id);
+          const bin = atob(b64);
+          const bytes = new Uint8Array(bin.length);
+          for (let j = 0; j < bin.length; j++) bytes[j] = bin.charCodeAt(j);
+          entries.push({ name: ensurePictureExtension(rawName, mime), data: bytes });
+        } else if (url !== null) {
+          const parsed = dataUrlToBytes(url);
+          if (parsed) {
+            entries.push({ name: ensurePictureExtension(rawName, parsed.mime), data: parsed.bytes });
+          }
+        }
+      }
+
+      if (entries.length === 0) {
+        throw new Error("No pictures available to save.");
+      }
+
+      const zipBytes = buildZipArchive(entries);
+      if (typeof document !== "undefined") {
+        const blob = new Blob([zipBytes], { type: "application/zip" });
+        const href = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = href;
+        link.download = archiveName;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(href), 1000);
+      }
+      return archiveName as T;
+    }
+
     case "zoom_level":
       return 1 as T;
 

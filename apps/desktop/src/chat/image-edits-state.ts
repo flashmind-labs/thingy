@@ -34,6 +34,7 @@ export interface GeneratedMeta {
   editPolygons: readonly EditPolygon1000[];
   expandPadding: ExpandPadding1000 | null;
   sources: readonly ImageInputRef[];
+  sourceFiles: readonly PicFile[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -94,6 +95,16 @@ function parseExpandPadding1000(item: unknown): ExpandPadding1000 | null {
   return { top, right, bottom, left };
 }
 
+function parsePicFile(item: unknown): PicFile | null {
+  if (!isRecord(item)) return null;
+  const id = typeof item.id === "string" ? item.id.trim() : "";
+  if (!id) return null;
+  const name = typeof item.name === "string" && item.name.trim() ? item.name.trim() : "Original picture";
+  const mime = typeof item.mime === "string" && item.mime.trim() ? item.mime.trim() : "image/png";
+  const size = optNonNegInt(item.size);
+  return size !== null ? { id, name, mime, size } : { id, name, mime };
+}
+
 /// Narrows raw `SentImage.generated` data from Rust at the boundary.
 export function parseGeneratedMeta(raw: unknown): GeneratedMeta | null {
   if (!isRecord(raw)) return null;
@@ -133,6 +144,14 @@ export function parseGeneratedMeta(raw: unknown): GeneratedMeta | null {
     }
   }
 
+  const sourceFiles: PicFile[] = [];
+  if (Array.isArray(raw.source_files)) {
+    for (const item of raw.source_files) {
+      const parsed = parsePicFile(item);
+      if (parsed) sourceFiles.push(parsed);
+    }
+  }
+
   const costUsd = typeof raw.cost_usd === "string" && /^\d+(?:\.\d+)?$/.test(raw.cost_usd)
     ? raw.cost_usd : null;
   const inputTokens = optNonNegInt(raw.input_tokens);
@@ -153,6 +172,7 @@ export function parseGeneratedMeta(raw: unknown): GeneratedMeta | null {
     editPolygons,
     expandPadding,
     sources,
+    sourceFiles,
     costUsd,
     inputTokens,
     outputTokens,
@@ -174,6 +194,11 @@ export type ChatPictureEntry =
       isGuideAttachment: boolean;
     }
   | {
+      kind: "source";
+      file: PicFile;
+      turnIndex: number;
+    }
+  | {
       kind: "generated";
       costUsd: string | null;
       inputTokens: number | null;
@@ -191,6 +216,7 @@ export type ChatPictureEntry =
       editPolygons?: readonly EditPolygon1000[];
       expandPadding?: ExpandPadding1000 | null;
       sources: readonly ImageInputRef[];
+      sourceFiles?: readonly PicFile[];
     };
 
 export interface ImageIteration {
@@ -226,7 +252,7 @@ export interface IterationAnalysis {
 }
 
 export function entryNodeKey(entry: ChatPictureEntry): string {
-  if (entry.kind === "generated") return `file:${entry.file.id}`;
+  if (entry.kind === "generated" || entry.kind === "source") return `file:${entry.file.id}`;
   return entry.fileId !== null ? `file:${entry.fileId}` : `turn:${entry.turnIndex}:pic:${entry.place}`;
 }
 
@@ -250,10 +276,10 @@ export function analyzeIterations(entries: readonly ChatPictureEntry[]): Iterati
   for (const entry of entries) {
     const key = entryNodeKey(entry);
     if (byKey.has(key)) continue;
-    byKey.set(key, entry);
-    orderedKeys.push(key);
 
     if (entry.kind === "user") {
+      byKey.set(key, entry);
+      orderedKeys.push(key);
       if (entry.turnIndex !== currentUserTurn) {
         currentUserTurn = entry.turnIndex;
         pendingUserByPlace = new Map<number, string>();
@@ -265,6 +291,37 @@ export function analyzeIterations(entries: readonly ChatPictureEntry[]): Iterati
       if (entry.isGuideAttachment) guideKeys.add(key);
       continue;
     }
+
+    if (entry.kind === "source") {
+      byKey.set(key, entry);
+      orderedKeys.push(key);
+      parentOf.set(key, null);
+      continue;
+    }
+
+    // Seed any unattached `read_file` source picture referenced by `file_id` before `key`
+    // so agent-edited photos reconstruct their `Original -> v1` lineage cleanly.
+    for (const ref of entry.sources) {
+      if (ref.kind !== "file_id") continue;
+      const candidate = `file:${ref.id}`;
+      if (candidate === key || byKey.has(candidate)) continue;
+      const matched = entry.sourceFiles?.find(item => item.id === ref.id) ?? null;
+      const sourceFile: PicFile = matched ?? {
+        id: ref.id,
+        name: "Original picture",
+        mime: entry.file.mime || "image/png",
+      };
+      byKey.set(candidate, {
+        kind: "source",
+        file: sourceFile,
+        turnIndex: entry.turnIndex,
+      });
+      orderedKeys.push(candidate);
+      parentOf.set(candidate, null);
+    }
+
+    byKey.set(key, entry);
+    orderedKeys.push(key);
 
     const resolved: { ref: ImageInputRef; targetKey: string }[] = [];
     for (const ref of entry.sources) {
@@ -317,13 +374,13 @@ export function analyzeIterations(entries: readonly ChatPictureEntry[]): Iterati
   const groups: IterationGroup[] = [];
   for (const [rootKey, keys] of buckets) {
     const rootEntry = byKey.get(rootKey);
-    const startsFromUser = rootEntry?.kind === "user";
+    const startsFromOriginal = rootEntry?.kind === "user" || rootEntry?.kind === "source";
 
     const iterations: ImageIteration[] = keys.flatMap((key, step): ImageIteration[] => {
       const entry = byKey.get(key);
       if (!entry) return [];
       const parentKey = parentOf.get(key) ?? null;
-      const badge = startsFromUser
+      const badge = startsFromOriginal
         ? (step === 0 ? "Original" : `v${step}`)
         : `v${step + 1}`;
 
@@ -352,6 +409,30 @@ export function analyzeIterations(entries: readonly ChatPictureEntry[]): Iterati
           parentKey,
           fileId: entry.fileId,
           viewerPic,
+        }];
+      }
+
+      if (entry.kind === "source") {
+        return [{
+          key,
+          step,
+          badge,
+          name: entry.file.name || "Original picture",
+          prompt: "",
+          costUsd: null,
+          inputTokens: null,
+          outputTokens: null,
+          totalTokens: null,
+          model: null,
+          lockedPixels: false,
+          cropEdit: false,
+          size: null,
+          editBoxes: [],
+          editPolygons: [],
+          expandPadding: null,
+          parentKey,
+          fileId: entry.file.id,
+          viewerPic: { file: entry.file },
         }];
       }
 
@@ -2558,6 +2639,11 @@ export interface StudioCompanion {
   readonly attachedUrl: string | null;
 }
 
+export interface StudioAlbumState {
+  readonly items: readonly ViewerPic[];
+  readonly index: number;
+}
+
 export interface ImageStudioSession {
   readonly key: number;
   readonly pictures: ViewerPic[];
@@ -2566,6 +2652,7 @@ export interface ImageStudioSession {
   readonly attachedAt: number | null;
   readonly attachedUrl: string | null;
   readonly companion: StudioCompanion | null;
+  readonly album: StudioAlbumState | null;
   readonly chatSession: string | null;
   readonly pendingRetryKey: string | null;
 }
@@ -2582,6 +2669,7 @@ export interface OpenImageStudioInput {
   readonly attachedAt?: number | null;
   readonly attachedUrl?: string | null;
   readonly companion?: StudioCompanion | null;
+  readonly album?: StudioAlbumState | null;
   readonly chatSession: string | null;
   readonly pendingRetryKey?: string | null;
 }
@@ -2599,6 +2687,12 @@ export function canOpenImageStudio(): boolean {
 
 export function openImageStudio(input: OpenImageStudioInput): boolean {
   if (!canOpenImageStudio() || input.pictures.length === 0) return false;
+  const album = input.album && input.album.items.length >= 2
+    ? {
+        items: [...input.album.items],
+        index: Math.min(Math.max(0, input.album.index), input.album.items.length - 1),
+      }
+    : null;
   imageStudio.setState({
     session: {
       key: nextStudioKey++,
@@ -2608,12 +2702,40 @@ export function openImageStudio(input: OpenImageStudioInput): boolean {
       attachedAt: input.attachedAt ?? null,
       attachedUrl: input.attachedUrl ?? null,
       companion: input.companion ?? null,
+      album,
       chatSession: input.chatSession,
       pendingRetryKey: input.pendingRetryKey ?? null,
     },
     minimized: false,
   });
   return true;
+}
+
+export function selectImageStudioAlbumSlot(input: {
+  readonly index: number;
+  readonly pictures: readonly ViewerPic[];
+  readonly at: number;
+  readonly rootKey: string | null;
+}): void {
+  const current = imageStudio.getState();
+  const prevAlbum = current.session?.album;
+  if (!current.session || !prevAlbum || input.pictures.length === 0) return;
+  const nextIndex = Math.min(Math.max(0, input.index), prevAlbum.items.length - 1);
+  imageStudio.setState({
+    session: {
+      ...current.session,
+      pictures: [...input.pictures],
+      at: Math.min(Math.max(0, input.at), input.pictures.length - 1),
+      rootKey: input.rootKey,
+      attachedAt: null,
+      attachedUrl: null,
+      pendingRetryKey: null,
+      album: {
+        items: prevAlbum.items,
+        index: nextIndex,
+      },
+    },
+  });
 }
 
 export function clearImageStudioPendingRetry(): void {
@@ -2664,6 +2786,13 @@ export function promoteImageStudioToFile(chatSession: string | null, file: PicFi
   const companion = current.session.companion
     ? { picture: current.session.companion.picture, attachedUrl: null }
     : null;
+  const prevAlbum = current.session.album;
+  const album = prevAlbum
+    ? {
+        items: prevAlbum.items.map((item, idx) => (idx === prevAlbum.index ? { file } : item)),
+        index: prevAlbum.index,
+      }
+    : null;
   imageStudio.setState({
     session: {
       ...current.session,
@@ -2673,6 +2802,7 @@ export function promoteImageStudioToFile(chatSession: string | null, file: PicFi
       attachedAt: null,
       attachedUrl: null,
       companion,
+      album,
       chatSession,
     },
   });

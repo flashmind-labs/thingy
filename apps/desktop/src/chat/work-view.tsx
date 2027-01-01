@@ -31,10 +31,10 @@ import { ChartView } from "./chart-view.tsx";
 import { AudioPlayer, PendingVideo, VideoPlayer } from "./player.tsx";
 import { panelKind, openPanel } from "./panel.ts";
 import { isInteractivePage, pageTitle, playableAs } from "./panel-state.ts";
-import { copyPic, copyUrl, fileKind, fileSize, GONE, GONE_PIC, loadPic, openFile, openViewer, picMime, pictures, savePic, saveSentFile, saveUrl, type PicRef, type ProductCard, type SentFile, type SentImage, type ViewerPic } from "./media.ts";
+import { copyPic, copyUrl, fileKind, fileSize, GONE, GONE_PIC, loadPic, openFile, openViewer, picMime, pictures, savePic, savePicturesZip, saveSentFile, saveUrl, type PicRef, type ProductCard, type SentFile, type SentImage, type ViewerPic } from "./media.ts";
 import { canRetryIteration, findIterationByKey, formatImageUsage, parseDisplayedImageEdit, parseGeneratedMeta, userPictureKey, type DisplayedEditItem } from "./image-edits-state.ts";
 import { cleanMediaDirectiveHtml } from "./model-state.ts";
-import { CompareSplitIcon, isTransientGuidePicture, openChatPicture, openChatPictureForRetry, openChatPictureInSidePanel, openPictureInSidePanel, openPictureWithIterations, useIterationAnalysis, useIterationGroups } from "./image-edit-view.tsx";
+import { CompareSplitIcon, isTransientGuidePicture, latestAlbumViewerPics, openAlbumPicture, openChatPicture, openChatPictureForRetry, openChatPictureInSidePanel, openPictureInSidePanel, openPictureWithIterations, sentImagesToViewerPics, useIterationAnalysis, useIterationGroups } from "./image-edit-view.tsx";
 import { turnState } from "./turn-state.ts";
 import { VOICE_ICON } from "../bar/live.ts";
 import { windowHooks } from "../bar/core.ts";
@@ -789,7 +789,212 @@ function ReplyPicture({ image, images, index }: { image: SentImage; images: read
     {file && <button className="save" aria-label={`Save ${name}`} title="Save to Downloads" onClick={() => void savePic(file)} dangerouslySetInnerHTML={{ __html: ICON.save }} />}
   </span>;
 }
+const MAX_ALBUM_TILES = 4;
+
+function ReplyAlbumTile({
+  image,
+  images,
+  index,
+  extraCount,
+  onDownloadZip,
+}: {
+  image: SentImage;
+  images: readonly SentImage[];
+  index: number;
+  extraCount: number;
+  onDownloadZip(): void;
+}) {
+  const file = image.file;
+  const held = useHeldFile(file ?? null);
+  const groups = useIterationGroups();
+  const hit = file && !held ? findIterationByKey(groups, `file:${file.id}`) : null;
+  const activeIteration = hit ? hit.group.iterations[hit.index] : null;
+  const compareIteration = hit && activeIteration && activeIteration.step > 0
+    ? ((activeIteration.parentKey
+      ? hit.group.iterations.find(it => it.key === activeIteration.parentKey)
+      : null) ?? (hit.index > 0 ? hit.group.iterations[hit.index - 1] : null))
+    : null;
+  const totalVersions = hit && hit.group.iterations.length > 1 ? hit.group.iterations.length : 0;
+
+  const [src, setSrc] = useState<string | null>(file ? null : image.url);
+  const [compareSrc, setCompareSrc] = useState<string | null>(null);
+  const [holdingCompare, setHoldingCompare] = useState(false);
+  const [gone, setGone] = useState(false);
+  const [waiting, setWaiting] = useState(true);
+
+  useEffect(() => {
+    if (!file) return;
+    let active = true;
+    void loadPic(file.id, file.mime).then(url => {
+      if (active) {
+        if (url) setSrc(url);
+        else setGone(true);
+      }
+    });
+    return () => { active = false; };
+  }, [file?.id, file?.mime]);
+
+  const compareFile = compareIteration?.viewerPic.file ?? null;
+  const compareDirectUrl = compareFile ? null : (compareIteration?.viewerPic.url ?? null);
+  useEffect(() => {
+    if (!compareIteration || held) {
+      setCompareSrc(null);
+      return;
+    }
+    if (!compareFile) {
+      setCompareSrc(compareDirectUrl);
+      return;
+    }
+    let active = true;
+    void loadPic(compareFile.id, compareFile.mime).then(url => {
+      if (active) setCompareSrc(url);
+    });
+    return () => { active = false; };
+  }, [compareIteration?.key, compareFile?.id, compareFile?.mime, compareDirectUrl, held]);
+
+  const name = file?.name ?? "";
+  const open = () => openAlbumPicture(images, index, false);
+  const edit = () => openAlbumPicture(images, index, true);
+  const openSide = () => {
+    if (file && hit) openChatPictureInSidePanel(file.id);
+    else openPictureInSidePanel(images, index, true);
+  };
+  const displayedSrc = holdingCompare && compareSrc ? compareSrc : src;
+
+  return <span
+    className={`cc-album-tile${waiting && !gone ? " wait" : ""}${gone ? " gone" : ""}`}
+    data-album-tile={index}
+    onContextMenu={event => {
+      if (MOBILE || held) return;
+      const canRetry = Boolean(file && hit && canRetryIteration(hit.group, activeIteration));
+      openMenu(event.nativeEvent, name || image.caption || `Photo ${index + 1}`, [
+        { label: "Open", on: open },
+        { label: "Open in side panel", on: openSide },
+        ...(canRetry && file ? [
+          { label: "Retry with another model…", on: () => openChatPictureForRetry(file.id) },
+        ] : []),
+        ...(file ? [
+          { label: "Copy picture", on: () => void copyPic(file) },
+          { label: "Save to Downloads", on: () => void savePic(file) },
+        ] : []),
+        { label: "Download ZIP", on: onDownloadZip },
+      ]);
+    }}
+  >
+    <button
+      type="button"
+      className="pic"
+      aria-label={extraCount > 0
+        ? `Open photo ${index + 1} of ${images.length} (+${extraCount} more)`
+        : (image.caption || name || `Photo ${index + 1} of ${images.length}`)}
+      onClick={open}
+    >
+      {gone
+        ? <span className="cc-album-gone">{GONE_PIC}</span>
+        : (displayedSrc && <img
+            alt=""
+            src={displayedSrc}
+            onLoad={() => setWaiting(false)}
+            onError={() => setGone(true)}
+          />)}
+      {extraCount > 0 && <span className="cc-album-more" aria-hidden="true">{`+${extraCount}`}</span>}
+    </button>
+    {extraCount === 0 && !gone && (!held && compareIteration && activeIteration ? <button
+      type="button"
+      className={`iter-badge${holdingCompare ? " holding" : ""}`}
+      aria-label={`${activeIteration.badge}, hold to compare with ${compareIteration.badge}`}
+      title={`Hold to compare with ${compareIteration.badge}`}
+      onPointerDown={event => {
+        if (event.button !== 0) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setHoldingCompare(true);
+      }}
+      onPointerUp={() => setHoldingCompare(false)}
+      onPointerCancel={() => setHoldingCompare(false)}
+      onKeyDown={event => {
+        if (event.key === " " || event.key === "Enter") setHoldingCompare(true);
+      }}
+      onKeyUp={event => {
+        if (event.key === " " || event.key === "Enter") setHoldingCompare(false);
+      }}
+      onBlur={() => setHoldingCompare(false)}
+    ><CompareSplitIcon /><span>{holdingCompare ? compareIteration.badge : activeIteration.badge}</span></button>
+      : totalVersions > 1 && <button type="button" className="iter-badge" aria-label={`${totalVersions} versions`} title="Open stored versions" onClick={open}>{activeIteration ? `${activeIteration.badge} · ${totalVersions}` : String(totalVersions)}</button>)}
+    {extraCount === 0 && !gone && !held && <button
+      type="button"
+      className="edit edit-cta"
+      aria-label={name ? `Edit ${name}` : `Edit photo ${index + 1}`}
+      title="Edit image"
+      onClick={edit}
+    ><Icon name="edit" size={13} /></button>}
+  </span>;
+}
+
+function ReplyPhotoAlbum({ images }: { images: readonly SentImage[] }) {
+  const groups = useIterationGroups();
+  const [zipping, setZipping] = useState(false);
+  const layout: "2" | "3" | "4" | "many" = images.length === 2
+    ? "2"
+    : images.length === 3
+      ? "3"
+      : images.length === 4
+        ? "4"
+        : "many";
+  const visible = images.slice(0, MAX_ALBUM_TILES);
+  const hasGenerated = useMemo(
+    () => images.some(img => parseGeneratedMeta(img.generated) !== null),
+    [images],
+  );
+
+  const onDownloadZip = () => {
+    if (zipping) return;
+    setZipping(true);
+    const items = latestAlbumViewerPics(groups, sentImagesToViewerPics(images));
+    void savePicturesZip(items).finally(() => {
+      setZipping(false);
+    });
+  };
+
+  return <div className="cc-album" data-album-count={images.length}>
+    <div className="cc-album-grid" data-layout={layout}>
+      {visible.map((image, index) => <ReplyAlbumTile
+        key={image.file ? image.file.id : `${image.url}:${index}`}
+        image={image}
+        images={images}
+        index={index}
+        extraCount={images.length > MAX_ALBUM_TILES && index === MAX_ALBUM_TILES - 1
+          ? images.length - (MAX_ALBUM_TILES - 1)
+          : 0}
+        onDownloadZip={onDownloadZip}
+      />)}
+    </div>
+    <div className="cc-album-bar">
+      <span className="cc-album-count">
+        <b>{`${images.length} photos`}</b>
+        {hasGenerated && <small>Edited</small>}
+      </span>
+      <button
+        type="button"
+        className="cc-album-zip"
+        data-album="download-zip"
+        aria-label="Download ZIP"
+        title="Download all photos as a ZIP archive"
+        disabled={zipping}
+        onClick={onDownloadZip}
+      >
+        <Icon name="save" size={13} />
+        <span>{zipping ? "Saving…" : "Download ZIP"}</span>
+      </button>
+    </div>
+  </div>;
+}
+
 const ReplyPictures = memo(function ReplyPictures({ images }: { images: readonly SentImage[] }) {
+  const inHeldTurn = useContext(HoldPictures);
+  const hasHeldFile = images.some(img => img.file !== undefined && isHeldFile(img.file.id));
+  if (!inHeldTurn && !hasHeldFile && images.length >= 2) {
+    return <ReplyPhotoAlbum images={images} />;
+  }
   return <>{images.map((image, index) => <ReplyPicture key={index} image={image} images={images} index={index} />)}</>;
 });
 function SentFileCard({ file, video = null, preload = false }: { file: SentFile; video?: VideoInfo | null; preload?: boolean }) {

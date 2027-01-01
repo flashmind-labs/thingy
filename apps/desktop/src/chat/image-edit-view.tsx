@@ -36,7 +36,7 @@ import {
   prepareDirectImageEdit, prepareIterationRetry, promoteImageStudioToFile,
   rebindImageStudioChatSession, recordHighlightSnapshot, redoHighlight,
   removeBrushColor, removeColorRegion, replaceImageStudioPictures,
-  resolveEditModelOption, setImageStudioCompanion, shortModelLabel, siblingIterationsFor,
+  resolveEditModelOption, selectImageStudioAlbumSlot, setImageStudioCompanion, shortModelLabel, siblingIterationsFor,
   snapshotOf, summarizeEditPrompt, swapImageStudioCompanion, trimMarksWithEraser,
   undoHighlight, updateBrushNote, updateColorRegion, userPictureKey,
   type ChatPictureEntry, type ColorRegion, type EditImageReplyInfo, type EditMarkTool,
@@ -44,7 +44,7 @@ import {
   type HighlightSnapshot, type ImageEditFailureInfo,
   type ImageIteration, type ImageStudioSession, type IterationAnalysis,
   type IterationGroup, type ModelCanvasConstraint, type RegionColor,
-  type ResizeDir, type RetryColorBox, type StudioCompanion,
+  type ResizeDir, type RetryColorBox, type StudioAlbumState, type StudioCompanion,
 } from "./image-edits-state.ts";
 import { ImageExpandOverlay } from "./image-expand-overlay.tsx";
 import {
@@ -63,7 +63,7 @@ import {
 } from "./image-multi-compare.tsx";
 import {
   copyPic, copyUrl, fileKind, fileSize, loadPic, openViewer,
-  savePic, saveUrl, type PicFile, type PicRef, type ViewerPic,
+  savePic, savePicturesZip, saveUrl, type PicFile, type PicRef, type SentImage, type ViewerPic,
 } from "./media.ts";
 import { mentionsIn, pickPictureMention } from "./mentions.tsx";
 import { chatModels, ensureChatModelsLoaded } from "./model.ts";
@@ -248,6 +248,7 @@ export function entriesFromTurns(turns: readonly TurnView[]): ChatPictureEntry[]
           editPolygons: meta.editPolygons,
           expandPadding: meta.expandPadding,
           sources: meta.sources,
+          sourceFiles: meta.sourceFiles,
         });
       }
     }
@@ -438,6 +439,92 @@ export function openPictureInSidePanel(
   openViewer([...pics], at, { editing: false, rootKey: hit?.group.rootKey ?? null });
 }
 
+export function sentImagesToViewerPics(images: readonly SentImage[]): ViewerPic[] {
+  return images.map(image => (
+    image.file
+      ? { file: image.file, caption: image.caption }
+      : { url: image.url, caption: image.caption }
+  ));
+}
+
+export function resolveAlbumSlotTarget(
+  groups: readonly IterationGroup[],
+  items: readonly ViewerPic[],
+  slotIndex: number,
+  preferLatest = true,
+): {
+  readonly pictures: ViewerPic[];
+  readonly at: number;
+  readonly rootKey: string | null;
+  readonly latestPic: ViewerPic;
+  readonly badge: string | null;
+} {
+  const clamped = Math.min(Math.max(0, slotIndex), Math.max(0, items.length - 1));
+  const item = items[clamped];
+  if (!item) {
+    return { pictures: [], at: 0, rootKey: null, latestPic: { url: "" }, badge: null };
+  }
+  const hit = findIterationForPic(groups, item);
+  if (hit && hit.group.iterations.length > 0) {
+    const visible = visibleGroupIterations(hit.group, iterationPrefs.getState().hidden).visible;
+    const latestEntry = visible.at(-1) ?? {
+      item: hit.group.iterations[hit.group.iterations.length - 1],
+      index: hit.group.iterations.length - 1,
+    };
+    const at = preferLatest && hit.group.iterations.length > 1 ? latestEntry.index : hit.index;
+    return {
+      pictures: hit.group.iterations.map(it => it.viewerPic),
+      at,
+      rootKey: hit.group.rootKey,
+      latestPic: latestEntry.item.viewerPic,
+      badge: hit.group.iterations.length > 1 || latestEntry.item.model !== null ? latestEntry.item.badge : null,
+    };
+  }
+  return {
+    pictures: [item],
+    at: 0,
+    rootKey: null,
+    latestPic: item,
+    badge: null,
+  };
+}
+
+/// Resolves every slot in `items` to its newest visible iteration for bulk `.zip` export.
+export function latestAlbumViewerPics(
+  groups: readonly IterationGroup[],
+  items: readonly ViewerPic[],
+): ViewerPic[] {
+  return items.map((_, index) => resolveAlbumSlotTarget(groups, items, index, true).latestPic);
+}
+
+/// Opens photo `index` of a multi-photo turn album in Image Studio (preserving both album stepping
+/// and that photo's own `Original -> v1` iteration chain) or in `Viewer` on mobile/quick bar.
+export function openAlbumPicture(
+  images: readonly SentImage[],
+  index: number,
+  editing = false,
+): void {
+  const albumItems = sentImagesToViewerPics(images);
+  if (albumItems.length === 0) return;
+  const clamped = Math.min(Math.max(0, index), albumItems.length - 1);
+  const groups = currentIterationGroups();
+  const target = resolveAlbumSlotTarget(groups, albumItems, clamped, true);
+
+  if (openImageStudio({
+    pictures: target.pictures,
+    at: target.at,
+    rootKey: target.rootKey,
+    album: { items: albumItems, index: clamped },
+    chatSession: S.session,
+  })) {
+    if (panelKind.getState().kind === "pictures") closePanel();
+    return;
+  }
+
+  const latestPics = latestAlbumViewerPics(groups, albumItems);
+  openViewer(latestPics, clamped, { editing, rootKey: null });
+}
+
 /// Reactive subscription to the open chat's turns for live iteration updates.
 export function useOpenChatTurns(): readonly TurnView[] {
   const store = peekTranscriptStore(body());
@@ -476,7 +563,9 @@ export function useLiveIterations(
   onTurn?: (at: number) => void,
 ): LiveIterationView {
   const groups = useIterationGroups();
-  const initialTarget = initialPics[initialAt] ?? initialPics[0];
+  const clampedInitialAt = Math.min(Math.max(0, initialAt), Math.max(0, initialPics.length - 1));
+  const initialTarget = initialPics[clampedInitialAt] ?? initialPics[0];
+  const targetIdentity = `${rootKey ?? ""}:${clampedInitialAt}:${initialTarget?.file?.id ?? initialTarget?.url ?? ""}`;
 
   const [selectedKey, setSelectedKey] = useState<string | null>(() => {
     if (!initialTarget) return null;
@@ -485,7 +574,27 @@ export function useLiveIterations(
   });
   const [waitingNext, setWaitingNext] = useState(false);
 
+  const prevTargetIdentity = useRef(targetIdentity);
+  if (prevTargetIdentity.current !== targetIdentity) {
+    prevTargetIdentity.current = targetIdentity;
+    const nextKey = initialTarget?.file ? `file:${initialTarget.file.id}` : null;
+    if (selectedKey !== nextKey) {
+      setSelectedKey(nextKey);
+    }
+    if (waitingNext) {
+      setWaitingNext(false);
+    }
+  }
+
+  const isMultiAlbumList = useMemo(() => {
+    if (rootKey !== null || initialPics.length < 2) return false;
+    const firstRoot = initialTarget ? findIterationForPic(groups, initialTarget)?.group.rootKey ?? null : null;
+    if (firstRoot === null) return true;
+    return initialPics.some(pic => (findIterationForPic(groups, pic)?.group.rootKey ?? null) !== firstRoot);
+  }, [groups, rootKey, initialPics, initialTarget]);
+
   const matchedGroup = useMemo(() => {
+    if (isMultiAlbumList) return null;
     if (rootKey) {
       const byRoot = groups.find(g => g.rootKey === rootKey);
       if (byRoot) return byRoot;
@@ -498,7 +607,7 @@ export function useLiveIterations(
 
     if (!initialTarget) return null;
     return findIterationForPic(groups, initialTarget)?.group ?? null;
-  }, [groups, rootKey, selectedKey, initialTarget]);
+  }, [groups, isMultiAlbumList, rootKey, selectedKey, initialTarget]);
 
   const prevCount = useRef(matchedGroup?.iterations.length ?? 0);
 
@@ -506,7 +615,7 @@ export function useLiveIterations(
     if (!matchedGroup || !initialTarget) return;
     const hit = findIterationForPic([matchedGroup], initialTarget);
     if (hit) setSelectedKey(matchedGroup.iterations[hit.index].key);
-  }, [initialAt]);
+  }, [clampedInitialAt]);
 
   useEffect(() => {
     const len = matchedGroup?.iterations.length ?? 0;
@@ -523,6 +632,28 @@ export function useLiveIterations(
     setWaitingNext(false);
     setSelectedKey(`file:${fileId}`);
   };
+
+  if (isMultiAlbumList) {
+    const resolvedPics = latestAlbumViewerPics(groups, initialPics);
+    const activePic = resolvedPics[clampedInitialAt] ?? initialTarget;
+    const hit = activePic ? findIterationForPic(groups, activePic) : null;
+    const active = hit ? (hit.group.iterations[hit.index] ?? null) : null;
+    const parent = active && active.step > 0 && hit
+      ? ((active.parentKey
+        ? hit.group.iterations.find(it => it.key === active.parentKey)
+        : null) ?? (hit.index > 0 ? hit.group.iterations[hit.index - 1] : null))
+      : null;
+    return {
+      pictures: resolvedPics,
+      at: clampedInitialAt,
+      group: null,
+      activeIteration: active,
+      compareIteration: parent,
+      selectIndex: next => onTurn?.(next),
+      selectFileId,
+      markWaitingForNext: () => setWaitingNext(true),
+    };
+  }
 
   if (matchedGroup && matchedGroup.iterations.length > 1) {
     const found = selectedKey ? matchedGroup.iterations.findIndex(it => it.key === selectedKey) : -1;
@@ -553,7 +684,7 @@ export function useLiveIterations(
   const single = matchedGroup?.iterations[0] ?? null;
   return {
     pictures: initialPics,
-    at: Math.min(initialAt, Math.max(0, initialPics.length - 1)),
+    at: clampedInitialAt,
     group: matchedGroup,
     activeIteration: single,
     compareIteration: null,
@@ -3083,6 +3214,302 @@ function IterationTile({
   </div>;
 }
 
+// ---------- Read-only used edit regions overlay (`edit_boxes` / `edit_polygons`) ----------
+
+function ImageUsedRegionsOverlay({
+  container,
+  iteration,
+  canAdjust,
+  onAdjust,
+}: {
+  container: RefObject<HTMLDivElement | null>;
+  iteration: ImageIteration;
+  canAdjust: boolean;
+  onAdjust(target: ImageIteration): void;
+}) {
+  const layer = useRef<HTMLDivElement>(null);
+  const [imgRect, setImgRect] = useState<Rect | null>(null);
+  const [layerSize, setLayerSize] = useState<{ width: number; height: number } | null>(null);
+
+  useEffect(() => {
+    const host = container.current;
+    const overlay = layer.current;
+    if (!host || !overlay) return;
+
+    let observedImg: HTMLImageElement | null = null;
+    const ro = new ResizeObserver(() => measure());
+    const syncObservedImg = (next: HTMLImageElement | null) => {
+      if (next === observedImg) return;
+      if (observedImg) ro.unobserve(observedImg);
+      observedImg = next;
+      if (observedImg) ro.observe(observedImg);
+    };
+
+    const measure = () => {
+      const img = stageImageElement(host);
+      syncObservedImg(img);
+      const layerBox = overlay.getBoundingClientRect();
+      setLayerSize(
+        layerBox.width > 0 && layerBox.height > 0
+          ? { width: layerBox.width, height: layerBox.height }
+          : null,
+      );
+      if (!img || !img.complete || !img.naturalWidth || !img.naturalHeight || layerBox.width <= 0 || layerBox.height <= 0) {
+        setImgRect(null);
+        return;
+      }
+
+      const box = img.getBoundingClientRect();
+      const fitted = imageContainBox(box.width, box.height, img.naturalWidth, img.naturalHeight);
+      if (!fitted) {
+        setImgRect(null);
+        return;
+      }
+
+      setImgRect({
+        left: box.left - layerBox.left + fitted.left,
+        top: box.top - layerBox.top + fitted.top,
+        width: fitted.width,
+        height: fitted.height,
+      });
+    };
+
+    measure();
+    ro.observe(overlay);
+    host.addEventListener("load", measure, true);
+    host.addEventListener("thingy:zoom", measure);
+
+    const mo = new MutationObserver(measure);
+    mo.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
+
+    return () => {
+      ro.disconnect();
+      mo.disconnect();
+      host.removeEventListener("load", measure, true);
+      host.removeEventListener("thingy:zoom", measure);
+    };
+  }, [container]);
+
+  const anchorBounds = useMemo(() => {
+    const firstBox = iteration.editBoxes[0];
+    if (firstBox) {
+      return {
+        left: clampUnit(firstBox.xmin / 1000),
+        top: clampUnit(firstBox.ymin / 1000),
+        width: clampUnit((firstBox.xmax - firstBox.xmin) / 1000),
+        height: clampUnit((firstBox.ymax - firstBox.ymin) / 1000),
+      };
+    }
+    const firstPoly = iteration.editPolygons[0];
+    if (firstPoly && firstPoly.points.length > 0) {
+      let minU = 1, minV = 1, maxU = 0, maxV = 0;
+      for (const pt of firstPoly.points) {
+        const u = clampUnit(pt.x / 1000);
+        const v = clampUnit(pt.y / 1000);
+        if (u < minU) minU = u;
+        if (v < minV) minV = v;
+        if (u > maxU) maxU = u;
+        if (v > maxV) maxV = v;
+      }
+      return {
+        left: minU,
+        top: minV,
+        width: Math.max(0.01, maxU - minU),
+        height: Math.max(0.01, maxV - minV),
+      };
+    }
+    return null;
+  }, [iteration.editBoxes, iteration.editPolygons]);
+
+  const pillPos = useMemo(() => {
+    if (!imgRect || !anchorBounds) return null;
+    const targetLeft = imgRect.left + anchorBounds.left * imgRect.width;
+    const targetTop = imgRect.top + anchorBounds.top * imgRect.height;
+    const targetBottom = targetTop + anchorBounds.height * imgRect.height;
+    const maxW = layerSize?.width ?? (imgRect.left * 2 + imgRect.width);
+    const maxH = layerSize?.height ?? (imgRect.top * 2 + imgRect.height);
+    const left = Math.max(8, Math.min(Math.max(8, maxW - 150), targetLeft));
+    const top = targetBottom + 32 <= maxH - 36
+      ? targetBottom + 6
+      : (targetTop >= 72 ? targetTop - 28 : Math.max(46, targetTop + 6));
+    return { left, top };
+  }, [imgRect, anchorBounds, layerSize]);
+
+  return <div ref={layer} className="cc-used-regions" aria-label="Edited area">
+    {imgRect && iteration.editBoxes.map((box, idx) => <div
+      key={`used-box:${idx}`}
+      className="cc-used-box"
+      data-studio="used-box"
+      data-box={`${box.ymin},${box.xmin},${box.ymax},${box.xmax}`}
+      style={{
+        left: imgRect.left + (box.xmin / 1000) * imgRect.width,
+        top: imgRect.top + (box.ymin / 1000) * imgRect.height,
+        width: Math.max(4, ((box.xmax - box.xmin) / 1000) * imgRect.width),
+        height: Math.max(4, ((box.ymax - box.ymin) / 1000) * imgRect.height),
+      }}
+    />)}
+    {imgRect && iteration.editPolygons.length > 0 && <svg
+      className="cc-used-poly-svg"
+      aria-hidden="true"
+      viewBox={`0 0 ${Math.max(1, imgRect.width)} ${Math.max(1, imgRect.height)}`}
+      style={{
+        left: imgRect.left,
+        top: imgRect.top,
+        width: imgRect.width,
+        height: imgRect.height,
+      }}
+    >
+      {iteration.editPolygons.map((poly, idx) => <polygon
+        key={`used-poly:${idx}`}
+        className="cc-used-poly"
+        data-studio="used-polygon"
+        points={poly.points.map(pt => `${(pt.x / 1000) * imgRect.width},${(pt.y / 1000) * imgRect.height}`).join(" ")}
+      />)}
+    </svg>}
+    {pillPos && <div
+      className="cc-used-pill"
+      style={{ left: pillPos.left, top: pillPos.top }}
+    >
+      <span className="cc-used-label">{iteration.cropEdit ? "Crop area" : "Edited area"}</span>
+      {canAdjust && <button
+        type="button"
+        className="cc-used-adjust"
+        data-studio="adjust-used-box"
+        title="Reload this area on the source picture to adjust and re-run"
+        onPointerDown={event => event.stopPropagation()}
+        onClick={event => {
+          event.stopPropagation();
+          onAdjust(iteration);
+        }}
+      >Adjust</button>}
+    </div>}
+  </div>;
+}
+
+function StudioAlbumThumb({
+  picture,
+  badge,
+  index,
+  total,
+  active,
+  disabled,
+  onClick,
+}: {
+  picture: ViewerPic;
+  badge: string | null;
+  index: number;
+  total: number;
+  active: boolean;
+  disabled: boolean;
+  onClick(): void;
+}) {
+  const file = picture.file;
+  const [src, setSrc] = useState<string | null>(file ? null : picture.url);
+
+  useEffect(() => {
+    if (!file) {
+      setSrc(picture.url);
+      return;
+    }
+    let alive = true;
+    void loadPic(file.id, file.mime).then(url => {
+      if (alive) setSrc(url);
+    });
+    return () => { alive = false; };
+  }, [file?.id, file?.mime, file ? "" : picture.url]);
+
+  return <button
+    type="button"
+    className={`cc-studio-album-thumb${active ? " active" : ""}`}
+    data-studio="album-item"
+    data-album-slot={index}
+    aria-label={`Photo ${index + 1} of ${total}`}
+    aria-current={active ? "true" : undefined}
+    disabled={disabled}
+    title={pictureName(picture)}
+    onClick={onClick}
+  >
+    {src ? <img src={src} alt="" /> : <span className="cc-iter-wait" />}
+    {badge && <span className="cc-studio-album-badge">{badge}</span>}
+  </button>;
+}
+
+function StudioAlbumBar({
+  album,
+  groups,
+  disabled,
+  onSelectSlot,
+}: {
+  album: StudioAlbumState;
+  groups: readonly IterationGroup[];
+  disabled: boolean;
+  onSelectSlot(index: number): void;
+}) {
+  const [zipping, setZipping] = useState(false);
+  const resolvedSlots = useMemo(
+    () => album.items.map((_, idx) => resolveAlbumSlotTarget(groups, album.items, idx, true)),
+    [groups, album.items],
+  );
+
+  const onDownloadZip = () => {
+    if (zipping || disabled) return;
+    setZipping(true);
+    void savePicturesZip(resolvedSlots.map(slot => slot.latestPic)).finally(() => {
+      setZipping(false);
+    });
+  };
+
+  return <div className="cc-studio-album" data-studio="album-bar" role="navigation" aria-label="Album photos">
+    <div className="cc-studio-album-step">
+      <button
+        type="button"
+        className="cc-beside-act"
+        data-studio="album-prev"
+        aria-label="Previous album photo"
+        title="Previous photo"
+        disabled={disabled || album.index <= 0}
+        onClick={() => onSelectSlot(album.index - 1)}
+      ><BackArrowIcon /></button>
+      <span className="cc-studio-album-pos">{`Photo ${album.index + 1} of ${album.items.length}`}</span>
+      <button
+        type="button"
+        className="cc-beside-act"
+        data-studio="album-next"
+        aria-label="Next album photo"
+        title="Next photo"
+        disabled={disabled || album.index >= album.items.length - 1}
+        onClick={() => onSelectSlot(album.index + 1)}
+      ><NextArrowIcon /></button>
+    </div>
+
+    <div className="cc-studio-album-strip">
+      {resolvedSlots.map((slot, idx) => <StudioAlbumThumb
+        key={idx}
+        picture={slot.latestPic}
+        badge={slot.badge}
+        index={idx}
+        total={album.items.length}
+        active={idx === album.index}
+        disabled={disabled}
+        onClick={() => onSelectSlot(idx)}
+      />)}
+    </div>
+
+    <button
+      type="button"
+      className="cc-studio-album-zip"
+      data-studio="album-zip"
+      aria-label="Download ZIP"
+      title="Download all album photos as a ZIP archive"
+      disabled={disabled || zipping}
+      onClick={onDownloadZip}
+    >
+      <Icon name="save" size={13} />
+      <span>{zipping ? "Saving…" : "Download ZIP"}</span>
+    </button>
+  </div>;
+}
+
 // ---------- Main Conversation Image Studio ----------
 
 export function ImageStudioHost() {
@@ -3113,6 +3540,7 @@ function ImageStudioView({
   minimized: boolean;
 }) {
   const [localAt, setLocalAt] = useState(studio.at);
+  const allGroups = useIterationGroups();
   const live = useLiveIterations(studio.pictures, localAt, studio.rootKey, setLocalAt);
   const { pictures, at } = live;
   const picture = pictures[at] ?? studio.pictures[0];
@@ -3123,6 +3551,7 @@ function ImageStudioView({
   );
 
   const { models: editModels } = useImageEditModels();
+  const [showUsedRegions, setShowUsedRegions] = useState(true);
   const [comparing, setComparing] = useState(false);
   const [sbsCompare, setSbsCompare] = useState(false);
   const [multiCompareOpen, setMultiCompareOpen] = useState(false);
@@ -3174,6 +3603,42 @@ function ImageStudioView({
   const peeking = useHoldToPeek(!minimized && flight === null && compareTarget !== null);
   const wipeActive = compareTarget !== null && comparing;
   const peekOnly = compareTarget !== null && !comparing && peeking;
+  const hasUsedRegions = Boolean(
+    live.activeIteration
+    && (live.activeIteration.editBoxes.length > 0 || live.activeIteration.editPolygons.length > 0),
+  );
+  const canAdjustUsedRegions = Boolean(
+    live.activeIteration && reconstructIterationDraft(live.activeIteration) !== null,
+  );
+
+  const selectAlbumSlot = (nextSlotIndex: number) => {
+    if (!studio.album || flightRef.current !== null) return;
+    const clamped = Math.min(Math.max(0, nextSlotIndex), studio.album.items.length - 1);
+    if (clamped === studio.album.index) return;
+    const target = resolveAlbumSlotTarget(allGroups, studio.album.items, clamped, true);
+    selectImageStudioAlbumSlot({
+      index: clamped,
+      pictures: target.pictures,
+      at: target.at,
+      rootKey: target.rootKey,
+    });
+  };
+
+  const prevAlbumSlotRef = useRef<number | null>(studio.album?.index ?? null);
+  useLayoutEffect(() => {
+    const currentSlot = studio.album?.index ?? null;
+    if (prevAlbumSlotRef.current !== currentSlot) {
+      prevAlbumSlotRef.current = currentSlot;
+      setLocalAt(studio.at);
+      setComparing(false);
+      setMultiCompareOpen(false);
+      setMultiBatch(null);
+      setRetryTarget(null);
+      pendingReuseRef.current = null;
+      setHighlights(EMPTY_HIGHLIGHTS);
+      setFocusedRegionId(null);
+    }
+  }, [studio.album?.index, studio.at]);
 
   useEffect(() => {
     setComparing(false);
@@ -3615,6 +4080,16 @@ function ImageStudioView({
           {about && <small>{about}</small>}
         </div>
         <div className="cc-studio-acts">
+          {hasUsedRegions && <button
+            type="button"
+            className="cc-beside-act"
+            data-studio="used-regions-toggle"
+            aria-label="Show edit area"
+            aria-pressed={showUsedRegions}
+            disabled={flight !== null}
+            title="Show the area edited in this version"
+            onClick={() => setShowUsedRegions(on => !on)}
+          ><UsedRegionFrameIcon /></button>}
           {compareTarget && <button
             type="button"
             className="cc-beside-act"
@@ -3658,6 +4133,13 @@ function ImageStudioView({
           ><Icon name="x" size={13} /></button>}
         </div>
       </header>
+
+      {studio.album && studio.album.items.length >= 2 && <StudioAlbumBar
+        album={studio.album}
+        groups={allGroups}
+        disabled={flight !== null}
+        onSelectSlot={selectAlbumSlot}
+      />}
 
       <div
         className={`cc-studio-stage${showingMultiCompare ? " multi" : `${sideBySide ? " sbs" : ""}${wipeActive || peekOnly ? " wipe" : ""}`}`}
@@ -3733,6 +4215,20 @@ function ImageStudioView({
                   onClose={closeImageStudio}
                 />
           )}
+          {hasUsedRegions
+            && showUsedRegions
+            && flight === null
+            && !wipeActive
+            && !peekOnly
+            && !showingMultiCompare
+            && modelConstraint?.scope !== "expand"
+            && !hasAnyAnnotations(highlights)
+            && live.activeIteration && <ImageUsedRegionsOverlay
+              container={primaryPaneRef}
+              iteration={live.activeIteration}
+              canAdjust={canAdjustUsedRegions}
+              onAdjust={reuseIterationMarks}
+            />}
           {!hasIterations && many && !flight && <>
             {at > 0 && <button
               type="button"
@@ -4063,5 +4559,12 @@ function LassoIcon() {
     <path d="M7 18a8.5 6.5 0 1 0-3.2-5.1" strokeDasharray="4 2" />
     <circle cx="7" cy="18" r="2.5" />
     <path d="M7 20.5v2" />
+  </svg>;
+}
+
+function UsedRegionFrameIcon() {
+  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="4" y="4" width="16" height="16" rx="2.5" strokeDasharray="4 2.5" />
+    <path d="M9 12h6M12 9v6" />
   </svg>;
 }
