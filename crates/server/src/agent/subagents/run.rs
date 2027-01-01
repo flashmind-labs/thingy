@@ -673,9 +673,9 @@ impl Subagents {
                 conversation,
                 transcripts,
             ))
-                .catch_unwind()
-                .await
-                .is_err()
+            .catch_unwind()
+            .await
+            .is_err()
             {
                 {
                     let mut state = lock(&runner.state);
