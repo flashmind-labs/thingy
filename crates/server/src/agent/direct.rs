@@ -5,7 +5,7 @@ use super::venice::VeniceChat;
 use crate::protocol::ServerServiceKey;
 use anyhow::{Context, Result};
 use flashmind::{
-    llm::{MistralProvider, OpenAiCompatProfile, OpenAiProvider},
+    llm::{MistralProvider, OpenAiCompatProfile, OpenAiProvider, XaiProvider},
     types::{LlmProvider, Model, ModelCapabilities, Provider},
 };
 use secrecy::{ExposeSecret, SecretString};
@@ -19,10 +19,11 @@ pub enum DirectService {
     Mistral,
     Venice,
     Zai,
+    Xai,
 }
 
 impl DirectService {
-    pub const ALL: [Self; 3] = [Self::Mistral, Self::Venice, Self::Zai];
+    pub const ALL: [Self; 4] = [Self::Mistral, Self::Venice, Self::Zai, Self::Xai];
 
     pub(crate) fn of(model: &Model) -> Option<Self> {
         match &model.provider {
@@ -47,6 +48,7 @@ impl DirectService {
             Self::Mistral => ServerServiceKey::Mistral,
             Self::Venice => ServerServiceKey::Venice,
             Self::Zai => ServerServiceKey::Zai,
+            Self::Xai => ServerServiceKey::Xai,
         }
     }
 
@@ -55,6 +57,7 @@ impl DirectService {
             Self::Mistral => "Mistral",
             Self::Venice => "Venice",
             Self::Zai => "Z.ai",
+            Self::Xai => "xAI",
         }
     }
 
@@ -63,6 +66,7 @@ impl DirectService {
             Self::Mistral => "Mistral is not connected. Add a Mistral key in Settings > Models.",
             Self::Venice => "Venice is not connected. Add a Venice key in Settings > Models.",
             Self::Zai => "Z.ai is not connected. Add a Z.ai key in Settings > Models.",
+            Self::Xai => "xAI is not connected. Add an xAI key in Settings > Models.",
         }
     }
 
@@ -71,6 +75,7 @@ impl DirectService {
             Self::Mistral => "This server does not share Mistral for chats. Pick a ChatGPT model.",
             Self::Venice => "This server does not share Venice for chats. Pick a ChatGPT model.",
             Self::Zai => "This server does not share Z.ai for chats. Pick a ChatGPT model.",
+            Self::Xai => "This server does not share xAI for chats. Pick a ChatGPT model.",
         }
     }
 
@@ -79,6 +84,7 @@ impl DirectService {
             Self::Mistral => "Mistral is turned off for chat. Allow it in Settings > Models.",
             Self::Venice => "Venice is turned off for chat. Allow it in Settings > Models.",
             Self::Zai => "Z.ai is turned off for chat. Allow it in Settings > Models.",
+            Self::Xai => "xAI is turned off for chat. Allow it in Settings > Models.",
         }
     }
 
@@ -88,6 +94,7 @@ impl DirectService {
             Self::Mistral => "https://api.mistral.ai",
             Self::Venice => "https://api.venice.ai/api/v1",
             Self::Zai => "https://api.z.ai/api/paas/v4",
+            Self::Xai => "https://api.x.ai/v1",
         }
     }
 
@@ -103,14 +110,12 @@ impl DirectService {
                     .profile(OpenAiCompatProfile::Zai)
                     .provider(Provider::Custom(Into::<&str>::into(self).to_owned()))
                     .api_key(key.expose_secret())
-                    // Z.ai has no use for who asks.
-                    .transform_body(|body, _| {
-                        if let Some(fields) = body.as_object_mut() {
-                            fields.remove("user");
-                        }
-                    })
                     .build()
                     .context("building the Z.ai client")?;
+                Ok(Arc::new(client))
+            }
+            Self::Xai => {
+                let client = XaiProvider::new(key.expose_secret()).with_base_url(url.parse()?)?;
                 Ok(Arc::new(client))
             }
         }
@@ -118,6 +123,11 @@ impl DirectService {
 
     /// Whether `name`, as the service lists it, is a model to chat with.
     pub(crate) fn chats(self, name: &str) -> bool {
+        // xAI lists its picture, video and speech models with the rest.
+        if self == Self::Xai {
+            return !name.contains("imagine") && !name.contains("tts");
+        }
+
         // Z.ai's list does not say what a model is for.
         self != Self::Zai
             || !["image", "ocr", "asr"]

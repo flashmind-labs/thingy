@@ -209,7 +209,7 @@ impl LlmProvider for OpenRouter {
 }
 
 /// The APIs of the services chat runs on without OpenRouter: Venice with one model it
-/// keeps private and one it passes on, Mistral and Z.ai. And xAI's, for Grok subscriptions.
+/// keeps private and one it passes on, Mistral, Z.ai and xAI. And xAI's, for Grok subscriptions.
 #[derive(Clone, Default)]
 struct Services {
     /// The completions asked of them.
@@ -220,7 +220,7 @@ struct Services {
 
 impl Services {
     /// Serves them on this machine and gives each one's base address.
-    async fn serve(&self) -> ([(DirectService, String); 3], grok::Endpoints) {
+    async fn serve(&self) -> ([(DirectService, String); 4], grok::Endpoints) {
         let venice = |id: &str, privacy: &str| {
             serde_json::json!({
                 "id": id,
@@ -290,6 +290,22 @@ impl Services {
                 ),
             ))
         });
+        let asked = self.asked.clone();
+        let xai_complete = post(move |Json(body): Json<serde_json::Value>| {
+            asked.lock().unwrap().push(body);
+            std::future::ready((
+                [("content-type", "text/event-stream")],
+                concat!(
+                    "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hello.\"}\n\n",
+                    "data: {\"type\":\"response.completed\",\"response\":{\"output\":[]}}\n\n",
+                ),
+            ))
+        });
+        // Its list has the picture maker too, which chat leaves out.
+        let xai_models = serde_json::json!({ "data": [
+            { "id": "grok-test" },
+            { "id": "grok-imagine-image" },
+        ]});
         let code = serde_json::json!({
             "device_code": "device",
             "user_code": "ABCD-1234",
@@ -305,6 +321,8 @@ impl Services {
                 post(move || std::future::ready(Json(code.clone()))),
             )
             .route("/grok/token", grok_token)
+            .route("/xai/v1/models", listing(xai_models))
+            .route("/xai/v1/responses", xai_complete)
             .route(
                 "/grok/userinfo",
                 get(|| std::future::ready(Json(serde_json::json!({ "email": "sam@example.com" })))),
@@ -335,6 +353,7 @@ impl Services {
             (DirectService::Venice, format!("http://{address}/api/v1")),
             (DirectService::Mistral, format!("http://{address}")),
             (DirectService::Zai, format!("http://{address}/api/paas/v4")),
+            (DirectService::Xai, format!("http://{address}/xai/v1")),
         ];
 
         (direct, grok)
@@ -552,7 +571,7 @@ async fn direct_choices(client: &Client) -> Vec<String> {
     let ids = choices.models.into_iter().map(|model| model.id);
     let mut direct: Vec<String> = ids
         .filter(|id| {
-            ["mistral:", "venice:", "zai:"]
+            ["mistral:", "venice:", "xai:", "zai:"]
                 .iter()
                 .any(|at| id.starts_with(at))
         })
@@ -583,6 +602,7 @@ async fn direct_services_chat_on_their_keys_and_are_shared_with_chat_models() {
         ServerServiceKey::Mistral,
         ServerServiceKey::Venice,
         ServerServiceKey::Zai,
+        ServerServiceKey::Xai,
     ];
 
     for service in keys {
@@ -591,7 +611,12 @@ async fn direct_services_chat_on_their_keys_and_are_shared_with_chat_models() {
     }
 
     // Venice's passed-on model, Mistral's transcriber and Z.ai's picture maker are left out.
-    let all = ["mistral:windy-model", "venice:quiet-model", "zai:glm-9"];
+    let all = [
+        "mistral:windy-model",
+        "venice:quiet-model",
+        "xai:grok-test",
+        "zai:glm-9",
+    ];
     assert_eq!(direct_chat(&server.admin).await, keys);
     assert_eq!(direct_choices(&server.admin).await, all);
     assert!(
@@ -640,7 +665,7 @@ async fn direct_services_chat_on_their_keys_and_are_shared_with_chat_models() {
         .unwrap();
     let auth = server.admin.call(&venice(false)).await.unwrap();
     assert_eq!(auth.direct_chat_off, Some(vec![ServerServiceKey::Venice]));
-    let others = ["mistral:windy-model", "zai:glm-9"];
+    let others = ["mistral:windy-model", "xai:grok-test", "zai:glm-9"];
     assert_eq!(direct_choices(&server.admin).await, others);
     let typed = ChatPick {
         model: Some("venice:quiet-model".into()),

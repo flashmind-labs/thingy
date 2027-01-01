@@ -15,6 +15,7 @@ use async_trait::async_trait;
 use flashmind::{
     llm::{
         KlingProvider, MistralProvider, OpenAiCompatProfile, OpenAiProvider, OpenRouterProvider,
+        XaiProvider,
         elevenlabs::ElevenLabsProvider,
         image_edit::{ImageEditBackend, ImageEditProvider},
         openrouter::{ImageModelEndpoint, VideoPriceQuery, image_endpoint_pricing},
@@ -100,6 +101,7 @@ pub(crate) enum Service {
     Zai,
     ElevenLabs,
     Mistral,
+    Xai,
 }
 
 impl Service {
@@ -115,6 +117,7 @@ impl Service {
             Self::Zai => ServerServiceKey::Zai,
             Self::ElevenLabs => ServerServiceKey::ElevenLabs,
             Self::Mistral => ServerServiceKey::Mistral,
+            Self::Xai => ServerServiceKey::Xai,
         })
     }
 
@@ -128,6 +131,7 @@ impl Service {
             ServerServiceKey::Zai => Some(Self::Zai),
             ServerServiceKey::ElevenLabs => Some(Self::ElevenLabs),
             ServerServiceKey::Mistral => Some(Self::Mistral),
+            ServerServiceKey::Xai => Some(Self::Xai),
             ServerServiceKey::Firecrawl | ServerServiceKey::Meshy | ServerServiceKey::Unknown => {
                 None
             }
@@ -146,6 +150,7 @@ impl Service {
             Self::Zai => "Z.ai",
             Self::ElevenLabs => "ElevenLabs",
             Self::Mistral => "Mistral",
+            Self::Xai => "xAI",
         }
     }
 
@@ -161,7 +166,9 @@ impl Service {
         let only_speaks = matches!(self, Self::ElevenLabs | Self::Mistral);
 
         match making {
-            Making::Speech => only_speaks || matches!(self, Self::OpenRouter | Self::OpenAi),
+            Making::Speech => {
+                only_speaks || matches!(self, Self::OpenRouter | Self::OpenAi | Self::Xai)
+            }
             Making::Picture => !only_speaks,
             // Z.ai only draws new pictures.
             Making::Edit => !only_speaks && !matches!(self, Self::Zai),
@@ -177,6 +184,7 @@ impl Service {
         match self {
             Self::OpenRouter => Some("george"),
             Self::ElevenLabs => Some(GEORGE),
+            Self::Xai => Some("eve"),
             _ => None,
         }
     }
@@ -213,6 +221,9 @@ impl Service {
                 | Making::VideoFromPictures,
             ) => Some("kling-4.0"),
             (Self::Zai, Making::Picture) => Some("glm-image"),
+            (Self::Xai, Making::Picture | Making::Edit) => Some("grok-imagine-image-2.0"),
+            (Self::Xai, Making::Video | Making::VideoFromPicture) => Some("grok-imagine-video"),
+            (Self::Xai, Making::Speech) => Some("grok-tts"),
             (
                 Self::OpenAi
                 | Self::Fal
@@ -220,7 +231,8 @@ impl Service {
                 | Self::Kling
                 | Self::Zai
                 | Self::ElevenLabs
-                | Self::Mistral,
+                | Self::Mistral
+                | Self::Xai,
                 _,
             ) => None,
         }
@@ -295,6 +307,7 @@ impl Service {
             Self::Zai => compatible(OpenAiCompatProfile::Zai),
             Self::ElevenLabs => Ok(Arc::new(ElevenLabsProvider::new(key.to_owned())?)),
             Self::Mistral => Ok(Arc::new(MistralProvider::new(key.to_owned()))),
+            Self::Xai => Ok(Arc::new(XaiProvider::new(key.to_owned()))),
         }
     }
 }

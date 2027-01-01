@@ -37,7 +37,7 @@ use thingy_projects::credentials::last4;
 const MAX_KEY_LEN: usize = 4096;
 
 /// All configurable server service keys in display order.
-pub const ALL_SERVER_KEYS: [ServerServiceKey; 10] = [
+pub const ALL_SERVER_KEYS: [ServerServiceKey; 11] = [
     ServerServiceKey::Firecrawl,
     ServerServiceKey::ElevenLabs,
     ServerServiceKey::Mistral,
@@ -48,6 +48,7 @@ pub const ALL_SERVER_KEYS: [ServerServiceKey; 10] = [
     ServerServiceKey::Kling,
     ServerServiceKey::Zai,
     ServerServiceKey::Meshy,
+    ServerServiceKey::Xai,
 ];
 
 /// Initial optional service keys read from `config.toml`.
@@ -73,6 +74,7 @@ impl ConfigServiceKeys {
             | ServerServiceKey::Kling
             | ServerServiceKey::Zai
             | ServerServiceKey::Meshy
+            | ServerServiceKey::Xai
             | ServerServiceKey::Unknown => None,
         }
     }
@@ -349,6 +351,7 @@ fn service_name(service: ServerServiceKey) -> &'static str {
         ServerServiceKey::Kling => "service:kling",
         ServerServiceKey::Zai => "service:zai",
         ServerServiceKey::Meshy => "service:meshy",
+        ServerServiceKey::Xai => "service:xai",
         ServerServiceKey::Unknown => "service:unknown",
     }
 }
@@ -565,6 +568,7 @@ impl App {
             ServerServiceKey::Kling
             | ServerServiceKey::Zai
             | ServerServiceKey::Meshy
+            | ServerServiceKey::Xai
             | ServerServiceKey::Unknown => {}
         }
 

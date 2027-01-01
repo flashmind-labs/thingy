@@ -143,7 +143,7 @@ sample_values! {
     ModelProviderAuth => [ModelProviderAuth::ChatGpt, ModelProviderAuth::OpenRouter, ModelProviderAuth::Grok, ModelProviderAuth::Unknown]
     OpenRouterAuthSource => [OpenRouterAuthSource::None, OpenRouterAuthSource::Oauth, OpenRouterAuthSource::Config, OpenRouterAuthSource::Unknown]
     SharedUse => [SharedUse::WebSearch, SharedUse::Decisions, SharedUse::ChatModels, SharedUse::Unknown]
-    ServerServiceKey => [ServerServiceKey::Firecrawl, ServerServiceKey::ElevenLabs, ServerServiceKey::Mistral, ServerServiceKey::OpenAi, ServerServiceKey::Fal, ServerServiceKey::Meshy, ServerServiceKey::Unknown]
+    ServerServiceKey => [ServerServiceKey::Firecrawl, ServerServiceKey::ElevenLabs, ServerServiceKey::Mistral, ServerServiceKey::OpenAi, ServerServiceKey::Fal, ServerServiceKey::Meshy, ServerServiceKey::Xai, ServerServiceKey::Unknown]
     RayfishNetworkState => [RayfishNetworkState::Connected, RayfishNetworkState::Connecting,
         RayfishNetworkState::WaitingForApproval, RayfishNetworkState::Unknown]
     RayfishMachineState => [RayfishMachineState::Connected, RayfishMachineState::Idle,

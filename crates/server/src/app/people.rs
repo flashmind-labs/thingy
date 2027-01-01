@@ -126,6 +126,7 @@ impl App {
                 key(ServerServiceKey::Kling, "Kling"),
                 key(ServerServiceKey::Zai, "Z.ai"),
                 key(ServerServiceKey::Meshy, "Meshy"),
+                key(ServerServiceKey::Xai, "xAI"),
             ]
             .into_iter()
             .flatten()

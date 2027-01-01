@@ -1252,6 +1252,8 @@ pub enum ServerServiceKey {
     Kling,
     /// Makes 3D models.
     Meshy,
+    /// Grok models on an API key: chat, pictures, videos and speech.
+    Xai,
     #[serde(other)]
     Unknown,
 }

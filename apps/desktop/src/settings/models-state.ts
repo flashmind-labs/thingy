@@ -157,6 +157,7 @@ export const DIRECT_CHAT_SERVICES = [
   { service: "mistral", name: "Mistral", about: "Chat models, voice note transcription and fallback live dictation" },
   { service: "venice", name: "Venice", about: "Private chat models, and pictures and videos" },
   { service: "zai", name: "Z.ai", about: "Chat models and pictures" },
+  { service: "xai", name: "xAI", about: "Grok chat models, pictures, videos and speech, on an API key" },
 ] as const;
 
 export type DirectChatService = (typeof DIRECT_CHAT_SERVICES)[number]["service"];
@@ -175,7 +176,7 @@ export const canConnect = (status: ProviderAuthStatus, provider: ModelProviderAu
   status.can_change || (provider !== "open_router" && status.can_connect_chatgpt);
 
 /// Optional server API key managed from Settings > Thingy server (ServerServiceKey).
-export type ServerServiceKey = "firecrawl" | "eleven_labs" | "mistral" | "open_ai" | "google" | "fal" | "venice" | "kling" | "zai" | "meshy";
+export type ServerServiceKey = "firecrawl" | "eleven_labs" | "mistral" | "open_ai" | "google" | "fal" | "venice" | "kling" | "zai" | "meshy" | "xai";
 
 /// Where an active server API key came from (ServerKeySource).
 export type ServerKeySource = "none" | "saved" | "config" | "unknown";
@@ -259,6 +260,7 @@ export const MEDIA_KEY_META: readonly ServerKeyMeta[] = [
   { service: "kling", name: "Kling", logo: "kling", about: "Pictures and videos", placeholder: "Kling bearer token", guide: null },
   { service: "zai", name: "Z.ai", logo: "zai", about: "Chat models and pictures", placeholder: "Z.ai API key", guide: null },
   { service: "meshy", name: "Meshy", logo: "meshy", about: "3D models", placeholder: "Meshy API key", guide: null },
+  { service: "xai", name: "xAI", logo: "xai", about: "Grok chat models, pictures, videos and speech", placeholder: "xAI API key", guide: null },
 ];
 
 /// Every service key shown under Settings > Models > Model providers, with the
@@ -279,6 +281,7 @@ export const MODEL_PROVIDER_SERVICES: readonly ModelProviderServiceMeta[] = [
   { service: "mistral", name: "Mistral", logo: "mistral", about: "Chat models, voice note transcription and fallback live dictation", placeholder: "Mistral API key", guide: null, chat: true, images: false, video: false },
   { service: "venice", name: "Venice", logo: "venice", about: "Private chat models, and pictures and videos", placeholder: "Venice API key", guide: null, chat: true, images: true, video: true },
   { service: "zai", name: "Z.ai", logo: "zai", about: "Chat models and pictures", placeholder: "Z.ai API key", guide: null, chat: true, images: true, video: false },
+  { service: "xai", name: "xAI", logo: "xai", about: "Grok chat models, pictures, videos and speech", placeholder: "xAI API key", guide: null, chat: true, images: true, video: true },
   { service: "open_ai", name: "OpenAI", logo: "openai", about: "Memory search with OpenAI models, and pictures", placeholder: "sk-…", guide: null, chat: false, images: true, video: false },
   { service: "google", name: "Google AI", logo: "gemini", about: "Decisions, memory search, pictures and videos", placeholder: "Gemini API key", guide: GOOGLE_KEY_GUIDE, chat: false, images: true, video: true },
   { service: "fal", name: "fal", logo: "fal", about: "Pictures and videos", placeholder: "fal API key", guide: null, chat: false, images: true, video: true },
@@ -286,7 +289,7 @@ export const MODEL_PROVIDER_SERVICES: readonly ModelProviderServiceMeta[] = [
 ];
 
 export function isDirectChatService(service: ServerServiceKey): service is DirectChatService {
-  return service === "mistral" || service === "venice" || service === "zai";
+  return service === "mistral" || service === "venice" || service === "zai" || service === "xai";
 }
 
 export function providerMediaAllowed(

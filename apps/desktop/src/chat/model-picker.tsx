@@ -42,7 +42,7 @@ function ProviderBadge({ provider }: { provider: ModelPickerProvider }) {
   if (provider === "images") return <span className="dmodel-rmk" aria-hidden="true"><Icon name="image" size={15} /></span>;
   if (provider === "video") return <span className="dmodel-rmk" aria-hidden="true"><Icon name="video" size={15} /></span>;
   if (provider === "grok") return <span className="dmodel-rmk" aria-hidden="true"><Logo logo="xai" /></span>;
-  if (provider === "mistral" || provider === "venice" || provider === "zai") return <span className="dmodel-rmk" aria-hidden="true"><Logo logo={provider} /></span>;
+  if (provider === "mistral" || provider === "venice" || provider === "zai" || provider === "xai") return <span className="dmodel-rmk" aria-hidden="true"><Logo logo={provider} /></span>;
   const mark = providerMark(provider === "chat_gpt" ? "chatgpt" : "openrouter");
   return <span className="dmodel-rmk" aria-hidden="true">{mark ?? <Icon name="paneModel" />}</span>;
 }
@@ -55,6 +55,7 @@ function ServiceBadge({ service }: { service: string }) {
     case "fal": return <span className="dmodel-rmk" aria-hidden="true"><Logo logo="fal" /></span>;
     case "Venice": return <span className="dmodel-rmk" aria-hidden="true"><Logo logo="venice" /></span>;
     case "Kling": return <span className="dmodel-rmk" aria-hidden="true"><Logo logo="kling" /></span>;
+    case "xAI": return <span className="dmodel-rmk" aria-hidden="true"><Logo logo="xai" /></span>;
     case "Z.ai": return <span className="dmodel-rmk" aria-hidden="true"><Logo logo="zai" /></span>;
     default: return <span className="dmodel-rmk" aria-hidden="true">{providerMark(service.toLowerCase()) ?? <Icon name="paneModel" />}</span>;
   }

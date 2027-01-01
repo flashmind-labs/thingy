@@ -78,6 +78,7 @@ export const SETTINGS: readonly SettingEntry[] = [
   row("models", "Mistral", ["provider"], ["Mistral", "Model providers"]),
   row("models", "Venice", ["provider", "private models"], ["Venice", "Model providers"]),
   row("models", "Z.ai", ["provider", "glm"], ["Z.ai", "Model providers"]),
+  row("models", "xAI", ["provider", "grok"], ["xAI", "Model providers"]),
   row("models", "Allow OpenRouter for chat", ["use openrouter for chat"], ["Allow for chat", "OpenRouter"]),
   row("models", "Your own Firecrawl key", ["your own keys", "add your own API key"], ["Your own keys", "Firecrawl"]),
   ...MODEL_USES.map(job => row("models", `${job.title} model`, [`model for ${job.title}`, ...job.about ? [job.about] : []], [job.title, JOBS])),

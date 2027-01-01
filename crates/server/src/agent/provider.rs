@@ -330,9 +330,11 @@ impl MultiProvider {
         &self,
         service: DirectService,
         seat: &Seat,
-        request: CompletionRequest,
+        mut request: CompletionRequest,
     ) -> CompletionStream {
         if let Some(provider) = self.direct_for_chat(service, seat) {
+            // A service has no use for who asks.
+            request.user = None;
             return provider.complete(request);
         }
 
@@ -462,6 +464,7 @@ const MODEL_WORDS: &[(&str, &str)] = &[
     ("qwen", "Qwen"),
     ("tts", "TTS"),
     ("vl", "VL"),
+    ("xai", "xAI"),
     ("zai", "Z.ai"),
 ];
 

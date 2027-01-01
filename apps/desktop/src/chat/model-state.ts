@@ -35,7 +35,7 @@ export interface VideoPromptModelOption {
 }
 
 const CURATED_IMAGE_MODELS: readonly {
-  readonly serviceKey: "openrouter" | "google" | "open_ai" | "fal" | "venice" | "kling" | "zai";
+  readonly serviceKey: "openrouter" | "google" | "open_ai" | "fal" | "venice" | "kling" | "zai" | "xai";
   readonly id: string;
   readonly editId: string | null;
   readonly label: string;
@@ -52,10 +52,11 @@ const CURATED_IMAGE_MODELS: readonly {
   { serviceKey: "openrouter", id: "openrouter:black-forest-labs/flux-3-1-image", editId: "openrouter:black-forest-labs/flux-3-1-image", label: "FLUX 3.1", service: "OpenRouter" },
   { serviceKey: "kling", id: "kling:kling-4.0", editId: "kling:kling-4.0", label: "Kling 4.0", service: "Kling" },
   { serviceKey: "zai", id: "zai:glm-image", editId: null, label: "GLM Image", service: "Z.ai" },
+  { serviceKey: "xai", id: "xai:grok-imagine-image-2.0", editId: "xai:grok-imagine-image-2.0", label: "Grok Imagine 2.0", service: "xAI" },
 ];
 
 const CURATED_VIDEO_MODELS: readonly {
-  readonly serviceKey: "openrouter" | "google" | "fal" | "venice" | "kling";
+  readonly serviceKey: "openrouter" | "google" | "fal" | "venice" | "kling" | "xai";
   readonly id: string;
   readonly fromImageId: string | null;
   readonly maxImages: number;
@@ -69,6 +70,7 @@ const CURATED_VIDEO_MODELS: readonly {
   { serviceKey: "openrouter", id: "openrouter:google/veo-3.1-lite", fromImageId: "openrouter:google/veo-3.1-lite", maxImages: MAX_VIDEO_GEN_REFERENCES, usesFirstFrame: true, label: "Veo 3.1 Lite", service: "OpenRouter" },
   { serviceKey: "google", id: "google:gemini-omni-1.2-flash", fromImageId: "google:gemini-omni-1.2-flash", maxImages: MAX_VIDEO_GEN_REFERENCES, usesFirstFrame: true, label: "Gemini Omni 1.2 Flash", service: "Google AI" },
   { serviceKey: "fal", id: "fal:fal-ai/veo3.1/lite", fromImageId: "fal:fal-ai/veo3.1/lite/image-to-video", maxImages: 1, usesFirstFrame: true, label: "Veo 3.1 Lite", service: "fal" },
+  { serviceKey: "xai", id: "xai:grok-imagine-video", fromImageId: "xai:grok-imagine-video", maxImages: 1, usesFirstFrame: true, label: "Grok Imagine Video", service: "xAI" },
   { serviceKey: "venice", id: "venice:wan-3-0-text-to-video", fromImageId: "venice:wan-3-0-image-to-video", maxImages: 1, usesFirstFrame: true, label: "Wan 3.0", service: "Venice" },
 ];
 
@@ -97,7 +99,7 @@ export function klingAvailable(serverKeys: ServerKeysStatus | null): boolean {
   return serverKeys.can_use_kling === true;
 }
 
-type MediaServiceKey = "openrouter" | "google" | "open_ai" | "fal" | "venice" | "kling" | "zai";
+type MediaServiceKey = "openrouter" | "google" | "open_ai" | "fal" | "venice" | "kling" | "zai" | "xai";
 
 export function mediaServiceKeyForId(id: string): MediaServiceKey | null {
   const colon = id.indexOf(":");
@@ -111,6 +113,7 @@ export function mediaServiceKeyForId(id: string): MediaServiceKey | null {
     case "venice": return "venice";
     case "kling": return "kling";
     case "zai": return "zai";
+    case "xai": return "xai";
     default: return null;
   }
 }
@@ -279,6 +282,7 @@ const KNOWN_WORDS: Readonly<Record<string, string>> = {
   tts: "TTS",
   vl: "VL",
   zai: "Z.ai",
+  xai: "xAI",
 };
 
 const BRAND_ENTRIES = Object.entries(KNOWN_WORDS);
@@ -465,8 +469,8 @@ function duplicateNote(model: ListedModel, peers: readonly ListedModel[], search
 /// reading (e.g. `sonnet high`) when a search word names a thinking level, and a typed
 /// `vendor/model` or `openai:<model>` fallback when not listed. When `provider` is set,
 /// rows are scoped to that provider.
-const TYPED_IMAGE_MODEL = /^(?:openrouter|openai|google|fal|venice|kling|zai):[a-z0-9][a-z0-9._/-]{0,190}$/i;
-const TYPED_VIDEO_MODEL = /^(?:openrouter|google|fal|venice|kling):[a-z0-9][a-z0-9._/-]{0,190}$/i;
+const TYPED_IMAGE_MODEL = /^(?:openrouter|openai|google|fal|venice|kling|zai|xai):[a-z0-9][a-z0-9._/-]{0,190}$/i;
+const TYPED_VIDEO_MODEL = /^(?:openrouter|google|fal|venice|kling|xai):[a-z0-9][a-z0-9._/-]{0,190}$/i;
 
 /// Looks up the reported unit price of `id` (`service:model`) for `kind`.
 export function findMediaPrice(
@@ -848,7 +852,7 @@ function videoImageSpec(id: string): {
   if (lower.startsWith("kling:")) {
     return { fromImageId: id, maxImages: MAX_KLING_REFERENCES, usesFirstFrame: false };
   }
-  if (lower.startsWith("fal:") || lower.startsWith("venice:")) {
+  if (lower.startsWith("fal:") || lower.startsWith("venice:") || lower.startsWith("xai:")) {
     return { fromImageId: id, maxImages: 1, usesFirstFrame: true };
   }
   return { fromImageId: id, maxImages: MAX_VIDEO_GEN_REFERENCES, usesFirstFrame: true };

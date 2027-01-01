@@ -432,7 +432,7 @@ pub(crate) fn display_model_id(model: &Model) -> String {
 
 /// Parses a model id accepted by Settings and per-turn overrides:
 /// - `openai:<slug>` for ChatGPT plan usage
-/// - `mistral:<model>`, `venice:<model>` or `zai:<model>` for a direct service
+/// - `mistral:<model>`, `venice:<model>`, `zai:<model>` or `xai:<model>` for a direct service
 /// - `vendor/model` or `openrouter:vendor/model` for OpenRouter
 pub(crate) fn openrouter_model(id: &str) -> Result<Model, ApiError> {
     let id = id.trim();
@@ -853,7 +853,7 @@ impl App {
         if let Some(service) = DirectService::of(model) {
             let kind = match service {
                 DirectService::Venice => "private model",
-                DirectService::Mistral | DirectService::Zai => "model",
+                DirectService::Mistral | DirectService::Zai | DirectService::Xai => "model",
             };
             return Err(ApiError::bad_request(format!(
                 "{} lists no {kind} \"{}\".",

@@ -68,6 +68,8 @@ fn provider_media_off_key(
         (Some(ServerServiceKey::Kling), MediaModelKind::Image) => Some("kling_images_off"),
         (Some(ServerServiceKey::Kling), MediaModelKind::Video) => Some("kling_video_off"),
         (Some(ServerServiceKey::Zai), MediaModelKind::Image) => Some("zai_images_off"),
+        (Some(ServerServiceKey::Xai), MediaModelKind::Image) => Some("xai_images_off"),
+        (Some(ServerServiceKey::Xai), MediaModelKind::Video) => Some("xai_video_off"),
         _ => None,
     }
 }
@@ -84,6 +86,7 @@ fn service_key_name(service: crate::protocol::ServerServiceKey) -> Option<&'stat
         crate::protocol::ServerServiceKey::Kling => Some("service_key_kling"),
         crate::protocol::ServerServiceKey::Zai => Some("service_key_zai"),
         crate::protocol::ServerServiceKey::Meshy => Some("service_key_meshy"),
+        crate::protocol::ServerServiceKey::Xai => Some("service_key_xai"),
         crate::protocol::ServerServiceKey::Unknown => None,
     }
 }
@@ -105,6 +108,7 @@ fn service_key_disabled_name(service: crate::protocol::ServerServiceKey) -> Opti
         | crate::protocol::ServerServiceKey::Kling
         | crate::protocol::ServerServiceKey::Zai
         | crate::protocol::ServerServiceKey::Meshy
+        | crate::protocol::ServerServiceKey::Xai
         | crate::protocol::ServerServiceKey::Unknown => None,
     }
 }
