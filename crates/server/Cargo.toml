@@ -107,4 +107,3 @@ text-splitter = "0.33"
 [dev-dependencies]
 # Renders a shared chat's text as the desktop does, to check no card comes out of it.
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
-bs58 = "0.5"

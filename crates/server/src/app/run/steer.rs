@@ -309,7 +309,3 @@ async fn take(
 
     Some(taken)
 }
-
-#[cfg(test)]
-#[path = "../../tests/app_run_steer.rs"]
-mod tests;

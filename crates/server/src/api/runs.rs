@@ -687,7 +687,3 @@ pub(super) async fn answer_approval(cx: Cx, req: AnswerApproval) -> Reply<Run> {
         }),
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/api_runs_live.rs"]
-mod tests;

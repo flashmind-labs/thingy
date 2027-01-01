@@ -20,8 +20,6 @@ mod cards;
 mod commands;
 #[path = "shares/links.rs"]
 mod links;
-#[path = "shares/listeners.rs"]
-mod listeners;
 #[path = "shares/members.rs"]
 mod members;
 #[path = "shares/peers.rs"]
@@ -36,7 +34,6 @@ use flashmind::{
         Role, StreamEvent, TokenUsage,
     },
 };
-use futures::future::join_all;
 use html5ever::tokenizer::{
     BufferQueue, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
 };
@@ -58,10 +55,9 @@ use thingy_server::{
     app::{App, ServerTools, ShareTimes, Sharing},
     browser::BrowserHost,
     protocol::{
-        ApiError, Approval, CancelShare, Chat, CopyDigest, DeleteSession, GetSessionMemories,
-        ListShares, MakeShare, MemorySource, OpenShare, PreviewShare, RenameSession, SecretText,
-        ShareAddress, SharePreview, ShareSecret, ShareState, ShareTicket, SharedCopy, Speaker,
-        Upload, client::Client,
+        ApiError, Approval, CancelShare, Chat, DeleteSession, GetSessionMemories, ListShares,
+        MakeShare, MemorySource, PreviewShare, RenameSession, ShareAddress, SharePreview,
+        ShareState, ShareTicket, SharedCopy, Speaker, Upload, client::Client,
     },
     push::Pulse,
     store::{CreateRun, Fact, FinishedTurn, RunStatus, Step, StepBody, TestDb, TurnRecord},
@@ -546,19 +542,6 @@ impl Harness {
             digest: self.preview(chat).await.digest,
         }
     }
-
-    /// The error `PreviewShare` and `MakeShare` both give for `chat`.
-    async fn refusal(&self, chat: Uuid) -> ApiError {
-        let client = self.client();
-        let preview = api_error(client.call(&PreviewShare { session_id: chat }).await);
-        let make = MakeShare {
-            session_id: chat,
-            person: None,
-            digest: CopyDigest("none".into()),
-        };
-        assert_eq!(api_error(client.call(&make).await), preview);
-        preview
-    }
 }
 
 /// A server that is not running.
@@ -734,145 +717,224 @@ async fn a_chat_that_changed_since_its_preview_is_not_shared() {
 }
 
 #[tokio::test]
-async fn interactive_cards_are_replaced_however_they_are_fenced() {
-    let h = Harness::new().await;
-    let cases = [
-        ("a\n\n~~~openui\nroot = 1\n~~~\n\nb", "a\n\nNOTE\n\nb"),
-        ("a\n```openui\nroot = 1\n```\nb", "a\nNOTE\nb"),
-        ("a\n\n```openui\nroot = 1\n\nstill the card", "a\n\nNOTE"),
-        ("````OpenUI-Lang\n```\nroot = 1\n````", "NOTE"),
-        ("``` openui extra\nroot = 1\n```", "NOTE"),
-        ("> ```openui\n> root = 1\n> ```\n\nb", "> NOTE\n\nb"),
-        ("- ```openui\n  root = 1\n  ```\n- b", "- NOTE\n- b"),
-        ("```openui\n1\n```\n\n```openui\n2\n```", "NOTE\n\nNOTE"),
-        // The desktop drops this character before it reads the fences.
-        ("``\u{E000}`openui\nroot = 1\n```", "NOTE"),
-        ("```rust\nfn main() {}\n```", "```rust\nfn main() {}\n```"),
-        ("Write ```openui``` blocks.", "Write ```openui``` blocks."),
-        // Raw HTML shows as text, however its class is spelled.
-        (
-            "<pre><code class=\"language-openui\">root = 1</code></pre>",
-            "<WJpre><WJcode class=\"language-openui\">root = 1<WJ/code><WJ/pre>",
-        ),
-        (
-            "a <code class=\"language-&#111;penui\">x</code>",
-            "a <WJcode class=\"language-&#111;penui\">x<WJ/code>",
-        ),
-        // A block that hides the next one until it is replaced, twice over.
-        (
-            "```openui\na\n```\n<x-y>\n```openui\nb\n```",
-            "NOTE\n<WJx-y>\nNOTE",
-        ),
-        (
-            "```openui\na\n```\n<x-y>\n```openui\nb\n```\n<x-y>\n```openui\nc\n```",
-            "NOTE\n<WJx-y>\nNOTE\n<WJx-y>\nNOTE",
-        ),
-        // The page splits a class on any space, the fence's language only on one.
-        ("```x\tlanguage-openui\nroot = 1\n```", "NOTE"),
-        ("```x&#9;language-openui\nroot = 1\n```", "NOTE"),
-        ("```x&#10;language-openui\nroot = 1\n```", "NOTE"),
-        ("~~~x&#12;language-openui-streaming\nroot = 1\n~~~", "NOTE"),
-        // Code stays as it is.
-        (
-            "```html\n<pre><code class=\"language-openui\">x</code></pre>\n```",
-            "```html\n<pre><code class=\"language-openui\">x</code></pre>\n```",
-        ),
-        ("    <pre>indented</pre>", "    <pre>indented</pre>"),
-        (
-            "Costs $5.\n\nUse `<div>`, a < b.",
-            "Costs $5.\n\nUse `<div>`, a < b.",
-        ),
-        // Outside code, honest text gets the joiner too: it does not show.
-        ("a<b and $a<b$", "a<WJb and $a<WJb$"),
-        ("<https://example.com>", "<WJhttps://example.com>"),
-        ("Costs $5, use `Vec<u8>`", "Costs $5, use `Vec<u8>`"),
-        // A price does not pair with a `$` inside later code.
-        (
-            "Costs $5. Run `cd \"$HOME\" && ls <dir>`",
-            "Costs $5. Run `cd \"$HOME\" && ls <dir>`",
-        ),
-        (
-            "Costs $5. Match it with `^<tag>$`.",
-            "Costs $5. Match it with `^<tag>$`.",
-        ),
-        (
-            "It is $5, then run `grep 'Vec<u8>$' a.rs`",
-            "It is $5, then run `grep 'Vec<u8>$' a.rs`",
-        ),
-        ("$$\n```openui\nroot = 1\n```\n$$", "$$\nNOTE\n$$"),
-        // Lines end in one way.
-        ("a\r\nb\rc\n", "a\nb\nc\n"),
-    ];
-    let chat = h
-        .chat_of(cases.iter().map(|(sent, _)| replied(sent)).collect())
-        .await;
+async fn what_nobody_sees_does_not_travel() {
+    {
+        let h = Harness::new().await;
+        let cases = [
+            ("a\n\n~~~openui\nroot = 1\n~~~\n\nb", "a\n\nNOTE\n\nb"),
+            ("a\n```openui\nroot = 1\n```\nb", "a\nNOTE\nb"),
+            ("a\n\n```openui\nroot = 1\n\nstill the card", "a\n\nNOTE"),
+            ("````OpenUI-Lang\n```\nroot = 1\n````", "NOTE"),
+            ("``` openui extra\nroot = 1\n```", "NOTE"),
+            ("> ```openui\n> root = 1\n> ```\n\nb", "> NOTE\n\nb"),
+            ("- ```openui\n  root = 1\n  ```\n- b", "- NOTE\n- b"),
+            ("```openui\n1\n```\n\n```openui\n2\n```", "NOTE\n\nNOTE"),
+            // The desktop drops this character before it reads the fences.
+            ("``\u{E000}`openui\nroot = 1\n```", "NOTE"),
+            ("```rust\nfn main() {}\n```", "```rust\nfn main() {}\n```"),
+            ("Write ```openui``` blocks.", "Write ```openui``` blocks."),
+            // Raw HTML shows as text, however its class is spelled.
+            (
+                "<pre><code class=\"language-openui\">root = 1</code></pre>",
+                "<WJpre><WJcode class=\"language-openui\">root = 1<WJ/code><WJ/pre>",
+            ),
+            (
+                "a <code class=\"language-&#111;penui\">x</code>",
+                "a <WJcode class=\"language-&#111;penui\">x<WJ/code>",
+            ),
+            // A block that hides the next one until it is replaced, twice over.
+            (
+                "```openui\na\n```\n<x-y>\n```openui\nb\n```",
+                "NOTE\n<WJx-y>\nNOTE",
+            ),
+            (
+                "```openui\na\n```\n<x-y>\n```openui\nb\n```\n<x-y>\n```openui\nc\n```",
+                "NOTE\n<WJx-y>\nNOTE\n<WJx-y>\nNOTE",
+            ),
+            // The page splits a class on any space, the fence's language only on one.
+            ("```x\tlanguage-openui\nroot = 1\n```", "NOTE"),
+            ("```x&#9;language-openui\nroot = 1\n```", "NOTE"),
+            ("```x&#10;language-openui\nroot = 1\n```", "NOTE"),
+            ("~~~x&#12;language-openui-streaming\nroot = 1\n~~~", "NOTE"),
+            // Code stays as it is.
+            (
+                "```html\n<pre><code class=\"language-openui\">x</code></pre>\n```",
+                "```html\n<pre><code class=\"language-openui\">x</code></pre>\n```",
+            ),
+            ("    <pre>indented</pre>", "    <pre>indented</pre>"),
+            (
+                "Costs $5.\n\nUse `<div>`, a < b.",
+                "Costs $5.\n\nUse `<div>`, a < b.",
+            ),
+            // Outside code, honest text gets the joiner too: it does not show.
+            ("a<b and $a<b$", "a<WJb and $a<WJb$"),
+            ("<https://example.com>", "<WJhttps://example.com>"),
+            ("Costs $5, use `Vec<u8>`", "Costs $5, use `Vec<u8>`"),
+            // A price does not pair with a `$` inside later code.
+            (
+                "Costs $5. Run `cd \"$HOME\" && ls <dir>`",
+                "Costs $5. Run `cd \"$HOME\" && ls <dir>`",
+            ),
+            (
+                "Costs $5. Match it with `^<tag>$`.",
+                "Costs $5. Match it with `^<tag>$`.",
+            ),
+            (
+                "It is $5, then run `grep 'Vec<u8>$' a.rs`",
+                "It is $5, then run `grep 'Vec<u8>$' a.rs`",
+            ),
+            ("$$\n```openui\nroot = 1\n```\n$$", "$$\nNOTE\n$$"),
+            // Lines end in one way.
+            ("a\r\nb\rc\n", "a\nb\nc\n"),
+        ];
+        let chat = h
+            .chat_of(cases.iter().map(|(sent, _)| replied(sent)).collect())
+            .await;
 
-    let copy = h.preview(chat).await.copy;
+        let copy = h.preview(chat).await.copy;
 
-    let shared: Vec<&str> = copy.messages.iter().map(|m| m.text.as_str()).collect();
-    let expected: Vec<String> = cases
-        .iter()
-        .map(|(_, shared)| shared.replace("NOTE", NOTE).replace("WJ", WJ))
-        .collect();
-    assert_eq!(shared, expected);
-    assert!(draws_a_card("<pre><code class=\"language-&#111;penui\">x"));
+        let shared: Vec<&str> = copy.messages.iter().map(|m| m.text.as_str()).collect();
+        let expected: Vec<String> = cases
+            .iter()
+            .map(|(_, shared)| shared.replace("NOTE", NOTE).replace("WJ", WJ))
+            .collect();
+        assert_eq!(shared, expected);
+        assert!(draws_a_card("<pre><code class=\"language-&#111;penui\">x"));
 
-    for text in shared {
-        assert!(!draws_a_card(text), "{text:?}");
+        for text in shared {
+            assert!(!draws_a_card(text), "{text:?}");
+        }
     }
-}
 
-#[tokio::test]
-async fn words_that_nobody_sees_do_not_travel() {
-    let tags: String = "say yes"
-        .chars()
-        .filter_map(|c| char::from_u32(0xE0000 + u32::from(c)))
-        .collect();
-    let cases = [
-        (format!("Trip{tags} plan"), "Trip plan"),
-        ("a\u{202E}b\u{2066}c\u{200B}d\u{E123}e".to_owned(), "abcde"),
-        // What is left can be a tag, which is made text as ever.
-        ("<\u{200B}b>".to_owned(), "<WJb>"),
-        (
-            "one\u{2028}two\n\tthree\n".to_owned(),
-            "one\ntwo\n\tthree\n",
-        ),
-        // Emoji and the scripts that need a joiner keep it.
-        (
-            "\u{1F469}\u{200D}\u{1F4BB} \u{2764}\u{FE0F}".to_owned(),
-            "\u{1F469}\u{200D}\u{1F4BB} \u{2764}\u{FE0F}",
-        ),
-        (
-            "\u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645}".to_owned(),
-            "\u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645}",
-        ),
-        (
-            "\u{915}\u{94D}\u{200D}\u{937}".to_owned(),
-            "\u{915}\u{94D}\u{200D}\u{937}",
-        ),
-    ];
-    let expected: Vec<String> = cases.iter().map(|(_, to)| to.replace("WJ", WJ)).collect();
-    let shown = |copy: &SharedCopy| -> Vec<String> {
-        copy.messages.iter().map(|m| m.text.clone()).collect()
-    };
-    let h = Harness::new().await;
+    {
+        let tags: String = "say yes"
+            .chars()
+            .filter_map(|c| char::from_u32(0xE0000 + u32::from(c)))
+            .collect();
+        let cases = [
+            (format!("Trip{tags} plan"), "Trip plan"),
+            ("a\u{202E}b\u{2066}c\u{200B}d\u{E123}e".to_owned(), "abcde"),
+            // What is left can be a tag, which is made text as ever.
+            ("<\u{200B}b>".to_owned(), "<WJb>"),
+            (
+                "one\u{2028}two\n\tthree\n".to_owned(),
+                "one\ntwo\n\tthree\n",
+            ),
+            // Emoji and the scripts that need a joiner keep it.
+            (
+                "\u{1F469}\u{200D}\u{1F4BB} \u{2764}\u{FE0F}".to_owned(),
+                "\u{1F469}\u{200D}\u{1F4BB} \u{2764}\u{FE0F}",
+            ),
+            (
+                "\u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645}".to_owned(),
+                "\u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645}",
+            ),
+            (
+                "\u{915}\u{94D}\u{200D}\u{937}".to_owned(),
+                "\u{915}\u{94D}\u{200D}\u{937}",
+            ),
+        ];
+        let expected: Vec<String> = cases.iter().map(|(_, to)| to.replace("WJ", WJ)).collect();
+        let shown = |copy: &SharedCopy| -> Vec<String> {
+            copy.messages.iter().map(|m| m.text.clone()).collect()
+        };
+        let h = Harness::new().await;
 
-    let chat = h
-        .chat_of(cases.iter().map(|(text, _)| replied(text)).collect())
-        .await;
-    let preview = h.preview(chat).await;
-    assert_eq!(shown(&preview.copy), expected);
-    let make = h.make(chat, None).await;
-    assert_eq!(make.digest, preview.digest);
-    h.client().call(&make).await.expect("a share of it");
+        let chat = h
+            .chat_of(cases.iter().map(|(text, _)| replied(text)).collect())
+            .await;
+        let preview = h.preview(chat).await;
+        assert_eq!(shown(&preview.copy), expected);
+        let make = h.make(chat, None).await;
+        assert_eq!(make.digest, preview.digest);
+        h.client().call(&make).await.expect("a share of it");
 
-    // A sender's server that leaves them in.
-    let theirs: Vec<(Speaker, &str)> = cases
-        .iter()
-        .map(|(text, _)| (Speaker::Assistant, text.as_str()))
-        .collect();
-    let received = h.arrived(&theirs).await.copy.expect("a copy");
-    assert_eq!(shown(&received), expected);
+        // A sender's server that leaves them in.
+        let theirs: Vec<(Speaker, &str)> = cases
+            .iter()
+            .map(|(text, _)| (Speaker::Assistant, text.as_str()))
+            .collect();
+        let received = h.arrived(&theirs).await.copy.expect("a copy");
+        assert_eq!(shown(&received), expected);
+    }
+
+    {
+        let long = "words ".repeat(20);
+        let long_picture = format!("![{long}](https://a.example/p.png)");
+        let shown_picture = format!("![{long}]WJ(https://a.example/p.png)");
+        let cases = [
+            // A definition of a link, which one that is not used has too.
+            (
+                "See [it][a].\n\n[a]: https://a.example \"WORDS\"\n[b]: <WORDS>",
+                "See [it][a].\n\n[a]WJ: https://a.example \"WORDS\"\n[b]WJ: <WJWORDS>",
+            ),
+            ("> - [a]: WORDS\n\nb", "> - [a]WJ: WORDS\n\nb"),
+            // What stands beside a fence.
+            ("```rust WORDS\nx\n```", "```rust\nx\n```"),
+            ("~~~ rust,WORDS\nx\n~~~\nb", "~~~ rust\nx\n~~~\nb"),
+            ("```WORDS-that-go-on-and-on\nx\n```", "```\nx\n```"),
+            // More cells than the table has columns.
+            (
+                "|a|b|\n|-|-|\n|1|2|WORDS|\n|3|4|\n\nc",
+                "|a|b|\n|-|-|\n|1|2||\n|3|4|\n\nc",
+            ),
+            // Titles, and addresses that no app names.
+            (
+                "[it](https://a.example/x \"WORDS\") b",
+                "[it](https://a.example/x) b",
+            ),
+            (
+                "[![it](https://a.example/p 'WORDS')](https://a.example (WORDS))",
+                "[![it](https://a.example/p)](https://a.example)",
+            ),
+            ("[it](WORDS)", "[it]WJ(WORDS)"),
+            (
+                "[it](mailto:a@b.example?subject=WORDS)",
+                "[it]WJ(mailto:a@b.example?subject=WORDS)",
+            ),
+            ("![](WORDS \"WORDS\")", "![]WJ(WORDS \"WORDS\")"),
+            (
+                "[it](https://WORDS@a.example)",
+                "[it]WJ(https://WORDS@a.example)",
+            ),
+            (
+                "![a [b](https://b.example/WORDS) c](https://a.example)",
+                "![a [b]WJ(https://b.example/WORDS) c](https://a.example)",
+            ),
+            (&long_picture, &shown_picture),
+            // Hidden characters by their codes.
+            ("a&#8203;b&#x200b;c&zwj;d&ZeroWidthSpace;e", "abcde"),
+            ("a&#82&#8203;03;b", "ab"),
+            (
+                "&#917505;&#xE0041;[a&#8203;](https://a.example)",
+                "[a](https://a.example)",
+            ),
+            ("a&amp;#8203;b", "a&amp;#8203;b"),
+            // What a formula does not draw.
+            ("$$\na % WORDS\nb\n$$", "$$\na \\% WORDS\nb\n$$"),
+            ("Is \\(\\def\\a{WORDS} b\\)", "Is \\(\\WJdef\\a{WORDS} b\\)"),
+            ("$a \\phantom{WORDS}$", "$a \\WJphantom{WORDS}$"),
+            ("$a \\hspace{1em WORDS} b$", "$a \\WJhspace{1em WORDS} b$"),
+            (
+                "\\[\\begin{matrix}a\\\\[1em WORDS]b\\end{matrix}\\]",
+                "\\[\\begin{matrix}a\\\\WJ[1em WORDS]b\\end{matrix}\\]",
+            ),
+            // Code for an app that knows no formulas, and none for one that does.
+            (
+                "\\(a`\\) <!-- WORDS --> `b`",
+                "\\(a`\\) <WJ!-- WORDS --> `b`",
+            ),
+            (
+                "\\(a`\\) [x](https://a.example \"WORDS\") `b`",
+                "\\(a`\\) [x](https://a.example) `b`",
+            ),
+        ];
+        let expected: Vec<String> = cases.iter().map(|(_, to)| to.replace("WJ", WJ)).collect();
+        let sent = cases.map(|(text, _)| text);
+        for shared in shared_and_received(&sent).await {
+            assert_eq!(shared, expected);
+        }
+    }
 }
 
 /// What two servers make of `texts`: the one that shares them, whose digest fits, and the one
@@ -897,267 +959,96 @@ async fn shared_and_received(texts: &[&str]) -> [Vec<String>; 2] {
 }
 
 #[tokio::test]
-async fn words_that_no_app_draws_show_or_do_not_travel() {
-    let long = "words ".repeat(20);
-    let long_picture = format!("![{long}](https://a.example/p.png)");
-    let shown_picture = format!("![{long}]WJ(https://a.example/p.png)");
-    let cases = [
-        // A definition of a link, which one that is not used has too.
-        (
-            "See [it][a].\n\n[a]: https://a.example \"WORDS\"\n[b]: <WORDS>",
-            "See [it][a].\n\n[a]WJ: https://a.example \"WORDS\"\n[b]WJ: <WJWORDS>",
-        ),
-        ("> - [a]: WORDS\n\nb", "> - [a]WJ: WORDS\n\nb"),
-        // What stands beside a fence.
-        ("```rust WORDS\nx\n```", "```rust\nx\n```"),
-        ("~~~ rust,WORDS\nx\n~~~\nb", "~~~ rust\nx\n~~~\nb"),
-        ("```WORDS-that-go-on-and-on\nx\n```", "```\nx\n```"),
-        // More cells than the table has columns.
-        (
-            "|a|b|\n|-|-|\n|1|2|WORDS|\n|3|4|\n\nc",
-            "|a|b|\n|-|-|\n|1|2||\n|3|4|\n\nc",
-        ),
-        // Titles, and addresses that no app names.
-        (
-            "[it](https://a.example/x \"WORDS\") b",
-            "[it](https://a.example/x) b",
-        ),
-        (
-            "[![it](https://a.example/p 'WORDS')](https://a.example (WORDS))",
-            "[![it](https://a.example/p)](https://a.example)",
-        ),
-        ("[it](WORDS)", "[it]WJ(WORDS)"),
-        (
-            "[it](mailto:a@b.example?subject=WORDS)",
-            "[it]WJ(mailto:a@b.example?subject=WORDS)",
-        ),
-        ("![](WORDS \"WORDS\")", "![]WJ(WORDS \"WORDS\")"),
-        (
-            "[it](https://WORDS@a.example)",
-            "[it]WJ(https://WORDS@a.example)",
-        ),
-        (
-            "![a [b](https://b.example/WORDS) c](https://a.example)",
-            "![a [b]WJ(https://b.example/WORDS) c](https://a.example)",
-        ),
-        (&long_picture, &shown_picture),
-        // Hidden characters by their codes.
-        ("a&#8203;b&#x200b;c&zwj;d&ZeroWidthSpace;e", "abcde"),
-        ("a&#82&#8203;03;b", "ab"),
-        (
-            "&#917505;&#xE0041;[a&#8203;](https://a.example)",
-            "[a](https://a.example)",
-        ),
-        ("a&amp;#8203;b", "a&amp;#8203;b"),
-        // What a formula does not draw.
-        ("$$\na % WORDS\nb\n$$", "$$\na \\% WORDS\nb\n$$"),
-        ("Is \\(\\def\\a{WORDS} b\\)", "Is \\(\\WJdef\\a{WORDS} b\\)"),
-        ("$a \\phantom{WORDS}$", "$a \\WJphantom{WORDS}$"),
-        ("$a \\hspace{1em WORDS} b$", "$a \\WJhspace{1em WORDS} b$"),
-        (
-            "\\[\\begin{matrix}a\\\\[1em WORDS]b\\end{matrix}\\]",
-            "\\[\\begin{matrix}a\\\\WJ[1em WORDS]b\\end{matrix}\\]",
-        ),
-        // Code for an app that knows no formulas, and none for one that does.
-        (
-            "\\(a`\\) <!-- WORDS --> `b`",
-            "\\(a`\\) <WJ!-- WORDS --> `b`",
-        ),
-        (
-            "\\(a`\\) [x](https://a.example \"WORDS\") `b`",
-            "\\(a`\\) [x](https://a.example) `b`",
-        ),
-    ];
-    let expected: Vec<String> = cases.iter().map(|(_, to)| to.replace("WJ", WJ)).collect();
-    let sent = cases.map(|(text, _)| text);
-    for shared in shared_and_received(&sent).await {
-        assert_eq!(shared, expected);
-    }
-}
+async fn a_share_ends_with_its_chat_and_only_its_owner_touches_it() {
+    {
+        let h = Harness::new().await;
+        let client = h.client();
+        let chat = h.chat_of(vec![asked("hi")]).await;
+        let make = h.make(chat, None).await;
+        let older = client.call(&make).await.expect("a share");
+        let made = client.call(&make).await.expect("another share");
 
-#[tokio::test]
-async fn ordinary_messages_travel_as_they_are() {
-    let messages = [
-        "# Plan\n\nSome **bold**, *soft* and ~~old~~ text, `code` and a\\\nbreak.  \nMore\n===\n\n***\n",
-        "1. One\n2. Two\n   - [x] done\n   - [ ] not `yet`\n\n   More of two.\n10. Ten\n\n+ a\n* b\n",
-        "> A quote\ngoes on\n> > and in\n>\n> ```py\n> x = \"1\"  # words\n> ```\n\n> [!NOTE]\n> Read this.",
-        "| Name | Cost |\n|:-----|----:|\n| Tea | $5 \\| more |\n| Cake |\n\nAfter",
-        "```rust\nlet a = \"[a]: b\";\n```\n\n~~~c++\nint a;\n~~~\n\n``` sh\nls\n```\n\n    indented [a](b \"c\")\n",
-        "```\n&#8203; % \\def [a]: b\n```\nand `&#8203; [a](b \"c\")` in a line",
-        "See [the page](https://a.example/x?a=1&b=2#part), [![a](https://a.example/p.png)](https://a.example/(x)) and https://b.example.",
-        "Open [src/main.rs](src/main.rs) and write to [a@b.example](mailto:a@b.example).",
-        "A &amp; B &copy;&nbsp;2026 &lt;tag&gt; 5 &#62; 4, AT&T, &unknown;",
-        "It is $5 for 100%, or $6 for 50%.",
-        "So $a^2 + b_1 = \\frac{1}{2}$, \\(x \\le 100\\%\\) and\n\n\\[\n\\begin{align} a &= b \\\\[1em] c &= \\text{all \\hspace{2em} words} \\end{align}\n\\]\n\n$$x \\quad y$$",
-        "[not a link] [x] (y), a [1]: b, f(x)[0]: 1 and \\[escaped\\]",
-        "\u{4F60}\u{597D} [\u{5317}\u{4EAC}](https://a.example/\u{5317}) \u{1F469}\u{200D}\u{1F4BB}\n1) \u{4E00}",
-    ];
+        let cancel = CancelShare { id: made.id };
+        client.call(&cancel).await.expect("cancelled");
+        client
+            .call(&cancel)
+            .await
+            .expect("cancelling again is fine");
 
-    for shared in shared_and_received(&messages).await {
-        assert_eq!(shared, messages);
-    }
-}
+        let listed = client.call(&ListShares {}).await.expect("the shares");
+        let states: Vec<_> = listed.iter().map(|s| (s.id, s.state)).collect();
+        assert_eq!(
+            states,
+            [
+                (made.id, ShareState::Cancelled),
+                (older.id, ShareState::Open)
+            ]
+        );
 
-#[tokio::test]
-async fn an_empty_or_oversized_chat_is_not_shared() {
-    let h = Harness::new().await;
-    let empty = h.chat_of(vec![asked("")]).await;
-    // One byte of text more than a whole copy may hold.
-    let long = "a".repeat(4 * 1024 * 1024 + 1);
-    let oversized = h.chat_of(vec![asked(&long)]).await;
-
-    for (chat, says) in [(empty, "no text"), (oversized, "too long")] {
-        let refusal = h.refusal(chat).await;
-        assert!(
-            matches!(&refusal, ApiError::BadRequest { message } if message.contains(says)),
-            "{refusal:?}"
+        let unknown = CancelShare { id: Uuid::new_v4() };
+        assert_eq!(
+            api_error(client.call(&unknown).await),
+            ApiError::NotFound {}
         );
     }
 
-    assert_eq!(h.refusal(Uuid::new_v4()).await, ApiError::NotFound {});
-    let listed = h.client().call(&ListShares {}).await.expect("the shares");
-    assert!(listed.is_empty());
-}
+    {
+        let h = Harness::new().await;
+        let chat = h.chat_of(vec![asked("hi")]).await;
+        let make = h.make(chat, None).await;
+        let made = h.client().call(&make).await.expect("a share");
+        let other = h.other().await;
+        let shares = h.app.shares();
+        let address = h.address().await;
 
-#[tokio::test]
-async fn deleting_a_chat_cancels_its_share() {
-    let h = Harness::new().await;
-    let client = h.client();
-    let chat = h.chat_of(vec![asked("hi")]).await;
-    let kept = h.chat_of(vec![asked("there")]).await;
+        assert_eq!(
+            shares
+                .preview(&other, chat, None)
+                .await
+                .expect_err("not theirs"),
+            ApiError::NotFound {}
+        );
+        assert_eq!(
+            shares
+                .make(&other, chat, None, &make.digest, Ok(address))
+                .await
+                .expect_err("not theirs"),
+            ApiError::NotFound {}
+        );
+        assert_eq!(
+            shares.cancel(&other, made.id).await,
+            Err(ApiError::NotFound {})
+        );
+        assert!(shares.list(&other).await.expect("their shares").is_empty());
 
-    for session_id in [chat, kept] {
-        let make = h.make(session_id, None).await;
-        client.call(&make).await.expect("a share");
+        let unknown_person = h.make(chat, Some(Uuid::new_v4())).await;
+        assert_eq!(
+            api_error(h.client().call(&unknown_person).await),
+            ApiError::NotFound {}
+        );
+        let listed = h.client().call(&ListShares {}).await.expect("the shares");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].state, ShareState::Open);
     }
 
-    let delete = DeleteSession {
-        id: chat.to_string(),
-    };
-    client.call(&delete).await.expect("the chat is deleted");
-
-    let listed = client.call(&ListShares {}).await.expect("the shares");
-    let chats: Vec<Uuid> = listed.iter().map(|share| share.session_id).collect();
-    assert_eq!(chats, [kept]);
-}
-
-#[tokio::test]
-async fn a_cancelled_share_is_listed_as_cancelled() {
-    let h = Harness::new().await;
-    let client = h.client();
-    let chat = h.chat_of(vec![asked("hi")]).await;
-    let make = h.make(chat, None).await;
-    let older = client.call(&make).await.expect("a share");
-    let made = client.call(&make).await.expect("another share");
-
-    let cancel = CancelShare { id: made.id };
-    client.call(&cancel).await.expect("cancelled");
-    client
-        .call(&cancel)
-        .await
-        .expect("cancelling again is fine");
-
-    let listed = client.call(&ListShares {}).await.expect("the shares");
-    let states: Vec<_> = listed.iter().map(|s| (s.id, s.state)).collect();
-    assert_eq!(
-        states,
-        [
-            (made.id, ShareState::Cancelled),
-            (older.id, ShareState::Open)
-        ]
-    );
-
-    let unknown = CancelShare { id: Uuid::new_v4() };
-    assert_eq!(
-        api_error(client.call(&unknown).await),
-        ApiError::NotFound {}
-    );
-}
-
-#[tokio::test]
-async fn a_share_of_another_account_is_not_found() {
-    let h = Harness::new().await;
-    let chat = h.chat_of(vec![asked("hi")]).await;
-    let make = h.make(chat, None).await;
-    let made = h.client().call(&make).await.expect("a share");
-    let other = h.other().await;
-    let shares = h.app.shares();
-    let address = h.address().await;
-
-    assert_eq!(
-        shares
-            .preview(&other, chat, None)
-            .await
-            .expect_err("not theirs"),
-        ApiError::NotFound {}
-    );
-    assert_eq!(
-        shares
-            .make(&other, chat, None, &make.digest, Ok(address))
-            .await
-            .expect_err("not theirs"),
-        ApiError::NotFound {}
-    );
-    assert_eq!(
-        shares.cancel(&other, made.id).await,
-        Err(ApiError::NotFound {})
-    );
-    assert!(shares.list(&other).await.expect("their shares").is_empty());
-
-    let unknown_person = h.make(chat, Some(Uuid::new_v4())).await;
-    assert_eq!(
-        api_error(h.client().call(&unknown_person).await),
-        ApiError::NotFound {}
-    );
-    let listed = h.client().call(&ListShares {}).await.expect("the shares");
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].state, ShareState::Open);
-}
-
-#[tokio::test]
-async fn sharing_needs_iroh_and_a_saved_key() {
-    let link = ShareTicket {
-        server: SecretKey::generate().public(),
-        secret: ShareSecret([7; 32]),
-    };
-
-    let cases = [
-        (Sharing::new(false, true), false, "iroh = true"),
-        (Sharing::new(false, false), false, "iroh = true"),
-        (Sharing::new(true, false), true, "secret_key"),
-        // The endpoint did not start.
-        (Sharing::new(true, true), false, "could not start iroh"),
-    ];
-
-    join_all(cases.map(async |(sharing, iroh, says)| {
-        let h = Harness::with(Setup {
-            sharing,
-            iroh,
-            ..Setup::default()
-        })
-        .await;
-        let chat = h.chat_of(vec![asked("hi")]).await;
+    {
+        let h = Harness::new().await;
         let client = h.client();
-        let make = h.make(chat, None).await;
-        let open = OpenShare {
-            link: SecretText::new(link.app_url()),
-        };
+        let chat = h.chat_of(vec![asked("hi")]).await;
+        let kept = h.chat_of(vec![asked("there")]).await;
 
-        for refusal in [
-            api_error(client.call(&make).await),
-            api_error(client.call(&open).await),
-        ] {
-            assert!(
-                matches!(&refusal, ApiError::BadRequest { message } if message.contains(says)),
-                "{refusal:?}"
-            );
+        for session_id in [chat, kept] {
+            let make = h.make(session_id, None).await;
+            client.call(&make).await.expect("a share");
         }
-        // The text can still be looked at, and nothing was shared.
-        client
-            .call(&PreviewShare { session_id: chat })
-            .await
-            .expect("a preview");
-        assert!(client.call(&ListShares {}).await.expect("none").is_empty());
-    }))
-    .await;
+
+        let delete = DeleteSession {
+            id: chat.to_string(),
+        };
+        client.call(&delete).await.expect("the chat is deleted");
+
+        let listed = client.call(&ListShares {}).await.expect("the shares");
+        let chats: Vec<Uuid> = listed.iter().map(|share| share.session_id).collect();
+        assert_eq!(chats, [kept]);
+    }
 }

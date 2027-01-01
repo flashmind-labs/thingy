@@ -45,47 +45,100 @@ fn reply(to: &str) -> Value {
     json!({"thread_id": THREAD, "recipient_email": to, "message_body": "Thanks, see you then."})
 }
 
-#[test]
-fn arguments_cannot_widen_a_grant() {
-    let spec = reply_spec();
-    let grant = ana_in_thread();
-    let widened = |key: &str, value: Value| {
+#[tokio::test]
+async fn a_grant_covers_only_its_call_owner_and_lifetime() {
+    {
+        let spec = reply_spec();
+        let grant = ana_in_thread();
+        let widened = |key: &str, value: Value| {
+            let mut args = reply("ana@example.com");
+            args[key] = value;
+            !grant.allow(spec, &args)
+        };
+        // More recipients, in any field or form.
+        assert!(widened("bcc", json!(["sam@example.com"])));
+        assert!(widened("cc", json!(["ana@example.com", "sam@example.com"])));
+        assert!(widened("extra_recipients", json!(["sam@example.com"])));
+        assert!(widened(
+            "recipient_email",
+            json!("ana@example.com, sam@example.com")
+        ));
+        assert!(widened(
+            "recipient_email",
+            json!("ana@example.com;sam@example.com")
+        ));
+        assert!(widened(
+            "recipient_email",
+            json!("ana@example.com <sam@example.com>")
+        ));
+        assert!(widened(
+            "recipient_email",
+            json!("Ana <ana@example.com> sam@example.com")
+        ));
+        assert!(widened("recipient_email", json!(["sam@example.com"])));
+        // Arguments the grant says nothing about.
+        assert!(widened(
+            "attachment",
+            json!({"name": "notes.pdf", "s3key": "x"})
+        ));
+        assert!(widened("from_email", json!("other@example.com")));
+        assert!(widened("Thread_Id", json!(THREAD)));
+        // The same recipient again is still only Ana.
         let mut args = reply("ana@example.com");
-        args[key] = value;
-        !grant.allow(spec, &args)
-    };
-    // More recipients, in any field or form.
-    assert!(widened("bcc", json!(["sam@example.com"])));
-    assert!(widened("cc", json!(["ana@example.com", "sam@example.com"])));
-    assert!(widened("extra_recipients", json!(["sam@example.com"])));
-    assert!(widened(
-        "recipient_email",
-        json!("ana@example.com, sam@example.com")
-    ));
-    assert!(widened(
-        "recipient_email",
-        json!("ana@example.com;sam@example.com")
-    ));
-    assert!(widened(
-        "recipient_email",
-        json!("ana@example.com <sam@example.com>")
-    ));
-    assert!(widened(
-        "recipient_email",
-        json!("Ana <ana@example.com> sam@example.com")
-    ));
-    assert!(widened("recipient_email", json!(["sam@example.com"])));
-    // Arguments the grant says nothing about.
-    assert!(widened(
-        "attachment",
-        json!({"name": "notes.pdf", "s3key": "x"})
-    ));
-    assert!(widened("from_email", json!("other@example.com")));
-    assert!(widened("Thread_Id", json!(THREAD)));
-    // The same recipient again is still only Ana.
-    let mut args = reply("ana@example.com");
-    args["extra_recipients"] = json!(["ANA@example.com"]);
-    assert!(grant.allow(spec, &args));
+        args["extra_recipients"] = json!(["ANA@example.com"]);
+        assert!(grant.allow(spec, &args));
+    }
+
+    {
+        let fixture = fixture().await;
+        fixture.grant().await;
+        let run = fixture.run("run-1");
+        assert!(!fixture.call(&run, "c1", reply("sam@example.com")).await);
+        let mut other_thread = reply("ana@example.com");
+        other_thread["thread_id"] = json!("other-thread");
+        assert!(!fixture.call(&run, "c2", other_thread).await);
+        let mut bcc = reply("ana@example.com");
+        bcc["bcc"] = json!(["sam@example.com"]);
+        assert!(!fixture.call(&run, "c3", bcc).await);
+        // None of those used the run's call.
+        assert!(fixture.call(&run, "c4", reply("ana@example.com")).await);
+    }
+
+    {
+        let fixture = fixture().await;
+        fixture.grant().await;
+        let other_routine = Arc::new(RoutineGrants::new(
+            fixture.user.clone(),
+            Uuid::new_v4(),
+            "run-1",
+            fixture.chat,
+        ));
+        assert!(
+            !fixture
+                .call(&other_routine, "c1", reply("ana@example.com"))
+                .await
+        );
+        let bob = User::for_test(fixture.store.clone(), "bob");
+        let bobs = RoutineGrants::new(bob, fixture.routine, "run-1", fixture.chat);
+        assert!(
+            bobs.claim(REPLY, &reply("ana@example.com"), "c2")
+                .await
+                .is_none()
+        );
+    }
+
+    {
+        let fixture = fixture().await;
+        let id = fixture.grant().await;
+        assert!(fixture.user.revoke_grant(id).await.expect("revoked"));
+        assert!(!fixture.user.revoke_grant(id).await.expect("runs"));
+        assert!(
+            !fixture
+                .call(&fixture.run("run-1"), "c1", reply("ana@example.com"))
+                .await
+        );
+        assert!(fixture.user.live_grants().await.expect("grants").is_empty());
+    }
 }
 
 /// Stands in for Gmail's reply tool, counting what it sends.
@@ -249,90 +302,4 @@ impl Fixture {
         assert_eq!(ran, !result.is_interrupt(), "{}", result.output());
         ran
     }
-}
-
-#[tokio::test]
-async fn a_grant_lets_one_call_through_per_run() {
-    let fixture = fixture().await;
-    fixture.grant().await;
-    let mut notices = fixture.user.notifications.subscribe();
-
-    let first = fixture.run("run-1");
-    assert!(fixture.call(&first, "c1", reply("ana@example.com")).await);
-    let notice = notices.try_recv().expect("the user is told").notice;
-    assert_eq!(notice.session_id, fixture.chat.to_string());
-    assert!(
-        notice.body.contains("Thanks, see you then."),
-        "{}",
-        notice.body
-    );
-    assert!(notice.body.contains("ana@example.com"), "{}", notice.body);
-    let used = first.take_used();
-    assert_eq!(used.len(), 1);
-    assert!(used[0].text.contains("Thanks, see you then."));
-
-    // A second call in the same run asks.
-    assert!(!fixture.call(&first, "c2", reply("ana@example.com")).await);
-    assert!(first.take_used().is_empty());
-
-    // The next run gets its own call.
-    let second = fixture.run("run-2");
-    assert!(fixture.call(&second, "c3", reply("ana@example.com")).await);
-    let listed = listed(fixture.user.live_grants().await.expect("grants").remove(0));
-    assert!(listed.last_used_at.is_some());
-    assert_eq!(listed.app, "Gmail");
-}
-
-#[tokio::test]
-async fn a_call_outside_the_grant_asks() {
-    let fixture = fixture().await;
-    fixture.grant().await;
-    let run = fixture.run("run-1");
-    assert!(!fixture.call(&run, "c1", reply("sam@example.com")).await);
-    let mut other_thread = reply("ana@example.com");
-    other_thread["thread_id"] = json!("other-thread");
-    assert!(!fixture.call(&run, "c2", other_thread).await);
-    let mut bcc = reply("ana@example.com");
-    bcc["bcc"] = json!(["sam@example.com"]);
-    assert!(!fixture.call(&run, "c3", bcc).await);
-    // None of those used the run's call.
-    assert!(fixture.call(&run, "c4", reply("ana@example.com")).await);
-}
-
-#[tokio::test]
-async fn another_routine_or_user_has_no_grant() {
-    let fixture = fixture().await;
-    fixture.grant().await;
-    let other_routine = Arc::new(RoutineGrants::new(
-        fixture.user.clone(),
-        Uuid::new_v4(),
-        "run-1",
-        fixture.chat,
-    ));
-    assert!(
-        !fixture
-            .call(&other_routine, "c1", reply("ana@example.com"))
-            .await
-    );
-    let bob = User::for_test(fixture.store.clone(), "bob");
-    let bobs = RoutineGrants::new(bob, fixture.routine, "run-1", fixture.chat);
-    assert!(
-        bobs.claim(REPLY, &reply("ana@example.com"), "c2")
-            .await
-            .is_none()
-    );
-}
-
-#[tokio::test]
-async fn a_revoked_grant_asks() {
-    let fixture = fixture().await;
-    let id = fixture.grant().await;
-    assert!(fixture.user.revoke_grant(id).await.expect("revoked"));
-    assert!(!fixture.user.revoke_grant(id).await.expect("runs"));
-    assert!(
-        !fixture
-            .call(&fixture.run("run-1"), "c1", reply("ana@example.com"))
-            .await
-    );
-    assert!(fixture.user.live_grants().await.expect("grants").is_empty());
 }

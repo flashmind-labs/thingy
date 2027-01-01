@@ -125,18 +125,6 @@ impl Hosting {
         })
     }
 
-    /// Hosting in `dir` that runs files with plain Python, as users of their own only when root runs
-    /// the tests, as in a container.
-    #[cfg(test)]
-    pub(crate) fn for_test(dir: &Path) -> Self {
-        Self {
-            sources: dir.join("sources"),
-            root: dir.join("deployed"),
-            runner: vec!["python3".to_owned()],
-            own_users: std::fs::metadata("/proc/self").is_ok_and(|me| me.uid() == 0),
-        }
-    }
-
     /// The file an agent writes for the server `name`, such as `mcp_gandi`.
     pub(crate) fn source(&self, name: &str) -> PathBuf {
         let folder = name.strip_prefix(PREFIX).unwrap_or(name);

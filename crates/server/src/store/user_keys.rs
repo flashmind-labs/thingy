@@ -294,7 +294,3 @@ fn signed_in((user, external_id, kind, primary, revoked): SignInRow) -> SignIn {
         primary,
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/store_user_keys.rs"]
-mod tests;

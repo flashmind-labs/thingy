@@ -37,41 +37,135 @@ async fn owner_columns(pool: &PgPool) -> Vec<(String, String)> {
 }
 
 #[tokio::test]
-async fn every_table_with_an_owner_is_merged() {
-    let db = TestDb::new().await.expect("test database");
-    let store = db.store().await.expect("test store");
-    let tables: BTreeSet<String> = owner_columns(&store.pool)
-        .await
-        .into_iter()
-        .map(|(table, _)| table)
-        .collect();
-    let handled: BTreeSet<String> = handled().into_iter().map(str::to_owned).collect();
-    let missing: Vec<_> = tables.difference(&handled).collect();
-    assert!(
-        missing.is_empty(),
-        "merge_into does not move {missing:?}: add each to MOVED, OWN or the code that moves it"
-    );
-    let stale: Vec<_> = handled.difference(&tables).collect();
-    assert!(
-        stale.is_empty(),
-        "merge_into names tables with no owner: {stale:?}"
-    );
+async fn a_merge_moves_the_rows_of_every_owned_table() {
+    {
+        let db = TestDb::new().await.expect("test database");
+        let store = db.store().await.expect("test store");
+        let tables: BTreeSet<String> = owner_columns(&store.pool)
+            .await
+            .into_iter()
+            .map(|(table, _)| table)
+            .collect();
+        let handled: BTreeSet<String> = handled().into_iter().map(str::to_owned).collect();
+        let missing: Vec<_> = tables.difference(&handled).collect();
+        assert!(
+            missing.is_empty(),
+            "merge_into does not move {missing:?}: add each to MOVED, OWN or the code that moves it"
+        );
+        let stale: Vec<_> = handled.difference(&tables).collect();
+        assert!(
+            stale.is_empty(),
+            "merge_into names tables with no owner: {stale:?}"
+        );
 
-    // A count table's columns are all listed, or a new one would be lost.
-    for summed in summed::SUMMED {
-        let columns: Vec<String> = sqlx::query_scalar(
-            "SELECT column_name::text FROM information_schema.columns
-             WHERE table_schema = current_schema() AND table_name = $1
-               AND column_name <> 'user_id'
-             ORDER BY 1",
+        // A count table's columns are all listed, or a new one would be lost.
+        for summed in summed::SUMMED {
+            let columns: Vec<String> = sqlx::query_scalar(
+                "SELECT column_name::text FROM information_schema.columns
+                 WHERE table_schema = current_schema() AND table_name = $1
+                   AND column_name <> 'user_id'
+                 ORDER BY 1",
+            )
+            .bind(summed.table)
+            .fetch_all(&store.pool)
+            .await
+            .unwrap();
+            let mut listed: Vec<String> = summed.columns().map(str::to_owned).collect();
+            listed.sort();
+            assert_eq!(listed, columns, "the columns of {}", summed.table);
+        }
+    }
+
+    {
+        let db = TestDb::new().await.expect("test database");
+        let store = db.store().await.expect("test store");
+        let (_, target) = merged(&store).await;
+        let pool = &store.pool;
+
+        // Both projects stay, the moved one renamed everywhere it is named.
+        let names = texts(
+            pool,
+            "SELECT name FROM projects WHERE user_id=$1 ORDER BY name COLLATE \"C\"",
+            &target,
         )
-        .bind(summed.table)
-        .fetch_all(&store.pool)
+        .await;
+        assert_eq!(
+            names,
+            ["Acme/App-Copy", "acme/app", "acme/app-copy-2", "solo/tool"]
+        );
+
+        for (table, column) in projects::NAMED.iter().filter(|(t, _)| *t != "projects") {
+            let sql = format!("SELECT {column} FROM {table} WHERE user_id=$1 ORDER BY 1");
+            let named = texts(pool, &sql, &target).await;
+            assert_eq!(named, ["acme/app", "acme/app-copy-2"], "{table}");
+        }
+
+        let worker_project = texts(
+            pool,
+            "SELECT p.name FROM project_workers w JOIN projects p ON p.id = w.project_id
+             WHERE w.user_id=$1 AND w.folder = '/w-s'",
+            &target,
+        )
+        .await;
+        assert_eq!(worker_project, ["acme/app-copy-2"]);
+
+        // Counts of one key add up; the target's other columns stay.
+        let tokens: i64 =
+            sqlx::query_scalar("SELECT tokens FROM agent_model_usage WHERE user_id=$1")
+                .bind(&target)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        assert_eq!(tokens, 10);
+        let session: (i64, f64) = sqlx::query_as(
+            "SELECT input_tokens, cost_usd FROM agent_session_usage WHERE user_id=$1",
+        )
+        .bind(&target)
+        .fetch_one(pool)
         .await
         .unwrap();
-        let mut listed: Vec<String> = summed.columns().map(str::to_owned).collect();
-        listed.sort();
-        assert_eq!(listed, columns, "the columns of {}", summed.table);
+        assert_eq!(session, (6, 1.0));
+        let usage: (i64, i32, Option<f64>, String) =
+            sqlx::query_as("SELECT tokens, turns, cost_usd, cwd FROM agent_usage WHERE user_id=$1")
+                .bind(&target)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        assert_eq!(usage, (20, 2, Some(2.0), "/w-t".to_owned()));
+        let calls: i64 = sqlx::query_scalar("SELECT calls FROM token_usage WHERE user_id=$1")
+            .bind(&target)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert_eq!(calls, 4);
+
+        // A setting both have keeps the target's; the source's others move.
+        let programs = texts(
+            pool,
+            "SELECT program FROM harness_settings WHERE user_id=$1 ORDER BY machine_id",
+            &target,
+        )
+        .await;
+        assert_eq!(programs, ["t-codex", "s-claude"]);
+
+        // Every version of the instructions is kept, the target's newest last.
+        let versions = texts(
+            pool,
+            "SELECT version || ' ' || text FROM instructions_versions WHERE user_id=$1
+             ORDER BY version",
+            &target,
+        )
+        .await;
+        assert_eq!(versions, ["1 s1", "2 s2", "3 t1", "4 t2"]);
+
+        // The routine came with its grant, and the clashing grant went.
+        let grants = texts(
+            pool,
+            "SELECT routine_id || ' ' || call_id FROM grants WHERE user_id=$1 ORDER BY 1",
+            &target,
+        )
+        .await;
+        assert_eq!(grants, ["cron-s call-s", "cron-t call-t"]);
     }
 }
 
@@ -393,97 +487,6 @@ async fn merged(store: &Store) -> (String, String) {
         assert_eq!(*after, expected, "{table} rows of the kept account");
     }
     (source, target)
-}
-
-#[tokio::test]
-async fn a_merge_keeps_the_rows_of_every_table() {
-    let db = TestDb::new().await.expect("test database");
-    let store = db.store().await.expect("test store");
-    let (_, target) = merged(&store).await;
-    let pool = &store.pool;
-
-    // Both projects stay, the moved one renamed everywhere it is named.
-    let names = texts(
-        pool,
-        "SELECT name FROM projects WHERE user_id=$1 ORDER BY name COLLATE \"C\"",
-        &target,
-    )
-    .await;
-    assert_eq!(
-        names,
-        ["Acme/App-Copy", "acme/app", "acme/app-copy-2", "solo/tool"]
-    );
-
-    for (table, column) in projects::NAMED.iter().filter(|(t, _)| *t != "projects") {
-        let sql = format!("SELECT {column} FROM {table} WHERE user_id=$1 ORDER BY 1");
-        let named = texts(pool, &sql, &target).await;
-        assert_eq!(named, ["acme/app", "acme/app-copy-2"], "{table}");
-    }
-
-    let worker_project = texts(
-        pool,
-        "SELECT p.name FROM project_workers w JOIN projects p ON p.id = w.project_id
-         WHERE w.user_id=$1 AND w.folder = '/w-s'",
-        &target,
-    )
-    .await;
-    assert_eq!(worker_project, ["acme/app-copy-2"]);
-
-    // Counts of one key add up; the target's other columns stay.
-    let tokens: i64 = sqlx::query_scalar("SELECT tokens FROM agent_model_usage WHERE user_id=$1")
-        .bind(&target)
-        .fetch_one(pool)
-        .await
-        .unwrap();
-    assert_eq!(tokens, 10);
-    let session: (i64, f64) =
-        sqlx::query_as("SELECT input_tokens, cost_usd FROM agent_session_usage WHERE user_id=$1")
-            .bind(&target)
-            .fetch_one(pool)
-            .await
-            .unwrap();
-    assert_eq!(session, (6, 1.0));
-    let usage: (i64, i32, Option<f64>, String) =
-        sqlx::query_as("SELECT tokens, turns, cost_usd, cwd FROM agent_usage WHERE user_id=$1")
-            .bind(&target)
-            .fetch_one(pool)
-            .await
-            .unwrap();
-    assert_eq!(usage, (20, 2, Some(2.0), "/w-t".to_owned()));
-    let calls: i64 = sqlx::query_scalar("SELECT calls FROM token_usage WHERE user_id=$1")
-        .bind(&target)
-        .fetch_one(pool)
-        .await
-        .unwrap();
-    assert_eq!(calls, 4);
-
-    // A setting both have keeps the target's; the source's others move.
-    let programs = texts(
-        pool,
-        "SELECT program FROM harness_settings WHERE user_id=$1 ORDER BY machine_id",
-        &target,
-    )
-    .await;
-    assert_eq!(programs, ["t-codex", "s-claude"]);
-
-    // Every version of the instructions is kept, the target's newest last.
-    let versions = texts(
-        pool,
-        "SELECT version || ' ' || text FROM instructions_versions WHERE user_id=$1
-         ORDER BY version",
-        &target,
-    )
-    .await;
-    assert_eq!(versions, ["1 s1", "2 s2", "3 t1", "4 t2"]);
-
-    // The routine came with its grant, and the clashing grant went.
-    let grants = texts(
-        pool,
-        "SELECT routine_id || ' ' || call_id FROM grants WHERE user_id=$1 ORDER BY 1",
-        &target,
-    )
-    .await;
-    assert_eq!(grants, ["cron-s call-s", "cron-t call-t"]);
 }
 
 #[tokio::test]

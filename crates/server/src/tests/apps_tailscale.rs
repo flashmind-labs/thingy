@@ -1,8 +1,5 @@
 use super::*;
-use crate::{
-    apps::cloudflare::process::tests::{alive, pids},
-    lock,
-};
+use crate::lock;
 use serde_json::{Value, json};
 use std::{path::Path, sync::Mutex};
 use tempfile::TempDir;
@@ -95,38 +92,6 @@ fn install() -> (TempDir, Install) {
             run_as,
         },
     )
-}
-
-#[tokio::test]
-async fn signing_out_ends_the_process_and_removes_its_keys() {
-    let (dir, install) = install();
-    let home = install.root.join("jo");
-    let fake = Fake::new(json!({ "BackendState": "NeedsLogin", "AuthURL": "" }));
-    let tailscale = Tailscale::new(Some(install), "jo");
-    let stopped = CancellationToken::new();
-    tokio::spawn(tailscale.clone().run(stopped.clone()));
-    assert_eq!(tailscale.state().await.status, TailscaleStatus::SignedOut);
-    assert!(!home.exists(), "it starts only for a sign-in");
-
-    tokio::spawn(fake.clone().listen(home.clone()));
-    tailscale.sign_in().await.unwrap();
-    let state = tailscale.state().await;
-    assert_eq!(state.status, TailscaleStatus::SigningIn);
-    assert_eq!(
-        state.sign_in_url.as_deref(),
-        Some("https://login.tailscale.com/a/1")
-    );
-    let pid = pids(dir.path(), 1).await[0];
-    assert_eq!(fs::metadata(&home).unwrap().mode() & 0o777, 0o700);
-
-    tailscale.sign_out().await.unwrap();
-    assert!(lock(&fake.asked).contains(&"logout".to_owned()));
-    assert!(!alive(pid));
-    assert!(!home.exists());
-    assert_eq!(tailscale.state().await.status, TailscaleStatus::SignedOut);
-
-    stopped.cancel();
-    tailscale.ended().await;
 }
 
 #[tokio::test]

@@ -227,26 +227,72 @@ async fn an_unknown_key_is_refused_and_gets_no_account() {
 }
 
 #[tokio::test]
-async fn the_allowed_call_alone_never_reaches_the_mac() {
-    let (router, mut connections) = server().await;
-    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
-    let connection = within("the link", connections.recv())
-        .await
-        .expect("a link");
-    let fake = fake_mac(mac_connection.clone(), willing);
-    let (mac, registry) = turn(connection, Some(("click-1", 0)));
-    // Allowed always: the turn starts allowed, and the resumed call still only allows.
-    mac.session.allow();
+async fn a_mac_call_that_can_do_harm_asks_first() {
+    {
+        let (router, mut connections) = server().await;
+        let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+        let connection = within("the link", connections.recv())
+            .await
+            .expect("a link");
+        let fake = fake_mac(mac_connection.clone(), willing);
+        let (mac, registry) = turn(connection, Some(("click-1", 0)));
+        // Allowed always: the turn starts allowed, and the resumed call still only allows.
+        mac.session.allow();
 
-    let resumed = run(&registry, "click-1", "mac_click", json!({ "element": 0 })).await;
-    assert_eq!(resumed.output(), ALLOWED);
+        let resumed = run(&registry, "click-1", "mac_click", json!({ "element": 0 })).await;
+        assert_eq!(resumed.output(), ALLOWED);
 
-    mac.session.end().await;
-    mac_connection.close(VarInt::from_u32(0), b"done");
-    let sessions = within("the fake Mac", fake)
-        .await
-        .expect("the fake Mac ran");
-    assert!(sessions.is_empty(), "{sessions:?}");
+        mac.session.end().await;
+        mac_connection.close(VarInt::from_u32(0), b"done");
+        let sessions = within("the fake Mac", fake)
+            .await
+            .expect("the fake Mac ran");
+        assert!(sessions.is_empty(), "{sessions:?}");
+    }
+
+    {
+        let (router, mut connections) = server().await;
+        let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
+        let connection = within("the link", connections.recv())
+            .await
+            .expect("a link");
+        let fake = fake_mac(mac_connection.clone(), willing);
+        let (mac, registry) = turn_freeing(
+            connection,
+            Some(("click-2", 0)),
+            HashSet::from([MacTool::Click, MacTool::Type]),
+        );
+        mac.session.allow();
+        *mac.seen.lock().unwrap() = Some(settings_seen());
+
+        let saved = run(&registry, "click-1", "mac_click", json!({ "element": 1 })).await;
+        assert_eq!(saved.output(), "pressed New Note");
+        let asked = run(&registry, "click-0", "mac_click", json!({ "element": 0 })).await;
+        assert!(asked.payload().is_some(), "deleting asks first");
+
+        // The user said yes: the call resumes and allows it, and it runs.
+        let resumed = run(&registry, "click-2", "mac_click", json!({ "element": 0 })).await;
+        assert_eq!(resumed.output(), ALLOWED);
+        let clicked = run(&registry, "click-3", "mac_click", json!({ "element": 0 })).await;
+        assert_eq!(clicked.output(), "pressed New Note");
+
+        // Secrets are never typed, and nothing asks.
+        let typed = run(
+            &registry,
+            "type-1",
+            "mac_type",
+            json!({ "text": "security find-generic-password -w" }),
+        )
+        .await;
+        assert!(typed.payload().is_none());
+        assert!(typed.output().contains("Thingy never does this"));
+
+        mac.session.end().await;
+        mac_connection.close(VarInt::from_u32(0), b"done");
+        within("the fake Mac", fake)
+            .await
+            .expect("the fake Mac ran");
+    }
 }
 
 /// The screen a look read, with a button that deletes for good.
@@ -259,49 +305,4 @@ fn settings_seen() -> Tree {
         truncated: false,
         table: None,
     }
-}
-
-#[tokio::test]
-async fn a_click_that_deletes_asks_even_in_an_allowed_turn_once() {
-    let (router, mut connections) = server().await;
-    let (_mac, mac_connection) = dial(router.endpoint().addr(), SecretKey::generate()).await;
-    let connection = within("the link", connections.recv())
-        .await
-        .expect("a link");
-    let fake = fake_mac(mac_connection.clone(), willing);
-    let (mac, registry) = turn_freeing(
-        connection,
-        Some(("click-2", 0)),
-        HashSet::from([MacTool::Click, MacTool::Type]),
-    );
-    mac.session.allow();
-    *mac.seen.lock().unwrap() = Some(settings_seen());
-
-    let saved = run(&registry, "click-1", "mac_click", json!({ "element": 1 })).await;
-    assert_eq!(saved.output(), "pressed New Note");
-    let asked = run(&registry, "click-0", "mac_click", json!({ "element": 0 })).await;
-    assert!(asked.payload().is_some(), "deleting asks first");
-
-    // The user said yes: the call resumes and allows it, and it runs.
-    let resumed = run(&registry, "click-2", "mac_click", json!({ "element": 0 })).await;
-    assert_eq!(resumed.output(), ALLOWED);
-    let clicked = run(&registry, "click-3", "mac_click", json!({ "element": 0 })).await;
-    assert_eq!(clicked.output(), "pressed New Note");
-
-    // Secrets are never typed, and nothing asks.
-    let typed = run(
-        &registry,
-        "type-1",
-        "mac_type",
-        json!({ "text": "security find-generic-password -w" }),
-    )
-    .await;
-    assert!(typed.payload().is_none());
-    assert!(typed.output().contains("Thingy never does this"));
-
-    mac.session.end().await;
-    mac_connection.close(VarInt::from_u32(0), b"done");
-    within("the fake Mac", fake)
-        .await
-        .expect("the fake Mac ran");
 }

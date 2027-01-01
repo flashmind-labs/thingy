@@ -16,49 +16,50 @@ async fn text(folders: &DashboardFolders, path: &str) -> Option<String> {
 }
 
 #[tokio::test]
-async fn nothing_outside_the_folder_is_served() {
-    let (dir, folders) = folders().await;
-    folders
-        .write(ID, "index.html", "hello", Utc::now())
-        .await
-        .unwrap();
-    let folder = folders.folder(ID).unwrap();
-    let secret = dir.path().join("key");
-    fs::write(&secret, "secret").await.unwrap();
-    fs::symlink(&secret, folder.join("link.txt")).await.unwrap();
-    fs::symlink(dir.path(), folder.join("up")).await.unwrap();
-    fs::symlink(folder.join("index.html"), folder.join("same.html"))
-        .await
-        .unwrap();
+async fn nothing_outside_a_dashboard_folder_is_served() {
+    {
+        let (dir, folders) = folders().await;
+        folders
+            .write(ID, "index.html", "hello", Utc::now())
+            .await
+            .unwrap();
+        let folder = folders.folder(ID).unwrap();
+        let secret = dir.path().join("key");
+        fs::write(&secret, "secret").await.unwrap();
+        fs::symlink(&secret, folder.join("link.txt")).await.unwrap();
+        fs::symlink(dir.path(), folder.join("up")).await.unwrap();
+        fs::symlink(folder.join("index.html"), folder.join("same.html"))
+            .await
+            .unwrap();
 
-    for path in [
-        "../../key",
-        "img/../../../key",
-        "link.txt",
-        "up/key",
-        "/etc/hostname",
-        "",
-        ".",
-        "up",
-        "missing.js",
-        "index.html/x",
-        "a\0b",
-    ] {
-        assert_eq!(text(&folders, path).await, None, "{path:?}");
+        for path in [
+            "../../key",
+            "img/../../../key",
+            "link.txt",
+            "up/key",
+            "/etc/hostname",
+            "",
+            ".",
+            "up",
+            "missing.js",
+            "index.html/x",
+            "a\0b",
+        ] {
+            assert_eq!(text(&folders, path).await, None, "{path:?}");
+        }
+
+        assert_eq!(text(&folders, "same.html").await.unwrap(), "hello");
     }
 
-    assert_eq!(text(&folders, "same.html").await.unwrap(), "hello");
-}
+    {
+        let (dir, folders) = folders().await;
+        let other = dir.path().join("other");
+        fs::create_dir(&other).await.unwrap();
+        fs::write(other.join("index.html"), "other").await.unwrap();
+        fs::symlink(&other, folders.folder(ID).unwrap())
+            .await
+            .unwrap();
 
-#[tokio::test]
-async fn a_folder_that_is_a_link_elsewhere_serves_nothing() {
-    let (dir, folders) = folders().await;
-    let other = dir.path().join("other");
-    fs::create_dir(&other).await.unwrap();
-    fs::write(other.join("index.html"), "other").await.unwrap();
-    fs::symlink(&other, folders.folder(ID).unwrap())
-        .await
-        .unwrap();
-
-    assert_eq!(text(&folders, "index.html").await, None);
+        assert_eq!(text(&folders, "index.html").await, None);
+    }
 }

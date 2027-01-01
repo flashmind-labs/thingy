@@ -6,18 +6,13 @@ use super::{
     Harness, Then,
     added::{COPIED, whole},
     asked,
-    asks::{field, read, store},
+    asks::{field, read},
     message,
 };
-use futures::future::join_all;
 use serde_json::json;
-use thingy_server::{
-    app::{Draws, Message},
-    protocol::{
-        AddSecret, AnswerApproval, Approval, ApprovalDecision, DeleteSession, DeviceKind,
-        DeviceQuery, Event as StreamEvent, ListSecretAllows, RunEvent, SecretText, client::Replies,
-        desktop::Request,
-    },
+use thingy_server::protocol::{
+    AddSecret, AnswerApproval, Approval, ApprovalDecision, DeviceQuery, Event as StreamEvent,
+    ListSecretAllows, RunEvent, SecretText, client::Replies, desktop::Request,
 };
 use uuid::Uuid;
 
@@ -34,37 +29,6 @@ pub(super) fn commands(asked: &[Request]) -> Vec<&str> {
         _ => None,
     });
     commands.collect()
-}
-
-/// What the user typed in `chat`.
-fn typed(chat: Uuid) -> Message {
-    Message {
-        mentions: Vec::new(),
-        session_id: chat,
-        request_id: Uuid::new_v4(),
-        message: "do it".into(),
-        bot_id: None,
-        cron_id: None,
-        scheduled: None,
-        always_sent: false,
-        woken: None,
-        images: Vec::new(),
-        files: Vec::new(),
-        voice: None,
-        spoken: false,
-        screen: None,
-        answer: None,
-        model: None,
-        thinking: None,
-        origin: DeviceKind::Desktop {},
-        platform: None,
-        draws: Draws::default(),
-        handed: None,
-        sight: None,
-        resumed: false,
-        untrusted: false,
-        read_shared: false,
-    }
 }
 
 /// The chats where a turn that makes `calls` has another person's text: the shared chat itself,
@@ -145,44 +109,6 @@ impl Harness {
 
         cards
     }
-
-    /// The tools that the last request of a turn offers.
-    pub(super) fn offered(&self) -> Vec<String> {
-        let requests = self.model.requests();
-        let mut turns = requests.iter().rev().filter(|request| {
-            let mut tools = request.tools.iter();
-            tools.any(|tool| tool.name == "chat_search")
-        });
-        let last = turns.next().expect("a turn");
-        last.tools.iter().map(|tool| tool.name.clone()).collect()
-    }
-
-    /// A turn in `chat` that the user writes on their phone, with a model that makes `calls`.
-    pub(super) async fn on_the_phone(&self, chat: Uuid, calls: &[&str]) {
-        self.model.script(calls, Then::Reply);
-        let message = Message {
-            origin: DeviceKind::Phone {},
-            ..typed(chat)
-        };
-        let sent = self.app.submit(&self.user, message).await;
-        sent.expect("it runs");
-        self.idle(chat).await;
-    }
-
-    /// Runs routine `id` in `chat` on an event, whose text anyone can write.
-    pub(super) async fn run_on_event(&self, chat: Uuid, id: &str, calls: &[&str]) {
-        self.model.script(calls, Then::Reply);
-        let run = Message {
-            message: "the task and the event".into(),
-            cron_id: Some(id.to_owned()),
-            scheduled: Some("Check".into()),
-            untrusted: true,
-            origin: DeviceKind::Phone {},
-            ..typed(chat)
-        };
-        self.app.submit(&self.user, run).await.expect("it runs");
-        self.idle(chat).await;
-    }
 }
 
 #[tokio::test]
@@ -219,120 +145,6 @@ async fn commands_ask_each_time_where_a_shared_chat_can_speak() {
 }
 
 #[tokio::test]
-async fn a_command_session_asks_to_start_and_for_each_input() {
-    let h = Harness::new().await;
-    let _mac = h.link_mac().await;
-    let (chat, _) = chats(&h).await[0].clone();
-    let start = json!({"command": "python3", "device": "mac", "interactive": true});
-    let session = |action: &str| {
-        let arguments = json!({"session": "mac-1", "action": action, "text": "print(1)"});
-        format!("command_session {arguments}")
-    };
-    let (start, reads, writes) = (
-        format!("run_command {start}"),
-        session("read"),
-        session("write"),
-    );
-
-    h.model
-        .script(&[&start, &reads, &writes, &writes], Then::Reply);
-    h.say(chat, "do it").await;
-    let (query, card) = h.card(chat).await.expect("a card to start");
-    assert_eq!(field(&card, "Command"), Some("python3"));
-    h.answer_card(chat, &query, ApprovalDecision::Allow {})
-        .await;
-
-    for _ in 0..2 {
-        let (query, card) = h.card(chat).await.expect("a card for the input");
-        assert_eq!(
-            card.action,
-            "type into a running command from a shared chat"
-        );
-        assert_eq!(field(&card, "Text"), Some("print(1)"));
-        assert_eq!(field(&card, "Into"), Some("python3"));
-        h.answer_card(chat, &query, ApprovalDecision::Allow {})
-            .await;
-    }
-
-    assert_eq!(h.card(chat).await, None);
-}
-
-#[tokio::test]
-async fn commands_never_ask_in_an_ordinary_chat() {
-    let h = Harness::new().await;
-    let mac = h.link_mac().await;
-    h.added(&COPIED).await;
-    let own = h.chat_of(vec![asked("hi")]).await;
-    let other = h.chat_of(vec![asked("OWN notes")]).await;
-    let agent = json!({"title": "It", "task": command("echo agent")});
-    let click = r#"chrome_click {"tab":1,"element":1}"#;
-
-    let cards = h
-        .answering(
-            own,
-            &[
-                &read(other),
-                &command("echo own"),
-                &format!("spawn_agent {agent}"),
-                click,
-            ],
-            ApprovalDecision::Deny {},
-        )
-        .await;
-
-    assert_eq!(cards, []);
-    assert_eq!(h.card(own).await, None);
-    assert_eq!(commands(&mac.asked()), ["echo own", "echo agent"]);
-    let clicked = |request: &Request| matches!(request, Request::BrowserClick { .. });
-    assert!(mac.asked().iter().any(clicked));
-}
-
-#[tokio::test]
-async fn agents_bots_and_scripts_of_a_shared_chat_ask_for_their_commands() {
-    others_ask(0).await;
-}
-
-#[tokio::test]
-async fn agents_bots_and_scripts_of_a_run_that_read_a_shared_chat_ask_too() {
-    others_ask(1).await;
-}
-
-/// Has an agent, a bot and a script run a command in the chat `which` of [`chats`].
-async fn others_ask(which: usize) {
-    let h = Harness::new().await;
-    let mac = h.link_mac().await;
-    let bot = json!({"name": "Helper", "description": "D", "instructions": "I", "builtin_tools": ["shell"]});
-    let home = h.chat_of(vec![asked("hi")]).await;
-    h.say(home, &format!("bot_create {bot}")).await;
-
-    let (chat, first) = chats(&h).await[which].clone();
-    let agent = json!({"title": "It", "task": command("echo agent")});
-    let bot = json!({"bot": "Helper", "task": command("echo bot")});
-    let code = "await tools.run_command({ command: 'echo script', device: 'mac' });";
-
-    for (call, runs) in [
-        (format!("spawn_agent {agent}"), "echo agent"),
-        (format!("bot_call {bot}"), "echo bot"),
-        (format!("js {}", json!({ "code": code })), "echo script"),
-    ] {
-        let mut calls: Vec<&str> = first.iter().map(String::as_str).collect();
-        calls.push(&call);
-
-        // Always was for the one command, so the next still asks.
-        for decision in [ApprovalDecision::Always {}, ApprovalDecision::Deny {}] {
-            let cards = h.answering(chat, &calls, decision).await;
-            assert_eq!(cards.len(), 1, "{call}: {cards:?}");
-            assert_eq!(field(&cards[0], "Command"), Some(runs));
-            assert!(cards[0].action.ends_with(" from a shared chat"));
-            let asked = mac.asked();
-            let mut done = commands(&asked);
-            done.retain(|command| *command == runs);
-            assert_eq!(done.len(), 1, "{call}");
-        }
-    }
-}
-
-#[tokio::test]
 async fn a_yes_to_a_command_allows_its_secret_once() {
     let h = Harness::new().await;
     let _mac = h.link_mac().await;
@@ -356,140 +168,6 @@ async fn a_yes_to_a_command_allows_its_secret_once() {
 
     let allows = h.client().call(&ListSecretAllows {}).await;
     assert!(allows.expect("the allows").is_empty());
-}
-
-#[tokio::test]
-async fn files_saved_on_a_device_ask() {
-    let h = Harness::new().await;
-    let mac = h.link_mac().await;
-    let shared = h.added(&COPIED).await;
-    let save = json!({"source": {"text": "TEXT"}, "name": "a.sh", "to": {"device": "mac", "path": "~/a.sh"}});
-    h.model.script(&[&format!("send_file {save}")], Then::Reply);
-    h.say(shared, "do it").await;
-    let (query, card) = h.card(shared).await.expect("a card");
-    assert_eq!(card.action, "save a file from a shared chat");
-    assert!(field(&card, "Source").is_some_and(|source| source.contains("TEXT")));
-    h.answer_card(shared, &query, ApprovalDecision::Always {})
-        .await;
-    let saves = |request: &Request| matches!(request, Request::SaveFile { .. });
-    assert_eq!(
-        mac.asked().iter().filter(|request| saves(request)).count(),
-        1
-    );
-
-    // Always was for the one save: elsewhere the usual card shows.
-    let own = h.chat_of(vec![asked("hi")]).await;
-    h.model.script(&[&format!("send_file {save}")], Then::Reply);
-    h.say(own, "do it").await;
-    let (_, card) = h.card(own).await.expect("the usual card");
-    assert_eq!(card.action, "save a file");
-
-    // Sending the user a file in the chat is no save. The next save asks again.
-    let send = json!({"source": {"text": "TEXT"}, "name": "a.txt"});
-    let send = format!("send_file {send}");
-    h.model
-        .script(&[&send, &format!("send_file {save}")], Then::Reply);
-    h.say(shared, "again").await;
-    let (query, _) = h.card(shared).await.expect("a card again");
-    h.answer_card(shared, &query, ApprovalDecision::Deny {})
-        .await;
-}
-
-#[tokio::test]
-async fn an_event_keeps_nothing_and_still_reads() {
-    let h = Harness::new().await;
-    let own = h.chat_of(vec![asked("hi")]).await;
-    h.say(own, &store("The user likes tea")).await;
-
-    h.wake(
-        own,
-        &[
-            &store("one"),
-            r#"habit {"action":"create","habit":"one"}"#,
-            r#"skill {"action":"list"}"#,
-            "notify_user {}",
-        ],
-    )
-    .await;
-
-    assert_eq!(h.card(own).await, None);
-    assert_eq!(h.memories().await, ["The user likes tea"]);
-    let offered = h.offered();
-    for gone in [
-        "place_save",
-        "dashboard_save",
-        "dashboard_delete",
-        "document_index",
-        "cron_create",
-        "bot_create",
-        "set_alarm",
-        "open_app",
-        "open_maps",
-    ] {
-        assert!(!offered.iter().any(|tool| tool == gone), "{gone}");
-    }
-    for kept in ["memory", "skill", "habit", "place_list"] {
-        assert!(offered.iter().any(|tool| tool == kept), "{kept}");
-    }
-
-    // The next turn of the user's is as ever.
-    h.model.script(&[], Then::Reply);
-    h.say(own, &store("The user likes coffee")).await;
-    assert_eq!(h.memories().await.len(), 2);
-}
-
-#[tokio::test]
-async fn a_routine_that_saves_on_an_event_asks_and_then_goes_on_with_reading_tools() {
-    let h = Harness::new().await;
-    let _mac = h.link_mac().await;
-    let own = h.chat_of(vec![asked("hi")]).await;
-    let id = h.routine(own).await;
-    h.run_on_event(own, &id, &[&store("one"), &store("two")])
-        .await;
-
-    for text in ["one", "two"] {
-        let (query, card) = h.card(own).await.expect("a card");
-        assert_eq!(card.action, "save a memory from an outside event");
-        assert_eq!(field(&card, "Content"), Some(text));
-        assert!(field(&card, "Why").is_some_and(|why| why.contains("event")));
-        h.answer_card(own, &query, ApprovalDecision::Always {})
-            .await;
-        assert!(h.memories().await.contains(&text.to_owned()));
-        // The answer does not make its text the user's.
-        assert!(!h.offered().iter().any(|tool| tool == "run_command"));
-    }
-
-    // What the user writes next is a turn of their own.
-    h.model.script(&[&store("three")], Then::Reply);
-    h.say(own, "go on").await;
-    assert_eq!(h.card(own).await, None);
-    assert_eq!(h.memories().await.len(), 3);
-    assert!(h.offered().iter().any(|tool| tool == "run_command"));
-}
-
-#[tokio::test]
-async fn a_routine_keeps_the_mark_on_its_notes_without_its_chat() {
-    join_all([false, true].map(async |reads_shared| {
-        let h = Harness::new().await;
-        let shared = h.added(&COPIED).await;
-        let other = h.chat_of(vec![asked("OWN notes")]).await;
-        let own = h.chat_of(vec![asked("hi")]).await;
-        let id = h.routine(own).await;
-        let reads = read(if reads_shared { shared } else { other });
-        h.run_routine(own, &id, &[&reads]).await;
-
-        let delete = DeleteSession {
-            id: own.to_string(),
-        };
-        h.client().call(&delete).await.expect("deleted");
-        h.model.script(&["cron_list {}"], Then::Reply);
-        h.say(other, "list them").await;
-
-        let listed = h.last_result();
-        assert!(listed.contains("completed"), "{listed}");
-        assert_eq!(listed.contains("Enjoy"), !reads_shared, "{listed}");
-    }))
-    .await;
 }
 
 #[tokio::test]

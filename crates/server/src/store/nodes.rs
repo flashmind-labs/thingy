@@ -21,23 +21,6 @@ pub struct NewNode<'a> {
 }
 
 impl Store {
-    /// Records a node, for tests: none says hello any more.
-    #[cfg(test)]
-    pub(crate) async fn node_connected(&self, user: &UserKey, node: NewNode<'_>) -> Result<()> {
-        sqlx::query(
-            "INSERT INTO nodes (endpoint_id, user_id, name, version) VALUES ($1, $2, $3, $4)
-             ON CONFLICT (endpoint_id) DO UPDATE SET user_id=excluded.user_id, name=excluded.name,
-                 version=excluded.version, connected_at=now(), seen_at=now()",
-        )
-        .bind(node.endpoint.to_string())
-        .bind(user.as_ref())
-        .bind(node.name)
-        .bind(node.version)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
-    }
-
     pub(crate) async fn nodes(&self, user: &UserKey) -> Result<Vec<NodeRow>> {
         let rows =
             sqlx::query("SELECT endpoint_id, name FROM nodes WHERE user_id=$1 ORDER BY name")

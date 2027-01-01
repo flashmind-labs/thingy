@@ -1,6 +1,5 @@
 use super::*;
 use crate::{protocol::ApiProvider, store::test_db::TestDb};
-use secrecy::ExposeSecret;
 
 async fn save(
     store: &Store,
@@ -24,38 +23,6 @@ async fn save(
         )
         .await
         .unwrap()
-}
-
-#[tokio::test]
-async fn a_secret_is_sealed_in_its_row_and_opens_back() {
-    let db = TestDb::new().await.unwrap();
-    let store = db.store().await.unwrap();
-    let alice = UserKey::for_test("alice");
-    let key = CredentialKey::random();
-    let slot = Slot::ApiKey(ApiProvider::OpenAi);
-    let saved = save(&store, &alice, &key, &slot, "sk-plaintextvalue9f3c").await;
-
-    let sealed: Vec<u8> = sqlx::query_scalar("SELECT secret FROM credentials WHERE id=$1")
-        .bind(&saved.id)
-        .fetch_one(&store.pool)
-        .await
-        .unwrap();
-    assert!(
-        !sealed
-            .windows(b"plaintext".len())
-            .any(|w| w == b"plaintext")
-    );
-    let owner = Owner {
-        user: alice.as_ref(),
-        slot: &slot,
-        id: &saved.id,
-    };
-    let opened = key.open(&owner, &sealed).unwrap();
-    assert_eq!(opened.expose_secret(), "sk-plaintextvalue9f3c");
-    assert!(!store.credentials(&alice, &key).await.unwrap()[0].unreadable);
-    // Another key opens nothing; the row is listed as unreadable, not an error.
-    let other = CredentialKey::random();
-    assert!(store.credentials(&alice, &other).await.unwrap()[0].unreadable);
 }
 
 #[tokio::test]

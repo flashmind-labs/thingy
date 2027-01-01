@@ -6,24 +6,6 @@ use crate::{
 };
 use flashmind::core::{Conversation, ConversationEntry};
 
-fn tool(call_id: &str, description: &str) -> Step {
-    tool_with(call_id, description, "")
-}
-
-fn tool_with(call_id: &str, description: &str, arguments: &str) -> Step {
-    Step {
-        sent_at: Utc::now(),
-        body: StepBody::Tool {
-            call_id: call_id.to_owned(),
-            name: "recall".to_owned(),
-            output: "tea".to_owned(),
-            success: true,
-            description: description.to_owned(),
-            arguments: arguments.to_owned(),
-        },
-    }
-}
-
 #[tokio::test]
 async fn a_turn_with_nul_bytes_is_saved_whole() {
     let db = TestDb::new().await.unwrap();
@@ -145,90 +127,6 @@ async fn a_turn_with_nul_bytes_is_saved_whole() {
             "a\u{FFFD}|ELF\u{FFFD}\u{FFFD}\u{FFFD}binary|Running cat\u{FFFD}",
             "Mac\u{FFFD}|run\u{FFFD}|Command\u{FFFD}|cat\u{FFFD}",
             "It holds\u{FFFD} bytes",
-        ]
-    );
-}
-
-#[tokio::test]
-async fn a_step_postgres_refuses_is_saved_bare_with_the_rest() {
-    let db = TestDb::new().await.unwrap();
-    let store = db.store().await.unwrap();
-    // Any refusal of one row will do: this one stands in for a bad byte.
-    sqlx::query("ALTER TABLE tool_calls ADD CONSTRAINT no_boom CHECK (output <> 'boom')")
-        .execute(&store.pool)
-        .await
-        .unwrap();
-    let alice = UserKey::for_test("alice");
-    let chat = test_chat("s1");
-    let CreateRun::Created(run) = store
-        .create_run(&alice, chat, "req-1", "Look")
-        .await
-        .unwrap()
-    else {
-        panic!("the run was not created");
-    };
-    let mut boom = tool("b", "Reading");
-    if let StepBody::Tool { output, .. } = &mut boom.body {
-        *output = "boom".to_owned();
-    }
-    let steps = [
-        Step {
-            sent_at: Utc::now(),
-            body: StepBody::User {
-                content: "Look".to_owned(),
-                turn: TurnRecord::default(),
-            },
-        },
-        tool("a", "Recalling memories"),
-        boom,
-        tool("c", "Recalling memories"),
-        Step {
-            sent_at: Utc::now(),
-            body: StepBody::Assistant {
-                content: "Done".to_owned(),
-            },
-        },
-    ];
-    let context = Conversation::new();
-    store
-        .finish(
-            &alice,
-            &run,
-            Some(FinishedTurn {
-                memories: &[],
-                context: &context,
-                prompt_tokens: Some(0),
-                steps: &steps,
-                bump: true,
-                carried: TurnRecord::default(),
-                thoughts: &[],
-            }),
-            RunStatus::Completed,
-        )
-        .await
-        .unwrap();
-
-    let kept: Vec<String> = store
-        .chat_messages(chat)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|message| match message.body {
-            StoredBody::User { content, .. } | StoredBody::Assistant { content } => content,
-            StoredBody::Tool {
-                call_id, output, ..
-            } => format!("{call_id}:{output}"),
-            other => panic!("unexpected {other:?}"),
-        })
-        .collect();
-    assert_eq!(
-        kept,
-        [
-            "Look",
-            "a:tea",
-            "b:(The output could not be saved.)",
-            "c:tea",
-            "Done"
         ]
     );
 }

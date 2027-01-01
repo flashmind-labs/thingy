@@ -982,7 +982,3 @@ impl Drop for Hold {
         self.0.state.send_modify(|state| state.holds -= 1);
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/browser.rs"]
-mod tests;

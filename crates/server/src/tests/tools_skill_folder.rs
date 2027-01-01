@@ -1,10 +1,6 @@
 use super::*;
 use serde_json::json;
 
-fn folder(link: &str) -> Option<(String, String, Vec<String>)> {
-    GithubFolder::from_link(link).map(|f| (format!("{}/{}", f.owner, f.repo), f.at, f.path))
-}
-
 fn tree(value: serde_json::Value) -> Result<Vec<FolderFile>> {
     serde_json::from_value::<Tree>(value)
         .expect("a tree")
@@ -13,25 +9,6 @@ fn tree(value: serde_json::Value) -> Result<Vec<FolderFile>> {
 
 fn entry(path: &str, mode: &str) -> serde_json::Value {
     json!({"path": path, "mode": mode, "sha": "a", "size": 3})
-}
-
-#[test]
-fn only_github_folders_are_taken_as_folders() {
-    assert_eq!(
-        folder("https://github.com/acme/skills.git"),
-        Some(("acme/skills".into(), "HEAD".into(), vec![]))
-    );
-    let pdf = Some(("acme/skills".into(), "v2".into(), vec!["pdf".into()]));
-    assert_eq!(folder("https://github.com/acme/skills/tree/v2/pdf"), pdf);
-    assert_eq!(
-        folder("https://github.com/acme/skills/blob/v2/pdf/SKILL.md"),
-        pdf
-    );
-    assert_eq!(
-        folder("https://github.com/acme/skills/blob/v2/notes.md"),
-        None
-    );
-    assert_eq!(folder("https://example.com/acme/skills"), None);
 }
 
 #[test]

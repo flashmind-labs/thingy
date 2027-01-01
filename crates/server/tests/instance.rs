@@ -93,85 +93,85 @@ async fn a_new_phone_joins_the_owner_with_a_code() {
 }
 
 #[tokio::test]
-async fn the_first_key_owns_the_instance_and_others_are_refused() {
-    let db = TestDb::new().await.expect("test database");
-    let app = app(db.store().await.expect("store"), InstanceConfig::default()).await;
-    let (phone, stranger, laptop) = (
-        SecretKey::generate(),
-        SecretKey::generate(),
-        SecretKey::generate(),
-    );
+async fn only_the_owner_claims_the_instance() {
+    {
+        let db = TestDb::new().await.expect("test database");
+        let app = app(db.store().await.expect("store"), InstanceConfig::default()).await;
+        let (phone, stranger, laptop) = (
+            SecretKey::generate(),
+            SecretKey::generate(),
+            SecretKey::generate(),
+        );
 
-    let owner = signed_in(&app, &phone).await;
-    assert!(owner.primary);
-    assert!(refused(&app, &stranger).await, "a second key is refused");
-    assert!(refused(&app, &stranger).await, "and stays refused");
+        let owner = signed_in(&app, &phone).await;
+        assert!(owner.primary);
+        assert!(refused(&app, &stranger).await, "a second key is refused");
+        assert!(refused(&app, &stranger).await, "and stays refused");
 
-    // A device the owner links signs into the owner's account.
-    owner
-        .user
-        .link_key(NewKey {
-            endpoint: laptop.public(),
-            name: "laptop",
-            kind: DeviceKind::Desktop {},
-        })
-        .await
-        .expect("the key is linked");
-    let linked = signed_in(&app, &laptop).await;
-    assert_eq!(linked.user.id(), owner.user.id());
-    assert!(!linked.primary);
+        // A device the owner links signs into the owner's account.
+        owner
+            .user
+            .link_key(NewKey {
+                endpoint: laptop.public(),
+                name: "laptop",
+                kind: DeviceKind::Desktop {},
+            })
+            .await
+            .expect("the key is linked");
+        let linked = signed_in(&app, &laptop).await;
+        assert_eq!(linked.user.id(), owner.user.id());
+        assert!(!linked.primary);
 
-    // After a restart the owner is still the owner.
-    let again = self::app(db.store().await.expect("store"), InstanceConfig::default()).await;
-    again.start_users().await.expect("users start");
-    assert!(again.user(owner.user.id()).is_some(), "the owner started");
-    assert!(refused(&again, &stranger).await);
-    assert_eq!(signed_in(&again, &phone).await.user.id(), owner.user.id());
-}
+        // After a restart the owner is still the owner.
+        let again = self::app(db.store().await.expect("store"), InstanceConfig::default()).await;
+        again.start_users().await.expect("users start");
+        assert!(again.user(owner.user.id()).is_some(), "the owner started");
+        assert!(refused(&again, &stranger).await);
+        assert_eq!(signed_in(&again, &phone).await.user.id(), owner.user.id());
+    }
 
-#[tokio::test]
-async fn only_the_configured_owner_may_claim() {
-    let db = TestDb::new().await.expect("test database");
-    let phone = SecretKey::generate();
-    let config = instance(&format!("owner = \"{}\"", phone.public()));
-    let app = app(db.store().await.expect("store"), config).await;
-    let first = SecretKey::generate();
-    assert!(
-        refused(&app, &first).await,
-        "the first key is not the owner"
-    );
-    let owner = signed_in(&app, &phone).await;
-    assert!(owner.primary);
-    assert!(refused(&app, &first).await);
-}
+    {
+        let db = TestDb::new().await.expect("test database");
+        let phone = SecretKey::generate();
+        let config = instance(&format!("owner = \"{}\"", phone.public()));
+        let app = app(db.store().await.expect("store"), config).await;
+        let first = SecretKey::generate();
+        assert!(
+            refused(&app, &first).await,
+            "the first key is not the owner"
+        );
+        let owner = signed_in(&app, &phone).await;
+        assert!(owner.primary);
+        assert!(refused(&app, &first).await);
+    }
 
-#[tokio::test]
-async fn an_account_from_before_claims_the_instance() {
-    let db = TestDb::new().await.expect("test database");
-    let store = db.store().await.expect("store");
-    let (phone, other) = (SecretKey::generate(), SecretKey::generate());
-    // Accounts a server open to every key made before.
-    let account = |sign_in| match sign_in {
-        SignIn::Account { account, .. } => account.id,
-        SignIn::Revoked => panic!("a new key is never revoked"),
-    };
-    let before = account(store.sign_in(&phone.public()).await.expect("an account"));
-    let other_before = account(store.sign_in(&other.public()).await.expect("an account"));
-    assert_ne!(before, other_before);
+    {
+        let db = TestDb::new().await.expect("test database");
+        let store = db.store().await.expect("store");
+        let (phone, other) = (SecretKey::generate(), SecretKey::generate());
+        // Accounts a server open to every key made before.
+        let account = |sign_in| match sign_in {
+            SignIn::Account { account, .. } => account.id,
+            SignIn::Revoked => panic!("a new key is never revoked"),
+        };
+        let before = account(store.sign_in(&phone.public()).await.expect("an account"));
+        let other_before = account(store.sign_in(&other.public()).await.expect("an account"));
+        assert_ne!(before, other_before);
 
-    let listed: Vec<String> = store
-        .accounts()
-        .await
-        .expect("the accounts")
-        .into_iter()
-        .map(|account| account.id)
-        .collect();
-    assert!(listed.contains(&before) && listed.contains(&other_before));
+        let listed: Vec<String> = store
+            .accounts()
+            .await
+            .expect("the accounts")
+            .into_iter()
+            .map(|account| account.id)
+            .collect();
+        assert!(listed.contains(&before) && listed.contains(&other_before));
 
-    let app = app(store, InstanceConfig::default()).await;
-    assert_eq!(signed_in(&app, &phone).await.user.id(), before);
-    assert!(
-        refused(&app, &other).await,
-        "the other account is not the owner's"
-    );
+        let app = app(store, InstanceConfig::default()).await;
+        assert_eq!(signed_in(&app, &phone).await.user.id(), before);
+        assert!(
+            refused(&app, &other).await,
+            "the other account is not the owner's"
+        );
+    }
 }

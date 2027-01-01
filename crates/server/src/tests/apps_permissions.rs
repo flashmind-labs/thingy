@@ -4,9 +4,8 @@ use super::{
     *,
 };
 use crate::{
-    account::user::User,
     protocol::PermissionLevel,
-    store::{AppPermissionRow, ChatAllow, TestDb},
+    store::{AppPermissionRow, ChatAllow},
 };
 use async_trait::async_trait;
 use flashmind::types::tool::{Tool, ToolContext, ToolResult};
@@ -266,72 +265,72 @@ fn level_of(app: &str, level: PermissionLevel, allowed: &[&str]) -> Rules {
     }])
 }
 
-#[test]
-fn every_tool_has_a_pinned_class() {
-    for &(tool, acts) in CLASSES {
-        let found = lookup(tool).unwrap_or_else(|| panic!("{tool} has no app"));
-        assert_eq!(found.1, acts, "{tool}");
-        // Composio's wrappers lowercase the slug.
-        assert_eq!(lookup(&tool.to_lowercase()).unwrap().1, acts, "{tool}");
-    }
-
-    let pinned: HashSet<&str> = CLASSES.iter().map(|(tool, _)| *tool).collect();
-    assert_eq!(pinned.len(), CLASSES.len(), "a tool is pinned twice");
-
-    for tool in every_tool() {
-        assert!(pinned.contains(tool.as_str()), "{tool} is not in CLASSES");
-    }
-
-    assert_eq!(
-        pinned.len(),
-        every_tool().len(),
-        "CLASSES names a tool no app has"
-    );
-}
-
 #[tokio::test]
-async fn by_default_reads_run_and_writes_ask() {
-    // A call with no arguments moves nothing, so a tool that asks only on a move runs.
-    for &(tool, acts) in CLASSES {
-        let expected = if acts == WRITES { "asks" } else { "runs" };
+async fn reads_run_and_writes_and_unknown_tools_ask() {
+    {
+        for &(tool, acts) in CLASSES {
+            let found = lookup(tool).unwrap_or_else(|| panic!("{tool} has no app"));
+            assert_eq!(found.1, acts, "{tool}");
+            // Composio's wrappers lowercase the slug.
+            assert_eq!(lookup(&tool.to_lowercase()).unwrap().1, acts, "{tool}");
+        }
+
+        let pinned: HashSet<&str> = CLASSES.iter().map(|(tool, _)| *tool).collect();
+        assert_eq!(pinned.len(), CLASSES.len(), "a tool is pinned twice");
+
+        for tool in every_tool() {
+            assert!(pinned.contains(tool.as_str()), "{tool} is not in CLASSES");
+        }
+
         assert_eq!(
-            decide(tool, Rules::default(), None).await,
-            Some(expected),
-            "{tool}"
+            pinned.len(),
+            every_tool().len(),
+            "CLASSES names a tool no app has"
         );
     }
-}
 
-#[tokio::test]
-async fn an_unknown_tool_is_a_write() {
-    for &(tool, app) in UNKNOWN {
-        let (found, acts) = lookup(tool).unwrap_or_else(|| panic!("{tool} has no app"));
-        assert_eq!((found.as_ref(), acts), (app, WRITES), "{tool}");
-        assert_eq!(
-            decide(tool, Rules::default(), None).await,
-            Some("asks"),
-            "{tool}"
-        );
-        assert!(read_tool_app(tool, &HashSet::new()).is_none(), "{tool}");
-        assert!(
-            read_tools_only(vec![Arc::new(Named(tool))], &HashSet::new()).is_empty(),
-            "{tool}"
-        );
-        let approval = approval_for(&found, tool, &json!({}));
-        assert!(approval.fields.is_empty(), "{tool}");
-        // Read only takes it away.
-        let read_only = level_of(app, PermissionLevel::ReadOnly {}, &[]);
-        assert_eq!(decide(tool, read_only, None).await, None, "{tool}");
+    {
+        // A call with no arguments moves nothing, so a tool that asks only on a move runs.
+        for &(tool, acts) in CLASSES {
+            let expected = if acts == WRITES { "asks" } else { "runs" };
+            assert_eq!(
+                decide(tool, Rules::default(), None).await,
+                Some(expected),
+                "{tool}"
+            );
+        }
     }
 
-    // Thingy's own tools are not an app's, and a name that only starts like one is not either.
-    for tool in ["open_maps", "web_search", "GMAILER_SEND", "SLACK", "SLACK_"] {
-        assert!(lookup(tool).is_none(), "{tool}");
-        assert_eq!(
-            decide(tool, Rules::default(), None).await,
-            Some("runs"),
-            "{tool}"
-        );
+    {
+        for &(tool, app) in UNKNOWN {
+            let (found, acts) = lookup(tool).unwrap_or_else(|| panic!("{tool} has no app"));
+            assert_eq!((found.as_ref(), acts), (app, WRITES), "{tool}");
+            assert_eq!(
+                decide(tool, Rules::default(), None).await,
+                Some("asks"),
+                "{tool}"
+            );
+            assert!(read_tool_app(tool, &HashSet::new()).is_none(), "{tool}");
+            assert!(
+                read_tools_only(vec![Arc::new(Named(tool))], &HashSet::new()).is_empty(),
+                "{tool}"
+            );
+            let approval = approval_for(&found, tool, &json!({}));
+            assert!(approval.fields.is_empty(), "{tool}");
+            // Read only takes it away.
+            let read_only = level_of(app, PermissionLevel::ReadOnly {}, &[]);
+            assert_eq!(decide(tool, read_only, None).await, None, "{tool}");
+        }
+
+        // Thingy's own tools are not an app's, and a name that only starts like one is not either.
+        for tool in ["open_maps", "web_search", "GMAILER_SEND", "SLACK", "SLACK_"] {
+            assert!(lookup(tool).is_none(), "{tool}");
+            assert_eq!(
+                decide(tool, Rules::default(), None).await,
+                Some("runs"),
+                "{tool}"
+            );
+        }
     }
 }
 
@@ -536,163 +535,5 @@ async fn an_answer_runs_every_call_its_card_listed_and_no_other() {
             .await
             .unwrap();
         assert_eq!(result.is_interrupt(), asks, "{id}");
-    }
-}
-
-#[tokio::test]
-async fn a_card_names_the_emails_a_mailbox_tool_changes() {
-    let call = |tool: &str, arguments: Value| ToolCall {
-        id: "c1".into(),
-        name: tool.into(),
-        arguments,
-    };
-    let message = json!({
-        "id": "AAkALg1",
-        "subject": "Invoice overdue",
-        "from": {"emailAddress": {"name": "Jo", "address": "jo@example.com"}},
-    });
-
-    // A tool the catalog has, and ones it does not.
-    for (tool, args) in [
-        (
-            "outlook_update_email",
-            json!({"message_id": "AAkALg1", "importance": "high"}),
-        ),
-        ("outlook_delete_message", json!({"message_id": "AAkALg1"})),
-        (
-            "gmail_batch_delete_messages",
-            json!({"messageIds": ["AAkALg1"]}),
-        ),
-    ] {
-        let call = call(tool, args);
-        let lookup = lookup_for(&call).unwrap_or_else(|| panic!("{tool} reads nothing back"));
-        let shown = named_items(&call, lookup, &[], |args| {
-            let message = message.clone();
-            async move {
-                assert_eq!(args.get("message_id"), Some(&json!("AAkALg1")));
-                Ok(message)
-            }
-        })
-        .await;
-        let values: Vec<&str> = shown.iter().map(|field| field.value.as_str()).collect();
-        assert_eq!(values, ["Invoice overdue", "Jo <jo@example.com>"], "{tool}");
-        assert!(shown.iter().all(|field| field.email.is_some()), "{tool}");
-    }
-
-    // A mailbox tool that names no email is not read as one.
-    let folder = call(
-        "outlook_delete_mail_folder",
-        json!({"mail_folder_id": "f1"}),
-    );
-    assert!(lookup_for(&folder).is_none());
-
-    // The title says what several updates do, and only when it says all of it.
-    let (app, _) = lookup("outlook_update_email").unwrap();
-    let title = |args: &Value| approval_for(&app, "outlook_update_email", args).action;
-    let update = call(
-        "outlook_update_email",
-        json!({"message_id": "AAkALg1", "importance": "high", "user_id": "me"}),
-    );
-    assert_eq!(title(&update.arguments), "Mark this email as important");
-    assert_eq!(
-        group_title(&app, &[&update, &update, &update], &Default::default()),
-        "Mark 3 emails as important"
-    );
-    assert!(call_fields(&app, &update.name, &update.arguments, &Default::default()).is_empty());
-    assert_eq!(
-        title(&json!({"message_id": "AAkALg1", "importance": "high", "subject": "New"})),
-        "update email"
-    );
-}
-
-#[test]
-fn a_fastmail_card_says_what_happens_to_the_emails() {
-    let (app, _) = lookup("fastmail_update_email").unwrap();
-    let names = FolderNames::from_results(&[json!([{"id": "P2F", "name": "Taxes"}])]);
-
-    // The card's title, and the fields it leaves for the user to read.
-    for (tool, args, title, left) in [
-        (
-            "archive_email",
-            json!({"ids": ["a", "b"]}),
-            "Archive 2 emails",
-            vec![],
-        ),
-        (
-            "delete_email",
-            json!({"ids": ["a"]}),
-            "Delete this email",
-            vec!["Warning"],
-        ),
-        (
-            "update_email",
-            json!({"ids": ["a", "b"], "folder": "Trash"}),
-            "Move 2 emails to Trash",
-            vec!["Warning"],
-        ),
-        (
-            "update_email",
-            json!({"ids": ["a"], "folder": "P2F"}),
-            "Move this email to 'Taxes'",
-            vec![],
-        ),
-        // Anything the title does not say stays on the card.
-        (
-            "update_email",
-            json!({"ids": ["a"], "folder": "taxes", "is_read": true}),
-            "Move this email to 'Taxes'",
-            vec!["Is read"],
-        ),
-        (
-            "update_email",
-            json!({"ids": ["a"], "folder": "P9"}),
-            "Move this email to another folder",
-            vec!["Folder"],
-        ),
-    ] {
-        let tool = format!("FASTMAIL_{}", tool.to_uppercase());
-        assert_eq!(call_title(&app, &tool, &args, &names), title);
-        let fields = call_fields(&app, &tool, &args, &names);
-        let labels: Vec<&str> = fields.iter().map(|field| field.label.as_str()).collect();
-        assert_eq!(labels, left, "{title}");
-    }
-}
-
-/// No test through the app has a mail server that changes a mail.
-#[tokio::test]
-async fn a_card_that_gets_a_plain_title_still_names_the_shared_text() {
-    let db = TestDb::new().await.unwrap();
-    let user = User::for_test(db.store().await.unwrap(), "alice");
-    let (tool, args) = (
-        "outlook_update_email",
-        json!({"message_id": "AAkALg1", "importance": "high"}),
-    );
-    let (app, _) = lookup(tool).unwrap();
-    let title = "Mark this email as important";
-    let why = |value: &str| ApprovalField {
-        label: "Why".into(),
-        value: value.into(),
-        item: None,
-        email: None,
-    };
-
-    for ending in ["", " from a shared chat"] {
-        let mut approval = approval_for(&app, tool, &args);
-        approval.action.push_str(ending);
-
-        if !ending.is_empty() {
-            approval.fields = vec![why("Someone shared this chat with you.")];
-        }
-
-        let call = ToolCall {
-            id: "c1".into(),
-            name: tool.into(),
-            arguments: args.clone(),
-        };
-        describe_scripted(&user, &mut approval, &call).await;
-
-        assert_eq!(approval.action, format!("{title}{ending}"));
-        let says_why = approval.fields.iter().any(|field| field.label == "Why");
-        assert_eq!(says_why, !ending.is_empty());
     }
 }

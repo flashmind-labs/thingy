@@ -245,47 +245,6 @@ impl User {
         )
     }
 
-    /// `for_test`, on a server that runs what agents write, with `proxy` for secrets.
-    #[cfg(test)]
-    pub(crate) fn for_test_hosting(
-        store: Store,
-        id: &str,
-        hosting: crate::apps::custom_mcp::hosted::Hosting,
-        proxy: crate::vault::Proxy,
-    ) -> Arc<Self> {
-        let (notifications, _) = broadcast::channel(16);
-        Self::new(
-            &Account::new(id),
-            &Shared {
-                store,
-                notifications,
-                composio_callback_url: None,
-                credential_key: Arc::new(crate::account::credentials::CredentialKey::random()),
-                decision: Arc::new(RwLock::new(None)),
-                memory_defaults: Arc::default(),
-                desktops: Arc::default(),
-                rayfish: None,
-                tailscale: None,
-                hosting: Some(hosting),
-                vault: Arc::new(proxy.into()),
-            },
-        )
-    }
-
-    /// Saves a secret for `host`, for tests.
-    #[cfg(test)]
-    pub(crate) async fn save_test_secret(&self, name: &str, value: &str, host: &str) {
-        self.add_secret(
-            &self.credential_key,
-            &name.parse().expect("a secret's name"),
-            &value.to_owned().into(),
-            &[host.parse().expect("a host")],
-        )
-        .await
-        .expect("saved")
-        .expect("a new name");
-    }
-
     /// The user's id, as configured in the server's auth.
     pub fn id(&self) -> &str {
         &self.id

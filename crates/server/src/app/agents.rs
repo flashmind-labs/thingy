@@ -1539,7 +1539,3 @@ impl AgentAsker {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/app_agents.rs"]
-mod tests;

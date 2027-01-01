@@ -150,126 +150,125 @@ async fn a_signed_report_is_stored_and_gets_a_reference() {
 }
 
 #[tokio::test]
-async fn a_late_forged_or_oversized_report_is_refused_and_not_stored() {
-    let server = serve(ReportsConfig::default()).await;
-    let key = SecretKey::generate();
-    let other = SecretKey::generate();
-    let late = Post {
-        at_ms: now_ms() - 6 * 60_000,
-        ..Post::by(&key)
-    };
-    let forged = Post {
-        signer: &other,
-        ..Post::by(&key)
-    };
-    let clock = "This computer's clock is off by 6 minutes; set it right and send again.";
-
-    for (name, post, body, refusal, words) in [
-        (
-            "late",
-            late,
-            report(key.public(), None, "late"),
-            StatusCode::BAD_REQUEST,
-            Some(clock),
-        ),
-        (
-            "forged",
-            forged,
-            report(key.public(), None, "forged"),
-            StatusCode::BAD_REQUEST,
-            None,
-        ),
-        (
-            "oversized",
-            Post::by(&key),
-            vec![0; MAX_BODY + 1],
-            StatusCode::PAYLOAD_TOO_LARGE,
-            None,
-        ),
-    ] {
-        let (status, text) = post.send(&server.url, body).await;
-        assert_eq!(status, refusal, "{name}");
-        if let Some(words) = words {
-            assert_eq!(text, words, "{name}");
-        }
-        assert!(server.is_empty(), "{name}");
-    }
-}
-
-#[tokio::test]
-async fn a_manifest_naming_another_sender_is_refused() {
-    let server = serve(ReportsConfig::default()).await;
-    let key = SecretKey::generate();
-    let body = report(SecretKey::generate().public(), None, "someone else");
-    let got = send(&server.url, body, &key).await.expect_err("refused");
-    assert_eq!(refused(got), "The report names another sender.");
-    assert!(server.is_empty());
-}
-
-#[tokio::test]
-async fn a_blocked_address_is_refused_from_cloudflare_or_the_peer() {
-    let cloudflare: IpAddr = "192.0.2.7".parse().expect("an address");
-    let server = serve(ReportsConfig {
-        blocked_ips: vec![cloudflare, IpAddr::from([127, 0, 0, 1])],
-        ..ReportsConfig::default()
-    })
-    .await;
-    let key = SecretKey::generate();
-    let body = report(key.public(), None, "from a blocked place");
-
-    for ip in [Some("192.0.2.7"), None] {
-        let post = Post {
-            ip,
+async fn a_bad_report_is_refused_and_not_stored() {
+    {
+        let server = serve(ReportsConfig::default()).await;
+        let key = SecretKey::generate();
+        let other = SecretKey::generate();
+        let late = Post {
+            at_ms: now_ms() - 6 * 60_000,
             ..Post::by(&key)
         };
-        let (status, text) = post.send(&server.url, body.clone()).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{ip:?}");
-        assert_eq!(text, "refused");
+        let forged = Post {
+            signer: &other,
+            ..Post::by(&key)
+        };
+        let clock = "This computer's clock is off by 6 minutes; set it right and send again.";
+
+        for (name, post, body, refusal, words) in [
+            (
+                "late",
+                late,
+                report(key.public(), None, "late"),
+                StatusCode::BAD_REQUEST,
+                Some(clock),
+            ),
+            (
+                "forged",
+                forged,
+                report(key.public(), None, "forged"),
+                StatusCode::BAD_REQUEST,
+                None,
+            ),
+            (
+                "oversized",
+                Post::by(&key),
+                vec![0; MAX_BODY + 1],
+                StatusCode::PAYLOAD_TOO_LARGE,
+                None,
+            ),
+        ] {
+            let (status, text) = post.send(&server.url, body).await;
+            assert_eq!(status, refusal, "{name}");
+            if let Some(words) = words {
+                assert_eq!(text, words, "{name}");
+            }
+            assert!(server.is_empty(), "{name}");
+        }
     }
 
-    let post = Post {
-        ip: Some("198.51.100.1"),
-        ..Post::by(&key)
-    };
-    let (status, _) = post.send(&server.url, body).await;
-    assert_eq!(status, StatusCode::OK, "Cloudflare's address wins");
-}
+    {
+        let server = serve(ReportsConfig::default()).await;
+        let key = SecretKey::generate();
+        let body = report(SecretKey::generate().public(), None, "someone else");
+        let got = send(&server.url, body, &key).await.expect_err("refused");
+        assert_eq!(refused(got), "The report names another sender.");
+        assert!(server.is_empty());
+    }
 
-#[tokio::test]
-async fn the_twenty_first_report_of_a_day_is_refused() {
-    let server = serve(ReportsConfig {
-        per_key_per_day: 2,
-        ..ReportsConfig::default()
-    })
-    .await;
-    let key = SecretKey::generate();
-    let forger = SecretKey::generate();
-    let forged = Post {
-        signer: &forger,
-        ..Post::by(&key)
-    };
-    let (status, _) = forged
-        .send(&server.url, report(key.public(), None, "forged"))
+    {
+        let cloudflare: IpAddr = "192.0.2.7".parse().expect("an address");
+        let server = serve(ReportsConfig {
+            blocked_ips: vec![cloudflare, IpAddr::from([127, 0, 0, 1])],
+            ..ReportsConfig::default()
+        })
         .await;
-    assert_eq!(
-        status,
-        StatusCode::BAD_REQUEST,
-        "a refused one uses nothing up"
-    );
+        let key = SecretKey::generate();
+        let body = report(key.public(), None, "from a blocked place");
 
-    for n in 0..2 {
-        let body = report(key.public(), None, &format!("report {n}"));
-        send(&server.url, body, &key)
-            .await
-            .expect("within the limit");
+        for ip in [Some("192.0.2.7"), None] {
+            let post = Post {
+                ip,
+                ..Post::by(&key)
+            };
+            let (status, text) = post.send(&server.url, body.clone()).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{ip:?}");
+            assert_eq!(text, "refused");
+        }
+
+        let post = Post {
+            ip: Some("198.51.100.1"),
+            ..Post::by(&key)
+        };
+        let (status, _) = post.send(&server.url, body).await;
+        assert_eq!(status, StatusCode::OK, "Cloudflare's address wins");
     }
 
-    let body = report(key.public(), None, "one too many");
-    let (status, _) = Post::by(&key).send(&server.url, body).await;
-    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
-    let other = SecretKey::generate();
-    let body = report(other.public(), None, "another computer");
-    send(&server.url, body, &other)
-        .await
-        .expect("another key has its own count");
+    {
+        let server = serve(ReportsConfig {
+            per_key_per_day: 2,
+            ..ReportsConfig::default()
+        })
+        .await;
+        let key = SecretKey::generate();
+        let forger = SecretKey::generate();
+        let forged = Post {
+            signer: &forger,
+            ..Post::by(&key)
+        };
+        let (status, _) = forged
+            .send(&server.url, report(key.public(), None, "forged"))
+            .await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "a refused one uses nothing up"
+        );
+
+        for n in 0..2 {
+            let body = report(key.public(), None, &format!("report {n}"));
+            send(&server.url, body, &key)
+                .await
+                .expect("within the limit");
+        }
+
+        let body = report(key.public(), None, "one too many");
+        let (status, _) = Post::by(&key).send(&server.url, body).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        let other = SecretKey::generate();
+        let body = report(other.public(), None, "another computer");
+        send(&server.url, body, &other)
+            .await
+            .expect("another key has its own count");
+    }
 }

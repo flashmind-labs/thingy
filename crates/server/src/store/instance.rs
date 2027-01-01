@@ -610,7 +610,3 @@ impl Store {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/store_instance.rs"]
-mod tests;

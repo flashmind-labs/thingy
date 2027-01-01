@@ -723,7 +723,3 @@ async fn drop_requests(tx: &mut PgConnection, shares: &[Uuid], kept: Option<Uuid
     .await?;
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../tests/store_chat_shares.rs"]
-mod tests;
