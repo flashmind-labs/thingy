@@ -1128,6 +1128,13 @@ export async function webInvoke<T = unknown>(
     case "file_data":
       return (await fileData(strArg(args, "id"))) as T;
 
+    case "picture":
+    case "picture_thumb": {
+      const mime = strArg(args, "mime") || "image/png";
+      const b64 = await fileData(strArg(args, "id"));
+      return `data:${mime};base64,${b64}` as T;
+    }
+
     case "pin_session":
       return (await client.call("PinSession", {
         id: strArg(args, "id"),

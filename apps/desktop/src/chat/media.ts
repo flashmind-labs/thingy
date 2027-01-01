@@ -83,16 +83,63 @@ export function picMime(file: SentFile) {
 export const GONE = "No longer available";
 export const GONE_PIC = "Picture no longer available";
 
+const MAX_FULL_PICTURES = 24;
+const MAX_PICTURE_THUMBS = 512;
+
 /// Pictures people sent, by id: a data URL once fetched, `null` once the
 /// server said it no longer has it, a promise while it loads.
 export const pictures = new Map<string, string | null | Promise<string | null>>();
 
-export function loadPic(id: string, mime: string) {
+/// Compact thumbnails of kept pictures, by id: a data URL once fetched,
+/// `null` once the server said it no longer has it, a promise while it loads.
+export const pictureThumbs = new Map<string, string | null | Promise<string | null>>();
+
+function storeBoundedPicture(
+  cache: Map<string, string | null | Promise<string | null>>,
+  maxResolved: number,
+  id: string,
+  url: string,
+): void {
+  cache.delete(id);
+  cache.set(id, url);
+
+  let resolvedCount = 0;
+  for (const value of cache.values()) {
+    if (typeof value === "string") resolvedCount++;
+  }
+
+  if (resolvedCount <= maxResolved) return;
+
+  for (const [key, value] of cache) {
+    if (typeof value !== "string") continue;
+    cache.delete(key);
+    resolvedCount--;
+    if (resolvedCount <= maxResolved) break;
+  }
+}
+
+function isUnsupportedThumbCommand(error: unknown): boolean {
+  const msg = String(error);
+  return msg.includes("picture_thumb") && (
+    msg.includes("not supported") ||
+    msg.includes("not found") ||
+    msg.includes("unknown")
+  );
+}
+
+export function loadPic(id: string, mime: string): Promise<string | null> {
   let got = pictures.get(id);
 
+  if (typeof got === "string") {
+    pictures.delete(id);
+    pictures.set(id, got);
+    return Promise.resolve(got);
+  }
+
   if (got === undefined) {
-    got = invoke<string>("picture", { id, mime }).then(url => {
-      pictures.set(id, url);
+    got = invoke<string | null>("picture", { id, mime }).then(url => {
+      if (typeof url === "string") storeBoundedPicture(pictures, MAX_FULL_PICTURES, id, url);
+      else pictures.set(id, null);
       return url;
     }, e => {
       // Only a picture the server dropped stays gone; anything else tries again next time.
@@ -101,6 +148,45 @@ export function loadPic(id: string, mime: string) {
       return null;
     });
     pictures.set(id, got);
+  }
+
+  return Promise.resolve(got);
+}
+
+export function loadPicThumb(id: string, mime: string): Promise<string | null> {
+  let got = pictureThumbs.get(id);
+
+  if (typeof got === "string") {
+    pictureThumbs.delete(id);
+    pictureThumbs.set(id, got);
+    return Promise.resolve(got);
+  }
+
+  if (got === undefined) {
+    const fallbackToFull = () => loadPic(id, mime).then(full => {
+      if (typeof full === "string" && full.length > 0) {
+        storeBoundedPicture(pictureThumbs, MAX_PICTURE_THUMBS, id, full);
+      } else if (full === null && pictures.get(id) === null) {
+        pictureThumbs.set(id, null);
+      } else {
+        pictureThumbs.delete(id);
+      }
+      return full;
+    });
+
+    got = invoke<string | null>("picture_thumb", { id, mime }).then(url => {
+      if (typeof url === "string" && url.length > 0) {
+        storeBoundedPicture(pictureThumbs, MAX_PICTURE_THUMBS, id, url);
+        return url;
+      }
+      return fallbackToFull();
+    }, e => {
+      if (isUnsupportedThumbCommand(e)) return fallbackToFull();
+      if (String(e) === GONE) pictureThumbs.set(id, null);
+      else pictureThumbs.delete(id);
+      return null;
+    });
+    pictureThumbs.set(id, got);
   }
 
   return Promise.resolve(got);

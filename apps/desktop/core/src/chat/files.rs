@@ -7,6 +7,10 @@ use crate::{
     thingy::Thingy,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+use image::{
+    DynamicImage, ImageDecoder, ImageReader, Rgb, RgbImage, codecs::jpeg::JpegEncoder,
+    imageops::FilterType, metadata::Orientation,
+};
 use serde::Deserialize;
 use std::{
     collections::{HashMap, HashSet},
@@ -127,6 +131,140 @@ pub async fn picture(thingy: &Thingy, cache: &Path, id: &str, mime: &str) -> Res
     cached(thingy, id, &path).await?;
     let bytes = fs::read(&path).map_err(anyhow::Error::from)?;
     Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+}
+
+const THUMB_MAX_SIDE_PX: u32 = 480;
+const THUMB_PASSTHROUGH_MAX_BYTES: u64 = 120_000;
+const THUMB_FALLBACK_MAX_BYTES: u64 = 2_000_000;
+const THUMB_JPEG_QUALITY: u8 = 82;
+
+/// A compact thumbnail data URL for a cached chat picture. Thumbnails fit
+/// within 480x480 and live under `picture-thumbs` on disk.
+pub async fn picture_thumb(thingy: &Thingy, cache: &Path, id: &str, mime: &str) -> Result<String> {
+    if !file_id(id) || !image_mime(mime) {
+        return Err(DesktopError::BadRequest("bad picture".into()));
+    }
+
+    let pictures_dir = cache.join("pictures");
+    fs::create_dir_all(&pictures_dir).map_err(anyhow::Error::from)?;
+    let path = pictures_dir.join(id);
+    cached(thingy, id, &path).await?;
+
+    let thumbs_dir = cache.join("picture-thumbs");
+    let thumb_path = thumbs_dir.join(format!("{id}.jpg"));
+    if let Ok(bytes) = fs::read(&thumb_path)
+        && !bytes.is_empty()
+    {
+        return Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes)));
+    }
+
+    let id = id.to_owned();
+    let mime = mime.to_owned();
+    tokio::task::spawn_blocking(move || {
+        build_picture_thumb(&path, &thumbs_dir, &thumb_path, &id, &mime)
+    })
+    .await
+    .map_err(anyhow::Error::from)?
+}
+
+fn build_picture_thumb(
+    path: &Path,
+    thumbs_dir: &Path,
+    thumb_path: &Path,
+    id: &str,
+    mime: &str,
+) -> Result<String> {
+    if let Ok(bytes) = fs::read(thumb_path)
+        && !bytes.is_empty()
+    {
+        return Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes)));
+    }
+
+    let file_len = fs::metadata(path).map_err(anyhow::Error::from)?.len();
+    let reader = ImageReader::open(path)
+        .and_then(ImageReader::with_guessed_format)
+        .map_err(anyhow::Error::from)?;
+
+    let mut decoder = match reader.into_decoder() {
+        Ok(decoder) => decoder,
+        Err(_) => return fallback_small_original(path, mime, file_len),
+    };
+
+    let (width, height) = decoder.dimensions();
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+
+    if width <= THUMB_MAX_SIDE_PX
+        && height <= THUMB_MAX_SIDE_PX
+        && file_len <= THUMB_PASSTHROUGH_MAX_BYTES
+        && orientation == Orientation::NoTransforms
+    {
+        let bytes = fs::read(path).map_err(anyhow::Error::from)?;
+        if mime == "image/jpeg" && !bytes.is_empty() {
+            write_atomic_thumb(thumbs_dir, thumb_path, id, &bytes)?;
+        }
+        return Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)));
+    }
+
+    let mut decoded = match DynamicImage::from_decoder(decoder) {
+        Ok(decoded) => decoded,
+        Err(_) => return fallback_small_original(path, mime, file_len),
+    };
+    decoded.apply_orientation(orientation);
+
+    let resized = if decoded.width() > THUMB_MAX_SIDE_PX || decoded.height() > THUMB_MAX_SIDE_PX {
+        decoded.resize(THUMB_MAX_SIDE_PX, THUMB_MAX_SIDE_PX, FilterType::Triangle)
+    } else {
+        decoded
+    };
+
+    let rgb = flatten_to_rgb8(resized);
+    let mut jpeg = Vec::new();
+    JpegEncoder::new_with_quality(&mut jpeg, THUMB_JPEG_QUALITY)
+        .encode_image(&rgb)
+        .map_err(anyhow::Error::from)?;
+
+    write_atomic_thumb(thumbs_dir, thumb_path, id, &jpeg)?;
+    Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg)))
+}
+
+fn fallback_small_original(path: &Path, mime: &str, file_len: u64) -> Result<String> {
+    if file_len <= THUMB_FALLBACK_MAX_BYTES {
+        let bytes = fs::read(path).map_err(anyhow::Error::from)?;
+        return Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)));
+    }
+
+    Err(DesktopError::BadRequest("bad picture".into()))
+}
+
+fn write_atomic_thumb(thumbs_dir: &Path, thumb_path: &Path, id: &str, jpeg: &[u8]) -> Result<()> {
+    fs::create_dir_all(thumbs_dir).map_err(anyhow::Error::from)?;
+    let partial = thumbs_dir.join(format!("{id}.{}.part", Uuid::new_v4()));
+    let written = fs::write(&partial, jpeg).and_then(|()| fs::rename(&partial, thumb_path));
+
+    if let Err(error) = written {
+        let _ = fs::remove_file(&partial);
+        return Err(anyhow::Error::from(error).into());
+    }
+
+    Ok(())
+}
+
+fn flatten_to_rgb8(image: DynamicImage) -> RgbImage {
+    if !image.color().has_alpha() {
+        return image.into_rgb8();
+    }
+
+    let rgba = image.to_rgba8();
+    RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
+        let [red, green, blue, alpha] = rgba.get_pixel(x, y).0;
+        let fg = u16::from(alpha);
+        let bg = 255 - fg;
+        let blend = |channel: u8| -> u8 {
+            let mixed = (u16::from(channel) * fg + 255 * bg + 127) / 255;
+            u8::try_from(mixed).unwrap_or(u8::MAX)
+        };
+        Rgb([blend(red), blend(green), blend(blue)])
+    })
 }
 
 /// Saves `data`, a file an email carries, to `downloads` as `name` under a

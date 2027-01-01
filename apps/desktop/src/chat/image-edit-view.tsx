@@ -62,7 +62,7 @@ import {
   type MultiBatchEntry,
 } from "./image-multi-compare.tsx";
 import {
-  copyPic, copyUrl, fileKind, fileSize, loadPic, openViewer,
+  copyPic, copyUrl, fileKind, fileSize, loadPic, loadPicThumb, openViewer,
   savePic, savePicturesZip, saveUrl, type PicFile, type PicRef, type SentImage, type ViewerPic,
 } from "./media.ts";
 import { mentionsIn, pickPictureMention } from "./mentions.tsx";
@@ -257,11 +257,59 @@ export function entriesFromTurns(turns: readonly TurnView[]): ChatPictureEntry[]
   return entries;
 }
 
+const EMPTY_ANALYSIS: IterationAnalysis = { groups: [], guideKeys: new Set<string>() };
+
+let cachedTurnsRef: readonly TurnView[] | null = null;
+let cachedAnalysis: IterationAnalysis | null = null;
+
+function turnsHaveSamePictureInputs(
+  prev: readonly TurnView[],
+  next: readonly TurnView[],
+): boolean {
+  if (prev.length !== next.length) return false;
+
+  for (let i = 0; i < next.length; i++) {
+    const a = prev[i];
+    const b = next[i];
+    if (a === b) continue;
+    if (a.pictures !== b.pictures) return false;
+    if ((a.sent?.pictures ?? null) !== (b.sent?.pictures ?? null)) return false;
+    if (b.pictures && b.pictures.length > 0) {
+      if ((turnState(a.turn).question ?? "") !== (turnState(b.turn).question ?? "")) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+/// Memoized iteration analysis shared across chat picture components and imperative lookups.
+export function analysisForTurns(turns: readonly TurnView[]): IterationAnalysis {
+  if (turns.length === 0) return EMPTY_ANALYSIS;
+  if (turns === cachedTurnsRef && cachedAnalysis !== null) {
+    return cachedAnalysis;
+  }
+  if (
+    cachedTurnsRef !== null
+    && cachedAnalysis !== null
+    && turnsHaveSamePictureInputs(cachedTurnsRef, turns)
+  ) {
+    cachedTurnsRef = turns;
+    return cachedAnalysis;
+  }
+
+  const analysis = analyzeIterations(entriesFromTurns(turns));
+  cachedTurnsRef = turns;
+  cachedAnalysis = analysis;
+  return analysis;
+}
+
 /// Snapshot of the active chat's image iteration groups.
 export function currentIterationGroups(): readonly IterationGroup[] {
   const store = peekTranscriptStore(body());
   if (!store) return [];
-  return analyzeIterations(entriesFromTurns(store.getState().turns)).groups;
+  return analysisForTurns(store.getState().turns).groups;
 }
 
 /// Kept pictures in the active chat for the `@` menu, newest first.
@@ -536,8 +584,12 @@ export function useOpenChatTurns(): readonly TurnView[] {
 }
 
 export function useIterationAnalysis(): IterationAnalysis {
-  const turns = useOpenChatTurns();
-  return useMemo(() => analyzeIterations(entriesFromTurns(turns)), [turns]);
+  const store = peekTranscriptStore(body());
+  return useSyncExternalStore(
+    onStoreChange => store ? store.subscribe(onStoreChange) : () => {},
+    () => store ? analysisForTurns(store.getState().turns) : EMPTY_ANALYSIS,
+    () => EMPTY_ANALYSIS,
+  );
 }
 
 export function useIterationGroups(): readonly IterationGroup[] {
@@ -3103,7 +3155,7 @@ function IterationTile({
     }
 
     let alive = true;
-    void loadPic(file.id, file.mime).then(url => {
+    void loadPicThumb(file.id, file.mime).then(url => {
       if (alive) setSrc(url);
     });
     return () => { alive = false; };
@@ -3412,7 +3464,7 @@ function StudioAlbumThumb({
       return;
     }
     let alive = true;
-    void loadPic(file.id, file.mime).then(url => {
+    void loadPicThumb(file.id, file.mime).then(url => {
       if (alive) setSrc(url);
     });
     return () => { alive = false; };
@@ -4440,7 +4492,7 @@ function StudioMiniThumb({ picture }: { picture: ViewerPic }) {
       return;
     }
     let alive = true;
-    void loadPic(file.id, file.mime).then(url => {
+    void loadPicThumb(file.id, file.mime).then(url => {
       if (alive) setSrc(url);
     });
     return () => { alive = false; };

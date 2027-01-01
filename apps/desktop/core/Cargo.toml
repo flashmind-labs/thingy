@@ -17,6 +17,7 @@ dirs = "7"
 iana-time-zone = "0.1"
 # Positions and sizes in pixels, the same types Tauri uses.
 dpi = "0.1"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 iroh = { version = "1.4.1", default-features = false, features = ["tls-ring", "fast-apple-datapath"] }
 log = "0.4"
 metrics = "0.24"

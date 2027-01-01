@@ -77,6 +77,18 @@ pub async fn picture(
     Ok(files::picture(&thingy, &cache, &id, &mime).await?)
 }
 
+/// A compact JPEG thumbnail data URL for a cached chat picture.
+#[tauri::command]
+pub async fn picture_thumb(
+    app: AppHandle,
+    thingy: Service<'_>,
+    id: String,
+    mime: String,
+) -> Result<String, CommandError> {
+    let cache = app.path().app_cache_dir()?;
+    Ok(files::picture_thumb(&thingy, &cache, &id, &mime).await?)
+}
+
 /// Saves a picture the bar holds as a data URL to Downloads, as `name`
 /// with the extension its type gives, and returns where it went.
 #[tauri::command]

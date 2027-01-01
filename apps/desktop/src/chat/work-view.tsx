@@ -31,7 +31,7 @@ import { ChartView } from "./chart-view.tsx";
 import { AudioPlayer, PendingVideo, VideoPlayer } from "./player.tsx";
 import { panelKind, openPanel } from "./panel.ts";
 import { isInteractivePage, pageTitle, playableAs } from "./panel-state.ts";
-import { copyPic, copyUrl, fileKind, fileSize, GONE, GONE_PIC, loadPic, openFile, openViewer, picMime, pictures, savePic, savePicturesZip, saveSentFile, saveUrl, type PicRef, type ProductCard, type SentFile, type SentImage, type ViewerPic } from "./media.ts";
+import { copyPic, copyUrl, fileKind, fileSize, GONE, GONE_PIC, loadPicThumb, openFile, openViewer, picMime, pictures, pictureThumbs, savePic, savePicturesZip, saveSentFile, saveUrl, type PicRef, type ProductCard, type SentFile, type SentImage, type ViewerPic } from "./media.ts";
 import { canRetryIteration, findIterationByKey, formatImageUsage, parseDisplayedImageEdit, parseGeneratedMeta, userPictureKey, type DisplayedEditItem } from "./image-edits-state.ts";
 import { cleanMediaDirectiveHtml } from "./model-state.ts";
 import { CompareSplitIcon, isTransientGuidePicture, latestAlbumViewerPics, openAlbumPicture, openChatPicture, openChatPictureForRetry, openChatPictureInSidePanel, openPictureInSidePanel, openPictureWithIterations, sentImagesToViewerPics, useIterationAnalysis, useIterationGroups } from "./image-edit-view.tsx";
@@ -238,7 +238,7 @@ function EditSourceThumb({ fileId, fallbackName }: { fileId: string; fallbackNam
   const iter = hit ? hit.group.iterations[hit.index] : null;
   const mime = iter?.viewerPic.file?.mime ?? "image/png";
   const badge = iter?.badge ?? null;
-  const cached = pictures.get(fileId);
+  const cached = pictureThumbs.get(fileId) ?? pictures.get(fileId);
   const [src, setSrc] = useState<string | null>(typeof cached === "string" ? cached : null);
 
   useEffect(() => {
@@ -247,7 +247,7 @@ function EditSourceThumb({ fileId, fallbackName }: { fileId: string; fallbackNam
       return;
     }
     let active = true;
-    void loadPic(fileId, mime).then(url => {
+    void loadPicThumb(fileId, mime).then(url => {
       if (active) setSrc(url);
     });
     return () => { active = false; };
@@ -700,33 +700,38 @@ function ReplyPicture({ image, images, index }: { image: SentImage; images: read
 
   const [src, setSrc] = useState<string | null>(file ? null : image.url);
   const [compareSrc, setCompareSrc] = useState<string | null>(null);
+  const [wantsCompare, setWantsCompare] = useState(false);
   const [holdingCompare, setHoldingCompare] = useState(false);
   const [gone, setGone] = useState(false), [waiting, setWaiting] = useState(true);
 
   useEffect(() => {
     if (!file) return;
     let active = true;
-    void loadPic(file.id, file.mime).then(url => { if (active) { if (url) setSrc(url); else setGone(true); } });
+    void loadPicThumb(file.id, file.mime).then(url => { if (active) { if (url) setSrc(url); else setGone(true); } });
     return () => { active = false; };
   }, [file?.id, file?.mime]);
 
   const compareFile = compareIteration?.viewerPic.file ?? null;
   const compareDirectUrl = compareFile ? null : (compareIteration?.viewerPic.url ?? null);
   useEffect(() => {
-    if (!compareIteration || held) {
-      setCompareSrc(null);
-      return;
-    }
+    setCompareSrc(null);
+    setWantsCompare(false);
+    setHoldingCompare(false);
+  }, [compareIteration?.key, held]);
+
+  useEffect(() => {
+    if (!compareIteration || held || (!wantsCompare && !holdingCompare)) return;
     if (!compareFile) {
       setCompareSrc(compareDirectUrl);
       return;
     }
+    if (compareSrc !== null) return;
     let active = true;
-    void loadPic(compareFile.id, compareFile.mime).then(url => {
+    void loadPicThumb(compareFile.id, compareFile.mime).then(url => {
       if (active) setCompareSrc(url);
     });
     return () => { active = false; };
-  }, [compareIteration?.key, compareFile?.id, compareFile?.mime, compareDirectUrl, held]);
+  }, [compareIteration?.key, compareFile?.id, compareFile?.mime, compareDirectUrl, compareSrc, held, wantsCompare, holdingCompare]);
 
   if (place) return place;
   if (gone) return <span className="drpic gone">{GONE_PIC}</span>;
@@ -772,15 +777,21 @@ function ReplyPicture({ image, images, index }: { image: SentImage; images: read
       className={`iter-badge${holdingCompare ? " holding" : ""}`}
       aria-label={`${activeIteration.badge}, hold to compare with ${compareIteration.badge}`}
       title={`Hold to compare with ${compareIteration.badge}`}
+      onPointerEnter={() => setWantsCompare(true)}
+      onFocus={() => setWantsCompare(true)}
       onPointerDown={event => {
         if (event.button !== 0) return;
         event.currentTarget.setPointerCapture(event.pointerId);
+        setWantsCompare(true);
         setHoldingCompare(true);
       }}
       onPointerUp={() => setHoldingCompare(false)}
       onPointerCancel={() => setHoldingCompare(false)}
       onKeyDown={event => {
-        if (event.key === " " || event.key === "Enter") setHoldingCompare(true);
+        if (event.key === " " || event.key === "Enter") {
+          setWantsCompare(true);
+          setHoldingCompare(true);
+        }
       }}
       onKeyUp={event => {
         if (event.key === " " || event.key === "Enter") setHoldingCompare(false);
@@ -821,6 +832,7 @@ function ReplyAlbumTile({
 
   const [src, setSrc] = useState<string | null>(file ? null : image.url);
   const [compareSrc, setCompareSrc] = useState<string | null>(null);
+  const [wantsCompare, setWantsCompare] = useState(false);
   const [holdingCompare, setHoldingCompare] = useState(false);
   const [gone, setGone] = useState(false);
   const [waiting, setWaiting] = useState(true);
@@ -828,7 +840,7 @@ function ReplyAlbumTile({
   useEffect(() => {
     if (!file) return;
     let active = true;
-    void loadPic(file.id, file.mime).then(url => {
+    void loadPicThumb(file.id, file.mime).then(url => {
       if (active) {
         if (url) setSrc(url);
         else setGone(true);
@@ -840,20 +852,24 @@ function ReplyAlbumTile({
   const compareFile = compareIteration?.viewerPic.file ?? null;
   const compareDirectUrl = compareFile ? null : (compareIteration?.viewerPic.url ?? null);
   useEffect(() => {
-    if (!compareIteration || held) {
-      setCompareSrc(null);
-      return;
-    }
+    setCompareSrc(null);
+    setWantsCompare(false);
+    setHoldingCompare(false);
+  }, [compareIteration?.key, held]);
+
+  useEffect(() => {
+    if (!compareIteration || held || (!wantsCompare && !holdingCompare)) return;
     if (!compareFile) {
       setCompareSrc(compareDirectUrl);
       return;
     }
+    if (compareSrc !== null) return;
     let active = true;
-    void loadPic(compareFile.id, compareFile.mime).then(url => {
+    void loadPicThumb(compareFile.id, compareFile.mime).then(url => {
       if (active) setCompareSrc(url);
     });
     return () => { active = false; };
-  }, [compareIteration?.key, compareFile?.id, compareFile?.mime, compareDirectUrl, held]);
+  }, [compareIteration?.key, compareFile?.id, compareFile?.mime, compareDirectUrl, compareSrc, held, wantsCompare, holdingCompare]);
 
   const name = file?.name ?? "";
   const open = () => openAlbumPicture(images, index, false);
@@ -907,15 +923,21 @@ function ReplyAlbumTile({
       className={`iter-badge${holdingCompare ? " holding" : ""}`}
       aria-label={`${activeIteration.badge}, hold to compare with ${compareIteration.badge}`}
       title={`Hold to compare with ${compareIteration.badge}`}
+      onPointerEnter={() => setWantsCompare(true)}
+      onFocus={() => setWantsCompare(true)}
       onPointerDown={event => {
         if (event.button !== 0) return;
         event.currentTarget.setPointerCapture(event.pointerId);
+        setWantsCompare(true);
         setHoldingCompare(true);
       }}
       onPointerUp={() => setHoldingCompare(false)}
       onPointerCancel={() => setHoldingCompare(false)}
       onKeyDown={event => {
-        if (event.key === " " || event.key === "Enter") setHoldingCompare(true);
+        if (event.key === " " || event.key === "Enter") {
+          setWantsCompare(true);
+          setHoldingCompare(true);
+        }
       }}
       onKeyUp={event => {
         if (event.key === " " || event.key === "Enter") setHoldingCompare(false);
@@ -1062,14 +1084,25 @@ function DocumentCard({ file, held }: { file: SentFile; held: boolean }) {
 function Picture({ image, versionCount, open, openSide, edit }: { image: PicRef; versionCount: number; open: () => void; openSide: () => void; edit: () => void }) {
   const id = "id" in image ? image.id : null;
   const mime = "id" in image ? image.mime : null;
-  const cached = "url" in image ? image.url : pictures.get(image.id);
+  const cachedThumb = "id" in image ? pictureThumbs.get(image.id) : undefined;
+  const cached = "url" in image
+    ? image.url
+    : (cachedThumb !== undefined ? cachedThumb : pictures.get(image.id));
   const [loaded, setLoaded] = useState<string | null | Promise<string | null> | undefined>(cached);
   useEffect(() => {
-    if (id === null || mime === null || typeof cached === "string" || cached === null) return;
+    if (id === null || mime === null) {
+      setLoaded("url" in image ? image.url : undefined);
+      return;
+    }
+    const hit = pictureThumbs.get(id) ?? pictures.get(id);
+    if (typeof hit === "string" || hit === null) {
+      setLoaded(hit);
+      return;
+    }
     let active = true;
-    void loadPic(id, mime).then(url => { if (active) setLoaded(url); });
+    void loadPicThumb(id, mime).then(url => { if (active) setLoaded(url); });
     return () => { active = false; };
-  }, [id, mime]);
+  }, [id, mime, "url" in image ? image.url : ""]);
   if (typeof loaded === "string") {
     return <span
       className="dpicwrap"
@@ -1117,7 +1150,7 @@ const PromptPictures = memo(function PromptPictures({ images, turnIndex, promptT
       const image = item.image;
       if ("url" in image) {
         shown.push({ viewerPic: { url: image.url, saves: true, name: `picture-${item.place}` }, place: item.place });
-      } else if (typeof pictures.get(image.id) === "string") {
+      } else if (typeof pictureThumbs.get(image.id) === "string" || typeof pictures.get(image.id) === "string") {
         shown.push({ viewerPic: { file: { id: image.id, name: `picture-${item.place}`, mime: image.mime } }, place: item.place });
       }
     }

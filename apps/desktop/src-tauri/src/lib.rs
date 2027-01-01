@@ -259,6 +259,7 @@ pub fn run_with(context: tauri::Context) {
             chat::files::file_data,
             chat::files::open_file,
             chat::files::picture,
+            chat::files::picture_thumb,
             chat::files::reveal_file,
             chat::files::save_file,
             chat::files::save_files_zip,
