@@ -441,6 +441,14 @@ pre:not([data-diagram]) > code:is(.language-mermaid, .language-svg, .language-3d
 .dplayer.video .poster { display: grid; place-items: center; aspect-ratio: 16 / 9; padding: 0; border: 0; color: #fff; cursor: pointer }
 .dplayer.video .poster .go { width: 52px; height: 52px }
 .dplayer.video .col { padding-left: 6px }
+.dplayer.video details { grid-column: 1 / -1; padding-left: 6px; font-size: 12px; line-height: 18px; color: var(--muted) }
+.dplayer.video summary { cursor: pointer }
+.dplayer.video details p { margin: 6px 0 0; color: var(--fg); -webkit-user-select: text; user-select: text }
+.dplayer.pending .poster { cursor: default; align-content: center; justify-items: center; gap: 4px; max-height: 62vh; color: var(--muted); font-variant-numeric: tabular-nums }
+.dplayer.pending .making { background: linear-gradient(110deg, var(--elev) 35%, color-mix(in srgb, var(--accent) 14%, var(--elev)) 50%, var(--elev) 65%) 0 0 / 300% 100%; animation: dmaking 2.4s linear infinite }
+.dplayer.pending .failed { grid-column: 1 / -1; padding: 12px 6px 8px; color: var(--err); overflow-wrap: anywhere }
+@keyframes dmaking { from { background-position: 100% 0 } to { background-position: -50% 0 } }
+@media (prefers-reduced-motion: reduce) { .dplayer.pending .making { animation: none } }
 .dseek { -webkit-appearance: none; appearance: none; width: 100%; min-width: 0; height: 18px; margin: 0; background: transparent; cursor: pointer }
 .dseek::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--fg) 18%, transparent) }
 .dseek::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: var(--accent) }

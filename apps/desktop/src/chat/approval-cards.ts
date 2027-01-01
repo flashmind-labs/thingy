@@ -1,6 +1,6 @@
 // Approval cards in a chat's turns, and answering them.
 import { turnState } from "./turn-state.ts";
-import { setView, type Turn } from "./transcript.ts";
+import { setView, viewOf, type Turn } from "./transcript.ts";
 import { entry, live, S, stopping } from "../bar/core.ts";
 import { cardSettles, focusUnseen, shownWhole } from "./whole-fields.tsx";
 import { AnsweredIds, forRoutine, onlyOnce, showsAll, type Asking, type Decision } from "./approvals.ts";
@@ -9,6 +9,7 @@ import { refreshHints } from "../bar/hints.ts";
 import { invoke } from "../ui/tauri.ts";
 import { follow, runTurn } from "./runs.ts";
 import { DENIED_BY_MESSAGE } from "./queue-state.ts";
+import { VIDEO_ACTION } from "./video-state.ts";
 
 /// Whether card `queryId`, which has to show `whole`, did not yet, so nothing may allow it.
 export const unseen = (queryId: string, whole: boolean) => whole && !shownWhole.getState().has(queryId);
@@ -35,6 +36,9 @@ export function approvalCard(id: string | null, turn: Turn, { query_id, app, act
 /// answered: in the card's place, then on the call's row as the turn goes on.
 export function approvalNotice(turn: Turn, queryId: string, message: string) {
   turnState(turn).approvals.set(queryId, message);
+  const card = viewOf(turn).approval;
+  const cost = card?.action === VIDEO_ACTION ? card.fields.find(field => field.label === "Cost")?.value : null;
+  if (cost?.startsWith("About")) turnState(turn).videos.set(queryId, { since: null, tookMs: null, asked: cost });
   setView(turn, { approval: null, answered: { call: queryId, said: message } });
 }
 

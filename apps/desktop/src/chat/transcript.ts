@@ -8,6 +8,7 @@ import { createDocumentView, type DocumentView } from "../ui/document-root.tsx";
 import { TranscriptView } from "./work-view.tsx";
 
 import type { ApprovalField, Decision } from "./approval-cards.ts";
+import type { VideoCard, VideoInfo } from "./video-state.ts";
 import type { AskFile } from "./attach.ts";
 import type { BackgroundQuestions } from "./background-view.tsx";
 import type { Chart } from "./charts.ts";
@@ -54,7 +55,7 @@ export interface StoppedView { message: string | null; retry: (() => void) | nul
 /// What a tool sent under the reply, besides pictures.
 export type SentItem =
   | { kind: "products"; cards: SentCards }
-  | { kind: "file"; file: SentFile }
+  | { kind: "file"; file: SentFile; video: VideoInfo | null }
   | { kind: "chart"; chart: Chart }
   | { kind: "map"; map: MapCard }
   | { kind: "trip"; trip: TripCard }
@@ -67,6 +68,8 @@ export interface Sent { pictures: readonly SentImage[]; items: readonly SentItem
 /// a part out.
 export interface TurnView {
   turn: Turn;
+  /// Video calls being made or failed; a made one is in `sent`.
+  videos: readonly VideoCard[];
   /// Another person wrote it: it came with a chat they shared.
   copied: boolean;
   /// It read a chat that another person shared, or can have, so its reply can repeat theirs.
@@ -167,7 +170,7 @@ function update(body: ChatBody, change: (state: TranscriptState) => Partial<Tran
 export function createTurn(body: ChatBody, view: Partial<Omit<TurnView, "turn">> = {}): Turn {
   const turn: Turn = { key: ++nextKey, body };
   views.set(turn, {
-    turn, copied: false, readShared: false, at: null, system: null, prompt: null, mentions: [], fresh: false, steered: false, pictures: null, files: null, work: null,
+    turn, videos: [], copied: false, readShared: false, at: null, system: null, prompt: null, mentions: [], fresh: false, steered: false, pictures: null, files: null, work: null,
     sent: null, sources: [], memories: [], approval: null, answered: null, secret: null, choice: null, error: null, stopped: null, actions: null, replies: null, ...view,
   });
   return turn;

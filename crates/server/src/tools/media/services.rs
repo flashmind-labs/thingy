@@ -770,6 +770,14 @@ impl Services {
         picked: &Picked,
         request: &VideoGenRequest,
     ) -> Option<Decimal> {
+        // These put a rate per second on their model list.
+        if matches!(picked.service, Service::Fal | Service::Venice) {
+            let seconds = Decimal::from(request.duration?);
+            let models = timeout(MEDIA_PRICE_TIMEOUT, picked.client.list_models()).await;
+            let model = models.ok()??.into_iter().find(|m| m.id == picked.model)?;
+            return Some(normalize_usd(model.pricing.video_second? * seconds));
+        }
+
         if picked.service != Service::OpenRouter {
             return None;
         }

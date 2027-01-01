@@ -7,6 +7,8 @@ import { fileKind, fileSize } from "./file-label.ts";
 import { playsAlone } from "../share/held-media.ts";
 import { GONE, saveSentFile, type SentFile } from "./media.ts";
 import { extensionOf } from "./panel-state.ts";
+import { Since } from "./turn-heading-view.tsx";
+import { aspectOf, videoFacts, type VideoCard, type VideoInfo } from "./video-state.ts";
 
 /// Types for files that came without one.
 const TYPES: Record<string, string> = {
@@ -86,18 +88,41 @@ export function AudioPlayer({ file, held, name = file.name, saves = true }: { fi
   </div>;
 }
 
-/// A video: a card until it is played, then the video itself.
-export function VideoPlayer({ file, held }: { file: SentFile; held: boolean }) {
+/// A video: a card until it is played, then the video itself. `preload` shows the first frame of
+/// one just made; `info` is what its call asked for and got, `null` for any other video.
+export function VideoPlayer({ file, held, info = null, preload = false }: { file: SentFile; held: boolean; info?: VideoInfo | null; preload?: boolean }) {
   const { media, load, broken } = useMedia(file, held);
-  const about = media.kind === "failed" ? media.message : [fileKind(file), fileSize(file.size)].filter(Boolean).join(", ");
+  const [pressed, setPressed] = useState(false);
+  const [read, setRead] = useState<{ picture: string; seconds: number | null } | null>(null);
+  useEffect(() => { if (preload && !held) load(); }, []);
+  const facts = info ? videoFacts(info, read?.picture ?? null, read?.seconds ?? null) : [];
+  const about = (media.kind === "failed" ? [media.message, ...facts] : [...facts, fileKind(file), fileSize(file.size)]).filter(Boolean).join(info ? " · " : ", ");
   const gone = media.kind === "failed" && media.message === GONE;
   const save = <button type="button" className="dfsave" aria-label={`Save ${file.name}`} title="Save to Downloads" onClick={() => void saveSentFile(file)}><Icon name="save" /></button>;
+  const measure = ({ videoWidth, videoHeight, duration }: HTMLVideoElement) => {
+    if (videoWidth && videoHeight) setRead({ picture: `${videoWidth}×${videoHeight}`, seconds: Number.isFinite(duration) ? duration : null });
+  };
 
   return <div className={`dplayer video${gone ? " gone" : ""}`} role="group" aria-label={file.name}>
     {media.kind === "ready"
-      ? <video src={media.url} controls autoPlay playsInline controlsList="nodownload noremoteplayback" disablePictureInPicture aria-label={file.name} onPlay={event => started(event.currentTarget)} onError={broken} />
-      : <button type="button" className="poster" aria-label={`Play ${file.name}`} disabled={media.kind === "loading" || gone} onClick={load}>{media.kind === "loading" ? <span className="dspin" /> : <span className="go">{PLAY}</span>}</button>}
+      ? <video src={pressed ? media.url : `${media.url}#t=0.001`} controls autoPlay={pressed} preload="metadata" playsInline controlsList="nodownload noremoteplayback" disablePictureInPicture aria-label={file.name} onLoadedMetadata={event => measure(event.currentTarget)} onPlay={event => started(event.currentTarget)} onError={broken} />
+      : <button type="button" className="poster" style={info ? { aspectRatio: aspectOf(info.aspect) } : undefined} aria-label={`Play ${file.name}`} disabled={media.kind === "loading" || gone} onClick={() => { setPressed(true); load(); }}>{media.kind === "loading" ? <span className="dspin" /> : <span className="go">{PLAY}</span>}</button>}
     <div className="col"><span className="nm">{file.name}</span><span className="sz" role={media.kind === "failed" ? "alert" : undefined}>{about}</span></div>
     {save}
+    {info?.prompt && <VideoPrompt prompt={info.prompt} />}
+  </div>;
+}
+
+const VideoPrompt = ({ prompt }: { prompt: string }) => <details><summary>Prompt</summary><p>{prompt}</p></details>;
+
+/// A video that is being made, in its shape, or why it was not.
+export function PendingVideo({ card: { info, state } }: { card: VideoCard }) {
+  const name = info.name ?? "Video";
+  return <div className="dplayer video pending" role="group" aria-label={name}>
+    {state.kind === "making"
+      ? <div className="poster making" role="status" style={{ aspectRatio: aspectOf(info.aspect) }}><span>Making your video</span>{state.since !== null && <Since start={state.since} />}</div>
+      : <div className="failed" role="alert">{state.reason}</div>}
+    <div className="col"><span className="nm">{name}</span><span className="sz">{videoFacts(info).join(" · ")}</span></div>
+    {info.prompt && <VideoPrompt prompt={info.prompt} />}
   </div>;
 }

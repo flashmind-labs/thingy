@@ -28,7 +28,7 @@ import { OpenUiMap, type MapLine } from "../ui/openui-map.tsx";
 import { MemoryTags, Sources, type Source } from "./sources-view.tsx";
 import { AgentsCard, useArrival, WorkStepRow, WorkStepsRow } from "./step-rows.tsx";
 import { ChartView } from "./chart-view.tsx";
-import { AudioPlayer, VideoPlayer } from "./player.tsx";
+import { AudioPlayer, PendingVideo, VideoPlayer } from "./player.tsx";
 import { panelKind, openPanel } from "./panel.ts";
 import { isInteractivePage, pageTitle, playableAs } from "./panel-state.ts";
 import { copyPic, copyUrl, fileKind, fileSize, GONE, GONE_PIC, loadPic, openFile, openViewer, picMime, pictures, savePic, saveSentFile, saveUrl, type PicRef, type ProductCard, type SentFile, type SentImage, type ViewerPic } from "./media.ts";
@@ -63,6 +63,7 @@ import { destination, phaseNotice } from "./secret-cards-state.ts";
 import { answeredChoice, answerLine, typed, type AnsweredChoice } from "./choice-cards-state.ts";
 import { approvalDock, placeTurnElement, setView, type ApprovalView, type ChoiceView, type SecretView, type WorkLive, type WorkBlock, type WorkRow, type ReplyActions, type Sent, type SentItem, type StoppedView, type TranscriptState, type Turn, type TurnView, type WorkThought, type WorkView } from "./transcript.ts";
 import { SyncChatTail } from "../center/sync-status.tsx";
+import type { VideoInfo } from "./video-state.ts";
 
 
 // A chat's transcript as React draws it: one list of turns, each drawn from
@@ -122,6 +123,7 @@ const TurnRow = memo(function TurnRow({ view, turnIndex, locked, docked, shared 
     {view.files && <div className="dachips"><Files files={view.files} /></div>}
     {view.at !== null && <MessageTime at={view.at} />}
     {view.work && <WorkFlow sources={view.sources} value={view.work} origin={replyOrigin} />}
+    {view.videos.map(video => view.approval?.queryId === video.call ? null : <PendingVideo key={video.call} card={video} />)}
     {view.sent && <HoldPictures value={holdsPictures(replyOrigin)}><SentBox sent={view.sent} live={live.current} /></HoldPictures>}
     {view.sources.length > 0 && <Arriving live={live.current} className="dsources" label="Sources"><Sources items={view.sources} open={url => void invoke("open_url", { url }).catch(() => {})} /></Arriving>}
     {view.memories.length > 0 && <Arriving live={live.current} className="dsources dmemories" label="Memories in context"><MemoryTags items={view.memories} /></Arriving>}
@@ -536,13 +538,13 @@ function SentBox({ sent, live }: { sent: Sent; live: boolean }) {
       seen.current.add(item);
     }
   }, [sent]);
-  return <div className="files dgrid6" ref={box}>{sent.pictures.length > 0 && <div className="drpics"><ReplyPictures images={sent.pictures} /></div>}{sent.items.map((item, index) => <SentPart key={`${item.kind}:${index}`} item={item} />)}</div>;
+  return <div className="files dgrid6" ref={box}>{sent.pictures.length > 0 && <div className="drpics"><ReplyPictures images={sent.pictures} /></div>}{sent.items.map((item, index) => <SentPart key={`${item.kind}:${index}`} item={item} live={live} />)}</div>;
 }
 
-function SentPart({ item }: { item: SentItem }) {
+function SentPart({ item, live }: { item: SentItem; live: boolean }) {
   switch (item.kind) {
     case "products": return item.cards.kind === "products" ? <ProductCards cards={item.cards.cards} /> : <Html html={item.cards.html} />;
-    case "file": return <SentFileCard file={item.file} />;
+    case "file": return <SentFileCard file={item.file} video={item.video} preload={live && item.video !== null} />;
     case "chart": return <div className="dchart"><ChartView initial={item.chart} /></div>;
     case "map": return <PlacesMap map={item.map} />;
     case "trip": return <TripView trip={item.trip} />;
@@ -790,11 +792,11 @@ function ReplyPicture({ image, images, index }: { image: SentImage; images: read
 const ReplyPictures = memo(function ReplyPictures({ images }: { images: readonly SentImage[] }) {
   return <>{images.map((image, index) => <ReplyPicture key={index} image={image} images={images} index={index} />)}</>;
 });
-function SentFileCard({ file }: { file: SentFile }) {
+function SentFileCard({ file, video = null, preload = false }: { file: SentFile; video?: VideoInfo | null; preload?: boolean }) {
   const held = useHeldFile(file);
   switch (playableAs(file)) {
     case "audio": return <AudioPlayer file={file} held={held} />;
-    case "video": return <VideoPlayer file={file} held={held} />;
+    case "video": return <VideoPlayer file={file} held={held} info={video} preload={preload} />;
     case null: return isInteractivePage(file, held) ? <InteractivePageCard file={file} /> : <DocumentCard file={file} held={held} />;
   }
 }

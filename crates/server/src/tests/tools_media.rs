@@ -994,6 +994,26 @@ async fn media_prices_merge_openrouter_fal_and_venice_rates() {
         ],
         openrouter.clone(),
     );
+    // A video's estimate is its rate for each second asked for.
+    let picked = services
+        .pick(Some("fal:fal-ai/veo3.1/lite"), Making::Video)
+        .unwrap();
+    let request = flashmind::types::VideoGenRequest {
+        model: picked.model.clone(),
+        description: "A lantern".into(),
+        resolution: None,
+        aspect_ratio: None,
+        duration: Some(5),
+        generate_audio: None,
+        frame_images: Vec::new(),
+        input_references: Vec::new(),
+        video_references: Vec::new(),
+    };
+    assert_eq!(
+        services.price(&picked, &request).await,
+        Some("0.25".parse().unwrap())
+    );
+
     let catalog = services.media_catalog().await.expect("media catalog loads");
     let model_ids: Vec<&str> = catalog.models.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(

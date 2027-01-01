@@ -1367,10 +1367,19 @@ impl Tool for VideoTool {
         }
 
         let name = file_name(args.name.as_deref(), &args.prompt);
+        let priced = request.clone();
         let stream = picked.client.generate_video(request);
         let made = async {
             let made = first_file(stream, &ctx).await?;
-            self.media.keep(made, &name, &picked).await
+            let billed = made.cost.is_some();
+            let mut output = self.media.keep(made, &name, &picked).await?;
+
+            // For a service that bills without saying how much.
+            if !billed && let Some(estimate) = self.media.services.price(&picked, &priced).await {
+                output["estimated_cost_usd"] = json!(normalize_usd(estimate).to_string());
+            }
+
+            anyhow::Ok(output)
         };
         Ok(match made.await {
             Ok(output) => ToolResult::success(id, output.to_string()),

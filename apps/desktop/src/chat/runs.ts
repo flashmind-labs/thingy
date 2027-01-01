@@ -43,6 +43,7 @@ import { chatModels, modelToSend } from "./model.ts";
 import { prepareMediaPrompt } from "./model-state.ts";
 import { beganWithPicks } from "./picks-sync.ts";
 import { thinkingToSend } from "./thinking.ts";
+import { VIDEO_TOOL } from "./video-state.ts";
 
 /// What a run streams into the bar (`BarEvent`).
 export type BarEvent =
@@ -288,6 +289,8 @@ export function follow(id: string | null, first: Turn) {
         if (usesBrowser(ev.name) && id !== null && id === S.session) browserStep(turn, ev.name);
         const agent = ev.name === SPAWN_AGENT && ev.parent === null ? { title: ev.description, task: ev.description, model: null, ms: null, began: Date.now(), summary: null, steps: [], dropped: 0 } : null;
         const step: Step = { id: ev.call_id, name: ev.name, label: stepLabel(ev.name, ev.description), state: "run", agent, args: null, output: { kind: "none" }, choice: null };
+        // An allowed call starts again, so its clock leaves out the wait.
+        if (ev.name === VIDEO_TOOL) turnState(turn).videos.set(ev.call_id, { asked: turnState(turn).videos.get(ev.call_id)?.asked ?? null, since: Date.now(), tookMs: null });
         if (ev.parent === null) startTool(turnState(turn).steps, step, Date.now());
         else {
           const at = holding(ev.parent);
@@ -310,6 +313,8 @@ export function follow(id: string | null, first: Turn) {
       }
       case "tool_result": {
         const at = holding(ev.call_id);
+        const seen = turnState(at).videos.get(ev.call_id);
+        if (seen?.since != null) seen.tookMs = Date.now() - seen.since;
         endTool(turnState(at).steps, ev.call_id, ev.success, ev.output, ev.choice);
         if (ev.agent) endAgent(turnState(at).steps, ev.call_id, agentRun(ev.agent), agentState(ev.agent));
         drawWork(at);
@@ -321,7 +326,7 @@ export function follow(id: string | null, first: Turn) {
         if (changesBots(ev.name, ev.success)) void refreshBots();
         // A page that can hold another person's text waits for a press.
         if (ev.success && ev.file?.opens && !MOBILE && id !== null && id === S.session && !repeatsShared(at) && !isHeldFile(ev.file.id)) showPage(ev.file);
-        toolOutput(at, ev, liveCard(ev.name, ev.call_id, ev.success));
+        toolOutput(at, ev, liveCard(ev.name, ev.call_id, ev.success), { id: ev.call_id, args: findCall(turnState(at).steps, ev.call_id)?.args ?? null, output: ev.output });
         break;
       }
       case "sources": sourceRow(turn, ev.sources); break;

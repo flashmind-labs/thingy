@@ -370,7 +370,7 @@ function buildTurns(id: string, b: ChatBody, turns: HistoryTurn[]) {
       // Another person's text gets its copy controls as it is drawn (`drawnHtml`).
       const steps = t.steps.map((x): ReplyStep => x.kind === "text" && !copied ? { kind: "text", html: answerHtml(x.html) } : x);
       turnState(turn).steps.push(...savedSteps(steps, savedCall));
-      for (const x of t.steps) if (x.kind === "tool") for (const call of [x, ...x.agent?.steps ?? []]) toolOutput(turn, call, savedCard(call));
+      for (const x of t.steps) if (x.kind === "tool") for (const call of [x, ...x.agent?.steps ?? []]) toolOutput(turn, call, savedCard(call), { id: call.call_id, args: call.arguments, output: call.output });
       last = t.replies.length ? { turn, replies: t.replies } : null;
       turnState(turn).done = true;
       turnState(turn).cutShort = t.cut_short === true;

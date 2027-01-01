@@ -2,7 +2,7 @@
 // what tools sent under it.
 import { turnState } from "./turn-state.ts";
 import { appendTurn, createTurn, setView, turnsOf, viewOf, type Sent, type SentItem, type Turn, type WorkBlock, type WorkRow, type WorkThought, type WorkView } from "./transcript.ts";
-import { endThinking, findCall, layout, liveLine, think, write, type WorkRowAt } from "./turn-steps-state.ts";
+import { endThinking, findCall, layout, liveLine, think, toolSteps, write, type WorkRowAt } from "./turn-steps-state.ts";
 import type { AskFile } from "./attach.ts";
 import { type Chart } from "./charts.ts";
 import type { AnsweredChoice } from "./choice-cards-state.ts";
@@ -18,6 +18,7 @@ import type { ChatBody, TurnThought } from "../ui/turn.ts";
 import { body } from "./chat.ts";
 import { send, stopAgent } from "./runs.ts";
 import { invoke } from "../ui/tauri.ts";
+import { failureReason, VIDEO_TOOL, videoInfo, type VideoCard } from "./video-state.ts";
 import { wantsLocation, type CalledCard, type MapCard, type TripCard } from "./shown-state.ts";
 
 /// What a tool sent with its result, shown under the reply.
@@ -156,7 +157,21 @@ export function drawWork(turn: Turn) {
   };
   // The row of the call says how its approval was answered.
   const answered = view.answered?.call && findCall(steps, view.answered.call) ? null : view.answered;
-  setView(turn, { work, answered });
+  setView(turn, { work, answered, videos: videoCards(turn) });
+}
+
+function videoCards(turn: Turn): VideoCard[] {
+  const data = turnState(turn);
+  return toolSteps(data.steps).flatMap((step): VideoCard[] => {
+    if (step.name !== VIDEO_TOOL) return [];
+    const seen = data.videos.get(step.id) ?? null;
+    const info = videoInfo(step.args, null, seen);
+    if (step.state === "run") return [{ call: step.id, info, state: { kind: "making", since: seen?.since ?? null } }];
+    // Only a job the user allowed failed for them: a call refused before its card gets corrected.
+    const allowed = data.approvals.get(step.id)?.startsWith("Allowed");
+    if (step.state !== "bad" || step.output.kind !== "text" || !allowed) return [];
+    return [{ call: step.id, info, state: { kind: "failed", reason: failureReason(step.output.text) } }];
+  });
 }
 
 /// A thought as its row draws it: the live one open and following its
@@ -179,13 +194,13 @@ export function setChatText(turn: Turn, segment: number, html: string) { write(t
 
 /// What a tool sent, under the reply. `called` is a card its call names,
 /// fetched by the call's id: a transit route or what `show` put in the chat.
-export function toolOutput(turn: Turn, x: ToolOutput, called: CalledCard | null) {
+export function toolOutput(turn: Turn, x: ToolOutput, called: CalledCard | null, call: { id: string; args: string | null; output: string }) {
   const before = viewOf(turn).sent, pictures = [...before?.pictures ?? []], items: SentItem[] = [...before?.items ?? []];
 
   if (x.file) {
     const mime = picMime(x.file);
     if (mime) pictures.push({ file: { ...x.file, mime }, caption: "" });
-    else items.push({ kind: "file", file: x.file });
+    else items.push({ kind: "file", file: x.file, video: x.name === VIDEO_TOOL ? videoInfo(call.args, call.output, turnState(turn).videos.get(call.id) ?? null) : null });
   }
 
   pictures.push(...x.images ?? []);

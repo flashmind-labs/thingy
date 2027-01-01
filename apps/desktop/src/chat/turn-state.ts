@@ -1,5 +1,6 @@
 import { noHoldups, type Holdups, type TurnStep } from "./turn-steps-state.ts";
 import type { Turn } from "./transcript.ts";
+import type { VideoSeen } from "./video-state.ts";
 
 // Runtime state follows the conversation turn rather than the mounted view.
 export interface TurnState {
@@ -13,6 +14,8 @@ export interface TurnState {
   openBoxes: Set<string>;
   /// How the approvals of the turn were answered, by the call each was for.
   approvals: Map<string, string>;
+  /// What was seen of the turn's video calls, by call.
+  videos: Map<string, VideoSeen>;
   /// A prompt sent from here that the server has not taken yet.
   unsent: boolean;
   done: boolean;
@@ -35,7 +38,7 @@ const states = new WeakMap<Turn, TurnState>();
 export function turnState(turn: Turn): TurnState {
   let current = states.get(turn);
   if (!current) {
-    current = { messageAt: null, question: null, steps: [], cutShort: false, openBoxes: new Set(), approvals: new Map(), unsent: false, done: false, user: null, failed: false, stopped: false, started: null, agent: null, status: null, begun: null, ended: null, readShared: false, holdups: noHoldups() };
+    current = { messageAt: null, question: null, steps: [], cutShort: false, openBoxes: new Set(), approvals: new Map(), videos: new Map(), unsent: false, done: false, user: null, failed: false, stopped: false, started: null, agent: null, status: null, begun: null, ended: null, readShared: false, holdups: noHoldups() };
     states.set(turn, current);
   }
   return current;

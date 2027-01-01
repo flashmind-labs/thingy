@@ -691,6 +691,26 @@ test("composer selects video models across providers for text-to-video and attac
   await expect(card).toContainText("kling-4.0 on Kling");
   await card.getByRole("button", { name: "Deny", exact: true }).click();
   await expect(card).toHaveCount(0);
+
+  // 6. A video being made shows as a card, and the made one keeps what it took.
+  const call = { call_id: "video-call-2", name: "video_gen" };
+  const args = JSON.stringify({ name: "Lantern river", prompt: "A paper lantern on a river", seconds: 5, resolution: "1080p", aspect_ratio: "16:9" });
+  await reply({ kind: "tool_started", ...call, description: "Making a video…", parent: null });
+  await reply({ kind: "tool_arguments", call_id: call.call_id, arguments: args });
+  const making = page.getByRole("group", { name: "Lantern river" });
+  await expect(making.getByRole("status")).toContainText("Making your video");
+  await expect(making).toContainText("5 s · 1080p · 16:9");
+  await reply({
+    kind: "tool_result", ...call, success: true, choice: null, agent: null,
+    output: JSON.stringify({ model: "kling:kling-4.0", estimated_cost_usd: "0.42", total_tokens: 1200 }),
+    file: { id: "video-1", name: "lantern.mp4", mime: "video/mp4", size: 900, opens: false },
+    images: [], products: null, cards: null, chart: null, map: null, trip: null,
+  });
+  await expect(making).toHaveCount(0);
+  const made = page.getByRole("group", { name: "lantern.mp4" });
+  await expect(made).toContainText("kling:kling-4.0 · 5 s · 1080p · 16:9 · about $0.42 · 1,200 tok");
+  await made.getByText("Prompt", { exact: true }).click();
+  await expect(made).toContainText("A paper lantern on a river");
   expect(errors).toEqual([]);
 });
 
