@@ -384,6 +384,16 @@ export function renderApps() {
 let appsReadVersion = 0;
 export async function loadApps() {
   const version = ++appsReadVersion;
+
+  // The app list asks Composio and takes longest, so nothing else waits to start.
+  void readRayfish();
+  void readTailscale();
+  void readCloudflare();
+  void readOnePassword();
+  void readKitesurf();
+  const composioRead = readComposio(version);
+  const serversRead = invoke<McpServer[] | null>("list_mcp_servers").catch(() => A.servers);
+
   try {
     const apps = await invoke<App[]>("list_apps");
     if (version !== appsReadVersion) return;
@@ -395,24 +405,27 @@ export async function loadApps() {
   }
 
   const multiAccount = (A.apps ?? []).filter(app => app.kind === "fastmail" || app.kind === "telegram");
-  void readRayfish();
-  void readTailscale();
-  void readCloudflare();
-  void readOnePassword();
-  void readKitesurf();
-  const [servers, composio, ...accounts] = await Promise.all([
-    invoke<McpServer[] | null>("list_mcp_servers").catch(() => A.servers),
-    invoke<ComposioIntegration | null>("get_composio_integration").catch(() => A.composio),
+  const [servers, , ...accounts] = await Promise.all([
+    serversRead,
+    composioRead,
     ...multiAccount.map(app => app.connected ? invoke<AppAccount[] | null>("list_app_accounts", { slug: app.slug }).catch(() => null) : Promise.resolve([])),
   ]);
   if (version !== appsReadVersion) return;
   A.servers = servers;
-  if (composio) A.composio = composio;
   multiAccount.forEach((app, index) => { const rows = accounts[index]; if (rows) A.accounts[app.slug] = rows; else delete A.accounts[app.slug]; });
   if (A.waiting && A.servers?.find(server => server.id === A.waiting)?.connected) A.waiting = null;
   if (A.connecting && A.apps?.find(app => app.slug === A.connecting)?.connected) stopConnecting();
   if (listShown()) drawApps();
   if (A.appQuery.trim()) void runAppSearch(A.appQuery);
+}
+
+/// Reads the Composio key's state, which shows before the lists arrive. An older read that
+/// answers late is dropped, so it cannot undo a key saved since.
+async function readComposio(version: number) {
+  const composio = await invoke<ComposioIntegration | null>("get_composio_integration").catch(() => null);
+  if (!composio || version !== appsReadVersion) return;
+  A.composio = composio;
+  if (listShown()) drawApps();
 }
 
 /// Reads the user's networks apart from the lists, which do not wait for it: a Rayfish that is

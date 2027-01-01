@@ -64,6 +64,25 @@ test("a command server is split into its words, runs on this Mac unless moved, a
   await expect(settings.locator("[data-mopen=files]")).toContainText("npx -y @modelcontextprotocol/server-filesystem '/srv/my files'");
 });
 
+test("integrations show while the app list is still loading", async ({ page }) => {
+  await openDesktop(page, {
+    settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false },
+    list_apps: [app],
+    list_mcp_servers: [server],
+    get_composio_integration: { configured: true, user_key: true, last4: "abcd" },
+    get_rayfish: { unavailable: null, networks: [] },
+  });
+  await page.evaluate(() => window.__navigation.hold("list_apps"));
+  const settings = await openSettings(page);
+  await settings.getByRole("button", { name: /^Apps/ }).click();
+  await expect(settings.locator("[data-integration=composio]")).toContainText("abcd");
+  await expect(settings.getByText("Rayfish", { exact: true })).toBeVisible();
+  await expect(settings.locator("#app-search")).toHaveCount(0);
+  await page.evaluate(() => window.__navigation.release("list_apps"));
+  await expect(settings.locator("#app-search")).toBeVisible();
+  await expect(settings.locator("[data-mopen]")).toBeVisible();
+});
+
 test("kitesurf cdp toggle under integrations turns remote cdp on and off", async ({ page }) => {
   await openDesktop(page, {
     settings: { name: "build-box", version: "0.1", autostart: false, notice_voice: "off", send_on_pause: false },

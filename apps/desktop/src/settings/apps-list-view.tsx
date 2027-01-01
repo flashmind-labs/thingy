@@ -447,7 +447,7 @@ export function AppsListView(p: Props) {
     {p.tailscale && <TailscaleRow state={p.tailscale} open={p.openTailscale} />}
     <CloudflareRow state={p.cloudflare} open={p.openCloudflare} />
     {hasConnected && <><ConnectedHeader apps={connectedApps} servers={servers} p={p} />{connectedApps.map(app => <AppRow key={app.slug} app={app} p={p} />)}{connectedServers.map(server => <ServerRow key={server.id} server={server} p={p} />)}{disconnectedServers.map(server => <ServerRow key={server.id} server={server} p={p} />)}</>}
-    {hasMore && <>
+    {(p.apps || p.error) && hasMore && <>
       <div className="dsec">{hasConnected ? "More apps" : "Available"}</div>
       {p.composio?.configured && <div className="dpad"><label className="dfield"><input id="app-search" type="search" aria-label="Search apps" autoComplete="off" spellCheck={false} placeholder="Search apps (Gmail, Outlook, Slack, Linear, Notion…)" value={p.appQuery} onChange={e => p.changeAppQuery(e.currentTarget.value)} /></label></div>}
       {searching && p.searching && <div className="dmuted dpad"><Spinner /> Searching…</div>}
