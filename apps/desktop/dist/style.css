@@ -2326,6 +2326,8 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .dmention .it { display: flex; align-items: center; gap: 10px; min-height: 32px; margin: 0 6px; padding: 5px 10px; border-radius: var(--radius-sm); cursor: default }
 .dmention .it[aria-selected="true"] { background: color-mix(in srgb, var(--fg) 9%, transparent) }
 .dmention .it svg { flex: none; color: var(--muted) }
+.dmention .it .dvendor { width: 15px; height: 15px }
+.dmention .it .dvendor :is(svg, img, i) { width: 15px; height: 15px; color: inherit }
 .dmention .it .mlogo { width: 15px; height: 15px; flex: none; object-fit: contain; border-radius: 3px; display: block }
 .dmention .nm { flex: 0 1 auto; min-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .dmention .nm b { font-weight: 600; color: var(--accent) }

@@ -8,6 +8,7 @@ import { useStore } from "zustand";
 import { S } from "../bar/core.ts";
 import { routineWhen } from "../lists/schedule-state.ts";
 import { MAC } from "../settings/app-permissions-view.tsx";
+import { Badge } from "../settings/model-badge.tsx";
 import { serverIcon } from "../settings/mcp-add-state.ts";
 import { pushLayer } from "../ui/escape.ts";
 import { formatAgo } from "../ui/format.ts";
@@ -17,7 +18,6 @@ import { appLogo } from "./approvals.ts";
 import { insert } from "./compose.ts";
 import { chatPictureMentionItems } from "./image-edit-view.tsx";
 import { chatModels, ensureChatModelsLoaded } from "./model.ts";
-import { ServiceBadge } from "./model-picker.tsx";
 import { availableImageModels, availableVideoModels } from "./model-state.ts";
 import { found, matchAt, MENTION_KINDS, modelItems, Picks, typedMention, type Mention, type MentionItem, type MentionKind, type MentionSpan, type Typed } from "./mentions-state.ts";
 
@@ -45,8 +45,6 @@ const KINDS: Record<MentionKind, string> = {
 interface MenuItem extends MentionItem {
   icon: IconName;
   logo: string | null;
-  /// The media service a model is from, for its mark.
-  service: string | null;
 }
 
 const PEOPLE = z.object({ people: z.array(z.object({ id: z.string(), name: z.string(), relation: z.string() })) });
@@ -64,7 +62,7 @@ const ROUTINES = z.array(z.object({ id: z.string(), label: z.string(), schedule:
 const SKILLS = z.array(z.object({ id: z.string(), name: z.string(), description: z.string(), enabled: z.boolean() }));
 
 /// Each list the menu reads and what it lists of it.
-const SOURCES: Record<string, (value: unknown) => Omit<MenuItem, "service">[]> = {
+const SOURCES: Record<string, (value: unknown) => MenuItem[]> = {
   get_user_profile: value => PEOPLE.parse(value).people.map(({ id, name, relation }) => ({ kind: "person", id, name, note: relation, icon: "user", logo: null })),
   list_apps: value => APPS.parse(value).filter(app => app.connected).map(({ slug, name, logo_url }) => ({
     kind: "app", id: slug, name, note: "", icon: slug === MAC ? "laptop" : "app", logo: appLogo({ slug, logo_url: logo_url ?? null }),
@@ -89,7 +87,7 @@ function readLists(changed: () => void) {
     invoke<unknown>(command).then(value => {
       // A server without the list answers null.
       const read = value === null ? [] : items(value);
-      lists.set(command, read.map(item => ({ ...item, service: null, name: item.name.replace(/\s+/g, " ").trim() })).filter(item => item.name));
+      lists.set(command, read.map(item => ({ ...item, name: item.name.replace(/\s+/g, " ").trim() })).filter(item => item.name));
       changed();
     }).catch((error: unknown) => console.warn(`reading ${command} for the @ menu:`, error));
   }
@@ -97,7 +95,7 @@ function readLists(changed: () => void) {
 
 const allItems = (): MenuItem[] => [
   ...Object.keys(SOURCES).flatMap(command => lists.get(command) ?? []).filter(item => item.kind !== "chat" || item.id !== S.session),
-  ...chatPictureMentionItems().map(({ id, name, note }) => ({ kind: "picture" as const, id, name, note, icon: "image" as const, logo: null, service: null })),
+  ...chatPictureMentionItems().map(({ id, name, note }) => ({ kind: "picture" as const, id, name, note, icon: "image" as const, logo: null })),
   ...mediaItems(),
 ];
 
@@ -108,10 +106,10 @@ function mediaItems(): MenuItem[] {
     .map(item => ({ ...item, icon: "image" as const, logo: null }));
 }
 
-/// The item's logo when it has one and it loads, otherwise its fallback icon.
+/// A model's maker logo; else the item's logo when it has one and it loads, otherwise its fallback icon.
 function MentionIcon({ item }: { item: MenuItem }) {
   const [failed, setFailed] = useState<string | null>(null);
-  if (item.service !== null) return <ServiceBadge service={item.service} />;
+  if (item.kind === "model") return <Badge id={item.id} />;
   return item.logo && failed !== item.logo
     ? <img className="mlogo" src={item.logo} alt="" onError={() => setFailed(item.logo)} />
     : <Icon name={item.icon} size={15} />;

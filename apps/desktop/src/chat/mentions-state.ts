@@ -58,7 +58,7 @@ export interface MentionModel { id: string; label: string; service: string }
 /// The menu's items for the models, one each, also for one that makes both. Pictures and video
 /// take turns, so both show before anything is typed. The service is part of the name where two
 /// of them list the same label.
-export function modelItems(images: readonly MentionModel[], videos: readonly MentionModel[]): (MentionItem & { service: string })[] {
+export function modelItems(images: readonly MentionModel[], videos: readonly MentionModel[]): MentionItem[] {
   const turns = Array.from({ length: Math.max(images.length, videos.length) }, (_, at) => [
     ...images.slice(at, at + 1).map(model => ({ ...model, makes: "image" })),
     ...videos.slice(at, at + 1).map(model => ({ ...model, makes: "video" })),
@@ -72,7 +72,7 @@ export function modelItems(images: readonly MentionModel[], videos: readonly Men
 
   const all = [...models.values()];
   return all.map(({ id, label, service, makes }) => ({
-    kind: "model", id, service, note: `${service}, ${makes}`,
+    kind: "model", id, note: `${service}, ${makes}`,
     name: all.some(other => other.label === label && other.service !== service) ? `${label} (${service})` : label,
   }));
 }

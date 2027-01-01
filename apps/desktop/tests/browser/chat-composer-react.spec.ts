@@ -503,6 +503,8 @@ test("composer selects video models across providers for text-to-video and attac
         { id: "kling:kling-4.5-preview", label: "Kling 4.5 Preview", service: "Kling", kind: "video", created: 2 },
         { id: "kling:kling-4.0", label: "Kling 4.0", service: "Kling", kind: "video", created: 1 },
         { id: "kling:kling-4.0", label: "Kling 4.0", service: "Kling", kind: "image", created: 1 },
+        { id: "fal:meta/muse-image-2", label: "Muse Image 2", service: "fal", kind: "image", created: 1 },
+        { id: "openrouter:meta/muse-image-2", label: "Muse Image 2", service: "OpenRouter", kind: "image", created: 1 },
       ],
     },
     provider_auth: {
@@ -638,6 +640,12 @@ test("composer selects video models across providers for text-to-video and attac
   const models = page.getByRole("listbox", { name: "Mention" }).getByRole("option");
   await expect(models).toHaveCount(1);
   await expect(models).toHaveAccessibleName("Kling 4.0 Kling, image and video");
+  await expect(models.locator(".dvendor")).toHaveAttribute("data-logo", "kling");
+  // A model shows its maker's logo, whichever service runs it.
+  await ask.fill("");
+  await ask.pressSequentially("@muse");
+  await expect(models).toHaveCount(2);
+  for (const model of await models.all()) await expect(model.locator(".dvendor")).toHaveAttribute("data-logo", "meta");
   await ask.fill("");
   await ask.pressSequentially("Waves with @kling 4.5");
   const option = page.getByRole("listbox", { name: "Mention" }).getByRole("option", { name: "Kling 4.5 Preview Kling, video" });

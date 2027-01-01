@@ -601,12 +601,19 @@ const MAKER_LOGOS: Readonly<Record<string, MakerLogo>> = {
   "mistralai": "mistral", "moonshotai": "kimi", "morph": "morph", "nousresearch": "nousresearch", "nvidia": "nvidia",
   "openai": "openai", "openrouter": "openrouter", "perplexity": "perplexity", "qwen": "qwen", "rekaai": "reka",
   "relace": "relace", "sakana": "sakana", "stepfun": "stepfun", "stepfun-ai": "stepfun", "tencent": "hunyuan",
-  "upstage": "upstage", "venice": "venice", "x-ai": "xai", "xiaomi": "xiaomimimo", "z-ai": "zai", "zai": "zai",
+  "upstage": "upstage", "venice": "venice", "x-ai": "xai", "xai": "xai", "xiaomi": "xiaomimimo", "z-ai": "zai", "zai": "zai",
 };
 
 /// The logo of the maker of `id`, by its vendor prefix; Google's Gemma models have their own.
 /// Null for a vendor without one.
 export function makerLogo(id: string): MakerLogo | null {
+  // Most fal ids name the maker first, such as `fal:meta/muse-image-2`.
+  if (id.startsWith("fal:")) {
+    const [maker = "", model = ""] = id.slice("fal:".length).split("/");
+    if (maker === "alibaba" && model.startsWith("qwen")) return "qwen";
+    if (Object.hasOwn(MAKER_LOGOS, maker)) return MAKER_LOGOS[maker];
+  }
+
   const vendor = vendorOf(id).toLowerCase();
   if (vendor === "google" && /\/gemma/i.test(id)) return "gemma";
   if (Object.hasOwn(MAKER_LOGOS, vendor)) return MAKER_LOGOS[vendor];
