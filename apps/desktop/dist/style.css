@@ -2059,6 +2059,7 @@ html:not([data-mobile]) :is(.dcoderen pre, .dcoderen table, .cc-beside-text)::-w
 .oui-sent-text { font-size: 12.5px; line-height: 1.45; color: var(--muted); white-space: pre-wrap }
 .oui-source .oui-problem { display: block; margin-top: 6px; white-space: pre-wrap; color: var(--warn) }
 .oui-tabs { display: flex; flex-direction: column; gap: 10px }
+.oui-tabs > [role="tabpanel"] > .oui-tab-title { display: none }
 .oui-tablist { display: flex; align-self: flex-start; gap: 2px; padding: 3px; border-radius: 999px; background: var(--oui-soft) }
 .oui-tab { min-height: 28px; padding: 0 13px; border: 0; border-radius: 999px; background: none; font: 500 12.5px/1 var(--body); color: var(--muted); cursor: pointer }
 .oui-tab[aria-selected="true"] { background: var(--elev); color: var(--fg); box-shadow: 0 1px 3px color-mix(in srgb, var(--shade) 18%, transparent) }
@@ -3001,7 +3002,14 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
   .dbody[data-print] .dreplytext[data-print] > [data-off-page] { display: revert !important }
   .dreplytext[data-print] > h3[data-item-head] { height: auto !important; opacity: 1 !important; margin: 16px 0 8px !important; overflow: visible !important }
   .dreplytext[data-print] pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: none !important; overflow: visible !important }
-  .dreplytext[data-print] :is(.dcopy, .dcode-btn, .ditems) { display: none !important }
+  .dreplytext[data-print] :is(.dcopy, .dcode-btn, .ditems, .oui-tablist) { display: none !important }
+  /* Paper has nothing to open, fold or scroll: every tab and section shows, and whole. */
+  .dreplytext[data-print] .oui-tabs > [role="tabpanel"][hidden] { display: block !important }
+  .dreplytext[data-print] .oui-tabs > [role="tabpanel"] > .oui-tab-title { display: block; margin: 8px 0; break-after: avoid }
+  .dreplytext[data-print] .oui-section > [hidden] { display: flex !important }
+  .dreplytext[data-print] :is(.oui-table-wrap, .oui-list) { overflow: visible !important }
+  .dreplytext[data-print] .oui-image-frame { height: auto !important; aspect-ratio: auto !important }
+  .dreplytext[data-print] .oui-image-frame img { height: auto !important; max-height: 110mm; object-fit: contain !important; opacity: 1 !important }
 }
 /* As tall as Copy beside it, with only an icon. */
 .dcopy[data-act="saveReply"] { gap: 0 }

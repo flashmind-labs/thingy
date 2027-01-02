@@ -176,7 +176,13 @@ const Tabs = defineComponent({
           ))}
         </div>
         {/* Every tab stays mounted, so what was picked in one is kept, and sent, while another is open. */}
-        {props.tabs.map((tab, index) => <div role="tabpanel" key={index} hidden={index !== open}>{renderNode(tab)}</div>)}
+        {props.tabs.map((tab, index) => (
+          <div role="tabpanel" key={index} hidden={index !== open}>
+            {/* Names the tab where every panel shows and the tab list does not: PDF and Markdown. */}
+            <h4 className="oui-tab-title">{tab.props.label}</h4>
+            {renderNode(tab)}
+          </div>
+        ))}
       </div>
     );
   },

@@ -70,6 +70,38 @@ test("openui blocks in a chat reply draw natively, follow the skin, and send but
   await expect(ready).toContainText("Trip to Lisbon");
 });
 
+test("a saved openui reply holds every tab and folded section, each with its title", async ({ page }) => {
+  const source = [
+    "root = Stack([tabs, more])",
+    "tabs = Tabs([one, two])",
+    'one = Tab("Lasers", [Table(["System"], [["Beam"]])])',
+    'two = Tab("Microwaves", [Table(["System"], [["Pulse"]])])',
+    'more = Section("Background", [Text("Folded away")], false)',
+  ].join("\n");
+  const history = [
+    { role: "user", text: "Compare", at: 1, images: [], model: "", thinking: "" },
+    { role: "assistant", at: 2, steps: [{ kind: "text", html: code(source) }], replies: [], model: "" },
+  ];
+  await openDesktop(page, { status: linked, open_session: history, session_agents: [], session_files: [], session_sources: [] });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+
+  const ready = page.locator('.oui-block[data-openui="ready"]'), save = page.locator('.dreplyacts [data-act="saveReply"]');
+  await expect(ready.getByText("Pulse")).toBeHidden();
+  await expect(ready.locator(".oui-tab-title").first()).toBeHidden();
+
+  await save.click();
+  await page.getByText("Markdown", { exact: true }).click();
+  await expect.poll(() => page.evaluate(() => String(window.__navigation.calls().find(call => call.command === "save_text")?.args.text))).toMatch(/Lasers[\s\S]*Beam[\s\S]*Microwaves[\s\S]*Pulse[\s\S]*Folded away/);
+
+  await page.evaluate(() => { window.print = () => Reflect.set(window, "printed", true); });
+  await save.click();
+  await page.getByText("PDF", { exact: true }).click();
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, "printed"))).toBe(true);
+  await page.emulateMedia({ media: "print" });
+  for (const text of ["Lasers", "Beam", "Microwaves", "Pulse", "Folded away"]) await expect(ready.getByText(text, { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(ready.getByRole("tablist")).toBeHidden();
+});
+
 test("a streaming openui block draws line by line, keeps a form's edits, and unlocks when its fence closes", async ({ page }) => {
   await openDesktop(page, { status: linked, open_session: [], session_agents: [], session_files: [], session_sources: [] });
   await page.evaluate(() => {
