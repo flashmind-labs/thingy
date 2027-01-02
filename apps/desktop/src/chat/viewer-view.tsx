@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { usePinchZoom } from "./pinch-zoom.ts";
+import { clearStageZoomFocus, usePinchZoom } from "./pinch-zoom.ts";
 import { commandKey } from "../ui/platform.ts";
 import { hostOf } from "../settings/apps.ts";
 import { hintModel } from "../bar/hints.ts";
@@ -16,7 +16,15 @@ import {
 } from "./image-edit-view.tsx";
 import { ImagePeekLayer, ImageWipeCurtain, useHoldToPeek } from "./image-wipe-curtain.tsx";
 
-export const ViewerImage = memo(function ViewerImage({ picture }: { picture: ViewerPic }) {
+export const ViewerImage = memo(function ViewerImage({
+  picture,
+  preferFull = false,
+  onLoadingFullChange,
+}: {
+  picture: ViewerPic;
+  preferFull?: boolean;
+  onLoadingFullChange?: (loading: boolean) => void;
+}) {
   const file = picture.file;
   const cachedFull = file ? pictures.get(file.id) : undefined;
   const cachedThumb = file ? pictureThumbs.get(file.id) : undefined;
@@ -52,9 +60,11 @@ export const ViewerImage = memo(function ViewerImage({ picture }: { picture: Vie
       setPreviewUrl(hitThumb);
     } else {
       setPreviewUrl(null);
-      void loadPicThumb(file.id, file.mime).then(thumb => {
-        if (active && thumb) setPreviewUrl(thumb);
-      });
+      if (!preferFull) {
+        void loadPicThumb(file.id, file.mime).then(thumb => {
+          if (active && thumb) setPreviewUrl(thumb);
+        });
+      }
     }
 
     const attempt = (retriesLeft: number) => {
@@ -83,6 +93,11 @@ export const ViewerImage = memo(function ViewerImage({ picture }: { picture: Vie
   const zoom = usePinchZoom();
   const displayUrl = fullUrl ?? previewUrl;
   const isPreview = fullUrl === null && previewUrl !== null;
+  const loadingFull = Boolean(file && fullUrl === null && !gone);
+
+  useLayoutEffect(() => {
+    onLoadingFullChange?.(loadingFull);
+  }, [loadingFull, onLoadingFullChange]);
 
   return gone
     ? <div className="dmuted dcenter dfill">{GONE_PIC}</div>
@@ -126,6 +141,7 @@ export function Viewer({
 
   useEffect(() => { setEditing(initialEditing); }, [initialEditing]);
   useEffect(() => {
+    clearStageZoomFocus(stage.current);
     setComparing(false);
     setHighlights(EMPTY_HIGHLIGHTS);
     setFocusedRegionId(null);
@@ -135,6 +151,12 @@ export function Viewer({
   useLayoutEffect(() => { if (!editing) close.current?.focus(); }, [at]);
 
   const compareTarget = live.compareIteration;
+  const compareFileId = compareTarget?.viewerPic.file?.id ?? null;
+  const compareFileMime = compareTarget?.viewerPic.file?.mime ?? null;
+  useEffect(() => {
+    if (!compareFileId || !compareFileMime) return;
+    void loadPic(compareFileId, compareFileMime);
+  }, [compareFileId, compareFileMime]);
   const peeking = useHoldToPeek(flight === null && compareTarget !== null);
   const wipeActive = !editing && comparing && compareTarget !== null;
   const peekOnly = !wipeActive && peeking && compareTarget !== null;

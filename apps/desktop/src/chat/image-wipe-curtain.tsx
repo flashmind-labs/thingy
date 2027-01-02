@@ -83,6 +83,7 @@ export function ImagePeekLayer({
   readonly beforeBadge: string;
 }) {
   const layerRef = useRef<HTMLDivElement>(null);
+  const [loadingFull, setLoadingFull] = useState(false);
 
   useLayoutEffect(() => {
     const host = layerRef.current?.closest<HTMLElement>(".cc-studio-pane, .vi") ?? null;
@@ -90,8 +91,9 @@ export function ImagePeekLayer({
   }, [beforeKey]);
 
   return <div ref={layerRef} className="cc-wipe-peek" data-wipe-role="peek">
-    <ViewerImage key={beforeKey} picture={beforePic} />
+    <ViewerImage key={beforeKey} picture={beforePic} preferFull onLoadingFullChange={setLoadingFull} />
     <span className="cc-wipe-pill before" role="status">{`Before · ${beforeBadge}`}</span>
+    {loadingFull && <span className="cc-wipe-loading before">Loading full res…</span>}
   </div>;
 }
 
@@ -107,6 +109,8 @@ export function ImageWipeCurtain({
   const [wipePct, setWipePct] = useState(DEFAULT_WIPE_PCT);
   const [dragging, setDragging] = useState(false);
   const [zoomPct, setZoomPct] = useState(100);
+  const [beforeLoadingFull, setBeforeLoadingFull] = useState(false);
+  const [afterLoadingFull, setAfterLoadingFull] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
   const afterLayerRef = useRef<HTMLDivElement>(null);
   const curtainRef = useRef<HTMLDivElement>(null);
@@ -267,7 +271,7 @@ export function ImageWipeCurtain({
 
   return <div ref={stageRef} className="cc-wipe-stage" data-peeking={peeking ? "1" : "0"}>
     <div className="cc-wipe-layer before" data-wipe-role="before">
-      <ViewerImage key={beforeKey} picture={beforePic} />
+      <ViewerImage key={beforeKey} picture={beforePic} preferFull onLoadingFullChange={setBeforeLoadingFull} />
     </div>
     <div
       ref={afterLayerRef}
@@ -275,11 +279,13 @@ export function ImageWipeCurtain({
       data-wipe-role="after"
       style={{ clipPath: `inset(0 0 0 ${effectivePct}%)` }}
     >
-      <ViewerImage key={afterKey} picture={afterPic} />
+      <ViewerImage key={afterKey} picture={afterPic} preferFull onLoadingFullChange={setAfterLoadingFull} />
     </div>
 
     <span className="cc-wipe-pill before">{`Before · ${beforeBadge}`}</span>
+    {beforeLoadingFull && <span className="cc-wipe-loading before">Loading full res…</span>}
     {!peeking && <span className="cc-wipe-pill after">{`After · ${afterBadge}`}</span>}
+    {!peeking && afterLoadingFull && <span className="cc-wipe-loading after">Loading full res…</span>}
 
     {!peeking && <div
       ref={curtainRef}

@@ -9,6 +9,16 @@ interface ZoomSyncDetail {
   readonly focus: NormalizedImageFocus;
 }
 
+const stageZoomFocus = new WeakMap<HTMLElement, NormalizedImageFocus>();
+
+export function clearStageZoomFocus(stage: HTMLElement | null): void {
+  if (stage) stageZoomFocus.delete(stage);
+}
+
+function hasNaturalSize(el: HTMLImageElement): boolean {
+  return el.naturalWidth > 0 && el.naturalHeight > 0;
+}
+
 function wheelDeltaPx(delta: number, deltaMode: number): number {
   if (deltaMode === 1) return delta * 16;
   if (deltaMode === 2) return delta * 100;
@@ -39,12 +49,42 @@ export function usePinchZoom() {
         || ((target.classList.contains("sbs") || target.classList.contains("multi")) && target.dataset.zoomSync !== "0")
       );
 
-    const broadcastSync = () => {
-      const syncRoot = host.closest<HTMLElement>(".cc-studio-stage, .vi");
-      if (!isStageSyncActive(syncRoot)) return;
+    const canShareStageFocus = (target: HTMLElement | null): target is HTMLElement =>
+      target !== null
+      && (
+        target.classList.contains("wipe")
+        || target.dataset.zoomSync !== "0"
+        || (!target.classList.contains("sbs") && !target.classList.contains("multi"))
+      );
+
+    const shouldDriveSharedHost = (): boolean => {
+      const imgs = [...host.querySelectorAll("img")];
+      if (imgs.length <= 1) return true;
+      if (hasNaturalSize(img)) {
+        return imgs.find(hasNaturalSize) === img;
+      }
+      return !imgs.some(hasNaturalSize) && imgs[0] === img;
+    };
+
+    const currentFocus = (): NormalizedImageFocus | null => {
+      if (view.fit || view.scale <= 1.005) {
+        return { scale: 1, focusU: 0.5, focusV: 0.5, fit: true };
+      }
+      if (!hasNaturalSize(img)) return null;
       const boxW = img.clientWidth || img.getBoundingClientRect().width / Math.max(view.scale, 1);
       const boxH = img.clientHeight || img.getBoundingClientRect().height / Math.max(view.scale, 1);
-      const focus = focusOfView(view, boxW, boxH, img.naturalWidth, img.naturalHeight);
+      return focusOfView(view, boxW, boxH, img.naturalWidth, img.naturalHeight);
+    };
+
+    const broadcastSync = () => {
+      const syncRoot = host.closest<HTMLElement>(".cc-studio-stage, .vi");
+      const focus = currentFocus();
+      if (!focus) return;
+      if (canShareStageFocus(syncRoot)) {
+        if (focus.fit) stageZoomFocus.delete(syncRoot);
+        else stageZoomFocus.set(syncRoot, focus);
+      }
+      if (!isStageSyncActive(syncRoot)) return;
       syncRoot.dispatchEvent(new CustomEvent<ZoomSyncDetail>("thingy:zoom-sync", {
         detail: { source: img, focus },
       }));
@@ -64,6 +104,11 @@ export function usePinchZoom() {
     const reset = () => show({ scale: 1, x: 0, y: 0, fit: true });
 
     const applySyncedFocus = (focus: NormalizedImageFocus) => {
+      if (focus.fit || focus.scale <= 1.005) {
+        show({ scale: 1, x: 0, y: 0, fit: true }, false);
+        return;
+      }
+      if (!hasNaturalSize(img)) return;
       const boxW = img.clientWidth || img.getBoundingClientRect().width / Math.max(view.scale, 1);
       const boxH = img.clientHeight || img.getBoundingClientRect().height / Math.max(view.scale, 1);
       show(viewForFocus(focus, boxW, boxH, img.naturalWidth, img.naturalHeight), false);
@@ -78,11 +123,18 @@ export function usePinchZoom() {
     };
 
     const onImageLoad = () => {
-      if (syncedFocus) applySyncedFocus(syncedFocus);
+      const storedFocus = canShareStageFocus(stage) ? stageZoomFocus.get(stage) ?? null : null;
+      const activeFocus = syncedFocus ?? storedFocus;
+      if (activeFocus && !activeFocus.fit) {
+        syncedFocus = activeFocus;
+        applySyncedFocus(activeFocus);
+      } else if (!view.fit && hasNaturalSize(img)) {
+        broadcastSync();
+      }
     };
 
     const wheel = (event: WheelEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || !shouldDriveSharedHost()) return;
       if ((event.target as Element | null)?.closest(".cc-iedit-tools, .cc-multi-toolbar, .cc-multi-head, .cc-multi-foot")) return;
       const dx = wheelDeltaPx(event.deltaX, event.deltaMode);
       const dy = wheelDeltaPx(event.deltaY, event.deltaMode);
@@ -115,7 +167,7 @@ export function usePinchZoom() {
     };
 
     const hostDown = (event: PointerEvent) => {
-      if (view.fit || event.defaultPrevented) return;
+      if (view.fit || event.defaultPrevented || !shouldDriveSharedHost()) return;
       if (event.button === 1 || (event.button === 0 && spaceHeld)) {
         if ((event.target as Element | null)?.closest('.cc-iedit-tools, .cc-wipe-curtain, [role="slider"], button, input, textarea')) return;
         event.preventDefault();
@@ -153,6 +205,13 @@ export function usePinchZoom() {
 
     img.dataset.zoomPct = "100";
     if (!host.dataset.zoomPct) host.dataset.zoomPct = "100";
+    const initialFocus = canShareStageFocus(stage) ? stageZoomFocus.get(stage) ?? null : null;
+    if (initialFocus && !initialFocus.fit) {
+      syncedFocus = initialFocus;
+      if (img.complete && hasNaturalSize(img)) {
+        applySyncedFocus(initialFocus);
+      }
+    }
     host.addEventListener("wheel", wheel, { passive: false });
     host.addEventListener("pointerdown", hostDown, true);
     host.addEventListener("pointermove", hostMove, true);

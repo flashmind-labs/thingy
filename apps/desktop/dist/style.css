@@ -2744,6 +2744,9 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 .cc-wipe-stage[data-peeking="1"] .cc-wipe-pill.before, .cc-wipe-peek .cc-wipe-pill.before { max-width: calc(100% - 24px) }
 .cc-wipe-pill.before { left: 10px }
 .cc-wipe-pill.after { right: 10px }
+.cc-wipe-loading { position: absolute; top: 38px; z-index: 6; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: color-mix(in srgb, var(--ink) 82%, var(--surface)); backdrop-filter: blur(6px); font-size: 10.5px; font-weight: 500; color: var(--muted); pointer-events: none }
+.cc-wipe-loading.before { left: 10px }
+.cc-wipe-loading.after { right: 10px }
 
 /* Image Studio 1-click quick actions. */
 .cc-iedit-qactions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 25px }

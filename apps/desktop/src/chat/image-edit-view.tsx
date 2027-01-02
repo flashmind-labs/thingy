@@ -74,6 +74,7 @@ import { setAsk } from "./queue.ts";
 import { peekTranscriptStore, type TurnView } from "./transcript.ts";
 import { turnState } from "./turn-state.ts";
 import { ImagePeekLayer, ImageWipeCurtain, useHoldToPeek } from "./image-wipe-curtain.tsx";
+import { clearStageZoomFocus } from "./pinch-zoom.ts";
 import { pictureName, ViewerImage } from "./viewer-view.tsx";
 import { buildQuickActionEdit, ImageQuickActions, type ImageQuickAction } from "./image-quick-actions.tsx";
 
@@ -4062,6 +4063,7 @@ function ImageStudioView({
   const [paneView, setPaneView] = useState<View>(() => current().view);
   const primaryPaneRef = useRef<HTMLDivElement>(null);
   const secondaryPaneRef = useRef<HTMLDivElement>(null);
+  const stageElRef = useRef<HTMLDivElement>(null);
   const pickerInputRef = useRef<HTMLInputElement>(null);
   const draftsByTargetRef = useRef<Map<string, StudioPhotoDraft>>(new Map());
   const currentDraftRef = useRef<StudioPhotoDraft>({ highlights, wholeNote, userScope });
@@ -4108,6 +4110,12 @@ function ImageStudioView({
     : null;
   const sideBySide = secondPic !== null;
   const compareTarget = !sideBySide && !showingMultiCompare ? live.compareIteration : null;
+  const comparePreloadId = live.compareIteration?.viewerPic.file?.id ?? null;
+  const comparePreloadMime = live.compareIteration?.viewerPic.file?.mime ?? null;
+  useEffect(() => {
+    if (minimized || !comparePreloadId || !comparePreloadMime) return;
+    void loadPic(comparePreloadId, comparePreloadMime);
+  }, [minimized, comparePreloadId, comparePreloadMime]);
   const peeking = useHoldToPeek(!minimized && flight === null && compareTarget !== null);
   const wipeActive = compareTarget !== null && comparing;
   const peekOnly = compareTarget !== null && !comparing && peeking;
@@ -4138,6 +4146,7 @@ function ImageStudioView({
     const currentSlot = studio.album?.index ?? null;
     if (prevAlbumSlotRef.current !== currentSlot) {
       prevAlbumSlotRef.current = currentSlot;
+      clearStageZoomFocus(stageElRef.current);
       const incomingKey = studio.album ? `album:${studio.key}:${studio.album.index}` : targetKey;
       const savedDraft = draftsByTargetRef.current.get(incomingKey) ?? null;
       setLocalAt(studio.at);
@@ -4173,6 +4182,7 @@ function ImageStudioView({
       return;
     }
     if (prev.iterKey !== iterNow) {
+      clearStageZoomFocus(stageElRef.current);
       pendingReuseRef.current = null;
       setHighlights(EMPTY_HIGHLIGHTS);
       setFocusedRegionId(null);
@@ -4777,6 +4787,7 @@ function ImageStudioView({
 
       <div className="cc-studio-workspace">
       <div
+        ref={stageElRef}
         className={`cc-studio-stage${showingMultiCompare ? " multi" : `${sideBySide ? " sbs" : ""}${wipeActive || peekOnly ? " wipe" : ""}`}`}
         data-zoom-sync={wipeActive || peekOnly || syncZoom ? "1" : "0"}
       >
