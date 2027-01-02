@@ -7,6 +7,757 @@ Other apps have independent versions and changelogs:
 [node](node.md), [Android](android.md),
 [iOS](ios.md), and [server](server.md).
 
+## [0.1.7] - 2027-01-02
+
+### Added
+
+- Desktop: a video being made shows as a card in its shape, with the elapsed time. A made video shows its first frame, prompt, model, size, cost and tokens.
+- Desktop: add an xAI API key in Settings > Models to chat with Grok and make pictures, videos and speech.
+- Desktop, Android and iOS: multiple pictures sent in one reply now group into a
+  photo album mosaic with one-by-one album stepping and a Download ZIP button.
+- Desktop: photos read from your Mac and edited by the assistant open in Image
+  Studio with their Original and v1 versions, before-and-after wipe comparison,
+  and an overlay showing the edited box or lasso area with one-click Adjust.
+- Desktop, Android and iOS: a webhook can post each call to a chat with no AI, in one chat or a new one each time. A webhook with a signing secret shows like a reply.
+- Desktop: drag across the Usage chart (or select with Shift and the arrows, then press Enter) to zoom in. Totals, chart and table show that range. Double-click the chart or press the range button to see the whole period again.
+- Desktop: a search on X shows as its own step in a reply.
+- Desktop: Photo Studio adds an "Add to chat" action to attach any viewed photo version to the chat composer without sending an automatic prompt.
+- Desktop: a chat shows which commands still run after a reply, on the server
+  or on your Mac, until they end. Mac commands need this app version.
+- Desktop: a reply shows "Checking saved secrets" while Thingy lists them.
+- Desktop: Grok Imagine shows as "Grok plan" in the picture pickers when your
+  Grok subscription is connected.
+- Desktop: double-click a chat's title at the top of the window to rename it.
+- Android: web page dashboards open in the app.
+- Desktop: archive a chat from its sidebar row, its header, its menu or the Chats page, or press Cmd+Shift+W (Ctrl+Shift+W on Windows) to archive the open chat and move to the next one. Archived chats leave the sidebar and recent lists, stay in search and the Chats page, and can be restored there. Needs an updated server.
+- Phone: archive or restore a chat from its menu. Archived chats leave the list and stay in search. Needs an updated server.
+- Desktop: Settings > Usage shows calls, tokens and cost for each agent over 24
+  hours, 7 days and 30 days, and lists what background agents changed in the
+  last 7 days, with a link to the chat.
+- Desktop: Settings > Instructions takes your own rules for the assistant.
+- Desktop: an archive icon beside + in the sidebar lists your archived chats, where you can open or restore them.
+- Desktop: chats with a reply you have not read are highlighted in the sidebar and the chat list.
+- Android and iOS: a reply shows each tool call as the desktop does, with what it is doing, a running or failed mark, and what it was called with and returned. Agents show as cards.
+- Desktop: mark a chat as unread, or as read, from its menu or with ⌘U in the chat list.
+- Android and iOS: a Latest button goes back to the end of the chat after scrolling up.
+- Android and iOS: replies show their pictures, not just their descriptions.
+- Android: files Thingy sends show as a card that opens them or saves them to Downloads.
+- Android and iOS: pictures in a chat show at once and open inside the app, with pinch to zoom.
+- Android and iOS: suggested replies show under the latest reply.
+- Desktop: the Inter typeface comes with the app, for Windows and Linux.
+- Desktop: the routines list says what starts a routine that waits for an app
+  event, such as new mail.
+- Android and iOS: press and hold a suggestion on the start screen to read its whole prompt, then send it or edit it first.
+- Android and iOS: copy a webhook's address.
+- Desktop: connect one or more Telegram accounts directly under Settings > Apps with phone number, login code and optional two-factor password.
+- macOS, Linux, Android and iOS: replies and dashboards can show line charts, timelines, a main area with a sidebar, and sections you can fold.
+- Desktop: add a Google AI key in Settings > Models to run decisions and memory
+  search on Google, such as with the credits of Google AI Pro. The Decisions
+  picker lists Google's model next to OpenRouter's. Adding the key shows the steps to get one and opens Google AI
+  Studio.
+- Desktop: turn off "Use OpenRouter for chat" in Settings > Models to keep chat
+  and the other jobs on a chat model on your ChatGPT plan.
+- Desktop: point at a suggestion on the start screen to read the whole prompt it sends. Right click it to edit the prompt first.
+- Android and iPhone: turn on Share location in Profile and the assistant
+  knows where you are while the app is open. It is off until you turn it on.
+  Turning it off deletes your last position from the server.
+- Desktop (macOS): Set up Mac access has a Full Disk Access step, so commands can use files in any folder. The setup also shows when only "Run commands and use files" is on.
+- Desktop: live mode watches your screen on a Mac and answers questions about
+  it. Press Live in the quick bar, then type or talk. It shows as a small panel
+  in the corner that stays up while you work. It only watches: it never clicks
+  or types. Pictures of the screen go only with your questions and are not kept.
+- Desktop: show a **Google AI usage** link button below **ChatGPT usage** in the credits popover when a Google AI key is configured.
+- Desktop: add your own Firecrawl key in Settings > Models. Your chats then search and read
+  the web on your Firecrawl account instead of the server's key.
+- Desktop: files, pictures and emails open beside the chat, which stays
+  usable. X, Escape or another chat closes them.
+- Desktop: a button shows the panel full screen.
+- Phone: files, pictures and emails open full screen inside the app. Back or a
+  swipe right closes them.
+- Desktop and phone: PDFs and text files show in Thingy, and pinching zooms a
+  PDF. Other files still open in their own app.
+- Desktop and phone: parts of a 3D scene can move, turn, grow, fade and change color step by
+  step, or follow a path.
+- Desktop and phone: Excel, OpenDocument and CSV files, 3D models (GLB, GLTF,
+  OBJ and STL) and web pages open inside Thingy, beside the chat or as a page
+  on a phone. Markdown files show formatted. On a phone and on Windows a web
+  page's scripts are off.
+- Desktop and phone: sound, video and your voice recordings play in the chat.
+- Desktop: a + button in the message box attaches files from the computer.
+- Phone: the + button attaches photos and any other file.
+- Desktop and phone: draw something and send it at once, or add it to the
+  message you are writing.
+- Desktop and phone: Settings takes keys for fal, Venice and Z.ai, which make pictures and videos.
+- Desktop and phone: audio Thingy makes plays in the chat.
+- Web: run the Thingy app directly in a browser over `/v1/ws` with a persistent browser Ed25519 device key that links to desktop and mobile accounts.
+- Mac: meeting notes. Press Live, then Meeting notes, while you are on a call.
+  Thingy records your microphone and what the Mac plays, with nobody joining
+  the call, and a small panel shows the words and short notes as you speak.
+  When you press Stop it tells the speakers apart and suggests names, you
+  correct them, and a new chat writes the summary, decisions and tasks. The
+  recording is deleted from the Mac once the notes are being written.
+- Desktop: highlight a region on a PDF, spreadsheet, picture, or text file in the side panel, add a comment, and send or attach it to the chat.
+- Desktop: Settings > Apps > Integrations has Rayfish. Create a private network
+  and invite your machines, or join one you have, and leave it when you are done.
+- Desktop: an MCP server reached by URL can go through Rayfish, so Thingy can use
+  a server on a machine of yours that is not on the internet.
+- Desktop: System can switch between any light and any dark theme. Pick one of each in Settings, Appearance.
+- Desktop: on Windows and Linux, the title bar matches the theme.
+- Desktop: Settings > Apps > Rayfish lists the machines on each network, with
+  their address and whether they are connected.
+- Desktop and phone: Settings has one Privacy section for zero data retention
+  and data collection, for every model on OpenRouter. It shows even when no
+  job uses OpenRouter, and replaces the switch on each model.
+- Desktop: Settings > Models shows a logo next to each model provider and API key.
+- Desktop, web and phone: a 3D scene in a chat can show 3D models and large sets of data, such as
+  a map of a brain, with lines, points and surfaces in colored layers that can glow.
+- Web: files Thingy sends open beside the chat.
+- Desktop, web and phone: 3D models Thingy makes with Meshy show in the chat as files.
+- Desktop and web: the server's owner can add a Meshy key in Settings, under Models.
+- Desktop: give your server an address on your own Cloudflare domain from
+  Settings > Apps > Integrations > Cloudflare. Sign in, pick a name, and see
+  whether the address works.
+- Desktop: a command MCP server can get saved secrets as environment
+  variables. Pick them when you add the server.
+- Desktop: the page of an MCP server Thingy wrote shows its full command, the
+  folder and user it runs as, and the source file Thingy edits.
+- Desktop: choose which of your computers an MCP server runs on when you add it,
+  and change it on the server's page.
+- Desktop: watch Thingy's browser live beside the chat, and take it over to sign in, codes
+  included. It opens by itself when Thingy uses it, or from the globe at the top right.
+- Desktop: ⌘K finds everything: every setting, bots, dashboards, connected apps and MCP servers, skills, webhooks and secret names.
+- Desktop: ⌘K does things too, such as "Add app", "Connect Gmail", "Add secret", "New routine" or "Use the dark theme".
+- Desktop: Settings > Apps > Integrations has Tailscale. Sign in to put Thingy
+  on your tailnet, see the machines on it, and sign out when you are done.
+- Desktop: an MCP server reached by URL can go through Tailscale, so Thingy can
+  use a server on a machine of your tailnet.
+- Desktop: a new user is introduced to Thingy after connecting: sign in to a
+  model, connect apps and see how Thingy asks before it acts, choose what it
+  may do on a Mac, and try the shortcut. Every step can be skipped, and the
+  first chat offers ways to start.
+- iPhone and web app on a phone: the + button has Camera, which takes a photo
+  and attaches it to the message. On Android the camera is in Photos.
+- Android: Photos in the + menu opens a grid of the phone's pictures, with the
+  live camera first. Tap a picture to look at it closely, or the camera to take
+  a photo.
+- Desktop: a switch on the Cloudflare page lets the assistant manage your
+  domains, DNS records and tunnels with the sign-in you already have.
+- Desktop: web pages Thingy makes, such as a report or a calculator, open in
+  the right panel by themselves. A card in the chat opens them again.
+- Phone: a page Thingy makes opens full screen from its card.
+- Desktop: the quick bar (tap Option twice) has the model and thinking picker
+  too. Click it, or press ⇧⌘M.
+- Android, iPhone and desktop: a trip between cities shows on a map under the
+  reply, flights included, with its stops, a line for each leg and the times
+  when they are known.
+- Desktop: the Cloudflare page lists the tools the assistant gets, and you pick
+  which run without asking.
+- Phone: watch Thingy's browser full screen from a chat, with the globe at the top, and take it
+  over to sign in. Tap to click, drag to scroll, and type with the phone's keyboard, which opens
+  for a text field. It opens by itself when Thingy uses it.
+- Desktop, phone and web: share a text copy of a chat with a person who runs their own Thingy. Share, beside Archive and
+  in the chat's menu, shows what they get and copies a link that works once, for 7 days. An open link shows in its chat,
+  where you can cancel it. If the chat was sent by then, it says that they may have their copy.
+- Desktop, phone and web: share links start with the public https address of your server. Without one, Share says so
+  first, with a button to the setting. The Cloudflare page in Settings says when to publish again, so that share links work there.
+- Desktop, phone and web: the bell shows who asks for a chat, with a code to check with them before you approve. You can
+  save a person under a name, and make links that need no approval. Such a link works once, for anybody on
+  that person's server who has it. When the other Thingy starts over, its new code takes the place of the old one.
+- Desktop, phone and web: paste a share link of any server with Open a share link, in the chat list or the search. On a
+  Mac and on Android, the Open in Thingy button on the page of the link opens it in the app. Thingy says whose link
+  it is before it asks for the chat, then shows the text so you can add or discard it. The code to compare shows once the other Thingy
+  answered.
+- Desktop, phone and web: a chat that someone shared says who shared it and where their messages end. Pictures in it load
+  only when you click them, links show where they go, and their messages draw no cards. When the assistant asks to save something from
+  it, the card shows all of the text before you can allow it, and waits in the chat, not on the prompt. A card of the assistant there loads data only when you press its
+  button, which names the tools and hosts it uses, and shows the address or the message before it opens a page or sends
+  something as you. A stock chart there reads its prices only when you press its button, which names each ticker.
+- Desktop, phone and web: in a shared chat, a card for a product, place, film or event gets its picture, looks for one or
+  reads how far a place is only when you press a button that says what it reads and from where. In live mode it shows
+  no picture and no Open button.
+- Desktop, phone and web: such a card says in every chat which site it and its button open. One that loads your data
+  asks before it gets pictures.
+- Desktop, phone and web: when the assistant reads a shared chat from one of your own chats, its cards and pictures there
+  wait for your click too, and its links show where they go.
+- Desktop, phone and web: in a shared chat, and where the assistant read one, pictures that a tool sends wait for your
+  click, and a page that Thingy wrote opens only when you click it, with no internet and no scripts.
+- Desktop, phone and web: a file that Thingy sends there opens in Thingy or not at all, never in another app. The desktop
+  and phone apps can still save it to Downloads.
+- Desktop and web: a highlight on the Highlights page shows the address of a picture in place of the picture, and where
+  each link goes, as its words can come from a shared chat.
+- Desktop: a reply with four or more sections lists them beside it, marks the
+  one you are reading and jumps to any other. In a narrow window the list is
+  one line above the reply.
+- Desktop: read long replies by scrolling or in pages, one section at a time.
+  Pick with the two icons by the list of sections; every chat keeps the choice.
+  The left and right arrow keys turn pages while the message box is empty.
+- Android 13 and later: Dictation in Settings, Voice can write what you say on
+  the phone itself, in the language you pick, instead of on your server. The
+  sound stays on the phone. Phones without on-device speech recognition do not
+  show it.
+- Desktop: drag the top edge of Bots in the sidebar to give bots or chats more room. A double-click on the edge resets it.
+- Desktop and phone: buttons to reload and to end the page in Thingy's browser.
+- Desktop and web: select text in a chat and press H to highlight it. The
+  highlighter at the top of a chat lists the highlights of every chat, and
+  each opens at its words. This needs an updated Thingy server.
+- Desktop: open a new window with `Cmd+Shift+N` (`Ctrl+Shift+N` on Windows/Linux) or from the sidebar context menu on chats, bots, and dashboards.
+- Desktop: restore open windows with their positions and views on startup.
+- Desktop: Settings > Listeners shows the connections Thingy keeps open to
+  outside event streams (HTTP, WebSocket, MQTT or a Tractive pet tracker):
+  whether each is connected and why not, what starts it, how often it woke
+  Thingy this hour, and live what its stream sends. Ask Thingy in a chat to add
+  or change one.
+- Desktop: connect and manage a 1Password Service Account under Settings > Apps and view 1Password secrets under Settings > Secrets.
+- Desktop: the model picker and Settings > Models offer every thinking level
+  the model takes, with Minimal, Extra high and Max as well.
+- Desktop: Settings, People invites someone to your server with a link or QR code, shows who joined,
+  and picks what they may use of your keys.
+- Desktop: opening an invitation link fills in the connect screen, so joining takes one click.
+- Desktop: people you invite connect their own ChatGPT and pick their own models.
+- Desktop: click a listener in Settings > Listeners to open the chat of the
+  routine it starts.
+- Mac: Talk, a hands-free way to use a chat. Press Talk and ask out loud; a
+  pause sends what you said, the answer comes in writing in the same chat, and
+  Talk keeps listening for your follow-up. You can still type, turn the
+  microphone off, or say "next page" to turn the pages of a long reply.
+- Desktop and phone: replies draw stock prices as live charts whose range you
+  can switch, and bar charts that compare several series side by side.
+- Desktop: point at an agent in Settings > Usage, or at a job in Settings >
+  Models, to see what it does.
+- Desktop: a system notification shows when a reply is ready in a chat that is
+  not on screen. A click opens the chat.
+- Desktop: the model and thinking level picked in a chat follow it to your
+  other devices. Needs an updated server.
+- Desktop: type `@` in the chat to pick a person, app, chat, routine or skill, so Thingy knows exactly which one you mean. This needs an updated server.
+- Desktop: Settings > Webhooks shows who called each webhook in the last 7 days,
+  when, and whether the call was accepted. Needs an updated server.
+- Desktop and Android: show when chats are downloading on first sync (with percent) or catching up in the background, including a mobile top-bar pill, a paused state when disconnected, and a placeholder at the end of an open chat while newer messages arrive.
+- Desktop: sent messages keep picked `@` mentions highlighted in blue and clickable to open the referenced chat, app, routine, skill, or profile.
+- Desktop: replies with two or more `###` item headings show an inline dropdown switcher with item stepping and a "Show all" view.
+- Desktop and phone: pictures in a chat have an Edit button that opens the
+  image editor in the side panel, keeping only the initial picture card in the
+  chat scroll while follow-up edits show as compact version updates.
+- Desktop and phone: click or drag on a picture to mark multiple color-coded
+  regions (Red, Blue, Green, Amber) or brush highlights, pick an editing model
+  such as Qwen-Image-3.5, lock unmarked pixels, and browse or compare stored
+  versions.
+- Desktop and phone: `@` in the chat composer can reference pictures kept in
+  the chat.
+- Desktop: clicking an accepted call in Settings > Webhooks expands its
+  formatted request payload.
+- Desktop: a Kitesurf toggle under Settings > Apps > Integrations runs the
+  assistant's browser over CDP on `wss://kitesurf.dev/devtools/browser` instead
+  of local Chrome.
+- Desktop: Turn on Preview memories in General settings to see related memories after a 400 ms typing pause.
+- Desktop: Click the pencil on an attached image to mark changes before sending. Use the chat input for instructions and the model picker to choose an image provider.
+- Desktop: Right-click a chat link and select Copy link address to copy its full URL.
+- Desktop: See which memories were in context for a reply. Click a memory to open it in Memories.
+- Desktop: Inspect, edit and delete private memories in bot settings. Read access to assistant memory is on by default for new bots. You can turn it off for each bot.
+- Desktop: Select a bot thread for a routine or start a new thread on every run. Click a bot to open its first pinned chat, or its latest chat if none are pinned.
+- Desktop: A green dot shows which listeners are connected.
+- Desktop: Each image version shows its cost when the provider reports it. The editor remembers recent model choices on this device.
+- Desktop: Add a Kling bearer token in Settings under Models to make videos from chat.
+- Desktop: Select Kling 4.0 in the chat prompt to make videos from text or attached reference images.
+- Desktop: unsent drafts are saved per chat and kept on the server, so
+  switching chats or devices keeps what you typed. Needs an updated server.
+- Android and phone: tap the pencil on an attached photo, or tap Edit in Photos,
+  to mark regions or brush highlights, choose an image model and send or add the
+  edit before sending.
+- Desktop: add local URL or command MCP servers under Settings > Apps that stay saved on this computer and bridge tool calls while Thingy is open. Loopback URLs such as `http://127.0.0.1` select Local automatically.
+- Desktop: Select image generation models in the chat prompt to make pictures from text or attached reference images.
+- Desktop: choose an output resolution when editing a picture, or edit only a cropped region while keeping untouched pixels lossless at up to 4096 × 4096 px.
+- Desktop: the Memories `Improve` tab shows folded and pruned memory counts on consolidation runs and adds an `Undo` button to restore a run's earlier memories.
+- Desktop: the model picker shows input token prices (`$/M` or `free`) on OpenRouter chat models, per-image or per-megapixel prices (`$` or `$/MP`) on image and image-edit models, and per-second prices (`$/s`) on video models when reported by the provider.
+- Desktop: Settings -> General -> Chat now includes a Recall sensitivity picker (`Off`, `Strict`, `Balanced`, `Broad`) for automatic memory recall and draft previews.
+- Desktop: Memory backend and migration controls in Settings > General to switch between the built-in memory store and Honcho at runtime, copy memories between backends when migrating, and export or import memories as JSON.
+- Desktop: dragging an image onto a chat shows two drop squares so you can
+  attach it to your message on top or open the image editor directly on bottom.
+- Desktop: fenced code blocks of 15 lines or more show as code artifact cards that open in the right side panel with syntax highlighting, line numbers, Copy, and Save (including from the quick bar), while shorter code snippets stay inline with syntax highlighting and a Panel button.
+- Desktop: drag the left edge of the side panel (browser, files, email) to change its width. Double-click the edge to reset it.
+- Desktop and phone: chat on Venice's private models. Add a Venice key in
+  Settings > Models, then pick a model from the new Venice tab in the model menu.
+- Desktop: image editing opens in a main-pane Image Studio with minimize and
+  cancel controls, so you can return to the conversation or stop a running edit
+  while keeping marked boxes and notes.
+- Desktop, Android and iOS: generated and edited images show tokens used and
+  USD cost on chat cards and in the version strip, and show a live spotlight
+  and progress timer while generating.
+- Desktop and phone: chat on Mistral and Z.ai models with the server's keys.
+  Add a key in Settings > Models, then pick a model from its tab in the model
+  menu.
+- Desktop: drag and drop two images onto Image Studio (or onto Edit directly) to
+  view, zoom, swap, and edit them side by side.
+- Desktop: side-by-side Image Studio syncs zoom and focus across both images, with a link toggle to zoom independently.
+- Desktop: the image, edit and video model pickers load all connected models sorted newest release first, and display output-token rates (`/M`) for token-billed image models.
+- Desktop: Settings > Models and Shared API keys now have per-provider switches to allow or turn off Chat, Images, and Video for each connected provider that supports them.
+- Desktop: right-click any edited image version in Image Studio or the chat to retry that edit with another model.
+- Desktop: Image Studio shows a live model input frame on the canvas with adapted input dimensions, aspect-ratio padding, per-model output resolution pills, and Crop box size limits matching the selected model.
+- Desktop: connect your Grok subscription in Settings > Models and chat on its models.
+- Desktop: the image editor adds an Expand scope with aspect-ratio presets and
+  draggable edges to outpaint around a picture while keeping its original
+  interior pixels locked.
+- Desktop: Image Studio adds a freeform Lasso tool next to Box so you can draw
+  closed colored loops around irregular subjects, move or recolor them, and
+  lock all pixels outside the polygon.
+- Desktop: Image Studio marks branched image versions with their parent version, reloads a version's marks and prompt onto the canvas to adjust them, and lets you star or hide versions.
+- Desktop: Image Studio can run an edit across up to three models at once and compare their results in a synced multi-up stage grid.
+- Desktop: Image Studio offers 1-click quick action chips (`Remove BG` and `Enhance` on whole images, or `Remove` and `Fix detail` when areas are marked) that run immediately without typing.
+- Desktop: compare image edits in Image Studio with a draggable before-and-after
+  wipe slider that stays aligned while zoomed, or hold `\` to peek at the
+  previous version.
+- Desktop: the `@` menu lists picture and video models from the connected providers. A pick such as `@Kling 4.5 Preview` makes that message use this model.
+
+### Changed
+
+- Desktop: the webhook form has a new menu to pick the bot and the chat.
+- Desktop: pictures and expanded diagrams fade into place when you open them.
+- Desktop: models in the `@` menu show their maker's logo, such as Meta for
+  Muse, as the model picker does. Models from fal now show their maker's logo too.
+- Desktop: links in replies show their site's icon. The server fetches it, so the app does
+  not contact the site.
+- Desktop: Image Studio moves editing controls and scrollable version rows into a collapsible right panel, trims verbose version summaries, removes the color tint inside edited area outlines, auto-hides the outline in 1:1 side-by-side comparison, lets `Escape` minimize the editor while an edit is running, and updates the before/after wipe slider without lag.
+- Desktop: Photo Studio edits update photos and album tiles in place as silent versions without creating extra chat prompts, support concurrent background edits across photos, and step between album photos with Left and Right arrow keys (and versions with Up and Down).
+- Desktop and phone: the chat list groups chats under Pinned and the day they were last
+  active, instead of showing a letter or icon before each title. The collapsed
+  sidebar shows the pinned chats only.
+- Desktop: removed the floating previous and next arrows from the sides of the picture in Photo Studio.
+- Android and iOS: tap a dashboard to open it, and hold it to delete it.
+- Android and iOS: the full chat list shows at launch, and up to 50 chats open from the phone without a connection.
+- Desktop: a chat saved on this computer opens at once, and tool names that arrive later fill in.
+- Desktop: the sidebar slides between chats and archived chats, and the archive button stays in place so you can click it again to go back.
+- Android and iOS: a reply's sources show as small site chips, the time and edit button of a message you sent sit under its bubble, tool lines sit with their reply, and text fades out at the header and the message field.
+- Android and iOS: a reply with five tool calls or fewer shows them without opening anything. Pick Collapsed or Expanded under Tool details to always fold or open them.
+- Android and iOS: tool calls fold under one line, as on the desktop, unless Tool details is set to Expanded.
+- Android and iOS: the open chat stands out in the list, headings in replies are larger, and sources sit above a reply's time.
+- Desktop: search lists chats newest first.
+- Desktop: a diagram, drawing or 3D scene shows "Generating..." while it is written, instead of its source.
+- Desktop: the main window has a new look. The page is a rounded sheet beside
+  the sidebar, text in chats is larger and easier to read, and menus, search,
+  dialogs and Settings share one style. All themes follow it.
+- Desktop: a new chat has the prompt in the middle, with the suggestions under
+  it.
+- Desktop: the prompt has its text on its own line, with the model, microphone
+  and send buttons below.
+- Desktop: unread chats show a dot in the sidebar instead of a colored row.
+- Desktop: the simple look leaves shortcut keys out of every page, not only the
+  chat.
+- Desktop: an app's page lists every tool the app has, with their number and a search.
+- Android and iOS: the phone keeps up to 256 MB of chats, instead of the last 50 or 8 MB, so older chats open at once too.
+- Android and iOS: the bar for a chat that needs your input shows its title on one line, with the reason under it.
+- Desktop: the routine popover in a chat shows icons for run, pause, edit and delete. Point at one to see its name.
+- Android and iOS: a new look for approvals, questions, settings and sheets, with one Settings screen for everything.
+- Android and iOS: routines say when they run in words, and are edited with a day and a time.
+- Desktop: a reply that was stopped or cut short shows only its last tool call. Open the summary line to see the rest.
+- Phone: a running reply shows the desktop's highlighted line, with what the
+  model is thinking about and the time so far, instead of a spinner.
+- Mobile: unify the mobile app onto the shared desktop Tauri frontend and core, with a slide-over sidebar drawer, safe-area insets and native Android back gesture support.
+- Desktop: connected Composio, Fastmail, Telegram and custom MCP apps now share the same row layout with tool counts and per-app refresh buttons.
+- Desktop: Integrations and the `+ New connection` button now sit above the apps list.
+- Desktop and phone: the app stays usable while it reconnects. A message sent
+  meanwhile says it is not sent yet and goes out once the server is reached.
+- Desktop: Settings > Models and Settings > Voice show far less text under
+  each row. Memory search and the spoken voice now use the same searchable
+  picker as the other rows, with prices inside the list.
+- Desktop and phone: "Disconnected" shows only when reconnecting takes longer
+  than two seconds. Messages sent meanwhile still wait and go out.
+- Phone: Enter adds a new line in the message box, and the Send button sends.
+  Send stays next to Stop while a reply runs.
+- Phone: the line under the message box no longer lists computer keys.
+- Desktop and phone: the sidebar shows one Chats list. Pinned chats come first
+  with a pin, and a pinned bot chat shows its bot.
+- Phone: replies use the full width of the screen, with no face beside them.
+- Phone: buttons, menus and switches are larger, and Settings fills the
+  screen. Options that only a computer has are gone.
+- Desktop and phone: 3D scenes have shadows and reflections, so metal, glass and glossy parts
+  look like what they are.
+- Desktop: in a wide window the chat sits in the middle.
+- Desktop: the scrollbar under wide code and tables in a chat is thin.
+- Desktop and phone: the message box no longer shows the avatar, so your text
+  starts at the top.
+- Desktop: Profile, Memories, Routines, Skills, Apps and Settings are one row
+  of icons at the bottom of the sidebar, with their names on hover, so more
+  chats fit. The line about the connection shows only when you are not signed in.
+- Desktop: a reply types out at an even pace instead of in bursts, and the chat
+  glides down after it instead of jumping. Reduce motion turns both off.
+- Desktop: new steps, cards, files and sent messages fade in as they arrive.
+- Phone: new steps fade in as they arrive.
+- Desktop: the sidebar no longer has an Apps button. Find your apps in
+  Settings > Apps.
+- Desktop: an app's page in Settings shows its icon once, at the top, instead of
+  two titles.
+- Desktop: steps that manage MCP servers, webhooks, app triggers, bots, dashboards and
+  documents say what they do in plain words.
+- Desktop: the Cloudflare page has its logo and a simpler form, and says that
+  only webhooks are open to the internet.
+- Desktop: Thingy stays signed in to Cloudflare until you sign out or
+  Cloudflare ends it after 30 days, and a stopped address starts again with one
+  click.
+- Android and iPhone: the app asks for your location once, the first time it
+  opens. If a place question still lacks it, an Allow location button shows in
+  the chat, so there is no need to find the switch in Profile.
+- Phone: an open chat no longer shows the usage at the top, so its title has
+  room. The usage stays on Home.
+- Desktop: a setting picked in ⌘K opens scrolled to its row, ready to change.
+- Desktop: ⌘↵ saves the forms that add or edit secrets, webhooks and MCP servers, from any field.
+- Desktop: the connect screen says how to start a server, and asks for an
+  invitation code only when you have one.
+- Phone: an open chat no longer shows the pin and archive buttons at the top,
+  so its title has room. Both stay in the chat's menu in the chat list.
+- Desktop: the model picker in the quick bar uses the same colors as the bar.
+- Desktop: the model picker in the quick bar floats over it as a smaller menu,
+  and the bar keeps its size.
+- Desktop: the key hints at the bottom of the model picker look like the ones in
+  the quick bar.
+- Desktop: the window grows to the side to uncover the side panel, and shrinks back over it
+  when it closes, so the chat keeps its size and place.
+- Desktop: the browser beside a chat shows that chat's own page.
+- Desktop: replies are easier to read, with larger text, more space between
+  lines, a narrower column, clearer headings, and simpler tables, quotes and
+  code.
+- Desktop: the words of a reply fade in as it is written. With Reduce motion
+  on, they show at once.
+- Desktop: the pages in Thingy's browser are sharper.
+- Phone and web on a phone: going back from a chat, with the gesture, a swipe
+  right or the arrow, opens the list of chats instead of a new chat.
+- Desktop: replies have shorter lines, clearer sections, and closer rows in
+  tables and lists. The chat sits further left in a wide window.
+- Desktop: holding Command (Control on Windows) in a chat shows the numbered
+  chats after 3 seconds instead of almost at once.
+- Desktop: in a wide window the chat starts near the left edge, just right of
+  its title.
+- Desktop: the calls a script makes show indented under its Js step, so it is
+  clear the script made them.
+- Desktop: the chat sits in the middle of the window again, and a table too
+  wide for the text reaches into the room on its right.
+- Desktop and web: the buttons beside selected text are icons.
+- Desktop: the title at the top of a chat or page is larger.
+- Desktop: a chat uses more of a large window. Your messages sit further to the
+  right, replies stay on the left, and there is more room between turns.
+- Desktop: drawings and diagrams in a chat look like part of the reply. They
+  have no box around them, new drawings use your theme's colors, and copy, save
+  and expand are icons that show when you point at one.
+- Desktop and Android: pictures you attach are sent at up to 2048 pixels
+  instead of 1024, so the assistant can read smaller text in them.
+- Desktop: the assistant can sign you in to an MCP server it adds through this
+  computer's browser, also when the server refuses links back to an app, as AWS
+  does.
+- Desktop: the form for a new MCP server finds out how it signs in unless you
+  pick a way.
+- Desktop: a sign-in started from a link in a chat brings you back to the chat
+  instead of Settings > Apps.
+- Desktop: Settings > Apps shows the 1Password logo.
+- Desktop: the window has a flat new look, with the sidebar and the page on one background.
+- Desktop: the collapsed sidebar keeps your dashboards, chats and bots in reach, and names each one under the pointer.
+- Desktop: Profile, Memories, Routines, Skills and Settings show their names in the sidebar.
+- Desktop: when Thingy asks for permission, you answer on top of the prompt, and the question folds away.
+- Desktop: the prompt takes one line until you write more, and slides down from the middle when you send a new chat's first message.
+- Desktop: Settings opens as a page beside the sidebar instead of over the window.
+- Desktop: the Classic theme, light and dark, has plain greys and black or white buttons. Its one color is Thingy's coral, and a bot's chat takes the bot's own color.
+- Desktop: a question you answered stays where it was asked in the reply,
+  folded to the question and your answer. Click it to see the options.
+- Desktop: how you answered an approval shows on the step it was for, instead
+  of under the reply.
+- Desktop and Android: a picture or file sent alone goes out as it is, without
+  "What is this?" added to it.
+- Desktop: Settings > Usage draws tokens over time and shows how much each
+  agent, model, provider or chat took, with totals, share bars and filters.
+  Click an agent to see its models, or a model to see its agents.
+- Desktop and phone: cards for products, places, films and events have
+  buttons to book, buy tickets or watch, and cards without a picture look for
+  one.
+- Desktop: an open tool step shows what it was called with while it still runs, not only once the reply finishes. This needs an updated server.
+- Desktop: a reply you stop shows a small Retry icon instead of a red
+  "Stopped" and a boxed button.
+- Desktop: buttons have a softer look without borders, and respond when
+  pressed.
+- Desktop: less empty space between a reply and your next message.
+- Desktop: the book icon beside a long reply opens it in Read mode, on its own
+  and a page at a time. It replaces the icons for scrolling and pages. Turn
+  pages with the left and right arrow keys, and go back to the chat with Esc.
+- Desktop: in Read mode, scroll past the end or start of a page to go to the
+  next or previous message. A bar shows how much further to scroll.
+- Desktop: the Usage chart uses finer time spans (every 30 minutes for 24 hours, hourly for 7 days, and every 3 hours for 30 days) with smooth curves and fading dot fills.
+- Desktop: the Usage agent and model filters use styled dropdown menus instead of native selects.
+- Desktop & Android: Memories moves project, account, machine, and import
+  filters into compact searchable dropdowns and uses the styled sort menu.
+- Desktop & Android: Memory Graph hides single-fact leaf nodes by default
+  (with a Show facts toggle), collapses parallel links between entities, and
+  caps large hubs so labels stay readable.
+- Desktop: long webhook instructions in Settings > Webhooks clamp to two lines
+  until you edit them.
+- Desktop, phone and web: pinned chats stay in a fixed order instead of moving
+  by recency when new messages arrive. Drag and drop pinned chats in the sidebar
+  to reorder them.
+- Desktop: problem reports open GitHub issues in Thingy's own repository.
+- Desktop, web, Android and iOS: links in messages show as chips, like `@`
+  mentions. A bare web address shows cut short, and its whole address shows on
+  hover.
+- Desktop: the macOS menu bar robot has a solid head and larger eyes.
+- Desktop: Sent links show an underlined title or readable address beside the site icon. Hover to see the full URL.
+- Desktop: Mention highlights leave more space between the mention and nearby words as you type.
+- Desktop: Cmd+N in a bot chat starts a new conversation with the same bot.
+- Desktop: Draft memory tags are smaller and clickable. The attach button stays beside the prompt.
+- Desktop: Manage shared API keys in Settings under Thingy server. Your personal Firecrawl key stays in Models and takes priority in your chats.
+- Desktop: Replace the Kling tab in the chat model picker with a Video tab listing all connected video providers, and drop the duplicate provider name from attachment image editing models.
+- Desktop: attached JPEG, PNG and WebP photos keep their original file bytes for full-resolution crop edits up to 8192 px per side, 32 MP, and 16 MiB of picture data per message, with clear size notices instead of downscaling.
+- Desktop, Android and iOS: removed the separate Routines model row from
+  Settings > Models, since routines run on their chat's model and event wakes
+  use Event triage.
+- Desktop: the image editor now keeps its model picker, area mode (`Whole`, `Lock rest`, `Crop`), resolution pills, hover help, color-coded box and brush inputs, 8-way box resize handles, brush eraser, and Cmd+scroll zoom inside the editor panel.
+- Desktop: chat replies now show every edited picture version inline with hold-to-compare and compact color-tagged edit messages.
+- Desktop: drag the meeting notes window from its header or body to move it
+  around the screen.
+- Desktop: the chat composer always shows the model picker and action buttons on the row below the text field, so typing past the model picker no longer drops the toolbar down and shifts the chat.
+- Desktop: interactive pages that Thingy builds show as clean interactive view cards without `.html` or file-size labels, receive Thingy's live theme tokens and dark/light mode, and open in the main window's right panel when clicked from the quick bar.
+- Desktop: applying an edit in the image editor calls the chosen image model
+  directly instead of sending a chat LLM turn.
+- Desktop: when an image model refuses an edit, the editor stays open with your
+  marked boxes, prompt and one-click retry buttons for other connected models.
+- Desktop: the notification for a finished reply shows the start of the reply.
+- Desktop and phone: Settings > Models has an "Allow for chat" switch under
+  OpenRouter, Mistral, Venice and Z.ai, in place of "Use OpenRouter for chat".
+- Desktop: chat pictures open directly in the inline Image Studio overlay inside
+  the conversation pane instead of the side panel. Press Esc to close it, or
+  right-click a picture to open it in the side panel.
+- Desktop: Image Studio stays open after each completed edit so you can keep
+  iterating across versions without reopening it, and uses compact icon actions
+  across the Studio header, side-by-side pane, marking toolbar, edit bar, and
+  chat picture cards.
+- Desktop: the quick bar no longer shows the "Disconnected" bar while it
+  reconnects. A message sent meanwhile still waits and says so.
+- Desktop: Auto-compact in Settings offers No cap, the new default, so only
+  the share of the model's window decides when a chat compacts.
+- Android and iOS: the suggestions on a new chat are compact cards, two to a row.
+- Desktop: an MCP server's name, sign-in and proxy settings use icons in place of text buttons.
+- Desktop: the form that adds an MCP server, and the ones that change its settings, are compact rows with each label beside its field.
+- Desktop: Settings, Secrets lists each secret on one compact row with icons to edit and delete it, and the form to add one opens from a plus button.
+- Desktop: Settings, Webhooks lists each webhook on one compact row with icons to copy, edit and delete it and a switch to turn it off, and the form to add one opens from a plus button.
+- Desktop: Settings, People looks like the other settings pages, with a row per person and an
+  invitation that shows its QR code beside the link.
+- Desktop and phone: pinned chats in the sidebar are no longer bold and bright.
+  They look like the other chats, with a pin for their icon.
+- Desktop: chats and dashboards in the sidebar no longer repeat an icon on each row.
+
+### Fixed
+
+- Desktop: the Apps page shows integrations without waiting for the app list.
+- Desktop: expanding a diagram no longer flashes white.
+- Desktop: the message box stays at the bottom while a chat loads.
+- Desktop: an opened chat stays at its end while its diagrams and memories arrive,
+  without jumping up and scrolling back.
+- Desktop: typing no longer moves the message box a few pixels.
+- Desktop: newly edited pictures no longer flash `Picture no longer available` when the chat and Image Studio load them at the same time, padded model frames hatch only the outer margins instead of covering the photo, album tiles update to each photo's latest edited version, and the Image Studio version summary bar uses short labels for quick actions.
+- Desktop: multi-photo albums and Image Studio strips fetch compact server thumbnails, preview thumbnails immediately while full-resolution photos download, retry timed-out loads over slow relay links, and hide duplicate file cards when an agent also passes a turn's edited pictures to `show`.
+- Desktop: the details of a video, picture or audio step now show its model and provider.
+- Desktop: Before and After Wipe preloads the full-resolution comparison photo and keeps zoom and pan aligned while images finish loading.
+- Android and iOS: a chat with an approval that waits stays saved on the phone.
+- Android and iOS: a refresh keeps the older messages that you loaded, and long chats keep updating.
+- Android and iOS: saved copies of deleted chats are removed.
+- Desktop: a first sync of chats that you interrupt by quitting is not shown as complete.
+- Desktop: the "Latest" button sits above the message box instead of over it.
+- Desktop: Run now is off and shows Running while a routine's chat has a reply in
+  progress.
+- Android and iOS: a tool that starts after the reply has text shows at once.
+- Android and iOS: a long command in a tool call stays on one line until you tap it.
+- macOS: a reply with pictures no longer leaves the chat short of its end, and Latest stays at the end while more arrives.
+- Android and iOS: the chat stays at its end when pictures load late, and goes there when you send a message.
+- Android and iOS: the line under a running reply no longer repeats the whole command its tool call already shows.
+- macOS, Android and iOS: Latest no longer shows when the chat is already at its end.
+- Android and iOS: a reply that fails keeps its message and says why, with Retry.
+- Android and iOS: prices such as $5 and $10 are no longer drawn as math.
+- Android and iOS: a long reply picks up again after more than one lost connection.
+- Android and iOS: the thinking options of the model picker can be reached on a narrow screen.
+- macOS: a window that fills the screen opens at that size and place again, and one whose monitor is gone keeps its size.
+- Desktop: search no longer keeps settings from an earlier query above the top hit.
+- Desktop: finished diagrams and drawings no longer flash back to source while the rest of a reply is written.
+- Desktop: an app's page and an added server's page have an arrow back to the list of apps.
+- Desktop: A server tool that cannot be used now says that another tool has the same name.
+- Android and iOS: turning a routine or skill on or off no longer jumps to the top of the list.
+- Android and iOS: an MCP server that could not be added keeps what you typed.
+- Phone: the app loads chats, models and routines by itself once the network
+  is back. Before, one failed start left "Couldn't load chats" and "Default
+  Model" on screen until you tapped Retry.
+- Phone: the model button shows your last model at once when the app starts.
+- Phone: the model picker no longer opens on OpenRouter with a made-up
+  "Default Model" while your default is not loaded.
+- macOS, Windows and Linux: an approval answered on your phone goes from the chat here too, and the chat follows the rest of the reply.
+- Android and iOS: a reply you start on your computer shows in the open chat as it is written, and new chats show in the list at once.
+- Android and iOS: press and hold a suggestion on the start screen opens its whole prompt again, in a sheet with Edit and Send that you drag down to dismiss.
+- Android and iOS: text on the start screen is no longer selected by a long press.
+- Desktop (macOS): macOS now asks when a command needs Photos, Contacts, Calendars, Reminders, your media library or a protected folder, instead of denying it without asking.
+- Phone: opening the app again drops a connection that died in the background
+  and connects anew at once, instead of waiting for the old one to time out.
+- Desktop: pinning or unpinning a chat shows at once instead of after the server answers. If the server refuses, the chat goes back and the app says why.
+- Android: holding text in a chat shows the Copy toolbar again, so selected
+  text can be copied.
+- Phone: opening the keyboard in a chat moves the newest messages up with the
+  message box, instead of leaving them hidden behind it.
+- Phone: the closed menu no longer casts a shadow over the left edge of a chat.
+- Android: no more empty strip above the title.
+- Phone: going back closes a full screen drawing, diagram or 3D scene, and
+  stays in the chat.
+- Phone: tapping Send or another button no longer flashes a square over it.
+- Phone: going back closes a chat's menu and an open list of choices, instead
+  of the page under them.
+- Phone: tapping near the end of a chat in the sidebar no longer pins or
+  archives it by accident. Hold the chat for its menu.
+- Phone: a tapped button no longer stays highlighted or outlined.
+- Phone: Chats and Memories open without the keyboard, and the search in
+  Memories is no longer cut off.
+- Phone: after you clear a drawing and fold the phone, undo shows the whole
+  drawing again.
+- Desktop: a stroke stays under the pen after the window moves to another
+  screen.
+- Desktop: Find in chat highlights every match, marks the current one and scrolls the chat to it.
+- Desktop: Find in chat also finds the sources and files under a message, and counts only text that the chat can show.
+- Web: on a phone, Back in a chat goes to Home instead of leaving the app.
+- Phone: the card that opens from a chat's routine button fits the screen.
+- Desktop and phone: a routine that runs every few minutes or hours says so in
+  words.
+- Web: the app follows the light or dark mode of your device, and keeps the theme you pick after a reload.
+- Android: opening a chat no longer opens the keyboard. It opens when you tap the message box, and Back closes it first.
+- Android, iPhone and desktop: a place or nearby search shows its places on a
+  map under the reply, with how far each one is. The reply used to mention a
+  map that was not there.
+- Desktop: a finished agent shows how many steps it really took, and says when
+  the earlier ones are not kept.
+- Desktop: ⌘K opened General for settings that are on the Voice page.
+- macOS: no faint second outline around the model picker in the quick bar.
+- Desktop: the keys at the bottom of the model picker are no longer cut off.
+- Android and iPhone: the microphone button works again. The words show in the
+  message as you speak, instead of "Dictation is not available on this computer
+  yet".
+- Desktop: holding down the shortcut that allows or denies no longer answers a card that has just come.
+- Desktop, phone and web: a dialog with a question no longer runs off the side of a narrow screen.
+- Web: a message, an answer to an approval and a request to follow a reply go out in the form that the server reads.
+- Desktop: when a page in Thingy's browser asks you to confirm something, the question shows
+  above the page with OK and Cancel.
+- Desktop and phone: when a page in Thingy's browser stops responding, or the browser crashes, the
+  panel says so and can open it again, instead of showing a frozen picture.
+- Desktop: on a narrow screen, the model picker shows every thinking level
+  instead of cutting off the last ones.
+- Desktop and Android: Retry sends a message's pictures and files again, not
+  only its words.
+- Desktop: live mode no longer shows the code of an interface block in a
+  reply; its cards show as rows instead.
+- Desktop, macOS: notifications show their banner while Thingy is the front
+  app.
+- Web: the Minimal, Extra high and Max thinking levels are used instead of
+  being ignored.
+- Desktop, web, Android and iOS: while a reply writes a Markdown link or image,
+  its in-progress URL no longer spills into the chat. The link shows as a dim
+  chip with its label and opens once the address is complete.
+- Desktop: a failed sign-in to an added MCP server shows on that server's row in Apps,
+  not at the top of the list.
+- Desktop: an added MCP server that is not connected opens, so its sign-in can be changed.
+- Desktop: the sign-in to a server that refuses local redirects finishes through the
+  `thingy://` link.
+- Desktop: New bot chats keep space below the input in short windows.
+- Desktop: Kitesurf has its own icon in Integrations, even when offline.
+- Desktop: Chat hides image editing instructions and coordinates. Marking controls stay readable over photos. Command+Z undoes a mark after you draw it.
+- Desktop: Links in replies now show inline titles. GitHub pull requests show the repository and pull request number when no title is available.
+- Desktop: memory chips under a reply now list only the memories brought in on that turn instead of repeating earlier turns' memories across the chat.
+- Desktop: editing an attached picture in a new chat no longer hides the welcome view or jumps the chat prompt to the top of the window.
+- Android and iOS: provider and service API key rows in Settings > Models sit
+  closer together and align their icons with neighboring rows.
+- Desktop: a link you send shows its site's icon when the site has no `/favicon.ico`, such
+  as discord.com. This needs an updated server.
+- Desktop, Android and iOS: the version strip shows your edit description
+  instead of internal grounding instructions.
+- Desktop: typing only a thinking level in the model picker, such as `high`,
+  keeps the chat's model when you press Enter, lists the shown provider's
+  models at that level, and no longer also offers Extra high.
+- Desktop: streaming a reply with an inline code block under 15 lines no longer crashes the chat window.
+- Desktop: streaming replies with inline code blocks no longer crash the chat view.
+- Desktop and phone: a provider switch in Settings > Models changes as soon as it
+  is saved, without the wait for the model lists.
+- Desktop: on a Mac, the spinners of running agents and steps no longer stay
+  frozen after you come back to the window.
+- Android: HTML dashboards and HTML chat previews now load in the app.
+- Desktop, phone and web: a field in a card keeps the focus, and what you type, while the reply under it is still written.
+- Desktop: a table in a reply copies as a Markdown table, with the Copy button
+  and when only some of its rows are selected. The Copy button also keeps
+  the reply's other formatting, such as bold text, links and lists.
+- Desktop: copying text from a chat reply no longer adds backslash escapes like `\_`, and copying part of a code block keeps its line breaks and indentation.
+- Android: a web dashboard opens with one tap, and Close returns to the list instead of an extra screen. Chat at the top opens its chat.
+- Desktop: diagrams in a chat no longer show a white stripe on the right.
+- Desktop: code from a reply in another chat no longer opens in the side panel.
+- Desktop: adding a webhook, changing one, and turning one on or off no longer fail.
+- Desktop: switching a new MCP server from URL to Command no longer leaves the URL in the command field.
+- Desktop: connected apps and MCP servers in the `@` menu show their own logos instead of a generic app icon.
+- Desktop: picked `@` mentions are highlighted in blue in the prompt and deleted whole on Backspace or Delete.
+- Desktop, macOS: clicking a notification, or its Allow and Deny, works after
+  Thingy restarts or updates, and when many notifications are waiting.
+- Desktop: drawings made before the new look fit in with it. They show larger
+  and centered, closer to the text, and without their own dark panel in a dark
+  theme.
+- Android: the camera in Photos uses the main lens at 1×, not the ultra-wide one.
+- Phone: dictation no longer loses or scrambles what you say while the app is
+  busy, such as in a long chat, and keeps the last word when you stop.
+- Desktop: in Read mode, diagrams, drawings and 3D scenes stay on their own page
+  instead of showing on other pages of the reply.
+- macOS: text is selected only in the chat and in fields, not in the sidebar or buttons.
+- macOS: a terminal shows what is typed again when typing a secret into it was
+  cancelled.
+- Desktop and phone: the sidebar's Newer chats button no longer covers the
+  Archived chats button.
+- Desktop: on a Mac, the spinners of running agents make full turns instead of
+  twitching in place.
+- Desktop: spinners of running work keep turning on macOS instead of freezing.
+- Desktop: allowing a call in a reopened chat no longer shows a thought time of
+  hundreds of thousands of hours.
+- Web: decoded `HistoryEntry` wire enums in `open_session` so saved chats render their messages, reasoning, and tool steps.
+- Web: polled authentication while showing the device-link QR code so linking from a phone transitions straight to chats and apps without refreshing.
+- Web: fixed transparent model picker, command palette, and menus by applying the desktop skin tokens in `web.html`.
+
+### Security
+
+- Android and iOS: a phone that was removed from the account clears its saved chats and drafts.
+- Android: the app's data is no longer included in cloud backups.
+- Desktop: the saved chats are removed when you unlink this computer or remove it from your account. Sign-out keeps them.
+- macOS and Linux: only your user can open the folder of saved chats.
+- Android and iOS: passwords, keys and tokens are blanked in tool details.
+- Desktop, phone and web: a card in a chat asks before it loads from a web address, or gives a connected app something it
+  loaded or you typed. The button names whom it reaches. Your places, your routines and prices load at once, as before.
+- Desktop, phone and web: a card's links show their host. A card shows the whole address before it opens one that holds
+  something it loaded or you typed.
+- Desktop, phone and web: a card or dashboard that reads your data asks before it loads pictures. An address that holds your
+  data shows whole, and each new one asks again. The others ask once for each host. Cards with no query, or only prices, show
+  their pictures at once.
+- Desktop, phone and web: a dashboard asks the same, once for each request, and remembers your answer on that device. For
+  pictures it asks again after the dashboard changed. One that is a web page asks before it reads your data, and again
+  after it was saved anew.
+- Desktop, phone and web: a card that asks to keep something from an outside event, such as a mail, shows all of its text
+  before you can allow it, and offers no Always. No notification allows it.
+- macOS: a secret typed into a command running on the Mac is hidden from the
+  moment typing starts, so the assistant cannot read it if the command prints
+  it back at once.
+- Desktop, web, Android and iOS: HTML or a formula in a message can no longer draw as a live card.
+- Web: HTML in a message can no longer change the page around it.
+
+### Performance
+
+- Desktop: chat pictures, photo albums and Image Studio strips load cached
+  thumbnails instead of full-size originals, and long chats reuse picture
+  version history across turns.
+- Android and iOS: a chat opens on its latest 100 messages, and older ones load as you scroll up, without losing your place.
+- Android and iOS: a chat opens on its latest 10 turns, and older ones load as you scroll up.
+- Desktop: the model picker, command palette, Settings and overlays open
+  instantly without fade animations, backdrop blur or double-render layout
+  passes.
+- Desktop: Settings dropdowns skip filtering while closed, the command palette
+  reuses its highlight regex across renders, and buttons, welcome screens,
+  sent messages and tool steps render immediately without entrance animations.
+- Desktop, web and phone: a moving 3D scene stops drawing while it is scrolled out of view.
+- Desktop, phone and web: chats use less data. What a tool returned loads when
+  you open its step, instead of with every chat.
+- Desktop, phone and web: chats and lists use less data, as what
+  the server and the app send each other is compressed.
+- Desktop and phone: dictating or typing more than one line in a long chat no
+  longer slows down the app.
+- Desktop: the chat list and settings no longer wait while chats or settings are
+  saved to disk.
+
 ## [0.1.6] - 2026-12-22
 
 ### Added
