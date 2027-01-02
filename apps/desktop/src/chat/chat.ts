@@ -20,6 +20,7 @@ import { followsAfterScroll, returnScroll } from "./logscroll.ts";
 import { MOBILE } from "../ui/platform.ts";
 import { followDown, followEnd, moveLog, releaseClick, unfollowEnd } from "../ui/followend.ts";
 import { paneShown } from "../ui/active.ts";
+import { tickClocks } from "./turn-heading-view.tsx";
 import { reducedMotion } from "../ui/dom.ts";
 import { invoke } from "../ui/tauri.ts";
 import type { ChatBody } from "../ui/turn.ts";
@@ -80,6 +81,8 @@ export function renderChat() {
   drawLatest();
   drawQueue();
   drawAttached();
+  // A kept log comes back without a draw, and its clocks stopped while it was away.
+  tickClocks();
   const ask = chatAsk.current;
   if (!ask) return;
   composeField(ask, { images: attach, mentions: mentionSpans });

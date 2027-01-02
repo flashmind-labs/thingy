@@ -117,3 +117,24 @@ test("agents show as one card with their model, and stop from it", async ({ page
   await card.screenshot({ path: "test-results/agents.png" });
   expect(await pageErrors(page)).toEqual([]);
 });
+
+test("a running reply's clock goes on after the user leaves the chat and comes back", async ({ page }) => {
+  await page.clock.install();
+  await openDesktop(page, { open_session: [], session_agents: [], session_files: [], session_sources: [] });
+  const send = await startReply(page, "Make a video of a lantern");
+  await send({ kind: "tool_started", call_id: "c1", name: "video_gen", description: "Making a video…", parent: null });
+  await send({ kind: "tool_arguments", call_id: "c1", arguments: JSON.stringify({ name: "Lantern river", prompt: "A lantern", seconds: 5 }) });
+  const making = page.getByRole("group", { name: "Lantern river" }).getByRole("status");
+  await page.clock.runFor(2_000);
+  await expect(making).toContainText(/\ds/);
+
+  // A video being made sends no events, so nothing but coming back redraws the card.
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "other-chat" } }));
+  await expect(making).toHaveCount(0);
+  await page.clock.runFor(60_000);
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "live-chat" } }));
+  await expect(making).toContainText(/1m \d+s/);
+  const back = await making.textContent();
+  await page.clock.runFor(5_000);
+  await expect(making).not.toHaveText(back ?? "");
+});

@@ -78,7 +78,7 @@ export function LiveLineView({ value }: { value: LiveLine }) {
 }
 
 // One timer serves every clock, and stops while none is in the page or the
-// pane hides. A log put back in the page starts it with its next draw.
+// pane hides. Whatever puts a kept log back in the page starts it again.
 const clocks = new Set<() => void>();
 let second = 0;
 let ticking: ReturnType<typeof setInterval> | null = null;
