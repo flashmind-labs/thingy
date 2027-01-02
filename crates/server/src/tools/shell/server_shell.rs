@@ -12,10 +12,12 @@
 
 use crate::protocol::desktop::{COMMAND_TIMEOUT_MAX_SECS, CommandRun};
 use std::{
+    io,
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
 };
+use thingy_terminal::Lifeline;
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::{Child, Command},
@@ -47,6 +49,9 @@ const MAX_OUTPUT: usize = 6000;
 const OUTPUT_GRACE: Duration = Duration::from_secs(2);
 /// How long a killed command may take to be reaped.
 const KILL_WAIT: Duration = Duration::from_secs(5);
+/// How long a command's pipe may stay open after it ended before something
+/// it started counts as still running.
+const END_GRACE: Duration = Duration::from_millis(200);
 
 /// Whether this server can run commands: only inside its container, where
 /// the entrypoint made the workspace.
@@ -167,7 +172,7 @@ pub(crate) async fn run(
     timeout_secs: u64,
     env: &[(String, String)],
     cancel: &CancellationToken,
-) -> Result<CommandRun, Stopped> {
+) -> Result<(CommandRun, Option<Lifeline>), Stopped> {
     run_with(&SHELL, command, cwd, timeout_secs, env, cancel).await
 }
 
@@ -179,7 +184,7 @@ async fn run_with(
     timeout_secs: u64,
     env: &[(String, String)],
     cancel: &CancellationToken,
-) -> Result<CommandRun, Stopped> {
+) -> Result<(CommandRun, Option<Lifeline>), Stopped> {
     let Some((program, args)) = shell.split_first() else {
         return Err(Stopped::Failed(
             "No shell to run the command with.".to_owned(),
@@ -194,10 +199,13 @@ async fn run_with(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
+    let lifeline = Lifeline::attach(&mut process);
 
     let mut child = process
         .spawn()
         .map_err(|e| Stopped::Failed(format!("The command could not start: {e}")))?;
+    // It holds the pipe's write end.
+    drop(process);
     // Stops the group if this future is dropped before the command ends.
     let mut guard = GroupGuard(child.id());
     let stdout = child.stdout.take().map(keep_tail);
@@ -250,12 +258,27 @@ async fn run_with(
         stderr.push_str("Process killed by signal 9 (SIGKILL, likely out of memory).");
     }
 
-    Ok(CommandRun {
+    let run = CommandRun {
         exit_code,
         stdout,
         stderr,
         timed_out,
-    })
+        watch: None,
+    };
+
+    Ok((run, still_running(lifeline).await))
+}
+
+/// `lifeline`, when something still holds it after [`END_GRACE`].
+pub(crate) async fn still_running(lifeline: io::Result<Lifeline>) -> Option<Lifeline> {
+    let mut lifeline = lifeline
+        .inspect_err(|e| log::warn!("a command cannot be watched: {e}"))
+        .ok()?;
+
+    match timeout(END_GRACE, lifeline.released()).await {
+        Ok(()) => None,
+        Err(_) => Some(lifeline),
+    }
 }
 
 /// `program` with `args` running [`SCRIPT`] for `command` in `cwd`, with

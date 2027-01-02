@@ -10,8 +10,12 @@ use crate::{
         location, to_bar,
     },
 };
-use std::{collections::HashMap, time::Duration};
-use tauri::{Manager, State, WebviewWindow, ipc::Channel};
+use std::{
+    collections::HashMap,
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
+use tauri::{Manager, State, WebviewWindow, async_runtime::JoinHandle, ipc::Channel};
 use thingy_desktop_core::thingy::{SyncStatus, image_uris, uploads};
 use thingy_proto::{
     ApiError, ArchiveSession, CancelImageEdit, CancelRun, Chart, ChartRange, ChatPick,
@@ -20,9 +24,9 @@ use thingy_proto::{
     GetRouteCard, GetSessionAgents, GetSessionFiles, GetSessionImageEdits, GetSessionMemories,
     GetSessionSources, GetShownCard, ImageEditBox, ImageEditPolygon, ImageExpandPadding,
     ListActiveRuns, Mention, PinSession, ReadSession, ReasoningLevel, RenameSession,
-    ReorderPinnedSessions, RouteCard, SentFiles, Session, SessionMatch, SetChatDraft, SetChatPick,
-    ShownCard, SteerRun, SteerRunWith, Steered, StockChart, StopAgent, StudioImageEdit, TurnAgent,
-    TurnMemories, TurnSources, UnreadSession,
+    ReorderPinnedSessions, RouteCard, RunningCommands, SentFiles, Session, SessionMatch,
+    SetChatDraft, SetChatPick, ShownCard, SteerRun, SteerRunWith, Steered, StockChart, StopAgent,
+    StudioImageEdit, TurnAgent, TurnMemories, TurnSources, UnreadSession, WatchCommands,
 };
 use uuid::Uuid;
 
@@ -466,6 +470,65 @@ pub async fn context_usage(thingy: Service<'_>, id: String) -> Result<Option<Con
 }
 
 /// The agent each turn of session `id` ran as, by the `at` of its user turn.
+/// The stream of the open chat's running commands, at most one.
+#[derive(Default)]
+pub struct WatchedCommands(Mutex<Option<JoinHandle<()>>>);
+
+/// Sends the commands still running in chat `id` into `on_event`, in place of
+/// an earlier chat's; none for a server from before them.
+#[tauri::command]
+pub fn watch_commands(
+    thingy: Service<'_>,
+    watched: State<'_, WatchedCommands>,
+    id: Uuid,
+    on_event: Channel<RunningCommands>,
+) {
+    let thingy = thingy.inner().clone();
+    let mut task = watched.0.lock().unwrap_or_else(PoisonError::into_inner);
+
+    if let Some(old) = task.take() {
+        old.abort();
+    }
+
+    *task = Some(tauri::async_runtime::spawn(async move {
+        let shown: Result<()> = async {
+            let mut events = thingy.stream(WatchCommands { session_id: id }).await?;
+
+            while let Some(event) = events.next().await? {
+                if on_event.send(event).is_err() {
+                    break;
+                }
+            }
+
+            Ok(())
+        }
+        .await;
+
+        if let Err(error) = shown {
+            log::debug!("following the chat's running commands: {error}");
+        }
+
+        // With no stream nothing is known to run.
+        let _ = on_event.send(RunningCommands {
+            commands: Vec::new(),
+        });
+    }));
+}
+
+/// Stops following the chat's commands.
+#[tauri::command]
+pub fn stop_watching_commands(watched: State<'_, WatchedCommands>) {
+    let task = watched
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+
+    if let Some(task) = task {
+        task.abort();
+    }
+}
+
 #[tauri::command]
 pub async fn session_agents(thingy: Service<'_>, id: String) -> Result<Vec<TurnAgent>> {
     thingy.call(GetSessionAgents { session_id: id }).await

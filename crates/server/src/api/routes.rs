@@ -298,6 +298,7 @@ pub fn router() -> Router {
         .call(super::webhooks::set_public_url)
         .call(super::listeners::list_listeners)
         .stream(super::listeners::watch_listener)
+        .stream(super::sessions::watch_commands)
         .call(super::cloudflare::get_cloudflare)
         .call(super::cloudflare::start_cloudflare_sign_in)
         .call(super::cloudflare::finish_cloudflare_sign_in)

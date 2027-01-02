@@ -603,6 +603,8 @@ impl Desktop {
                     super::sessions::write(session, &text).await
                 }
                 Request::StopSession { session } => super::sessions::stop(session),
+                #[cfg(unix)]
+                Request::AwaitCommand { watch } => super::leftovers::wait(watch).await,
                 request => match too_wide(&request, &goal) {
                     Some(refused) => refused,
                     None => {
@@ -709,6 +711,7 @@ fn refused(request: &Request, access: Access) -> Option<Reply> {
         | Request::ReadSession { .. }
         | Request::WriteSession { .. }
         | Request::StopSession { .. }
+        | Request::AwaitCommand { .. }
         | Request::ReadFile { .. }
         | Request::SaveFile { .. }
         | Request::BrewSearch { .. }

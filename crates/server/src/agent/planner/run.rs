@@ -2133,7 +2133,7 @@ impl<'a> State<'a> {
         }
 
         match server_shell::run(&command, None, COMMAND_SECS, &[], &self.cancel).await {
-            Ok(run) => Ran::Saw(crate::tools::shell::report(&run)),
+            Ok((run, _)) => Ran::Saw(crate::tools::shell::report(&run)),
             Err(Stopped::Cancelled) => Ran::Failed("the command was stopped".to_owned()),
             Err(Stopped::Failed(reason)) => Ran::Failed(reason),
         }

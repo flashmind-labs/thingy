@@ -12,7 +12,7 @@ use super::{
 use serde_json::json;
 use thingy_server::protocol::{
     AddSecret, AnswerApproval, Approval, ApprovalDecision, DeviceQuery, Event as StreamEvent,
-    ListSecretAllows, RunEvent, SecretText, client::Replies, desktop::Request,
+    ListSecretAllows, RunEvent, SecretText, WatchCommands, client::Replies, desktop::Request,
 };
 use uuid::Uuid;
 
@@ -195,4 +195,23 @@ async fn a_routine_asks_before_a_command_and_runs_it_on_the_answer() {
             .iter()
             .any(|request| whole(request).contains("RAN"))
     );
+}
+
+#[tokio::test]
+async fn a_chat_says_a_command_still_runs_until_it_ends() {
+    let h = Harness::new().await;
+    let mac = h.link_mac().await;
+    let chat = h.chat_of(vec![asked("hi")]).await;
+    h.model.script(&[&command("render")], Then::Reply);
+    h.say(chat, "do it").await;
+    h.idle(chat).await;
+
+    let watch = WatchCommands { session_id: chat };
+    let mut running = h.client().stream(&watch).await.expect("it watches");
+    let now = running.next().await.expect("it reads").expect("a list");
+    assert_eq!(now.commands, ["render"]);
+
+    mac.change(|shows| shows.ended.notify_one());
+    let after = running.next().await.expect("it reads").expect("a list");
+    assert!(after.commands.is_empty(), "{after:?}");
 }

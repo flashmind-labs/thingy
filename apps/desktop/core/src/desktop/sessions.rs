@@ -15,7 +15,7 @@ use std::{sync::Arc, time::Duration};
 use thingy_proto::desktop::{Reply, SessionRead};
 use thingy_terminal::Scrubber;
 #[cfg(unix)]
-use thingy_terminal::{IDLE, Sessions};
+use thingy_terminal::{IDLE, Lifeline, Sessions};
 
 /// The shell, as for `RunCommand`: interactive login zsh, so `PATH` holds
 /// what the profiles add.
@@ -66,12 +66,19 @@ pub(super) async fn start(command: &str, cwd: Option<&Path>) -> Reply {
             .current_dir(&dir)
             .env("TERM", "dumb")
             .env("NO_COLOR", "1");
+        let lifeline = Lifeline::attach(&mut shell);
         let shown = cwd.map(|cwd| cwd.display().to_string()).unwrap_or_default();
 
         match sessions().start((), shell, command, shown) {
             Ok((number, session)) => {
                 let output = session.read(FIRST_WAIT, &others()).await;
-                Reply::Session(to_read(number, output))
+                let mut read = to_read(number, output);
+
+                if read.running {
+                    read.watch = super::leftovers::keep(lifeline).await;
+                }
+
+                Reply::Session(read)
             }
             Err(e) => failed(format!("The command could not start: {e}")),
         }
@@ -221,6 +228,7 @@ fn to_read(number: u32, output: thingy_terminal::Output) -> SessionRead {
         output: output.text,
         running: output.ended.is_none(),
         exit_code: output.ended.and_then(|ended| ended.exit_code()),
+        watch: None,
     }
 }
 

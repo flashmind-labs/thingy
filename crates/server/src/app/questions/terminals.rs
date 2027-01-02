@@ -24,7 +24,10 @@ use std::{
     time::Duration,
 };
 use thingy_terminal::{IDLE, Sessions};
-use tokio::{sync::oneshot, time::timeout};
+use tokio::{
+    sync::{oneshot, watch},
+    time::timeout,
+};
 use tokio_util::sync::DropGuard;
 use uuid::Uuid;
 
@@ -61,6 +64,16 @@ pub(crate) struct Terminals {
     /// How long a session may be left alone before its host stops it.
     pub(crate) idle: Duration,
     asks: Mutex<HashMap<String, Pending>>,
+    /// The commands that outlived their tool call, oldest first, and who
+    /// watches them.
+    running: watch::Sender<Vec<Running>>,
+}
+
+/// A command something of which still runs.
+pub(crate) struct Running {
+    id: Uuid,
+    owner: ChatKey,
+    command: String,
 }
 
 /// What a session printed.
@@ -76,6 +89,9 @@ struct Printed {
 
 /// The most of a session's unread output kept, from its end.
 const MAX_UNREAD: usize = 64 * 1024;
+
+/// Longest command line shown as running.
+const RUNNING_COMMAND_CHARS: usize = 120;
 
 /// A secret card waiting for the user.
 struct Pending {
@@ -96,7 +112,44 @@ impl Terminals {
             printed: Mutex::default(),
             idle,
             asks: Mutex::default(),
+            running: watch::Sender::default(),
         }
+    }
+
+    /// Counts `command` as running in `owner`'s chat until `ended` resolves.
+    pub(crate) fn running_until(
+        &self,
+        owner: &ChatKey,
+        command: &str,
+        ended: impl Future<Output = ()> + Send + 'static,
+    ) {
+        let id = Uuid::new_v4();
+        let running = self.running.clone();
+        running.send_modify(|all| {
+            all.push(Running {
+                id,
+                owner: owner.clone(),
+                command: permissions::shorten(command, RUNNING_COMMAND_CHARS),
+            });
+        });
+
+        tokio::spawn(async move {
+            ended.await;
+            running.send_modify(|all| all.retain(|one| one.id != id));
+        });
+    }
+
+    /// Every chat's running commands, to follow with [`Terminals::running_in`].
+    pub(crate) fn watch_running(&self) -> watch::Receiver<Vec<Running>> {
+        self.running.subscribe()
+    }
+
+    /// The running commands of `owner`'s chat in `all`.
+    pub(crate) fn running_in(all: &[Running], owner: &ChatKey) -> Vec<String> {
+        all.iter()
+            .filter(|running| running.owner == *owner)
+            .map(|running| running.command.clone())
+            .collect()
     }
 
     /// Notes that `owner` started `session`, and forgets what sessions that are gone printed.

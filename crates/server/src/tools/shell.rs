@@ -450,6 +450,20 @@ impl RunCommandTool {
         )
         .await;
 
+        let ran =
+            ran.map(|(run, left)| {
+                if let (Some(mut left), Some(place)) = (left, &self.sessions) {
+                    place
+                        .app
+                        .terminals()
+                        .running_until(&place.owner, &call.command, async move {
+                            left.released().await
+                        });
+                }
+
+                run
+            });
+
         match ran {
             Ok(run) if run.timed_out => ToolResult::failure(id, report(&run)),
             Ok(run) => ToolResult::success(id, report(&run)),
@@ -519,6 +533,7 @@ impl RunCommandTool {
         }
 
         let wait = Duration::from_secs(call.timeout_secs) + REPLY_MARGIN;
+        let command = call.command.clone();
 
         // The lease and the tunnel live as long as the command runs there.
         let (request, _held) = match call.secrets.is_empty() {
@@ -561,7 +576,15 @@ impl RunCommandTool {
         };
         let progress = format!("Running a command on {mac}");
 
-        match keep_alive(ctx, &progress, ask_once(desktop, &request, wait)).await {
+        let reply = keep_alive(ctx, &progress, ask_once(desktop, &request, wait)).await;
+
+        if let (Ok(Reply::Ran(run)), Some(place)) = (&reply, &self.sessions)
+            && let Some(watch) = run.watch
+        {
+            sessions::follow_on_mac(place, desktop.clone(), &command, watch);
+        }
+
+        match reply {
             Ok(Reply::Ran(run)) if run.timed_out => ToolResult::failure(id, report(&run)),
             Ok(Reply::Ran(run)) => ToolResult::success(id, report(&run)),
             Ok(Reply::Failed { reason, .. }) => ToolResult::failure(id, reason),

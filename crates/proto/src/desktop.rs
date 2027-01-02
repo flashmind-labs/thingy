@@ -241,6 +241,11 @@ pub enum Request {
         session: u32,
         text: String,
     },
+    /// Waits until everything the command behind `watch` started has ended,
+    /// then answers `Done`. Sent only for a `watch` the app gave.
+    AwaitCommand {
+        watch: u32,
+    },
     /// Stops session `session` and everything it started. Answered `Done`.
     StopSession {
         session: u32,
@@ -826,6 +831,9 @@ pub struct CommandRun {
     pub stderr: String,
     /// It ran out of time and was killed, with everything it started.
     pub timed_out: bool,
+    /// For `AwaitCommand`, when something the command started still runs.
+    #[serde(default)]
+    pub watch: Option<u32>,
 }
 
 /// What a command session printed since it was last read, with any secret
@@ -839,6 +847,9 @@ pub struct SessionRead {
     /// ended it.
     #[serde(default)]
     pub exit_code: Option<i32>,
+    /// For `AwaitCommand`, on the answer to `StartSession` while it runs.
+    #[serde(default)]
+    pub watch: Option<u32>,
 }
 
 /// What `Act` did: the action's detail, the screen after it and how long

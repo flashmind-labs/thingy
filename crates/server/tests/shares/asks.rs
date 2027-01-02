@@ -29,7 +29,11 @@ use thingy_server::protocol::{
         Page, Push, Reply, Request, SessionRead, TabId, Tree, Window, read_frame, write_frame,
     },
 };
-use tokio::{process::Command, sync::watch, time::timeout};
+use tokio::{
+    process::Command,
+    sync::{Notify, watch},
+    time::timeout,
+};
 use uuid::Uuid;
 
 /// A tool result that holds copied messages.
@@ -538,6 +542,8 @@ pub(super) struct Shows {
     pub(super) windows: Vec<Window>,
     /// The user took over, so a step waits for them.
     pub(super) is_taken: bool,
+    /// Ends what the command `render` left running.
+    pub(super) ended: Arc<Notify>,
 }
 
 impl Default for Shows {
@@ -563,6 +569,7 @@ impl Default for Shows {
             printed: String::new(),
             windows: Vec::new(),
             is_taken: false,
+            ended: Arc::default(),
         }
     }
 }
@@ -604,17 +611,19 @@ impl Shows {
             Request::Type { .. } if self.is_taken => Reply::Holding { held: Held::Paused },
             Request::BrowserRead { .. } => Reply::Page(self.page.clone()),
             Request::BrowserFind { selector, .. } => Reply::Page(self.found(selector)),
-            Request::RunCommand { .. } => Reply::Ran(CommandRun {
+            Request::RunCommand { command, .. } => Reply::Ran(CommandRun {
                 exit_code: Some(0),
                 stdout: "RAN".into(),
                 stderr: String::new(),
                 timed_out: false,
+                watch: (command == "render").then_some(1),
             }),
             Request::StartSession { .. } => Reply::Session(SessionRead {
                 session: 1,
                 output: "READY".into(),
                 running: true,
                 exit_code: None,
+                watch: None,
             }),
             Request::ReadSession { .. } | Request::WriteSession { .. } => {
                 Reply::Session(SessionRead {
@@ -622,6 +631,7 @@ impl Shows {
                     output: mem::take(&mut self.printed),
                     running: true,
                     exit_code: None,
+                    watch: None,
                 })
             }
             Request::McpCall {
@@ -645,6 +655,20 @@ impl Shows {
 async fn serve(link: Connection, asked: watch::Sender<Vec<Request>>, shows: Arc<Mutex<Shows>>) {
     while let Ok((mut send, mut recv)) = link.accept_bi().await {
         while let Ok(Some(request)) = read_frame::<Request>(&mut recv).await {
+            // Answered once it ends, while the other requests go on.
+            if matches!(request, Request::AwaitCommand { .. }) {
+                let ended = shows.lock().expect("what it shows").ended.clone();
+                tokio::spawn(async move {
+                    ended.notified().await;
+                    let done = Reply::Done {
+                        detail: String::new(),
+                    };
+                    // The test may be over.
+                    let _ = write_frame(&mut send, &done).await;
+                });
+                break;
+            }
+
             let reply = shows.lock().expect("what it shows").answer(&request);
 
             // One that waits is not done, and goes once the server asks for something else.

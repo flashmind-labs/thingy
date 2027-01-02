@@ -84,6 +84,7 @@ pub fn run_with(context: tauri::Context) {
         .manage(Arc::new(chat::clipboard::ImageClipboard::default()))
         .manage(Arc::new(chat::browser::BrowserWatch::default()))
         .manage(settings::listeners::WatchedStream::default())
+        .manage(chat::sessions::WatchedCommands::default())
         .manage(Arc::new(chat::dictation::Dictations::default()))
         .register_asynchronous_uri_scheme_protocol(
             settings::dashboard_pages::SCHEME,
@@ -333,6 +334,8 @@ pub fn run_with(context: tauri::Context) {
             chat::sessions::find_site_icon,
             chat::sessions::shown_card,
             chat::sessions::session_agents,
+            chat::sessions::watch_commands,
+            chat::sessions::stop_watching_commands,
             chat::sessions::session_files,
             chat::sessions::session_memories,
             chat::sessions::session_sources,

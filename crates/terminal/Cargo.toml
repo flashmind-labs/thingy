@@ -11,9 +11,13 @@ hex = "0.4"
 log = "0.4"
 percent-encoding = "2"
 secrecy = "0.10"
-tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 zeroize = "1"
 
 [target.'cfg(unix)'.dependencies]
+libc = "0.2"
 pty-process = { version = "0.5.4", features = ["async"] }
 rustix = { version = "1", features = ["process", "termios"] }
+
+[dev-dependencies]
+tempfile = "3"

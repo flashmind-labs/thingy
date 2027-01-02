@@ -12,6 +12,8 @@ pub mod chrome;
 pub mod escape;
 mod files;
 pub mod hands;
+#[cfg(unix)]
+mod leftovers;
 pub mod local_mcp;
 mod mcp;
 pub mod presses;

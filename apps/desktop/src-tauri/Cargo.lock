@@ -6547,6 +6547,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "hex",
+ "libc",
  "log",
  "percent-encoding",
  "pty-process",

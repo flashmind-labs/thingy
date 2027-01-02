@@ -8,6 +8,8 @@
 use super::{brew::tail, files::folder};
 use std::{path::Path, process::Stdio, time::Duration};
 use thingy_proto::desktop::{COMMAND_TIMEOUT_MAX_SECS, CommandRun, Reply};
+#[cfg(unix)]
+use thingy_terminal::Lifeline;
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::{Child, Command},
@@ -81,11 +83,15 @@ pub(super) async fn run_with(
         .kill_on_drop(true);
     #[cfg(unix)]
     shell.process_group(0);
+    #[cfg(unix)]
+    let lifeline = Lifeline::attach(&mut shell);
 
     let mut child = match shell.spawn() {
         Ok(child) => child,
         Err(e) => return failed(format!("The command could not start: {e}")),
     };
+    // It holds the pipe's write end.
+    drop(shell);
     let stdout = child.stdout.take().map(keep_tail);
     let stderr = child.stderr.take().map(keep_tail);
 
@@ -101,12 +107,18 @@ pub(super) async fn run_with(
         Err(e) => return failed(format!("The command could not be waited for: {e}")),
     };
 
+    #[cfg(unix)]
+    let watch = super::leftovers::keep(lifeline).await;
+    #[cfg(not(unix))]
+    let watch = None;
+
     Reply::Ran(CommandRun {
         exit_code: status.code(),
         // A command could print a secret typed into a session.
         stdout: super::sessions::scrub(collect(stdout).await),
         stderr: super::sessions::scrub(collect(stderr).await),
         timed_out,
+        watch,
     })
 }
 

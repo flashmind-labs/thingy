@@ -3,8 +3,11 @@
 use super::{Reply, chat_id, found};
 use crate::{
     agent::steps::{self, Detail},
-    api::router::Cx,
-    app::{display_model_id, openrouter_model, terminals::ChatKey},
+    api::router::{Cx, Sink},
+    app::{
+        display_model_id, openrouter_model,
+        terminals::{ChatKey, Terminals},
+    },
     apps::permissions::open_calls,
     protocol::{search::match_snippet, *},
     store::{DeletedTurn, FoundSession, Listing, TurnsToDelete},
@@ -572,4 +575,40 @@ pub(super) async fn read_session(cx: Cx, ReadSession { id }: ReadSession) -> Rep
 
 pub(super) async fn unread_session(cx: Cx, UnreadSession { id }: UnreadSession) -> Reply<()> {
     found(cx.user.unread_session(id).await?)
+}
+
+/// Says which commands of the chat still run, now and on each change, until
+/// the app stops reading.
+pub(super) async fn watch_commands(
+    cx: Cx,
+    WatchCommands { session_id }: WatchCommands,
+    sink: Sink<RunningCommands>,
+) -> Reply<()> {
+    let owner = ChatKey {
+        user: cx.user.id().to_owned(),
+        chat: session_id,
+    };
+    let mut running = cx.app.terminals().watch_running();
+    let mut sent = None;
+
+    loop {
+        let commands = Terminals::running_in(&running.borrow_and_update(), &owner);
+
+        if sent.as_ref() != Some(&commands) {
+            sink.send(&RunningCommands {
+                commands: commands.clone(),
+            })
+            .await?;
+            sent = Some(commands);
+        }
+
+        tokio::select! {
+            _ = sink.closed() => return Ok(()),
+            changed = running.changed() => {
+                if changed.is_err() {
+                    return Ok(());
+                }
+            }
+        }
+    }
 }

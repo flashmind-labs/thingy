@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openDesktop } from "./harness.ts";
+import { captureRun, openDesktop, runEvents } from "./harness.ts";
 
 test("a history read started before a completed run cannot replace the new turn", async ({ page }) => {
   const user = { role: "user", text: "Original question", at: 1, images: [], model: "", thinking: "" };
@@ -35,4 +35,29 @@ test("a history read started before a completed run cannot replace the new turn"
   await expect.poll(() => page.evaluate(() => Reflect.get(window, "guardReads"))).toBe(2);
   await expect(page.locator("#body")).toContainText("New answer");
   await expect(page.locator("#body")).toContainText("New question");
+});
+
+test("a chat says a command still runs until the server says none does", async ({ page }) => {
+  await openDesktop(page, { status: { link: "linked", signed_out: false, server: true, live: false, session: null }, open_session: [], session_agents: [], session_files: [], session_sources: [] });
+  await captureRun(page, "watch_commands");
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+  const send = await runEvents(page);
+
+  const line = page.locator("#runningCommands");
+  await send({ commands: ["make render"] });
+  await expect(line).toContainText("1 command still running");
+  await expect(line).toContainText("make render");
+  await page.screenshot({ path: "../../.artifacts/running-commands.png" });
+
+  // A lost connection ends the stream; the chat asks again once it is back.
+  await captureRun(page, "watch_commands");
+  await page.evaluate(() => { Reflect.deleteProperty(window, "runEvent"); });
+  await page.evaluate(() => window.__navigation.emit("server-reconnecting", true));
+  await page.evaluate(() => window.__navigation.emit("server-reconnecting", false));
+  const again = await runEvents(page);
+  await again({ commands: ["make render"] });
+  await expect(line).toContainText("1 command still running");
+
+  await again({ commands: [] });
+  await expect(line).toHaveCount(0);
 });

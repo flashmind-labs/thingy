@@ -2162,6 +2162,9 @@ requests! {
     604 DeleteMemberData { id: String } => Call<ServerPeople>
     /// Lets members use the server's keys for `shared_use`, or stops it; admin only.
     605 SetSharedUse { shared_use: SharedUse, shared: bool } => Call<ServerPeople>
+    /// The commands of the chat that still run after their tool call, at once
+    /// and again on each change.
+    606 WatchCommands { session_id: Uuid } => Stream<RunningCommands>
     /// Who said what in a recorded meeting. The app streams up two sound files of type `mime`
     /// that started together, one after the other and together at most `MAX_MEETING_BYTES`: the
     /// user's microphone, its first `mine_bytes`, then what the call played. The server streams

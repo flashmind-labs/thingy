@@ -529,6 +529,12 @@ ffi_structs! {
         pub thinking: Option<ReasoningLevel>,
     }
 
+    /// The commands of a chat that still run after their tool call, for
+    /// `WatchCommands`: their command lines, cut short, oldest first.
+    pub struct RunningCommands {
+        pub commands: Vec<String>,
+    }
+
     pub struct Run {
         pub id: String,
         pub session_id: String,

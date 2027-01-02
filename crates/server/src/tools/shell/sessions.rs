@@ -35,7 +35,7 @@ use iroh::endpoint::Connection;
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
-use thingy_terminal::{Output, Scrubber};
+use thingy_terminal::{Lifeline, Output, Scrubber};
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 
@@ -49,6 +49,8 @@ const MAX_WAIT_SECS: u64 = 60;
 /// How long a secret card waits for the user: well within the turn's own
 /// limit, so a slow answer does not end the turn and its sessions with it.
 const SECRET_WAIT: Duration = Duration::from_secs(10 * 60);
+/// The longest a command on the Mac is followed.
+const MAC_COMMAND_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long past its own wait the Mac may take to answer.
 const REPLY_MARGIN: Duration = Duration::from_secs(30);
 
@@ -93,7 +95,8 @@ impl Place {
                     return Err("This server does not run commands.".to_owned());
                 }
 
-                let command = server_shell::session_command(&call.command, call.cwd.as_deref());
+                let mut command = server_shell::session_command(&call.command, call.cwd.as_deref());
+                let lifeline = Lifeline::attach(&mut command);
                 let (number, session) = self
                     .app
                     .terminals()
@@ -101,6 +104,16 @@ impl Place {
                     .start(self.owner.clone(), command, &call.command, shown_cwd)
                     .map_err(|e| format!("The command could not start: {e}"))?;
                 let output = session.read(FIRST_WAIT, &self.others()).await;
+
+                if let Some(mut left) = server_shell::still_running(lifeline).await {
+                    self.app
+                        .terminals()
+                        .running_until(
+                            &self.owner,
+                            &call.command,
+                            async move { left.released().await },
+                        );
+                }
 
                 Ok(self.report_first(server_read(number, output), host))
             }
@@ -126,6 +139,10 @@ impl Place {
                         cwd: shown_cwd,
                     },
                 );
+
+                if let (Some(watch), Some(mac)) = (read.watch, &self.mac) {
+                    follow_on_mac(self, mac.clone(), &call.command, watch);
+                }
 
                 Ok(self.report_first(read, host))
             }
@@ -324,6 +341,21 @@ impl Place {
     }
 }
 
+/// Counts `command` as running until the Mac says everything behind `watch`
+/// ended, or the link to it is gone.
+pub(crate) fn follow_on_mac(place: &Place, mac: Connection, command: &str, watch: u32) {
+    place
+        .app
+        .terminals()
+        .running_until(&place.owner, command, async move {
+            let request = Request::AwaitCommand { watch };
+
+            if let Err(error) = ask_once(&mac, &request, MAC_COMMAND_LIMIT).await {
+                log::debug!("following a command on the Mac: {}", mac_error(error));
+            }
+        });
+}
+
 /// Stops the chat's sessions when the turn is cancelled; a turn that ends
 /// on its own leaves them running.
 pub(crate) fn stop_on_cancel(place: Place, cancel: CancellationToken, done: CancellationToken) {
@@ -360,6 +392,7 @@ fn server_read(number: u32, output: Output) -> SessionRead {
         output: output.text,
         running: output.ended.is_none(),
         exit_code: output.ended.and_then(|ended| ended.exit_code()),
+        watch: None,
     }
 }
 
