@@ -1459,6 +1459,7 @@ button.dachip:hover { border-color: var(--border-hi) }
 .dcoderen.tool.row[data-at]:hover { background: color-mix(in srgb, var(--fg) 4%, transparent) }
 .dcoderen.tool.row .ki { display: grid; place-items: center; height: 20px; color: var(--dim) }
 .dcoderen.tool.row .vb { color: var(--fg); font-size: 12.5px; white-space: nowrap }
+.xlogo { width: 11px; height: 11px; margin-left: 5px; vertical-align: -1px }
 .dcoderen.tool.row .rm { display: flex; gap: 6px; font: 11px/20px var(--mono); color: var(--dim); white-space: nowrap }
 .dcoderen.tool.row .rm.bad { color: var(--hot) }
 .dbody .dcoderen.tool.row.open .tt { white-space: nowrap }

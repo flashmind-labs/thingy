@@ -33,6 +33,24 @@ test("a step opens to what it was called with and what it returned", async ({ pa
   expect(pageErrors(page)).toEqual([]);
 });
 
+test("repeated searches on X count as one row with X's logo", async ({ page }) => {
+  const step = { kind: "tool", name: "x_search", label: null, success: true, route: null, file: null, images: [], products: null, cards: null, chart: null, agent: null, output: "[]", arguments: null };
+  const history = [{ role: "user", text: "Find tea", at: 1, images: [], model: "", thinking: "" }, { role: "assistant", steps: [step, step], replies: [], model: "", cut_short: false }];
+  await openDesktop(page, { open_session: history, session_agents: [], session_files: [], session_sources: [] });
+  await page.evaluate(() => window.__navigation.open({ chat: { session: "chat-example" } }));
+  await page.locator("#body .tools .hd[data-turn]").click();
+
+  const head = page.locator("#body .dtrun > button");
+  await expect(head).toContainText("Searched on ×2");
+  await expect(head.getByRole("img", { name: "X", includeHidden: true })).toBeVisible();
+  await head.click();
+  // Without arguments the logo says all there is to say.
+  const row = page.locator("#body .dtrun .dcoderen.tool.row").first();
+  await expect(row.locator(".vb")).toHaveText("Searched on");
+  await expect(row.locator(".tt")).toHaveText("");
+  expect(pageErrors(page)).toEqual([]);
+});
+
 test("a running step shows what it was called with before it returns", async ({ page }) => {
   await openDesktop(page, { open_session: [], session_agents: [], session_files: [], session_sources: [] });
   const send = await startReply(page, "Find tea");
@@ -45,6 +63,13 @@ test("a running step shows what it was called with before it returns", async ({ 
   const details = page.locator(".dstepd");
   await expect(details.locator("dl")).toContainText("green tea");
   await expect(details).toContainText("Still running");
+
+  // A search on X says so with X's logo.
+  await send({ kind: "tool_started", call_id: "c2", name: "x_search", description: "Searching X…", parent: null });
+  await send({ kind: "tool_arguments", call_id: "c2", arguments: JSON.stringify({ query: "oolong" }) });
+  const onX = page.locator("#body .dcoderen.tool.row", { hasText: "“oolong”" });
+  await expect(onX).toContainText("Searching on");
+  await expect(onX.getByRole("img", { name: "X" })).toBeVisible();
   expect(pageErrors(page)).toEqual([]);
 });
 

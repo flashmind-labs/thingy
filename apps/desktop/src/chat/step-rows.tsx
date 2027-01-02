@@ -22,6 +22,7 @@ export function useArrival<T extends HTMLElement>(arrived: boolean) {
 }
 
 const STEP_MARKS = { run: "running", ok: "done", bad: "failed", stop: "stopped" } as const;
+const XLogo = () => <svg className="xlogo" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="X"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" /></svg>;
 const agentTime = (agent: WorkAgent, running: boolean) => running && agent.began !== null ? <Since start={agent.began} /> : agent.ms !== null ? <span>{duration(agent.ms)}</span> : null;
 /// The agents a turn spawned one after another, as one card: a head that
 /// counts them and stops them all, and a row each. One alone has no head.
@@ -44,7 +45,7 @@ export const AgentsCard = memo(function AgentsCard({ steps }: { steps: readonly 
 /// task, its calls and its report.
 const AgentRow = memo(function AgentRow({ step, agent }: { step: WorkStep; agent: WorkAgent }) {
   const [open, setOpen] = useState(false);
-  const line = nowLine(step.state, agent.summary, agent.steps.map(call => ({ state: call.state, label: [call.verb, call.target].filter(Boolean).join(" ") })));
+  const line = nowLine(step.state, agent.summary, agent.steps.map(call => ({ state: call.state, label: [call.verb, call.onX ? "X" : "", call.target].filter(Boolean).join(" ") })));
   const count = stepCount(agent.steps.length + agent.dropped);
   return <div className={`dteam-row${open ? " open" : ""}`}>
     <button className="dteam-open" aria-expanded={open} onClick={() => setOpen(shown => !shown)}>
@@ -68,7 +69,7 @@ export const WorkStepRow = memo(function WorkStepRow({ step }: { step: WorkStep 
   const panel = useId();
   const toggle = () => { if (!window.getSelection()?.toString()) setOpen(shown => !shown); };
   return <>
-    <div className={`dcoderen tool row step${open ? " full" : ""}`} ref={row} role="button" tabIndex={0} aria-expanded={open} aria-controls={open && step.details ? panel : undefined} onClick={toggle} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setOpen(shown => !shown); } }}><span className="ki" dangerouslySetInnerHTML={{ __html: KIND_ICONS[step.kind] }} /><span className="vb">{step.verb}</span><code className="tt" title={step.label}>{step.target}</code><span className={`rm${step.state === "bad" ? " bad" : ""}`}>{[step.approval, step.state === "bad" ? "failed" : null].filter(Boolean).join(", ")}</span><span className="mk"><StepMarkView mark={STEP_MARKS[step.state]} /></span></div>
+    <div className={`dcoderen tool row step${open ? " full" : ""}`} ref={row} role="button" tabIndex={0} aria-expanded={open} aria-controls={open && step.details ? panel : undefined} onClick={toggle} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setOpen(shown => !shown); } }}><span className="ki" dangerouslySetInnerHTML={{ __html: KIND_ICONS[step.kind] }} /><span className="vb">{step.verb}{step.onX && <XLogo />}</span><code className="tt" title={step.label}>{step.target}</code><span className={`rm${step.state === "bad" ? " bad" : ""}`}>{[step.approval, step.state === "bad" ? "failed" : null].filter(Boolean).join(", ")}</span><span className="mk"><StepMarkView mark={STEP_MARKS[step.state]} /></span></div>
     {open && step.details && <StepDetailsView id={panel} args={step.details.args} output={output} retry={retry} running={step.state === "run"} />}
   </>;
 });
@@ -137,7 +138,7 @@ export const WorkStepsRow = memo(function WorkStepsRow({ group }: { group: WorkS
   const [open, setOpen] = useState(false);
   const status = group.state === "run" ? "running" : group.state === "stop" ? "stopped" : group.failed ? `${group.failed} failed` : "";
   return <div className={`dtrun${open ? " open" : ""}`}>
-    <button aria-expanded={open} aria-label={`${group.label}, ${group.count} calls${status ? `, ${status}` : ""}`} onClick={() => setOpen(shown => !shown)}><span className="ki" dangerouslySetInnerHTML={{ __html: KIND_ICONS[group.kind] }} /><span>{group.label} ×{group.count}</span><span className="sm">{status}</span><span className="cv" dangerouslySetInnerHTML={{ __html: ICON.chev }} /></button>
+    <button aria-expanded={open} aria-label={`${group.label}, ${group.count} calls${status ? `, ${status}` : ""}`} onClick={() => setOpen(shown => !shown)}><span className="ki" dangerouslySetInnerHTML={{ __html: KIND_ICONS[group.kind] }} /><span>{group.lead}{group.onX && <XLogo />} ×{group.count}</span><span className="sm">{status}</span><span className="cv" dangerouslySetInnerHTML={{ __html: ICON.chev }} /></button>
     <div className="bd"><div><div className="in">{group.steps.map(step => <WorkStepRow key={step.key} step={step} />)}</div></div></div>
   </div>;
 });
