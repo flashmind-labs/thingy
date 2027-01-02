@@ -268,6 +268,8 @@ const BOTH: &[&str] = &[
      VALUES (gen_random_uuid(), '{chat}', $1, 't')",
     "INSERT INTO route_cards (user_id, call_id, chat_id, card) VALUES ($1, 'card', '{chat}', '[]')",
     "INSERT INTO shown_cards (user_id, call_id, chat_id, card) VALUES ($1, 'card', '{chat}', '{}')",
+    "INSERT INTO studio_image_edits (id, user_id, chat_id, file_id, tool_arguments, tool_output)
+     VALUES (gen_random_uuid(), $1, '{chat}', 'file-{t}', '{}', '{}')",
     "INSERT INTO model_calls (user_id, chat_id, run_id, model, provider) VALUES ($1, '{chat}', 'run', 'm', 'P')",
     "INSERT INTO agent_log (user_id, agent, action) VALUES ($1, 'other', 'chat_titled')",
     "INSERT INTO model_privacy (user_id, zdr, deny_data_collection) VALUES ($1, true, true)",
