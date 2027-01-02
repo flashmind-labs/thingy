@@ -921,8 +921,8 @@ impl App {
                 voices: self.openrouter_voices(),
                 vision: Some(self.vision_context(user, kind, &model)),
             };
-            live.offer_media(media.services.clone());
-            media::register(&mut registry, media, !background, approved.clone());
+            let services = media::register(&mut registry, media, !background, approved.clone());
+            live.offer_media(services);
 
             // Its card needs someone to answer it.
             if let Some(client) = self.meshy(user).filter(|_| !background) {
@@ -1075,6 +1075,7 @@ impl App {
             }
 
             agents::Toolkit {
+                approved: approved.clone(),
                 app_tools: agent_app_tools,
                 groups: composio
                     .groups

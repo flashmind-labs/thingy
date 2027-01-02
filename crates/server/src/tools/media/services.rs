@@ -370,6 +370,13 @@ impl Services {
         }
     }
 
+    /// Without the services that bill each call, for a turn where nobody can allow one.
+    pub(super) fn free_only(mut self) -> Self {
+        self.clients
+            .retain(|(service, _)| *service == Service::Grok);
+        self
+    }
+
     /// Adds the caller's own Grok plan, after the services with a key.
     pub(crate) fn with_grok(mut self, pictures: Option<GrokPictures>) -> Self {
         if let Some(pictures) = pictures {

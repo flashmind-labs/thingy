@@ -7,12 +7,18 @@ use crate::{
     store::{TestDb, test_chat, test_turn},
     tools::media::services::Service,
 };
+use crate::{
+    apps::permissions::{Asked, Asker, Card, CardAnswer},
+    protocol::Approval,
+    tools::shell::command_secrets::AllowFor,
+};
 use axum::{
     Json, Router,
     extract::State,
     routing::{get, post},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+use flashmind::types::ToolCall;
 use flashmind::{
     llm::OpenRouterProvider,
     types::{
@@ -81,6 +87,7 @@ struct Setup {
     state: Arc<FakeState>,
     _fal: Arc<FakeFal>,
     tools: ToolRegistry,
+    approved: Approved,
 }
 
 impl Setup {
@@ -161,9 +168,11 @@ impl Setup {
             vision: None,
         };
         let mut tools = ToolRegistry::new();
-        register(&mut tools, media, false, Approved::default());
+        let approved = Approved::default();
+        register(&mut tools, media, true, approved.clone());
 
         Self {
+            approved,
             _db: db,
             user,
             chat,
@@ -174,13 +183,25 @@ impl Setup {
         }
     }
 
+    /// Says yes to the card of call `id`.
+    fn allow(&self, tool: &str, id: &str, args: &Value) {
+        let call = ToolCall {
+            id: id.to_owned(),
+            name: tool.to_owned(),
+            arguments: args.clone(),
+        };
+        self.approved.add(call, AllowFor::Once, None);
+    }
+
     async fn call(&self, args: Value) -> ToolResult {
+        self.allow(IMAGE, "call-img", &args);
         let cancel = CancellationToken::new();
         let ctx = ToolContext::new("call-img", args, None, &cancel);
         self.tools.get(IMAGE).unwrap().execute(ctx).await.unwrap()
     }
 
     async fn call_edit(&self, args: Value) -> ToolResult {
+        self.allow(EDIT, "call-edit", &args);
         let cancel = CancellationToken::new();
         let ctx = ToolContext::new("call-edit", args, None, &cancel);
         self.tools.get(EDIT).unwrap().execute(ctx).await.unwrap()
@@ -875,7 +896,7 @@ async fn shelf_defers_picture_editing_group_while_keeping_image_gen_eager_and_fo
         }),
     };
     let mut registry = ToolRegistry::new();
-    register(&mut registry, media, false, Approved::default());
+    register(&mut registry, media, true, Approved::default());
 
     let gen_tool = registry.get(IMAGE).expect("image_gen registered");
     assert!(
@@ -1011,7 +1032,7 @@ async fn image_locate_validates_report_regions_models_and_runs_concurrently() {
         }),
     };
     let mut tools = ToolRegistry::new();
-    register(&mut tools, media, false, Approved::default());
+    register(&mut tools, media, true, Approved::default());
     let locate = tools.get(LOCATE).expect("image_locate registered").clone();
     let cancel = CancellationToken::new();
 
@@ -1248,7 +1269,7 @@ async fn image_locate_feeds_image_edit_with_server_guide_overlay_source_files_an
     register(
         &mut locate_registry,
         locate_media,
-        false,
+        true,
         Approved::default(),
     );
     let cancel = CancellationToken::new();
@@ -1718,4 +1739,109 @@ impl LlmProvider for FakeCatalog {
             model("kling-2.6", "Kling 2.6", pictured),
         ])
     }
+}
+
+struct Yes;
+
+#[async_trait]
+impl Asker for Yes {
+    async fn ask(
+        &self,
+        _call_id: &str,
+        _tool: &str,
+        _approval: Approval,
+        _cancel: &CancellationToken,
+    ) -> Asked {
+        Asked::Allowed(AllowFor::Once)
+    }
+
+    async fn answer(&self, _call_id: &str, _card: Card, _cancel: &CancellationToken) -> CardAnswer {
+        unreachable!("the media tools only ask")
+    }
+}
+
+#[tokio::test]
+async fn a_billed_picture_waits_for_the_users_yes_and_a_grok_plan_one_does_not() {
+    let setup = Setup::new(solid_image(8, 8, Rgba([0, 0, 0, 255]))).await;
+    let card = setup
+        .tools
+        .get(IMAGE)
+        .unwrap()
+        .execute(ToolContext::new(
+            "call-img",
+            json!({ "prompt": "A duel" }),
+            None,
+            &CancellationToken::new(),
+        ))
+        .await
+        .unwrap();
+    assert!(card.is_interrupt());
+    assert!(setup.state.requests.lock().unwrap().is_empty());
+
+    let cancel = CancellationToken::new();
+    let spoken = setup.tools.get("audio_gen").unwrap();
+    let card = spoken
+        .execute(ToolContext::new(
+            "call-audio",
+            json!({ "text": "Hello" }),
+            None,
+            &cancel,
+        ))
+        .await
+        .unwrap();
+    assert!(card.is_interrupt());
+
+    // An agent's copy waits for the answer instead.
+    let asking = crate::tools::media::asking(
+        setup.tools.get(IMAGE).unwrap().clone(),
+        setup.approved.clone(),
+        Arc::new(Yes),
+    );
+    let made = asking
+        .execute(ToolContext::new(
+            "call-agent",
+            json!({ "prompt": "A duel" }),
+            None,
+            &CancellationToken::new(),
+        ))
+        .await
+        .unwrap();
+    assert!(made.is_success(), "{}", made.output());
+    assert_eq!(setup.state.requests.lock().unwrap().len(), 1);
+
+    let services = Services::for_test(
+        vec![(Service::Grok, setup._fal.clone())],
+        Arc::new(OpenRouterProvider::new("test-key".into())),
+    );
+    let mut tools = ToolRegistry::new();
+    let media = Media {
+        user: setup.user.clone(),
+        chat: setup.chat,
+        services,
+        sent: setup.sent.clone(),
+        voices: Arc::new(NoVoices),
+        vision: None,
+    };
+    register(&mut tools, media, false, Approved::default());
+    // Nobody watches: the plan's pictures stay, and nothing that bills.
+    assert!(tools.get("audio_gen").is_none() && tools.get("video_gen").is_none());
+    let base = setup
+        .keep_png("base.png", &solid_image(64, 64, Rgba([0, 0, 0, 255])))
+        .await;
+    let edited = tools
+        .get(EDIT)
+        .unwrap()
+        .execute(ToolContext::new(
+            "call-edit",
+            json!({ "image": { "file_id": base }, "prompt": "Make it blue" }),
+            None,
+            &CancellationToken::new(),
+        ))
+        .await
+        .unwrap();
+    assert!(
+        !edited.is_interrupt() && edited.is_success(),
+        "{}",
+        edited.output()
+    );
 }

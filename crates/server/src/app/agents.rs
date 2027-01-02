@@ -232,6 +232,8 @@ pub(super) struct Toolkit {
     pub(super) secrets: Option<Arc<CommandSecrets>>,
     /// Whether saves on the Mac run without asking.
     pub(super) saves_free: bool,
+    /// The yeses the turn's picture editor takes.
+    pub(super) approved: Approved,
     /// Whose secrets, saved or typed into the chat's sessions, no tool shows.
     pub(super) owner: ChatKey,
     pub(super) vault: Arc<Vault>,
@@ -1095,6 +1097,18 @@ impl Turn {
             &toolkit.said,
         );
         let mut app_tools = bound::wrap(toolkit.app_tools.clone());
+
+        // It stops on a card, which an agent cannot.
+        for tool in &mut app_tools {
+            if tool.name() == crate::tools::media::EDIT {
+                *tool = crate::tools::media::asking(
+                    tool.clone(),
+                    toolkit.approved.clone(),
+                    asker.clone(),
+                );
+            }
+        }
+
         app_tools.push(self.send_file(asker.clone()));
         let tools = permissions::guard_asking(
             app_tools,

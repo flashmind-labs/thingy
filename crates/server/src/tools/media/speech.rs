@@ -1,10 +1,12 @@
 //! `audio_gen` and `voices`: text read aloud into a file, in any voice of any service.
 
 use super::{
+    consent::{self, Bill},
     job::first_file,
     services::{Making, Picked, Service, VoiceList},
     tools::{Media, failed, file_name},
 };
+use crate::apps::permissions::Approved;
 use anyhow::{Result, ensure};
 use async_trait::async_trait;
 use flashmind::types::{
@@ -32,6 +34,7 @@ struct AudioArgs {
 
 pub(super) struct AudioTool {
     pub(super) media: Arc<Media>,
+    pub(super) approved: Approved,
 }
 
 #[async_trait]
@@ -46,7 +49,8 @@ impl Tool for AudioTool {
          service works: find them with voices. To let the user compare voices, make one short \
          call per voice with the same sentence, and name each file after its voice. When the \
          user picks a voice to keep, save its model and voice id to memory, and use them from \
-         then on. The user sees the result in the chat, so do not send it again."
+         then on. The user sees a card with the model and cost, and it runs once they allow it. \
+         The user sees the result in the chat, so do not send it again."
     }
 
     fn parameters(&self) -> Value {
@@ -92,6 +96,17 @@ impl Tool for AudioTool {
                 "This model has no usual voice: give `voice`, as voices lists it.",
             ));
         };
+
+        let bill = Bill::Audio {
+            text: &args.text,
+            voice: &voice,
+        };
+
+        if let Some(card) =
+            consent::hold(services, &self.approved, AUDIO, &ctx, &picked, bill).await
+        {
+            return Ok(card);
+        }
 
         let name = file_name(args.name.as_deref(), &args.text);
         let stream = picked.client.text_to_speech(TtsRequest {

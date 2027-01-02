@@ -53,10 +53,10 @@ const FROM_OTHERS = / from (a shared chat|an outside event)$/;
 export const showsAll = (action: string | null | undefined) => FROM_OTHERS.test(action ?? "");
 
 /// A card the user can only allow once: a routine's grant, installing a
-/// program, a skill or an MCP server, removing an MCP server, a video, a 3D model, or anything with
+/// program, a skill or an MCP server, removing an MCP server, a picture, a sound, a video, a 3D model, or anything with
 /// text of someone else, which ask every time. Always and the session key allow it.
 export const onlyOnce = (action: string | null | undefined) => forRoutine(action) || showsAll(action) || ONCE.test(action ?? "");
-const ONCE = /^install |^remove an MCP server$|^change an MCP proxy$|^make a video$| with Meshy$/;
+const ONCE = /^install |^remove an MCP server$|^change an MCP proxy$|^make a (video|picture)$|^edit a picture$|^make audio$| with Meshy$/;
 
 /// Approvals answered here that the server may still list, by the chat they are
 /// in.

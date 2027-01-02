@@ -1,6 +1,7 @@
 //! Making pictures, videos and audio with the services the server has a key for, through
-//! flashmind's providers. A video or a 3D model shows the user a card first; the rest do not.
+//! flashmind's providers. A call that bills a key shows the user a card first.
 
+mod consent;
 mod crop;
 mod grok;
 mod input;
@@ -12,6 +13,7 @@ mod services;
 mod speech;
 mod tools;
 
+pub(crate) use consent::asking;
 pub(crate) use crop::{EditPoint, EditPolygon, ExpandPadding};
 pub(crate) use grok::GrokPictures;
 pub(crate) use input::SentPictures;

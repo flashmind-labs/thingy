@@ -1,6 +1,7 @@
 //! `image_gen`, `image_edit`, `video_gen` and `media_models`.
 
 use super::{
+    consent::{self, Bill},
     crop::{
         self, Crop, EditPolygon, ExpandPadding, ExpandedCanvas, LockedBoxes,
         MAX_EDIT_POLYGON_POINTS, MAX_EDIT_POLYGONS, MIN_EDIT_POLYGON_POINTS,
@@ -51,7 +52,7 @@ const MODELS: &str = "media_models";
 const VIDEO_ACTION: &str = "make a video";
 /// How long a service may take. flashmind gives a video up after 30 minutes, with a reason
 /// that says it may still be charged.
-const PICTURE_SECS: u64 = 10 * 60;
+pub(super) const PICTURE_SECS: u64 = 10 * 60;
 pub(super) const VIDEO_SECS: u64 = 40 * 60;
 /// How many words of the prompt name the file.
 const NAME_WORDS: usize = 6;
@@ -132,27 +133,35 @@ pub(crate) struct Media {
 }
 
 /// Registers the tools the services can do, none without a key. Only a turn someone
-/// watches can answer a video's card, so `videos` says whether this one is.
+/// `watched` can answer a card, so another has just what costs no money. Returns the services
+/// the tools run on.
 pub(crate) fn register(
     registry: &mut ToolRegistry,
-    media: Media,
-    videos: bool,
+    mut media: Media,
+    watched: bool,
     approved: Approved,
-) {
+) -> Services {
+    if !watched {
+        media.services = media.services.free_only();
+    }
+
     let pictures = media.services.can(Making::Picture);
     let edits = media.services.can(Making::Edit);
     let speech = media.services.can(Making::Speech);
+    let services = media.services.clone();
     let media = Arc::new(media);
 
     if pictures {
         registry.register(Arc::new(ImageTool {
             media: media.clone(),
+            approved: approved.clone(),
         }));
     }
 
     if edits {
         registry.register(Arc::new(ImageEditTool {
             media: media.clone(),
+            approved: approved.clone(),
         }));
     }
 
@@ -165,13 +174,14 @@ pub(crate) fn register(
     if speech {
         registry.register(Arc::new(AudioTool {
             media: media.clone(),
+            approved: approved.clone(),
         }));
         registry.register(Arc::new(VoicesTool {
             media: media.clone(),
         }));
     }
 
-    let videos = videos && media.services.can(Making::Video);
+    let videos = media.services.can(Making::Video);
 
     if pictures || edits || speech || videos {
         registry.register(Arc::new(ModelsTool {
@@ -182,6 +192,8 @@ pub(crate) fn register(
     if videos {
         registry.register(Arc::new(VideoTool { media, approved }));
     }
+
+    services
 }
 
 impl Media {
@@ -455,6 +467,7 @@ impl ImageArgs {
 
 struct ImageTool {
     media: Arc<Media>,
+    approved: Approved,
 }
 
 #[async_trait]
@@ -469,7 +482,8 @@ impl Tool for ImageTool {
          To modify an existing picture, lock pixels, crop-edit, outpaint, or remove/replace \
          objects, find and call image_edit (and image_locate to detect target coordinates). \
          The user sees the result in the chat, so do not send it again; its file id lets you \
-         edit it further. One picture per call."
+         edit it further. One picture per call. Unless it runs on the Grok plan, the user sees a \
+         card with the model and cost, and it runs once they allow it."
     }
 
     fn parameters(&self) -> Value {
@@ -715,6 +729,31 @@ impl Tool for ImageTool {
             )
         };
 
+        let sends = sources.len() + usize::from(mask.is_some() || markup.is_some());
+        let bill = match sources.is_empty() {
+            true => Bill::Picture {
+                prompt: &saved_prompt,
+                sends,
+            },
+            false => Bill::Edit {
+                prompt: &saved_prompt,
+                sends,
+            },
+        };
+
+        if let Some(card) = consent::hold(
+            &self.media.services,
+            &self.approved,
+            IMAGE,
+            &ctx,
+            &picked,
+            bill,
+        )
+        .await
+        {
+            return Ok(card);
+        }
+
         let name = file_name(args.name.as_deref(), &saved_prompt);
         let stream = if images.is_empty() {
             picked.client.generate_image(ImageGenRequest {
@@ -892,6 +931,7 @@ struct ImageEditArgs {
 
 struct ImageEditTool {
     media: Arc<Media>,
+    approved: Approved,
 }
 
 #[async_trait]
@@ -910,7 +950,8 @@ impl Tool for ImageEditTool {
          passed without `guide_image`, the server renders the red Set-of-Mark guide overlay \
          (`image 2`) and grounds the edit prompt automatically, so write `prompt` as a direct \
          human-readable instruction. The user sees the result in the chat, so do not send it \
-         again; its file id lets you chain further edits."
+         again; its file id lets you chain further edits. Unless it runs on the Grok plan, the user \
+         sees a card with the model and cost, and it runs once they allow it."
     }
 
     fn parameters(&self) -> Value {
@@ -1261,6 +1302,28 @@ impl Tool for ImageEditTool {
                 Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
             }
         };
+
+        let sends = 1
+            + usize::from(args.guide_image.is_some())
+            + usize::from(args.reference_image.is_some())
+            + usize::from(mask.is_some() || markup.is_some());
+        let bill = Bill::Edit {
+            prompt: &saved_prompt,
+            sends,
+        };
+
+        if let Some(card) = consent::hold(
+            &self.media.services,
+            &self.approved,
+            EDIT,
+            &ctx,
+            &picked,
+            bill,
+        )
+        .await
+        {
+            return Ok(card);
+        }
 
         let name = file_name(args.name.as_deref(), &saved_prompt);
         let effective_resolution =
