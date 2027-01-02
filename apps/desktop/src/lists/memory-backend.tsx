@@ -3,15 +3,21 @@ import { invoke } from "../ui/tauri.ts";
 import {
   backendLabel,
   backendSettingsSchema,
+  copySources,
   formatImportReport,
   importReportSchema,
   orderImportChunks,
-  otherBackend,
   parseImportFile,
   savedMemoryExportSchema,
   type MemoryBackendKind,
   type MemoryBackendSettings,
 } from "./memory-backend-state.ts";
+
+const BACKEND_ABOUT: Record<MemoryBackendKind, string> = {
+  native: "Built-in stores scoped memories on your server with version history, entity graph and improvement runs.",
+  honcho: "Using Honcho in an isolated per-account workspace. Version history, graph and improvement runs are off.",
+  hindsight: "Using Hindsight on your server. It learns from chats and can reflect on memories. Graph and improvement runs are off.",
+};
 
 interface Props {
   settings: MemoryBackendSettings;
@@ -49,8 +55,7 @@ export function MemoryBackendSetting({ settings, today, onSaved }: Props) {
 
   const switching = picked !== settings.backend;
   const sourceIfCopied = settings.backend;
-  const opposite = otherBackend(settings.backend);
-  const canCopyFromOpposite = opposite === "native" || settings.honcho_has_key;
+  const sources = copySources(settings);
   const dirtyHoncho = picked === "honcho" && (
     apiKey.trim().length > 0
     || baseUrl.trim() !== settings.honcho_base_url
@@ -180,16 +185,16 @@ export function MemoryBackendSetting({ settings, today, onSaved }: Props) {
     }
   }
 
-  async function handleCopyFromOpposite() {
+  async function handleCopyFrom(source: MemoryBackendKind) {
     setBusy(true);
     setProblem("");
     setNotice("");
 
     try {
-      const rawReport = await invoke("copy_memories_from_backend", { source: opposite });
+      const rawReport = await invoke("copy_memories_from_backend", { source });
       const report = importReportSchema.parse(rawReport);
       onSaved(null);
-      setNotice(formatImportReport(report, `Copied from ${backendLabel(opposite)} into ${backendLabel(settings.backend)}:`));
+      setNotice(formatImportReport(report, `Copied from ${backendLabel(source)} into ${backendLabel(settings.backend)}:`));
     } catch (err) {
       setProblem(String(err));
     } finally {
@@ -202,9 +207,7 @@ export function MemoryBackendSetting({ settings, today, onSaved }: Props) {
       <span>
         <b>Memory backend</b>
         <small>
-          {settings.backend === "honcho"
-            ? "Using Honcho in an isolated per-account workspace. Version history, graph and improvement runs are off."
-            : "Built-in stores scoped memories on your server with version history, entity graph and improvement runs."}
+          {BACKEND_ABOUT[settings.backend]}
         </small>
       </span>
     </div>
@@ -231,6 +234,17 @@ export function MemoryBackendSetting({ settings, today, onSaved }: Props) {
       >
         Honcho
       </button>
+      {(settings.hindsight_available || settings.backend === "hindsight") && <button
+        type="button"
+        className="dchip"
+        role="radio"
+        aria-checked={picked === "hindsight"}
+        aria-pressed={picked === "hindsight"}
+        disabled={busy}
+        onClick={() => setPicked("hindsight")}
+      >
+        Hindsight
+      </button>}
     </div>
 
     {(picked === "honcho" || (picked === "native" && settings.honcho_has_key) || switching || showApply) && <div className="dset-nest">
@@ -321,7 +335,7 @@ export function MemoryBackendSetting({ settings, today, onSaved }: Props) {
       <span>
         <b>Import and export memories</b>
         <small>
-          Export active memories from {backendLabel(settings.backend)} as JSON, import a JSON backup, or copy memories from {backendLabel(opposite)}. Duplicate memories in the same scope are skipped.
+          Export active memories from {backendLabel(settings.backend)} as JSON, import a JSON backup, or copy memories from another backend. Duplicate memories in the same scope are skipped.
         </small>
       </span>
     </div>
@@ -340,14 +354,15 @@ export function MemoryBackendSetting({ settings, today, onSaved }: Props) {
           onChange={event => void handleImportFile(event)}
         />
       </label>
-      {canCopyFromOpposite && <button
+      {sources.map(source => <button
+        key={source}
         type="button"
         className="dbtn"
         disabled={busy}
-        onClick={() => void handleCopyFromOpposite()}
+        onClick={() => void handleCopyFrom(source)}
       >
-        Copy from {backendLabel(opposite)}
-      </button>}
+        Copy from {backendLabel(source)}
+      </button>)}
     </div>
 
     {problem && <div role="alert" className="derr dpad">{problem}</div>}

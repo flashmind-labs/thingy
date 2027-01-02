@@ -172,16 +172,17 @@ impl User {
 
     /// `update_memory` that keeps what the memory said before as history.
     pub(crate) async fn replace_memory(&self, id: &str, fact: Fact<'_>) -> Result<bool> {
-        self.replace_memory_because(id, fact, None).await
+        Ok(self.replace_memory_because(id, fact, None).await?.is_some())
     }
 
-    /// `replace_memory` that keeps why the memory changed with what it said before.
+    /// `replace_memory` that keeps why the memory changed with what it said before, and returns
+    /// the id the memory has now.
     pub(crate) async fn replace_memory_because(
         &self,
         id: &str,
         fact: Fact<'_>,
         reason: Option<&str>,
-    ) -> Result<bool> {
+    ) -> Result<Option<String>> {
         let provider = self.memory_provider().await?;
         let caps = provider.capabilities();
         let fact = Fact {
@@ -193,7 +194,7 @@ impl User {
             ..fact
         };
         let replaced = provider.replace_fact(id, fact, reason).await?;
-        if replaced && caps.entity_graph {
+        if replaced.is_some() && caps.entity_graph {
             self.queue_indexing(id);
         }
         Ok(replaced)
@@ -220,6 +221,11 @@ impl User {
     /// The memories among `ids` that still exist.
     pub(crate) async fn memories_by_ids(&self, ids: &[String]) -> Result<Vec<MemoryRow>> {
         self.memory_provider().await?.memories_by_ids(ids).await
+    }
+
+    /// The backend's reasoned answer to `question` over the memories.
+    pub(crate) async fn reflect(&self, question: &str) -> Result<String> {
+        self.memory_provider().await?.reflect(question).await
     }
 
     /// The earlier versions of the memory `id`, newest first.

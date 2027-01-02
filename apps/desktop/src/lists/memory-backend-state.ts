@@ -2,7 +2,7 @@
 // selection, portable JSON import/export and cross-backend memory copying.
 import { z } from "zod";
 
-export type MemoryBackendKind = "native" | "honcho";
+export type MemoryBackendKind = "native" | "honcho" | "hindsight";
 
 export interface MemoryBackendSettings {
   backend: MemoryBackendKind;
@@ -13,6 +13,8 @@ export interface MemoryBackendSettings {
   honcho_max_cosine_distance: number;
   honcho_has_key: boolean;
   honcho_key_last4: string | null;
+  /** Whether the server has a Hindsight server to offer. */
+  hindsight_available: boolean;
 }
 
 export type PortableMemoryScope =
@@ -56,7 +58,7 @@ export type ParseImportFileResult =
   | { ok: true; memories: ExportedMemory[] }
   | { ok: false; error: string };
 
-const backendKindSchema = z.enum(["native", "honcho"]);
+const backendKindSchema = z.enum(["native", "honcho", "hindsight"]);
 
 export const backendSettingsSchema = z.object({
   backend: backendKindSchema,
@@ -67,6 +69,7 @@ export const backendSettingsSchema = z.object({
   honcho_max_cosine_distance: z.number().min(0).max(1),
   honcho_has_key: z.boolean(),
   honcho_key_last4: z.string().nullable().default(null),
+  hindsight_available: z.boolean().default(false),
 });
 
 const portableScopeSchema: z.ZodType<PortableMemoryScope> = z.discriminatedUnion("kind", [
@@ -120,6 +123,7 @@ export const DEFAULT_BACKEND_SETTINGS: MemoryBackendSettings = {
   honcho_max_cosine_distance: 0.65,
   honcho_has_key: false,
   honcho_key_last4: null,
+  hindsight_available: false,
 };
 
 export function parseBackendSettings(raw: unknown): MemoryBackendSettings | null {
@@ -127,12 +131,35 @@ export function parseBackendSettings(raw: unknown): MemoryBackendSettings | null
   return parsed.success ? parsed.data : null;
 }
 
+const BACKEND_LABELS: Record<MemoryBackendKind, string> = {
+  native: "Built-in",
+  honcho: "Honcho",
+  hindsight: "Hindsight",
+};
+
 export function backendLabel(kind: MemoryBackendKind): string {
-  return kind === "honcho" ? "Honcho" : "Built-in";
+  return BACKEND_LABELS[kind];
 }
 
-export function otherBackend(kind: MemoryBackendKind): MemoryBackendKind {
-  return kind === "honcho" ? "native" : "honcho";
+/** The backends memories can be copied from into the active one. */
+export function copySources(settings: MemoryBackendSettings): MemoryBackendKind[] {
+  const usable: Record<MemoryBackendKind, boolean> = {
+    native: true,
+    honcho: settings.honcho_has_key,
+    hindsight: settings.hindsight_available,
+  };
+
+  return (["native", "honcho", "hindsight"] as const).filter(kind => kind !== settings.backend && usable[kind]);
+}
+
+/** Whether a memory's text can be changed in place. */
+export function supportsEdit(kind: MemoryBackendKind): boolean {
+  return kind !== "honcho";
+}
+
+/** Whether the graph and improvement runs exist, which only the built-in store has. */
+export function supportsGraph(kind: MemoryBackendKind): boolean {
+  return kind === "native";
 }
 
 export function exportFilename(today: string, backend: MemoryBackendKind): string {

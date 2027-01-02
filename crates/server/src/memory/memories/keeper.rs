@@ -793,6 +793,7 @@ impl RememberTool {
                 .user
                 .replace_memory_because(old, fact.clone(), reason)
                 .await?
+                .is_some()
             {
                 ledger.note(AgentAction::MemoryUpdated, &text).await;
                 return Ok(format!("Replaced memory {old}."));

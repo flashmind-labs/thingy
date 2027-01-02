@@ -180,6 +180,18 @@ pub struct MemoryDefaultsConfig {
     pub honcho_timeout_ms: u32,
     /// Default Honcho conclusion search maximum cosine distance (`0.65` when omitted).
     pub honcho_max_cosine_distance: f64,
+    /// The Hindsight server beside this one. Users can pick Hindsight only when it is set.
+    pub hindsight: Option<HindsightServerConfig>,
+}
+
+/// `[memory.hindsight]`. The key keeps other things on the network out of every user's bank.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HindsightServerConfig {
+    /// Such as `http://hindsight:8888`.
+    pub url: String,
+    /// The same value as Hindsight's `HINDSIGHT_API_TENANT_API_KEY`.
+    pub api_key: crate::protocol::SecretText,
 }
 
 impl Default for MemoryDefaultsConfig {
@@ -190,6 +202,7 @@ impl Default for MemoryDefaultsConfig {
             honcho_save_messages: DEFAULT_HONCHO_SAVE_MESSAGES,
             honcho_timeout_ms: DEFAULT_HONCHO_TIMEOUT_MS,
             honcho_max_cosine_distance: DEFAULT_HONCHO_MAX_COSINE_DISTANCE,
+            hindsight: None,
         }
     }
 }
@@ -207,6 +220,19 @@ impl MemoryDefaultsConfig {
         self.honcho_max_cosine_distance =
             validate_honcho_max_cosine_distance(self.honcho_max_cosine_distance)
                 .context("[memory].honcho_max_cosine_distance")?;
+
+        if let Some(hindsight) = &self.hindsight {
+            let parsed = reqwest::Url::parse(&hindsight.url).context("[memory.hindsight].url")?;
+            anyhow::ensure!(
+                matches!(parsed.scheme(), "http" | "https") && parsed.host().is_some(),
+                "[memory.hindsight].url must be an http:// or https:// URL"
+            );
+            anyhow::ensure!(
+                !hindsight.api_key.expose().trim().is_empty(),
+                "[memory.hindsight].api_key must not be empty"
+            );
+        }
+
         Ok(())
     }
 
@@ -220,6 +246,7 @@ impl MemoryDefaultsConfig {
             honcho_timeout_ms: self.honcho_timeout_ms,
             honcho_max_cosine_distance: self.honcho_max_cosine_distance,
             honcho_targets: Vec::new(),
+            hindsight_used: false,
         }
     }
 }

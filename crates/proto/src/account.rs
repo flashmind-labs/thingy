@@ -1462,6 +1462,9 @@ wire_structs! {
         /// Last four characters of the caller's saved Honcho API key, when set.
         #[serde(default)]
         pub honcho_key_last4: Option<String>,
+        /// Whether this server has a Hindsight server to offer.
+        #[serde(default)]
+        pub hindsight_available: bool,
     }
 
     /// One portable memory record for JSON export, import and backend migration.
@@ -1547,6 +1550,8 @@ pub enum MemoryBackendKind {
     Native,
     /// Honcho v3 workspace, peer and conclusion API.
     Honcho,
+    /// A Hindsight server the operator runs beside this one.
+    Hindsight,
     /// A backend this app does not know.
     #[serde(other)]
     #[strum(disabled)]

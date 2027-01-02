@@ -51,6 +51,8 @@ pub struct MemoryBackendRow {
     pub honcho_timeout_ms: u32,
     pub honcho_max_cosine_distance: f64,
     pub honcho_targets: Vec<HonchoTarget>,
+    /// Set once Hindsight was activated, so later deletions also reach the user's bank there.
+    pub hindsight_used: bool,
 }
 
 impl Default for MemoryBackendRow {
@@ -63,6 +65,7 @@ impl Default for MemoryBackendRow {
             honcho_timeout_ms: DEFAULT_HONCHO_TIMEOUT_MS,
             honcho_max_cosine_distance: DEFAULT_HONCHO_MAX_COSINE_DISTANCE,
             honcho_targets: Vec::new(),
+            hindsight_used: false,
         }
     }
 }
@@ -179,7 +182,8 @@ impl Store {
     pub(crate) async fn memory_backend(&self, user: &UserKey) -> Result<Option<MemoryBackendRow>> {
         let row = sqlx::query(
             "SELECT backend, honcho_base_url, honcho_workspace_prefix, honcho_save_messages,
-                    honcho_timeout_ms, honcho_max_cosine_distance, honcho_targets
+                    honcho_timeout_ms, honcho_max_cosine_distance, honcho_targets,
+                    hindsight_used
              FROM user_memory_backends
              WHERE user_id = $1",
         )
@@ -208,6 +212,7 @@ impl Store {
             honcho_timeout_ms,
             honcho_max_cosine_distance: row.try_get(5)?,
             honcho_targets,
+            hindsight_used: row.try_get(7)?,
         }))
     }
 
@@ -228,9 +233,9 @@ impl Store {
             "INSERT INTO user_memory_backends (
                  user_id, backend, honcho_base_url, honcho_workspace_prefix,
                  honcho_save_messages, honcho_timeout_ms, honcho_max_cosine_distance,
-                 honcho_targets, updated_at
+                 honcho_targets, hindsight_used, updated_at
              )
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
              ON CONFLICT (user_id) DO UPDATE SET
                  backend = EXCLUDED.backend,
                  honcho_base_url = EXCLUDED.honcho_base_url,
@@ -239,6 +244,7 @@ impl Store {
                  honcho_timeout_ms = EXCLUDED.honcho_timeout_ms,
                  honcho_max_cosine_distance = EXCLUDED.honcho_max_cosine_distance,
                  honcho_targets = EXCLUDED.honcho_targets,
+                 hindsight_used = EXCLUDED.hindsight_used,
                  updated_at = NOW()",
         )
         .bind(user.as_ref())
@@ -249,6 +255,7 @@ impl Store {
         .bind(timeout_ms)
         .bind(row.honcho_max_cosine_distance)
         .bind(Json(&row.honcho_targets))
+        .bind(row.hindsight_used)
         .execute(&self.pool)
         .await?;
 

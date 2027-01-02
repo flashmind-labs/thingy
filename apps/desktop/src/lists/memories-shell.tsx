@@ -5,7 +5,7 @@ import { mark } from "../chat/chats.ts";
 import { FORGOTTEN, MEM_SOURCE, memoryWhen, scopeTag, shortDate, type MemAction, type MemFilter, type Memory, type MemoryScope } from "./memories.ts";
 import { MEMORY_SORTS, memorySection, type MemorySort } from "./memory-sort-state.ts";
 import { versionNote, type MemoryHistory, type MemoryVersion } from "./memory-history-state.ts";
-import { type MemoryBackendSettings } from "./memory-backend-state.ts";
+import { supportsEdit, supportsGraph, type MemoryBackendSettings } from "./memory-backend-state.ts";
 import { Dropdown } from "../ui/dropdown.tsx";
 import { ICON, Icon } from "../ui/icons.tsx";
 import { useDialogRef } from "../ui/parts.ts";
@@ -31,7 +31,7 @@ export function MemoriesShell({ all, filters, picked, count, hints, search, filt
   sort: MemorySort; resort(sort: MemorySort): void;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  const isHoncho = backend?.backend === "honcho";
+  const kind = backend?.backend ?? "native";
   useLayoutEffect(() => { if (!MOBILE) input.current?.focus(); }, [mode === "graph" || mode === "improve"]);
   const choose = (key: string) => { filter(key); if (!MOBILE) input.current?.focus(); };
   const primary = filters.filter(item => !item.scopeKind && !item.read);
@@ -53,14 +53,14 @@ export function MemoriesShell({ all, filters, picked, count, hints, search, filt
     <MemoryGraph memories={all} {...{ tabs, history, openChat, scopes, today }} />
   </Suspense>;
 
-  return <><div className="dinput"><input ref={input} defaultValue={query} id="mfind" placeholder="Search memories" autoComplete="off" spellCheck={false} onChange={event => search(event.currentTarget.value)} /><span className="dmuted" id="mcount">{count}</span>{picked !== FORGOTTEN && <Dropdown label="Sort memories" options={sortOptions} value={sort} onChange={next => { resort(next); if (!MOBILE) input.current?.focus(); }} />}{mode === "list" && !isHoncho && tabs}<kbd>⌘M</kbd></div>
+  return <><div className="dinput"><input ref={input} defaultValue={query} id="mfind" placeholder="Search memories" autoComplete="off" spellCheck={false} onChange={event => search(event.currentTarget.value)} /><span className="dmuted" id="mcount">{count}</span>{picked !== FORGOTTEN && <Dropdown label="Sort memories" options={sortOptions} value={sort} onChange={next => { resort(next); if (!MOBILE) input.current?.focus(); }} />}{mode === "list" && supportsGraph(kind) && tabs}<kbd>⌘M</kbd></div>
     <div id="mchips" className="dtop">{filters.length > 0 && <><div className="dchips dchipbar">{primary.map(item => <button key={item.key} className="dchip" aria-pressed={item.key === picked} data-mf={item.key} onClick={() => choose(item.key)}>{item.label}{item.ids && <> <span className="dmut">{item.ids.size}</span></>}</button>)}{(scopeFilters.length > 0 || importFilters.length > 0) && <span className="dsep" />}{scopeFilters.length > 0 && <ScopePicker items={scopeFilters} picked={picked} choose={choose} />}{importFilters.length > 0 && <ImportsPicker items={importFilters} picked={picked} choose={choose} />}</div>{activeFilter?.about && <div className="dmuted dpadx">{activeFilter.about}</div>}</>}</div>
     <div className="dlist top" id="mlist" role="listbox" aria-label="Memories">
       {error && <div className="derr dpad">{error}</div>}
       {mode === "clear" ? <div className="dcard dm8"><div className="dask"><b className="dtitle">Forget everything?</b><div className="dmuted dblock">Thingy will forget all {total} memories. This cannot be undone.</div><div className="dline"><button className="dbtn warn" onClick={() => act("clear-yes")}>Forget all</button><button className="dbtn quiet" onClick={() => act("list")}>Cancel</button></div></div></div>
         : loaded && !total ? <div className="dempty"><span className="dicon"><Icon name="memory" /></span><b className="dbig">Nothing remembered yet.</b><span className="dmuted dblock">Thingy learns as you chat, or tell it "remember that…"</span></div>
         : picked === FORGOTTEN && !query ? <ForgottenRows history={history} />
-        : <><MemoryRows {...{ memories, selected, mode, scopes, history, query, today, picked, sort, canEdit: !isHoncho, act, pick, menu, openChat }} />{total > 0 && !query && picked === "all" && <div className="dpad"><button className="dbtn warn" onClick={() => act("clear")}>Forget all…</button></div>}</>}
+        : <><MemoryRows {...{ memories, selected, mode, scopes, history, query, today, picked, sort, canEdit: supportsEdit(kind), act, pick, menu, openChat }} />{total > 0 && !query && picked === "all" && <div className="dpad"><button className="dbtn warn" onClick={() => act("clear")}>Forget all…</button></div>}</>}
     </div>
     <div id="mhints"><HintView value={hints} /></div>
   </>;

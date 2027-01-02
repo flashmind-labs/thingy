@@ -321,6 +321,7 @@ pub async fn save_memory_export(
     let backend = bundle.backend;
     let backend_tag = match backend {
         MemoryBackendKind::Honcho => "honcho",
+        MemoryBackendKind::Hindsight => "hindsight",
         MemoryBackendKind::Native | MemoryBackendKind::Unknown => "native",
     };
     let day: String = today

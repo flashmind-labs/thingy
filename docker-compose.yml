@@ -54,6 +54,44 @@ services:
     # The server shuts down cleanly on ctrl-c only.
     stop_signal: SIGINT
 
+  # Optional memory backend: `docker compose --profile hindsight up -d`, with
+  # HINDSIGHT_API_KEY and HINDSIGHT_LLM_API_KEY set, and [memory.hindsight] in
+  # config.toml. The image is about 7 GB and uses about 1.5 GB of memory.
+  hindsight-db:
+    profiles: [hindsight]
+    image: pgvector/pgvector:pg17
+    restart: "no"
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-thingy}
+    # The postgres volume usually exists already, so its database is made here.
+    command:
+      - sh
+      - -c
+      - >-
+        psql -h postgres -U thingy -d thingy -tAc "SELECT 1 FROM pg_database WHERE datname = 'hindsight'"
+        | grep -q 1 || createdb -h postgres -U thingy hindsight
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  hindsight:
+    profiles: [hindsight]
+    image: images.hindsight.ai/hindsight:1.4.1
+    restart: unless-stopped
+    environment:
+      HINDSIGHT_API_DATABASE_URL: postgresql://thingy:${POSTGRES_PASSWORD:-thingy}@postgres:5432/hindsight
+      HINDSIGHT_API_TENANT_EXTENSION: hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension
+      HINDSIGHT_API_TENANT_API_KEY: ${HINDSIGHT_API_KEY:-}
+      # Hindsight's own model calls: extraction, consolidation, reflect and the profile.
+      HINDSIGHT_API_LLM_PROVIDER: ${HINDSIGHT_LLM_PROVIDER:-openrouter}
+      HINDSIGHT_API_LLM_MODEL: ${HINDSIGHT_LLM_MODEL:-deepseek/deepseek-v4.1-flash-1214}
+      HINDSIGHT_API_LLM_API_KEY: ${HINDSIGHT_LLM_API_KEY:-}
+      HINDSIGHT_API_RECALL_MAX_QUERY_TOKENS: "2000"
+    # Never publish this port: the server reaches it on the compose network.
+    depends_on:
+      hindsight-db:
+        condition: service_completed_successfully
+
 volumes:
   postgres:
   data:

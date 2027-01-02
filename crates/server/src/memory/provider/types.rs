@@ -9,6 +9,13 @@ use crate::{
     store::{MemoryRow, time_text},
 };
 
+/// What makes two memory texts of one scope the same memory: case, spacing and a final period
+/// do not count.
+pub(crate) fn match_key(text: &str) -> String {
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    words.trim_end_matches('.').to_lowercase()
+}
+
 /// Feature set supported by an active [`super::MemoryProvider`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MemoryCapabilities {
@@ -30,6 +37,8 @@ pub struct MemoryCapabilities {
     pub native_background_sweeps: bool,
     /// Post-turn synchronization (`memory_keeper` on native, `sync_turn` when `honcho_save_messages` is true).
     pub turn_sync: bool,
+    /// A reasoned answer from the backend itself (`memory` tool `reflect`).
+    pub reflect: bool,
 }
 
 impl MemoryCapabilities {
@@ -44,6 +53,21 @@ impl MemoryCapabilities {
         embedding_models: true,
         native_background_sweeps: true,
         turn_sync: true,
+        reflect: false,
+    };
+
+    /// Capability surface of the Hindsight adapter.
+    pub const HINDSIGHT: Self = Self {
+        in_place_update: true,
+        version_history: true,
+        temporal_validity: true,
+        structured_refs: false,
+        categories: true,
+        entity_graph: false,
+        embedding_models: false,
+        native_background_sweeps: false,
+        turn_sync: true,
+        reflect: true,
     };
 
     /// Capability surface for Honcho v3, parameterized by whether completed turns upload messages.
@@ -58,6 +82,7 @@ impl MemoryCapabilities {
             embedding_models: false,
             native_background_sweeps: false,
             turn_sync: save_messages,
+            reflect: false,
         }
     }
 }

@@ -452,10 +452,17 @@ impl MemoryProvider for NativeMemoryProvider {
             .await
     }
 
-    async fn replace_fact(&self, id: &str, fact: Fact<'_>, reason: Option<&str>) -> Result<bool> {
-        self.store
+    async fn replace_fact(
+        &self,
+        id: &str,
+        fact: Fact<'_>,
+        reason: Option<&str>,
+    ) -> Result<Option<String>> {
+        let replaced = self
+            .store
             .replace_memory(&self.user, id, fact, reason)
-            .await
+            .await?;
+        Ok(replaced.then(|| id.to_owned()))
     }
 
     async fn retract_fact(&self, id: &str, reason: &str) -> Result<bool> {

@@ -766,7 +766,7 @@ function localView(kind: LocalView): ReactNode {
           memoryBackendRead.cancel();
           SET.memoryBackend = next;
           resetMemoriesForBackend(next);
-          if (next.backend === "honcho") {
+          if (next.backend !== "native") {
             embeddingRead.cancel();
             if (embeddingPoll !== null) {
               clearTimeout(embeddingPoll);

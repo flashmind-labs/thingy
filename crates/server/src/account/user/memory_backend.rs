@@ -19,10 +19,11 @@ use crate::{
     app::clean_key,
     apps::internal,
     memory::{
+        hindsight::HindsightMemoryProvider,
         honcho::{HonchoConfig, HonchoMemoryProvider, chunk_message_content, workspace_id_for},
         provider::{
-            MemoryBackendError, MemoryCapabilities, MemoryProvider, NativeMemoryProvider,
-            UnsupportedMemoryOperation,
+            MemoryBackendError, MemoryBackendFailure, MemoryCapabilities, MemoryProvider,
+            NativeMemoryProvider, UnsupportedMemoryOperation, match_key,
         },
     },
     protocol::{
@@ -58,10 +59,6 @@ fn backend_api_error(error: anyhow::Error) -> ApiError {
     ApiError::from(error)
 }
 
-fn normalize_dedup_content(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 struct PreparedImport {
     content: String,
     scope: Scope,
@@ -81,6 +78,19 @@ impl User {
 
     /// Custom Honcho URLs set by invited members on a shared server must use public `https://`
     /// addresses; the server admin and the server's configured default Honcho URL are exempt.
+    /// A provider for this user's bank, when the operator runs Hindsight.
+    fn hindsight_provider(&self) -> Result<HindsightMemoryProvider> {
+        let server = read(&self.memory_defaults)
+            .hindsight
+            .clone()
+            .ok_or_else(|| MemoryBackendError {
+                backend: MemoryBackendKind::Hindsight,
+                failure: MemoryBackendFailure::Rejected,
+                message: "this server has no Hindsight server configured".to_owned(),
+            })?;
+        HindsightMemoryProvider::new(&server, &self.id, self.store.default_embedding_model())
+    }
+
     fn requires_public_honcho_url(&self, base_url: &str) -> bool {
         self.is_member() && base_url != self.default_memory_row().honcho_base_url
     }
@@ -215,6 +225,7 @@ impl User {
                     HonchoMemoryProvider::new(&config, self.store.default_embedding_model())?;
                 Ok(Arc::new(provider))
             }
+            MemoryBackendKind::Hindsight => Ok(Arc::new(self.hindsight_provider()?)),
             MemoryBackendKind::Unknown => {
                 Err(MemoryBackendError::honcho("stored memory backend is unknown").into())
             }
@@ -244,6 +255,7 @@ impl User {
             honcho_max_cosine_distance: row.honcho_max_cosine_distance,
             honcho_has_key: last4.is_some(),
             honcho_key_last4: last4,
+            hindsight_available: read(&self.memory_defaults).hindsight.is_some(),
         })
     }
 
@@ -331,6 +343,7 @@ impl User {
             honcho_timeout_ms,
             honcho_max_cosine_distance,
             honcho_targets: current.honcho_targets,
+            hindsight_used: current.hindsight_used || req.backend == MemoryBackendKind::Hindsight,
         };
         let existing_saved_key = self
             .store
@@ -430,7 +443,22 @@ impl User {
                     next_row.honcho_save_messages
                 );
             }
-            MemoryBackendKind::Native => {
+            MemoryBackendKind::Native | MemoryBackendKind::Hindsight => {
+                let provider: Arc<dyn MemoryProvider> = match req.backend {
+                    MemoryBackendKind::Hindsight => {
+                        let provider = self.hindsight_provider().map_err(backend_api_error)?;
+                        provider
+                            .verify_connection()
+                            .await
+                            .map_err(backend_api_error)?;
+                        Arc::new(provider)
+                    }
+                    _ => Arc::new(NativeMemoryProvider::new(
+                        self.store.clone(),
+                        self.key.clone(),
+                    )),
+                };
+
                 if let Some(new_key) = &supplied_key {
                     self.store
                         .save_integration(
@@ -453,9 +481,12 @@ impl User {
                     .save_memory_backend(&self.key, &next_row)
                     .await
                     .map_err(internal("save memory backend settings"))?;
-                let native = NativeMemoryProvider::new(self.store.clone(), self.key.clone());
-                self.user_memory_provider.set(Arc::new(native));
-                log::info!("memory backend updated; user={} backend=native", self.id);
+                self.user_memory_provider.set(provider);
+                log::info!(
+                    "memory backend updated; user={} backend={}",
+                    self.id,
+                    req.backend
+                );
             }
             MemoryBackendKind::Unknown => {
                 return Err(ApiError::bad_request("unknown memory backend"));
@@ -479,6 +510,27 @@ impl User {
     }
 
     async fn wipe_external_memories_inner(&self) -> Result<()> {
+        let hindsight = self.wipe_hindsight().await;
+        self.wipe_honcho().await?;
+        hindsight
+    }
+
+    async fn wipe_hindsight(&self) -> Result<()> {
+        let used = self
+            .store
+            .memory_backend(&self.key)
+            .await?
+            .is_some_and(|row| row.hindsight_used);
+
+        if used {
+            self.hindsight_provider()?.delete_account().await?;
+            self.user_memory_provider.clear();
+        }
+
+        Ok(())
+    }
+
+    async fn wipe_honcho(&self) -> Result<()> {
         let saved = self
             .store
             .get_integration(&self.key, &self.credential_key, HONCHO_INTEGRATION_PROVIDER)
@@ -591,6 +643,8 @@ impl User {
         if chats.is_empty() {
             return;
         }
+        self.forget_hindsight_chats(chats).await;
+
         let Ok(kind) = self.memory_backend_kind().await else {
             return;
         };
@@ -667,6 +721,30 @@ impl User {
         });
     }
 
+    /// Deletes what Hindsight kept of `chats`, whichever backend is active now.
+    async fn forget_hindsight_chats(&self, chats: &[Uuid]) {
+        let used = matches!(
+            self.store.memory_backend(&self.key).await,
+            Ok(Some(row)) if row.hindsight_used
+        );
+
+        if !used {
+            return;
+        }
+
+        let outcome = match self.hindsight_provider() {
+            Ok(provider) => provider.forget_chat_sessions(chats).await,
+            Err(error) => Err(error),
+        };
+
+        if let Err(error) = outcome {
+            log::warn!(
+                "unable to delete Hindsight memories of deleted chats; user={} error={error:#}",
+                self.id
+            );
+        }
+    }
+
     async fn provider_for_kind(
         &self,
         kind: MemoryBackendKind,
@@ -722,6 +800,9 @@ impl User {
                         .map_err(|error| ApiError::bad_request(error.to_string()))?;
                 Ok(Arc::new(provider))
             }
+            MemoryBackendKind::Hindsight => Ok(Arc::new(
+                self.hindsight_provider().map_err(backend_api_error)?,
+            )),
             MemoryBackendKind::Unknown => Err(ApiError::bad_request("unknown memory backend")),
         }
     }
@@ -939,7 +1020,7 @@ impl User {
         let existing = provider.list_rows().await.map_err(backend_api_error)?;
         let mut seen: HashSet<(Option<String>, String)> = existing
             .into_iter()
-            .map(|row| (row.scope.stored(), normalize_dedup_content(&row.content)))
+            .map(|row| (row.scope.stored(), match_key(&row.content)))
             .collect();
 
         let mut imported = 0u32;
@@ -947,10 +1028,7 @@ impl User {
         let mut to_store = Vec::with_capacity(prepared.len());
 
         for entry in prepared {
-            let key = (
-                entry.scope.stored(),
-                normalize_dedup_content(&entry.content),
-            );
+            let key = (entry.scope.stored(), match_key(&entry.content));
             if !seen.insert(key) {
                 skipped_duplicates = skipped_duplicates.saturating_add(1);
                 continue;

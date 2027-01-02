@@ -18,7 +18,7 @@ use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
-    routing::{delete, get, post, put},
+    routing::{delete, get, patch, post, put},
 };
 use chrono::Utc;
 use flashmind::types::{
@@ -33,7 +33,7 @@ use thingy_server::{
     agent::models::ModelChoices,
     api::http,
     app::{App, ServerTools},
-    config::MemoryDefaultsConfig,
+    config::{HindsightServerConfig, MemoryDefaultsConfig},
     protocol::{
         ApiError, Chat, ClearMemories, CompactionSettings, CopyMemoriesFromBackend,
         DeleteMemberData, DeleteMemory, DeleteSession, ExportMemories, ExportedMemory,
@@ -2698,4 +2698,570 @@ async fn memory_export_import_and_cross_backend_migration_preserve_scopes_and_de
     );
     assert_eq!(imported.skipped_duplicates, 0);
     assert_eq!(alice.call(&ListMemoryScopes {}).await.unwrap().len(), 2);
+}
+
+// ---------------------------------------------------------------------------
+// In-process Mock Hindsight 1.4 Server (one bank)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+struct MockUnit {
+    id: Uuid,
+    document_id: String,
+    text: String,
+    tags: Value,
+    metadata: Value,
+    mentioned_at: Value,
+    invalidated: Option<String>,
+}
+
+impl MockUnit {
+    fn json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "document_id": self.document_id,
+            "fact_type": "world",
+            "text": self.text,
+            "tags": self.tags,
+            "metadata": self.metadata,
+            "mentioned_at": self.mentioned_at,
+            "invalidated_at": self.invalidated.as_ref().map(|_| "2027-01-02T10:00:00Z"),
+            "invalidation_reason": self.invalidated,
+        })
+    }
+}
+
+#[derive(Default)]
+struct MockBank {
+    exists: bool,
+    verbatim_strategy: bool,
+    units: Vec<MockUnit>,
+}
+
+#[derive(Default)]
+struct MockHindsightState {
+    bank: Mutex<MockBank>,
+    /// Saved memories retained before the bank had the verbatim strategy.
+    reworded: AtomicUsize,
+    turn_retained: Notify,
+}
+
+impl MockHindsightState {
+    fn live_texts(&self) -> Vec<String> {
+        let bank = self.bank.lock().unwrap();
+        let mut texts: Vec<String> = bank
+            .units
+            .iter()
+            .filter(|unit| unit.invalidated.is_none())
+            .map(|unit| unit.text.clone())
+            .collect();
+        texts.sort();
+        texts
+    }
+
+    fn documents(&self) -> HashSet<String> {
+        let bank = self.bank.lock().unwrap();
+        bank.units
+            .iter()
+            .map(|unit| unit.document_id.clone())
+            .collect()
+    }
+}
+
+type Hindsight = State<Arc<MockHindsightState>>;
+
+async fn start_mock_hindsight() -> (String, Arc<MockHindsightState>) {
+    let state = Arc::new(MockHindsightState::default());
+    let bank = "/v1/default/banks/{bank}";
+    let router = Router::new()
+        .route(bank, put(hindsight_create).delete(hindsight_delete_bank))
+        .route(&format!("{bank}/config"), patch(hindsight_config))
+        .route(&format!("{bank}/memories"), post(hindsight_retain))
+        .route(&format!("{bank}/memories/list"), get(hindsight_list))
+        .route(&format!("{bank}/memories/recall"), post(hindsight_recall))
+        .route(
+            &format!("{bank}/memories/{{id}}"),
+            get(hindsight_unit).patch(hindsight_invalidate),
+        )
+        .route(&format!("{bank}/documents"), get(hindsight_documents))
+        .route(
+            &format!("{bank}/documents/{{id}}"),
+            delete(hindsight_delete_document),
+        )
+        .route(&format!("{bank}/reflect"), post(hindsight_reflect))
+        .route(&format!("{bank}/mental-models"), post(hindsight_ok))
+        .route(
+            &format!("{bank}/mental-models/{{id}}/refresh"),
+            post(hindsight_ok),
+        )
+        .route(
+            &format!("{bank}/mental-models/{{id}}"),
+            get(|| async { StatusCode::NOT_FOUND }),
+        )
+        .with_state(state.clone())
+        .layer(axum::middleware::from_fn(hindsight_auth));
+
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("bind mock Hindsight");
+    let addr = listener.local_addr().expect("mock Hindsight local_addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    (format!("http://{addr}"), state)
+}
+
+const HINDSIGHT_KEY: &str = "hindsight-test-key";
+
+async fn hindsight_auth(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let bearer = format!("Bearer {HINDSIGHT_KEY}");
+    match request.headers().get("authorization") {
+        Some(value) if value.as_bytes() == bearer.as_bytes() => next.run(request).await,
+        _ => StatusCode::UNAUTHORIZED.into_response(),
+    }
+}
+
+async fn hindsight_ok() -> Json<Value> {
+    Json(json!({}))
+}
+
+async fn hindsight_create(State(state): Hindsight) -> Json<Value> {
+    state.bank.lock().unwrap().exists = true;
+    Json(json!({}))
+}
+
+async fn hindsight_config(State(state): Hindsight, Json(body): Json<Value>) -> Json<Value> {
+    let strategy = &body["updates"]["retain_strategies"]["verbatim_copy"];
+    state.bank.lock().unwrap().verbatim_strategy = strategy["retain_extraction_mode"] == "chunks";
+    Json(json!({}))
+}
+
+async fn hindsight_delete_bank(State(state): Hindsight) -> impl IntoResponse {
+    let mut bank = state.bank.lock().unwrap();
+    if !bank.exists {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    *bank = MockBank::default();
+    Json(json!({})).into_response()
+}
+
+/// A verbatim item is one unit with its text; another is a chat turn, one fact per user line.
+async fn hindsight_retain(State(state): Hindsight, Json(body): Json<Value>) -> Json<Value> {
+    let mut turn = false;
+    {
+        let mut bank = state.bank.lock().unwrap();
+        bank.exists = true;
+
+        for item in body["items"].as_array().expect("retain items") {
+            let document_id = item["document_id"]
+                .as_str()
+                .expect("document id")
+                .to_owned();
+            let content = item["content"].as_str().expect("content");
+            bank.units.retain(|unit| unit.document_id != document_id);
+
+            let texts = if item["strategy"] == "verbatim_copy" {
+                if !bank.verbatim_strategy {
+                    state.reworded.fetch_add(1, Ordering::Relaxed);
+                }
+                vec![content.to_owned()]
+            } else {
+                turn = true;
+                content
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                    .filter(|line| line["role"] == "user")
+                    .filter_map(|line| line["content"].as_str().map(str::to_owned))
+                    // The tests' tool calls are orders, not facts.
+                    .filter(|text| !text.starts_with("CALL_MEMORY"))
+                    .map(|text| format!("Learned: {text}"))
+                    .collect()
+            };
+
+            for text in texts {
+                bank.units.push(MockUnit {
+                    id: Uuid::new_v4(),
+                    document_id: document_id.clone(),
+                    text,
+                    tags: item["tags"].clone(),
+                    metadata: item["metadata"].clone(),
+                    mentioned_at: item["timestamp"].clone(),
+                    invalidated: None,
+                });
+            }
+        }
+    }
+    if turn {
+        state.turn_retained.notify_one();
+    }
+    Json(json!({"success": true}))
+}
+
+async fn hindsight_list(
+    State(state): Hindsight,
+    Query(query): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    let bank = state.bank.lock().unwrap();
+    if !bank.exists {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let archived = query
+        .get("state")
+        .is_some_and(|state| state == "invalidated");
+    let offset: usize = query.get("offset").map_or(0, |n| n.parse().unwrap());
+    // Fewer than asked, as a server with a lower cap does.
+    let limit: usize = query
+        .get("limit")
+        .map_or(100, |n| n.parse().unwrap())
+        .min(2);
+    // Every unit of this mock is a `world` fact.
+    let items: Vec<Value> = bank
+        .units
+        .iter()
+        .filter(|_| query.get("type").is_none_or(|kind| kind == "world"))
+        .filter(|unit| unit.invalidated.is_some() == archived)
+        .filter(|unit| {
+            query
+                .get("document_id")
+                .is_none_or(|id| id == &unit.document_id)
+        })
+        .skip(offset)
+        .take(limit)
+        .map(MockUnit::json)
+        .collect();
+    Json(json!({"items": items})).into_response()
+}
+
+async fn hindsight_recall(State(state): Hindsight, Json(body): Json<Value>) -> impl IntoResponse {
+    let bank = state.bank.lock().unwrap();
+    if !bank.exists {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let results: Vec<Value> = bank
+        .units
+        .iter()
+        .filter(|unit| unit.invalidated.is_none())
+        .filter(|unit| {
+            body["tags"].as_array().is_none_or(|tags| {
+                tags.iter()
+                    .any(|tag| unit.tags.as_array().unwrap().contains(tag))
+            })
+        })
+        .map(MockUnit::json)
+        .collect();
+    Json(json!({"results": results})).into_response()
+}
+
+async fn hindsight_unit(
+    State(state): Hindsight,
+    Path((_, id)): Path<(String, Uuid)>,
+) -> impl IntoResponse {
+    let bank = state.bank.lock().unwrap();
+    match bank.units.iter().find(|unit| unit.id == id) {
+        Some(unit) => Json(unit.json()).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn hindsight_invalidate(
+    State(state): Hindsight,
+    Path((_, id)): Path<(String, Uuid)>,
+    Json(body): Json<Value>,
+) -> impl IntoResponse {
+    let mut bank = state.bank.lock().unwrap();
+    let Some(unit) = bank.units.iter_mut().find(|unit| unit.id == id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    unit.invalidated = body["reason"].as_str().map(str::to_owned);
+    Json(json!({})).into_response()
+}
+
+async fn hindsight_documents(
+    State(state): Hindsight,
+    Query(query): Query<HashMap<String, String>>,
+) -> Json<Value> {
+    let tag = json!(query.get("tags"));
+    let bank = state.bank.lock().unwrap();
+    let ids: BTreeMap<&str, ()> = bank
+        .units
+        .iter()
+        .filter(|unit| unit.tags.as_array().unwrap().contains(&tag))
+        .map(|unit| (unit.document_id.as_str(), ()))
+        .collect();
+    let items: Vec<Value> = ids.keys().map(|id| json!({"id": id})).collect();
+    Json(json!({"items": items}))
+}
+
+async fn hindsight_delete_document(
+    State(state): Hindsight,
+    Path((_, id)): Path<(String, String)>,
+) -> impl IntoResponse {
+    let mut bank = state.bank.lock().unwrap();
+    let before = bank.units.len();
+    bank.units.retain(|unit| unit.document_id != id);
+    if bank.units.len() == before {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    Json(json!({})).into_response()
+}
+
+async fn hindsight_reflect(State(state): Hindsight) -> Json<Value> {
+    let count = state.live_texts().len();
+    Json(json!({"text": format!("Reflected over {count} memories.")}))
+}
+
+fn switch_to(backend: MemoryBackendKind) -> SetMemoryBackend {
+    SetMemoryBackend {
+        backend,
+        honcho_base_url: None,
+        honcho_workspace_prefix: None,
+        honcho_save_messages: None,
+        honcho_timeout_ms: None,
+        honcho_max_cosine_distance: None,
+        api_key: None,
+        clear_api_key: false,
+    }
+}
+
+async fn hindsight_harness() -> (Harness, Arc<MockHindsightState>) {
+    let h = Harness::new().await;
+    let (url, state) = start_mock_hindsight().await;
+    h.app.set_memory_defaults(MemoryDefaultsConfig {
+        hindsight: Some(HindsightServerConfig {
+            url,
+            api_key: SecretText::new(HINDSIGHT_KEY),
+        }),
+        ..MemoryDefaultsConfig::default()
+    });
+    (h, state)
+}
+
+async fn texts(client: &Client) -> Vec<String> {
+    let mut texts: Vec<String> = client
+        .call(&ListMemories {})
+        .await
+        .expect("list memories")
+        .into_iter()
+        .map(|memory| memory.content)
+        .collect();
+    texts.sort();
+    texts
+}
+
+#[tokio::test]
+async fn hindsight_copy_can_be_repeated_resumed_and_reversed_without_duplicates() {
+    let (h, hindsight) = hindsight_harness().await;
+    let alice = h.client(alice_key());
+    let chat = Uuid::new_v4();
+
+    for args in [
+        r#"{"action":"store","content":"Prefers oat milk.","valid_until":"2030-12-31"}"#,
+        r#"{"action":"store","scope":"project:thingy","content":"Uses cargo nextest."}"#,
+        r#"{"action":"store","scope":"account:github","content":"Reviews pull requests daily."}"#,
+    ] {
+        run_chat(&alice, chat, format!("CALL_MEMORY {args}")).await;
+    }
+    let native = texts(&alice).await;
+    assert_eq!(native.len(), 3);
+
+    let settings = alice
+        .call(&switch_to(MemoryBackendKind::Hindsight))
+        .await
+        .expect("switch to Hindsight");
+    assert_eq!(settings.backend, MemoryBackendKind::Hindsight);
+    assert!(settings.hindsight_available);
+
+    // One memory is already there, worded with other case and no period, as after a cut copy.
+    run_chat(
+        &alice,
+        Uuid::new_v4(),
+        r#"CALL_MEMORY {"action":"store","content":"prefers OAT milk"}"#,
+    )
+    .await;
+    let copy = CopyMemoriesFromBackend {
+        source: MemoryBackendKind::Native,
+    };
+    let first = alice.call(&copy).await.expect("copy to Hindsight");
+    assert_eq!((first.imported, first.skipped_duplicates), (2, 1));
+    let again = alice.call(&copy).await.expect("copy again");
+    assert_eq!((again.imported, again.skipped_duplicates), (0, 3));
+    assert_eq!(texts(&alice).await.len(), 3);
+
+    let scopes = alice
+        .call(&ExportMemories {})
+        .await
+        .expect("export Hindsight")
+        .memories;
+    assert!(scopes.iter().any(|memory| memory.scope
+        == PortableMemoryScope::Project {
+            name: "thingy".into()
+        }));
+
+    alice
+        .call(&switch_to(MemoryBackendKind::Native))
+        .await
+        .expect("switch back");
+    let back = alice
+        .call(&CopyMemoriesFromBackend {
+            source: MemoryBackendKind::Hindsight,
+        })
+        .await
+        .expect("copy back");
+    assert_eq!((back.imported, back.skipped_duplicates), (0, 3));
+    assert_eq!(texts(&alice).await, native);
+    assert_eq!(hindsight.reworded.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn hindsight_memories_change_reflect_and_go_with_their_chats() {
+    let (h, hindsight) = hindsight_harness().await;
+    let alice = h.client(alice_key());
+    alice
+        .call(&switch_to(MemoryBackendKind::Hindsight))
+        .await
+        .expect("switch to Hindsight");
+
+    let chat = Uuid::new_v4();
+    let store = r#"CALL_MEMORY {"action":"store","content":"Ana lives in Porto."}"#;
+    run_chat(&alice, chat, store).await;
+    run_chat(&alice, chat, store).await;
+    let saved = alice
+        .call(&ListMemories {})
+        .await
+        .expect("list")
+        .into_iter()
+        .filter(|memory| memory.content == "Ana lives in Porto.")
+        .collect::<Vec<_>>();
+    assert_eq!(saved.len(), 1, "storing the same text twice keeps one");
+
+    let events = run_chat(
+        &alice,
+        chat,
+        format!(
+            r#"CALL_MEMORY {{"action":"update","id":"{}","content":"Ana lives in Lisbon."}}"#,
+            saved[0].id
+        ),
+    )
+    .await;
+    let (success, output) = memory_tool_result(&events);
+    assert!(success, "{output}");
+    let current = alice
+        .call(&ListMemories {})
+        .await
+        .expect("list")
+        .into_iter()
+        .find(|memory| memory.content == "Ana lives in Lisbon.")
+        .expect("the new version is listed");
+    assert_ne!(current.id, saved[0].id);
+    assert!(output.contains(&current.id), "{output}");
+    assert!(
+        !texts(&alice)
+            .await
+            .contains(&"Ana lives in Porto.".to_owned())
+    );
+    let history = alice
+        .call(&ListMemoryHistory {})
+        .await
+        .expect("Hindsight history");
+    assert!(history.iter().any(|version| {
+        version.content == "Ana lives in Porto." && version.memory_id == current.id
+    }));
+
+    let events = run_chat(
+        &alice,
+        chat,
+        r#"CALL_MEMORY {"action":"reflect","query":"Where does Ana live?"}"#,
+    )
+    .await;
+    let (success, output) = memory_tool_result(&events);
+    assert!(success && output.starts_with("Reflected over"), "{output}");
+
+    // Forgetting a saved memory removes it and its earlier version for good.
+    alice
+        .call(&DeleteMemory {
+            id: current.id.clone(),
+        })
+        .await
+        .expect("forget");
+    let documents = hindsight.documents();
+    assert!(!documents.contains(&current.id) && !documents.contains(&saved[0].id));
+
+    // A fact learned from a chat can only be archived.
+    let boat = Uuid::new_v4();
+    run_chat(&alice, boat, "I bought a boat.").await;
+    timeout(Duration::from_secs(3), async {
+        while !hindsight
+            .live_texts()
+            .contains(&"Learned: I bought a boat.".to_owned())
+        {
+            hindsight.turn_retained.notified().await;
+        }
+    })
+    .await
+    .expect("the turn reaches Hindsight");
+    let learned = alice
+        .call(&ListMemories {})
+        .await
+        .expect("list")
+        .into_iter()
+        .find(|memory| memory.content == "Learned: I bought a boat.")
+        .expect("learned fact listed");
+    alice
+        .call(&DeleteMemory {
+            id: learned.id.clone(),
+        })
+        .await
+        .expect("forget learned fact");
+    let history = alice.call(&ListMemoryHistory {}).await.expect("history");
+    assert!(
+        history
+            .iter()
+            .all(|version| !version.content.contains("boat")),
+        "a forgotten fact is not shown again"
+    );
+    assert!(
+        !texts(&alice)
+            .await
+            .contains(&"Learned: I bought a boat.".to_owned())
+    );
+
+    // Deleting the chat reaches Hindsight also while another backend is active.
+    alice
+        .call(&switch_to(MemoryBackendKind::Native))
+        .await
+        .expect("switch to native");
+    let transcripts = |documents: HashSet<String>| {
+        let prefix = format!("t-{}-", boat.simple());
+        documents
+            .iter()
+            .filter(|id| id.starts_with(&prefix))
+            .count()
+    };
+    assert_eq!(transcripts(hindsight.documents()), 1);
+    alice
+        .call(&DeleteSession {
+            id: boat.to_string(),
+        })
+        .await
+        .expect("delete chat");
+    assert_eq!(transcripts(hindsight.documents()), 0);
+
+    // Clearing deletes the bank; the next save sets it up again before it writes.
+    alice
+        .call(&switch_to(MemoryBackendKind::Hindsight))
+        .await
+        .expect("switch to Hindsight again");
+    alice.call(&ClearMemories {}).await.expect("clear");
+    assert!(texts(&alice).await.is_empty());
+    run_chat(&alice, Uuid::new_v4(), store).await;
+    assert!(
+        texts(&alice)
+            .await
+            .contains(&"Ana lives in Porto.".to_owned())
+    );
+    assert_eq!(hindsight.reworded.load(Ordering::Relaxed), 0);
 }

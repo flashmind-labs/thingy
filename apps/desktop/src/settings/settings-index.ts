@@ -44,7 +44,7 @@ export const SETTINGS: readonly SettingEntry[] = [
   row("general", "Launch at login", ["autostart", "start at login", "open at startup"], undefined, "computer"),
   row("general", "Preview memories", ["recall", "draft"], undefined, "computer"),
   row("general", "Recall sensitivity", ["memories", "threshold", "rag", "suggestions"]),
-  row("general", "Memory backend", ["honcho", "memory storage", "memory provider", "memories"], undefined, "linked"),
+  row("general", "Memory backend", ["honcho", "hindsight", "memory storage", "memory provider", "memories"], undefined, "linked"),
   row("general", "Import and export memories", ["export memories", "import memories", "migrate memories", "backup memories"], undefined, "linked"),
   row("general", "Show the assistant on screen", ["avatar", "robot", "mascot"], undefined, "computer"),
 

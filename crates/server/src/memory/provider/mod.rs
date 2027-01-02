@@ -30,6 +30,7 @@ use crate::{
 };
 
 pub use native::NativeMemoryProvider;
+pub(crate) use types::match_key;
 pub use types::{
     MemoryBackendError, MemoryBackendFailure, MemoryCapabilities, PrefetchQuery, TurnSync,
     TurnSyncMessage, TurnSyncRole, UnsupportedMemoryOperation, is_trivial_prompt,
@@ -111,13 +112,14 @@ pub trait MemoryProvider: Send + Sync {
         .into())
     }
 
-    /// Replaces a memory while recording its previous version in history.
+    /// Replaces a memory while recording its previous version in history. Returns the id the
+    /// memory has now, which a backend may change, or `None` when `_id` does not exist.
     async fn replace_fact(
         &self,
         _id: &str,
         _fact: Fact<'_>,
         _reason: Option<&str>,
-    ) -> Result<bool> {
+    ) -> Result<Option<String>> {
         Err(UnsupportedMemoryOperation {
             backend: self.kind(),
             operation: "in-place memory replacement",
@@ -163,6 +165,15 @@ pub trait MemoryProvider: Send + Sync {
         Err(UnsupportedMemoryOperation {
             backend: self.kind(),
             operation: "memory version history",
+        }
+        .into())
+    }
+
+    /// Answers a question by reasoning over the memories.
+    async fn reflect(&self, _question: &str) -> Result<String> {
+        Err(UnsupportedMemoryOperation {
+            backend: self.kind(),
+            operation: "reflection over memories",
         }
         .into())
     }

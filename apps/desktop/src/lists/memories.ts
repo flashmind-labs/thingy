@@ -16,7 +16,7 @@ import { latest, STALE } from "../ui/active.ts";
 import { confirmSheet, openMenu } from "../ui/menu.ts";
 import { NO_HISTORY, groupHistory, memoryKind, parseVersion, type MemoryHistory, type MemoryKind, type MemoryVersion } from "./memory-history-state.ts";
 import { MEMORY_SORT_KEY, MONTHS, dayMonth, parseMemorySort, readDay, sortMemories, type MemorySort } from "./memory-sort-state.ts";
-import { parseBackendSettings, type MemoryBackendSettings } from "./memory-backend-state.ts";
+import { parseBackendSettings, supportsEdit, supportsGraph, type MemoryBackendSettings } from "./memory-backend-state.ts";
 import { MOBILE } from "../ui/platform.ts";
 export { memoryKind, type MemoryKind };
 export { MONTHS, dayMonth, readDay } from "./memory-sort-state.ts";
@@ -224,10 +224,10 @@ export function resetMemoriesForBackend(next: MemoryBackendSettings | null) {
   const prevKind = M.backend?.backend ?? null;
   const nextKind = next.backend;
   M.backend = next;
-  if (nextKind === "honcho" && (M.mode === "graph" || M.mode === "improve" || M.mode === "edit")) {
+  if ((!supportsGraph(nextKind) && (M.mode === "graph" || M.mode === "improve")) || (!supportsEdit(nextKind) && M.mode === "edit")) {
     M.mode = "list";
   }
-  if ((prevKind !== null && prevKind !== nextKind) || (prevKind === null && nextKind === "honcho" && M.loaded)) {
+  if ((prevKind !== null && prevKind !== nextKind) || (prevKind === null && nextKind !== "native" && M.loaded)) {
     M.all = [];
     M.list = [];
     M.sel = 0;
@@ -274,6 +274,9 @@ export async function loadMemories() {
   if (found > 0) { M.sel = found; drawMemories(); }
 }
 
+// Before the server answers, the built-in store is assumed.
+const activeBackend = () => M.backend?.backend ?? "native";
+
 export function drawMemories() {
   const page = memoriesPage;
   if (!page || S.view !== "memories") return;
@@ -285,7 +288,7 @@ export function drawMemories() {
   M.list = sortMemories(shown, M.sort);
   clampSel(M);
   const count = M.loaded ? (q || M.filter !== "all" ? `${M.list.length} of ${M.all.length}` : String(M.all.length)) : "";
-  const canEdit = M.backend?.backend !== "honcho";
+  const canEdit = supportsEdit(activeBackend());
   const keys = M.mode === "edit"
     ? hintModel([[ICON.ret, "save"], [`⇧${ICON.ret}`, "new line"], ["esc", "cancel"]])
     : hintModel([["↑↓", "move"], ...(canEdit ? [[ICON.ret, "edit"] as [string, string]] : []), ["⌘⌫", "forget"], ...(filters.length ? [["tab", "filter"] as [string, string]] : []), ["esc", "back"]]);
@@ -318,7 +321,7 @@ function memMenu(e: MouseEvent, index: number) {
   M.mode = "list";
   drawMemories();
   openMenu(e, "Memory", [
-    ...(M.backend?.backend !== "honcho" ? [{ label: "Edit", on: () => void memAction("edit") }] : []),
+    ...(supportsEdit(activeBackend()) ? [{ label: "Edit", on: () => void memAction("edit") }] : []),
     {
       label: "Forget…",
       warn: true,
@@ -344,8 +347,8 @@ export async function memAction(a: MemAction) {
   const m = M.list[M.sel];
 
   if (a === "list" || a === "graph" || a === "improve" || a === "clear" || a === "edit") {
-    if (a === "edit" && (!m || M.backend?.backend === "honcho")) return;
-    if ((a === "graph" || a === "improve") && M.backend?.backend === "honcho") return;
+    if (a === "edit" && (!m || !supportsEdit(activeBackend()))) return;
+    if ((a === "graph" || a === "improve") && !supportsGraph(activeBackend())) return;
     M.mode = a;
     return drawMemories();
   }
@@ -406,6 +409,6 @@ export function memKeys(e: KeyboardEvent, cmd: boolean) {
   }
 
   if (arrowKey(e, M)) return drawMemories();
-  if (e.key === "Enter" && !e.isComposing && M.list.length && M.backend?.backend !== "honcho") { e.preventDefault(); return memAction("edit"); }
+  if (e.key === "Enter" && !e.isComposing && M.list.length && supportsEdit(activeBackend())) { e.preventDefault(); return memAction("edit"); }
   if (cmd && e.key === "Backspace" && M.list.length) { e.preventDefault(); return memAction("forget"); }
 }

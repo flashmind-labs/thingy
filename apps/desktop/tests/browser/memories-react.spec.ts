@@ -343,3 +343,57 @@ test("settings memory backend exports, imports, migrates safely with key removal
     args: { backend: "native", clear_api_key: true },
   });
 });
+
+test("memory backend offers Hindsight when the server has it, with editing and copy from the built-in store", async ({ page }) => {
+  const native = {
+    backend: "native",
+    honcho_base_url: "https://api.honcho.dev",
+    honcho_workspace_prefix: "thingy",
+    honcho_save_messages: true,
+    honcho_timeout_ms: 5000,
+    honcho_max_cosine_distance: 0.65,
+    honcho_has_key: false,
+    honcho_key_last4: null,
+    hindsight_available: true,
+  };
+  const hindsight = { ...native, backend: "hindsight" };
+
+  await openDesktop(page, {
+    settings: {
+      name: "build-box",
+      version: "0.1",
+      autostart: false,
+      notice_voice: "off",
+      send_on_pause: false,
+      mac: false,
+      mac_access: { commands: false, screen: false },
+      show_avatar: true,
+    },
+    list_devices: { devices: [], server: "answered" },
+    status: { link: "linked", signed_out: false, server: true, live: false, session: null },
+    list_memories: [{ id: "m1", content: "Prefers oat milk", category: "", source: "user", updated: "2026-01-02", valid_from: null, valid_until: null, quote: null }],
+    list_memory_scopes: [],
+    list_memory_reads: [],
+    list_memory_history: [],
+    get_memory_backend: native,
+    set_memory_backend: hindsight,
+    copy_memories_from_backend: { imported: 1, skipped_duplicates: 0, omitted_metadata: 0 },
+  });
+
+  const sheet = await openSettings(page);
+  const memGroup = sheet.getByRole("group", { name: "Memories" });
+  await memGroup.getByRole("radio", { name: "Hindsight", exact: true }).click();
+  await memGroup.getByRole("checkbox", { name: /Copy memories from Built-in into Hindsight after switching/ }).check();
+  await page.evaluate(next => window.__navigation.respond("get_memory_backend", next), hindsight);
+  await memGroup.getByRole("button", { name: "Switch to Hindsight", exact: true }).click();
+  await expect(memGroup.getByText(/Switched to Hindsight\. Copied from Built-in: 1 memory/)).toBeVisible();
+  await expect(memGroup.getByRole("button", { name: "Copy from Built-in", exact: true })).toBeVisible();
+  await expect(memGroup.getByRole("button", { name: "Copy from Honcho", exact: true })).toHaveCount(0);
+
+  // Hindsight memories can be edited, but have no graph or improvement runs.
+  await page.evaluate(() => window.__navigation.open("memories"));
+  await expect(page.getByText("Prefers oat milk")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Graph", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#mlist textarea")).toBeVisible();
+});

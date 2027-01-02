@@ -60,6 +60,7 @@ pub(crate) enum Action {
     Update,
     Forget,
     History,
+    Reflect,
 }
 
 impl Action {
@@ -74,6 +75,9 @@ impl Action {
         }
         if caps.version_history {
             actions.push(Action::History);
+        }
+        if caps.reflect {
+            actions.push(Action::Reflect);
         }
         actions
     }
@@ -145,6 +149,15 @@ pub(crate) fn recall_tool(user: &Arc<User>) -> Arc<dyn Tool> {
 }
 
 impl MemoryTool {
+    /// The actions offered. A read limited to an earlier time has no reflect, which reads all.
+    fn actions(&self, caps: MemoryCapabilities) -> Vec<Action> {
+        let mut actions = Action::allowed(self.writer.is_some(), caps);
+        if self.before.is_some() {
+            actions.retain(|action| *action != Action::Reflect);
+        }
+        actions
+    }
+
     /// The writer for an action that changes memories, refused without one.
     fn writer(&self, action: Action) -> Result<&MemoryWriter> {
         self.writer
@@ -152,6 +165,19 @@ impl MemoryTool {
             .ok_or_else(|| anyhow!("memory {} is not available here", action.as_ref()))
     }
 }
+
+const HINDSIGHT_DESCRIPTION: &str = "The user's memories stored in Hindsight. `recall` searches them by \
+    meaning, best first; an empty query lists the most recent, and from and/or to (local YYYY-MM-DD or \
+    YYYY-MM-DD HH) keep only what happened or was planned for then. `reflect` reasons over all of them and \
+    answers `query` in prose: use it for questions that need several memories together, such as patterns, \
+    advice or a summary; it is slower than `recall`. `store` saves one short self-contained sentence for \
+    one independently useful fact (never store secrets). `update` replaces a memory by id with the full \
+    new sentence and keeps the earlier version; the memory then has a new id. `forget` deletes one by id, \
+    and `history` lists its earlier versions. Structured `refs` are not supported.";
+
+const HINDSIGHT_READ_DESCRIPTION: &str = "The user's memories stored in Hindsight, read only. `recall` searches \
+    them by meaning, best first; `reflect` reasons over them and answers `query` in prose; `history` lists \
+    a memory's earlier versions by id.";
 
 const SCOPE_HELP: &str = "What the fact is about: `user` (the default) for the user and their life, \
     `machine:<name>` for one of their machines by its name in the machines list, `project:<name>` for a \
@@ -345,6 +371,13 @@ impl Tool for MemoryTool {
     }
     fn description(&self) -> &str {
         let caps = self.user.cached_memory_capabilities();
+        if caps.reflect {
+            return match self.writer.is_some() {
+                true => HINDSIGHT_DESCRIPTION,
+                false => HINDSIGHT_READ_DESCRIPTION,
+            };
+        }
+
         match (
             self.writer.is_some(),
             caps.in_place_update && caps.version_history,
@@ -388,11 +421,11 @@ impl Tool for MemoryTool {
     }
     fn parameters(&self) -> Value {
         let caps = self.user.cached_memory_capabilities();
-        let allowed = Action::allowed(self.writer.is_some(), caps);
+        let allowed = self.actions(caps);
         let actions: Vec<&str> = allowed.iter().map(|a| a.as_ref()).collect();
         let mut properties = json!({
             "action": {"type": "string", "enum": actions},
-            "query": {"type": "string", "description": "recall: what to look for."},
+            "query": {"type": "string", "maxLength": 1000, "description": "recall: what to look for. reflect: the question to answer, required."},
             "id": {"type": "string", "description": "The id recall gave."},
             "scope": {"type": "string", "description": format!("{SCOPE_HELP} For recall, only memories in that scope; leave out to search them all.")}
         });
@@ -430,6 +463,7 @@ impl Tool for MemoryTool {
             Ok(Action::Update) => "Updating a memory",
             Ok(Action::Forget) => "Forgetting a memory",
             Ok(Action::History) => "Checking a memory's history",
+            Ok(Action::Reflect) => "Reflecting on memories",
             Err(_) => "Checking memories",
         }
         .to_owned()
@@ -439,7 +473,7 @@ impl Tool for MemoryTool {
             Ok(caps) => caps,
             Err(error) => return Ok(ToolResult::failure(ctx.tool_call_id, error.to_string())),
         };
-        let allowed = Action::allowed(self.writer.is_some(), caps);
+        let allowed = self.actions(caps);
         let action = match action(&ctx.args) {
             Ok(action) if allowed.contains(&action) => action,
             Ok(action)
@@ -479,6 +513,10 @@ impl Tool for MemoryTool {
                 reply(&ctx, text)
             }
             Action::History => self.history(&ctx).await,
+            Action::Reflect => {
+                let answer = self.user.reflect(arg(&ctx.args, "query")?).await?;
+                reply(&ctx, answer)
+            }
         };
         tool_outcome(&ctx, result)
     }
@@ -514,14 +552,14 @@ pub(super) fn change(args: &Value) -> Option<&'static str> {
         Action::Store => Some("save a memory"),
         Action::Update => Some("change a memory"),
         Action::Forget => Some("delete a memory"),
-        Action::Recall | Action::History => None,
+        Action::Recall | Action::History | Action::Reflect => None,
     }
 }
 
 fn action(args: &Value) -> Result<Action> {
     let name = arg(args, "action")?;
     name.parse().map_err(|_| {
-        anyhow!("unknown action {name:?}; use recall, store, update, forget or history")
+        anyhow!("unknown action {name:?}; use recall, store, update, forget, history or reflect")
     })
 }
 
@@ -696,11 +734,10 @@ impl MemoryTool {
         };
         let content = fact.content;
         let id = arg(&ctx.args, "id")?;
-        let updated = self.user.replace_memory(id, fact).await?;
-        let text = if updated {
-            format!("Updated memory {id}: {content}")
-        } else {
-            format!("No memory found with id {id}.")
+        let updated = self.user.replace_memory_because(id, fact, None).await?;
+        let text = match updated {
+            Some(current) => format!("Updated memory {current}: {content}"),
+            None => format!("No memory found with id {id}."),
         };
         reply(ctx, text)
     }

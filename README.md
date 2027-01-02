@@ -111,6 +111,20 @@ Each of these is optional. `config.example.toml` describes every setting.
 | Dictation and spoken replies | Set `elevenlabs_key` |
 | Decisions and memory search straight from Google | Set `google_key` |
 | Thingy in a browser | Serve HTTP, below |
+| Hindsight memory: learns from chats and reflects | Set `[memory.hindsight]`, below |
+
+### Hindsight memory
+
+[Hindsight](https://github.com/hindsightai/hindsight) is an optional second
+container. It needs about 7 GB of disk and 1.5 GB of memory, and makes its own
+model calls, which Thingy's usage screen does not count.
+
+1. In `config.toml`, set `[memory.hindsight]` as in `config.example.toml`.
+2. Set `HINDSIGHT_API_KEY` to the same key, and `HINDSIGHT_LLM_API_KEY` to an
+   OpenRouter key. A `.env` file beside `docker-compose.yml` works.
+3. Run `docker compose --profile hindsight up -d`.
+
+Each person then picks it under **Settings > General > Memory backend**.
 
 ### Look after it
 

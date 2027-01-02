@@ -274,7 +274,8 @@ impl MemoryTool {
                 };
                 ensure!(
                     user.replace_memory_because(&id, fact, Some("Added detail"))
-                        .await?,
+                        .await?
+                        .is_some(),
                     "memory no longer exists"
                 );
                 user.note(
