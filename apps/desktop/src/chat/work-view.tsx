@@ -12,7 +12,7 @@ import { useStore, type StoreApi } from "zustand";
 import { COPY_ICON, ICON, Icon } from "../ui/icons.tsx";
 import { AvatarFace } from "../ui/avatar.tsx";
 import { invoke } from "../ui/tauri.ts";
-import { contentMarkdown } from "./copy-markdown.ts";
+import { openSaveReply, replyMarkdown } from "./reply-export.ts";
 import { messageLinks } from "./turnrows.ts";
 import { openMenu } from "../ui/menu.ts";
 import { MOBILE } from "../ui/platform.ts";
@@ -1312,8 +1312,7 @@ const ReplyActionsView = memo(function ReplyActionsView({ value }: { value: Repl
   const copyReply = async (button: HTMLButtonElement) => {
     const mine = ++generation.current;
     if (timer.current) clearTimeout(timer.current);
-    const texts = button.closest(".turn")?.querySelectorAll<HTMLElement>(":scope > .dcoderen.agent > .dreplytext") ?? [];
-    const text = Array.from(texts, contentMarkdown).filter(Boolean).join("\n\n");
+    const text = replyMarkdown(button.closest(".turn"));
     try { await writeClipboard(text); if (generation.current === mine) setCopyState("copied"); }
     catch { if (generation.current === mine) setCopyState("failed"); }
     if (generation.current === mine) timer.current = setTimeout(() => setCopyState("idle"), 1200);
@@ -1322,6 +1321,7 @@ const ReplyActionsView = memo(function ReplyActionsView({ value }: { value: Repl
   return <>
     {value.at !== null && <MessageTime at={value.at} />}
     {value.copy && <button className="dcopy" data-act="copyReply" onClick={event => { event.stopPropagation(); void copyReply(event.currentTarget); }}><span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: copyState === "copied" ? ICON.check : COPY_ICON }} />{label}</button>}
+    {value.copy && <button className="dcopy" data-act="saveReply" aria-label="Save reply" title="Save reply" onClick={event => { event.stopPropagation(); openSaveReply(event.currentTarget); }}><Icon name="save" size={12} /></button>}
     {value.agent && <span className="dagent" title="The agent that answered">{value.agent}</span>}
   </>;
 });

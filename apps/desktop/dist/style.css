@@ -2990,3 +2990,19 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 .cc-studio-qcopy small { font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .cc-studio-qcancel { width: 22px; height: 22px; flex: none }
 .cc-album-tile .iter-badge.running, .drpic .iter-badge.running { border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--accent) }
+
+/* Printing a reply: `data-print` marks it and what holds it (chat/reply-export.ts). */
+@media print {
+  :root { color-scheme: light; --fg: #111 !important; --muted: #555 !important; --border: #ccc !important; --border-hi: #bbb !important; --elev: #f4f4f4 !important; --surface: #fff !important; --ink: #fff !important; --ok: #116329 !important; --warn: #7d4e00 !important; --err: #a40e26 !important; --link: #0645ad !important; --accent: #0645ad !important }
+  html, body { height: auto !important; overflow: visible !important; background: #fff !important }
+  [data-print="path"] { display: block !important; position: static !important; height: auto !important; max-height: none !important; overflow: visible !important; margin: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; transform: none !important; opacity: 1 !important }
+  [data-print="path"] > :not([data-print]) { display: none !important }
+  body[data-print] { padding: 12mm !important }
+  .dbody[data-print] .dreplytext[data-print] > [data-off-page] { display: revert !important }
+  .dreplytext[data-print] > h3[data-item-head] { height: auto !important; opacity: 1 !important; margin: 16px 0 8px !important; overflow: visible !important }
+  .dreplytext[data-print] pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: none !important; overflow: visible !important }
+  .dreplytext[data-print] :is(.dcopy, .dcode-btn, .ditems) { display: none !important }
+}
+/* As tall as Copy beside it, with only an icon. */
+.dcopy[data-act="saveReply"] { gap: 0 }
+.dcopy[data-act="saveReply"]::before { content: "\200b" }

@@ -59,6 +59,21 @@ test("a table in a reply copies as a Markdown table, whole or in part", async ({
   await expect(button).toContainText("Copied");
   expect.soft(await page.evaluate(() => Reflect.get(window, "copiedText"))).toBe(`Two **companies**:\n\n${head}\n${first}\n${second}\n\nBoth are examples.`);
 
+  const save = page.locator('.dreplyacts [data-act="saveReply"]');
+  await save.click();
+  await page.getByText("Markdown", { exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.__navigation.calls().find(call => call.command === "save_text")?.args)).toEqual({ name: "Thingy reply.md", text: await page.evaluate(() => Reflect.get(window, "copiedText")) });
+
+  await page.evaluate(() => { window.print = () => Reflect.set(window, "printed", true); });
+  await save.click();
+  await page.getByText("PDF", { exact: true }).click();
+  expect(await page.evaluate(() => Reflect.get(window, "printed"))).toBe(true);
+  await page.emulateMedia({ media: "print" });
+  await expect(page.locator(".dreplytext table")).toBeVisible();
+  await expect(save).toBeHidden();
+  await expect(page.locator("#ask")).toBeHidden();
+  await page.emulateMedia({ media: "screen" });
+
   /// What a copy gives with the text selected from the start of `from` to the end of `to`.
   const copied = (from: string, to: string) => page.locator(".dreplytext").evaluate((reply, [from, to]) => {
     const texts: Text[] = [], walker = document.createTreeWalker(reply, NodeFilter.SHOW_TEXT);
@@ -257,6 +272,15 @@ test("Markdown h3 item sections render as an inline dropdown switcher with Find 
   expect(copied).toContain("Which username does it use?");
   expect(copied).not.toContain("Show all");
   expect(copied).not.toContain("3 of 3");
+
+  // A PDF holds every item too, and no switcher.
+  await nav.getByRole("button", { name: "Next item" }).click();
+  await page.evaluate(() => { window.print = () => {}; });
+  await page.locator('.dreplyacts [data-act="saveReply"]').click();
+  await page.getByText("PDF", { exact: true }).click();
+  await page.emulateMedia({ media: "print" });
+  await expect(visibleTables).toHaveCount(3);
+  await expect(nav).toBeHidden();
 });
 
 test("completed replies show their own memory chips and open the selected memory", async ({ page }) => {
