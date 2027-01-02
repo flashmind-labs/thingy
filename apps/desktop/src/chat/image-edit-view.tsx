@@ -4866,35 +4866,6 @@ function ImageStudioView({
               onAdjust={reuseIterationMarks}
               onHide={() => setShowUsedRegions(false)}
             />}
-          {studio.album && studio.album.items.length >= 2 ? <>
-            {studio.album.index > 0 && <button
-              type="button"
-              className="cc-studio-nav prev"
-              aria-label="Previous album photo"
-              title="Previous photo (←)"
-              onClick={() => selectAlbumSlot(studio.album!.index - 1)}
-            ><BackArrowIcon /></button>}
-            {studio.album.index < studio.album.items.length - 1 && <button
-              type="button"
-              className="cc-studio-nav next"
-              aria-label="Next album photo"
-              title="Next photo (→)"
-              onClick={() => selectAlbumSlot(studio.album!.index + 1)}
-            ><NextArrowIcon /></button>}
-          </> : (!hasIterations && many && !flight && <>
-            {at > 0 && <button
-              type="button"
-              className="cc-studio-nav prev"
-              aria-label="Previous picture"
-              onClick={() => live.selectIndex(at - 1)}
-            ><BackArrowIcon /></button>}
-            {at < pictures.length - 1 && <button
-              type="button"
-              className="cc-studio-nav next"
-              aria-label="Next picture"
-              onClick={() => live.selectIndex(at + 1)}
-            ><NextArrowIcon /></button>}
-          </>)}
         </div>}
 
         {sideBySide && secondPic && <div

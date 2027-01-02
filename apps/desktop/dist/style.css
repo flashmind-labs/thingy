@@ -1020,10 +1020,6 @@ button.us-name:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .cc-studio-icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--fg) }
 .cc-studio-icon-btn[aria-pressed="true"] { background: var(--selected, var(--hover)); color: var(--accent) }
 .cc-studio-icon-btn:disabled { opacity: .38; cursor: default }
-.cc-studio-nav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 9; width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--fg); display: grid; place-items: center; padding: 0; cursor: pointer; box-shadow: var(--shadow-card) }
-.cc-studio-nav:hover { border-color: var(--accent); color: var(--accent) }
-.cc-studio-nav.prev { left: 12px }
-.cc-studio-nav.next { right: 12px }
 .cc-studio-drop { position: absolute; inset: 10px; z-index: 20; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 10px; border-radius: 14px; background: color-mix(in srgb, var(--ink) 78%, transparent); backdrop-filter: blur(8px); pointer-events: none }
 .cc-studio-drop[data-studio-drop="pair"] { grid-template-columns: minmax(0, 1fr) }
 .cc-studio-drop-zone { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 18px; border-radius: 12px; border: 1.5px dashed var(--border-hi); background: color-mix(in srgb, var(--surface) 82%, transparent); text-align: center; color: var(--muted); transition: border-color .12s, background .12s, color .12s }
