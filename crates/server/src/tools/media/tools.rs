@@ -10,7 +10,7 @@ use super::{
     job::{Made, first_file, first_file_with},
     locate::{ImageLocateTool, VisionContext},
     providers::normalize_usd,
-    services::{Making, Picked, Services, VoiceList},
+    services::{Making, Picked, Service, Services, VoiceList},
     speech::{AUDIO, AudioTool, VoicesTool},
 };
 use crate::{
@@ -22,6 +22,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use async_trait::async_trait;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use flashmind::{
     tools::list_models::list_models,
     types::{
@@ -86,9 +87,15 @@ impl ModelUsed {
         };
         let named = args.get("model").and_then(Value::as_str);
         let picked = services.pick(named, making).ok()?;
+        // The call picks fal's endpoint only once it reads what each takes, so this names
+        // the model.
+        let model = match (name, picked.service) {
+            (VIDEO, Service::Fal) => picked.model.trim_end_matches("/text-to-video"),
+            _ => &picked.model,
+        };
 
         Some(Self {
-            model: format!("{}:{}", picked.service.as_ref(), picked.model),
+            model: format!("{}:{model}", picked.service.as_ref()),
             provider: picked.service.name(),
         })
     }
@@ -192,6 +199,17 @@ impl Media {
         }
 
         Ok(loaded)
+    }
+
+    /// The audio file kept in this chat as `file_id`, as a `data:` URL.
+    async fn load_audio(&self, file_id: &str) -> Result<String, String> {
+        let file = files::kept(&self.user, self.chat, file_id, files::MAX_FILE).await?;
+        let mime = file
+            .mime
+            .filter(|mime| mime.starts_with("audio/"))
+            .ok_or_else(|| format!("{} is not an audio file.", file.name))?;
+
+        Ok(format!("data:{mime};base64,{}", STANDARD.encode(file.data)))
     }
 
     /// Keeps `made` with the chat; the value is the result the apps draw.
@@ -1753,6 +1771,8 @@ struct VideoArgs {
     last_frame: Option<Picture>,
     #[serde(default)]
     references: Vec<Picture>,
+    #[serde(default)]
+    audio: Vec<String>,
     seconds: Option<u32>,
     resolution: Option<String>,
     aspect_ratio: Option<String>,
@@ -1798,13 +1818,19 @@ fn card(args: &VideoArgs, picked: &Picked, price: Option<Decimal>) -> Approval {
         + usize::from(args.last_frame.is_some())
         + args.references.len();
 
-    if pictures > 0 {
+    let sent: Vec<String> = [(pictures, "picture"), (args.audio.len(), "audio file")]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, what)| match count {
+            1 => format!("1 {what}"),
+            n => format!("{n} {what}s"),
+        })
+        .collect();
+
+    if !sent.is_empty() {
         fields.push(field(
             "Sends",
-            match pictures {
-                1 => "1 picture from this chat".to_owned(),
-                n => format!("{n} pictures from this chat"),
-            },
+            format!("{} from this chat", sent.join(" and ")),
         ));
     }
 
@@ -1847,6 +1873,7 @@ impl Tool for VideoTool {
                 "first_frame": input::schema("The picture the video starts from"),
                 "last_frame": input::schema("The picture the video ends on, where the model takes one"),
                 "references": { "type": "array", "items": input::schema("A picture that guides the look"), "description": "Pictures that guide the look without being a frame" },
+                "audio": { "type": "array", "items": { "type": "string" }, "description": "Ids of audio files kept in this chat, for the video to use, where the model takes them" },
                 "model": { "type": "string", "description": "As service:model from media_models. Leave out for the usual one; give it when the user names a model or service" },
                 "seconds": { "type": "integer", "minimum": 1, "description": "Length in seconds" },
                 "resolution": { "type": "string", "description": "Such as 720p or 1080p" },
@@ -1883,6 +1910,15 @@ impl Tool for VideoTool {
             Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
         };
         // Read before asking, so the user never allows a call that cannot run.
+        let mut audio_references = Vec::with_capacity(args.audio.len());
+
+        for file_id in &args.audio {
+            match self.media.load_audio(file_id).await {
+                Ok(url) => audio_references.push(url),
+                Err(reason) => return Ok(ToolResult::failure(id, reason)),
+            }
+        }
+
         let mut frame_images = Vec::new();
 
         for (picture, frame_type) in [
@@ -1905,7 +1941,7 @@ impl Tool for VideoTool {
             Err(reason) => return Ok(ToolResult::failure(id, reason)),
         };
 
-        let request = VideoGenRequest {
+        let mut request = VideoGenRequest {
             model: picked.model.clone(),
             description: args.prompt.clone(),
             resolution: args.resolution.clone(),
@@ -1915,7 +1951,14 @@ impl Tool for VideoTool {
             frame_images,
             input_references,
             video_references: Vec::new(),
+            audio_references,
         };
+        // Before the card, so it names and prices the endpoint that runs.
+        let picked = match self.media.services.route_video(picked, &request).await {
+            Ok(picked) => picked,
+            Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
+        };
+        request.model.clone_from(&picked.model);
 
         if let Some(reason) = picked.service.refuses(&request) {
             return Ok(ToolResult::failure(id, reason));

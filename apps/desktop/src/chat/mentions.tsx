@@ -102,7 +102,11 @@ const allItems = (): MenuItem[] => [
 /// The picture and video models of the connected providers, as the composer's picker lists them.
 function mediaItems(): MenuItem[] {
   const { providerAuth, serverKeys, mediaModels } = chatModels.getState();
-  return modelItems(availableImageModels(providerAuth, serverKeys, mediaModels), availableVideoModels(providerAuth, serverKeys, mediaModels))
+  const images = availableImageModels(providerAuth, serverKeys, mediaModels)
+    .map(model => ({ ...model, takesReferences: model.editId !== null }));
+  const videos = availableVideoModels(providerAuth, serverKeys, mediaModels)
+    .map(model => ({ ...model, takesReferences: model.referenceId !== null }));
+  return modelItems(images, videos)
     .map(item => ({ ...item, icon: "image" as const, logo: null }));
 }
 

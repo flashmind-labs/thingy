@@ -10,13 +10,13 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use flashmind::{
     llm::{
         OpenAiProvider,
-        image_edit::{ImageEditBackend, ImageEditProvider, stitch_edit_boxes},
+        image_edit::{ImageEditBackend, ImageEditProvider},
     },
     types::{
         CompletionRequest, CompletionStream, FinishReason, ImageEditOptions, ImageEditRequest,
         ImageGenRequest, ImageOutputFormat, LlmProvider, Model, ModelCapabilities, ModelInfo,
         Provider, StreamEvent, SttRequest, TokenUsage, TtsRequest, VideoGenRequest, Voice,
-        validate_edit_boxes,
+        stitch_edit_boxes, validate_edit_boxes,
     },
 };
 use futures::StreamExt;

@@ -28,6 +28,8 @@ export interface ImagePromptModelOption {
 export interface VideoPromptModelOption {
   readonly id: string;
   readonly fromImageId: string | null;
+  /// What to call with reference pictures, `null` where the model is not known to take them.
+  readonly referenceId: string | null;
   readonly maxImages: number;
   readonly usesFirstFrame: boolean;
   readonly label: string;
@@ -60,19 +62,20 @@ const CURATED_VIDEO_MODELS: readonly {
   readonly serviceKey: "openrouter" | "google" | "fal" | "venice" | "kling" | "xai";
   readonly id: string;
   readonly fromImageId: string | null;
+  readonly referenceId: string | null;
   readonly maxImages: number;
   readonly usesFirstFrame: boolean;
   readonly label: string;
   readonly service: string;
 }[] = [
-  { serviceKey: "kling", id: "kling:kling-4.0", fromImageId: "kling:kling-4.0", maxImages: MAX_KLING_REFERENCES, usesFirstFrame: false, label: "Kling 4.0", service: "Kling" },
-  { serviceKey: "kling", id: "kling:kling-4.0-flash", fromImageId: "kling:kling-4.0-flash", maxImages: MAX_KLING_REFERENCES, usesFirstFrame: false, label: "Kling 4.0 Flash", service: "Kling" },
-  { serviceKey: "openrouter", id: "openrouter:google/veo-3.1-fast", fromImageId: "openrouter:google/veo-3.1-fast", maxImages: MAX_VIDEO_GEN_REFERENCES, usesFirstFrame: true, label: "Veo 3.1 Fast", service: "OpenRouter" },
-  { serviceKey: "openrouter", id: "openrouter:google/veo-3.1-lite", fromImageId: "openrouter:google/veo-3.1-lite", maxImages: MAX_VIDEO_GEN_REFERENCES, usesFirstFrame: true, label: "Veo 3.1 Lite", service: "OpenRouter" },
-  { serviceKey: "google", id: "google:gemini-omni-1.2-flash", fromImageId: "google:gemini-omni-1.2-flash", maxImages: MAX_VIDEO_GEN_REFERENCES, usesFirstFrame: true, label: "Gemini Omni 1.2 Flash", service: "Google AI" },
-  { serviceKey: "fal", id: "fal:fal-ai/veo3.1/lite", fromImageId: "fal:fal-ai/veo3.1/lite/image-to-video", maxImages: 1, usesFirstFrame: true, label: "Veo 3.1 Lite", service: "fal" },
-  { serviceKey: "xai", id: "xai:grok-imagine-video", fromImageId: "xai:grok-imagine-video", maxImages: 1, usesFirstFrame: true, label: "Grok Imagine Video", service: "xAI" },
-  { serviceKey: "venice", id: "venice:wan-3-0-text-to-video", fromImageId: "venice:wan-3-0-image-to-video", maxImages: 1, usesFirstFrame: true, label: "Wan 3.0", service: "Venice" },
+  { serviceKey: "kling", id: "kling:kling-4.0", fromImageId: "kling:kling-4.0", referenceId: null, maxImages: MAX_KLING_REFERENCES, usesFirstFrame: false, label: "Kling 4.0", service: "Kling" },
+  { serviceKey: "kling", id: "kling:kling-4.0-flash", fromImageId: "kling:kling-4.0-flash", referenceId: null, maxImages: MAX_KLING_REFERENCES, usesFirstFrame: false, label: "Kling 4.0 Flash", service: "Kling" },
+  { serviceKey: "openrouter", id: "openrouter:google/veo-3.1-fast", fromImageId: "openrouter:google/veo-3.1-fast", referenceId: null, maxImages: MAX_VIDEO_GEN_REFERENCES, usesFirstFrame: true, label: "Veo 3.1 Fast", service: "OpenRouter" },
+  { serviceKey: "openrouter", id: "openrouter:google/veo-3.1-lite", fromImageId: "openrouter:google/veo-3.1-lite", referenceId: null, maxImages: MAX_VIDEO_GEN_REFERENCES, usesFirstFrame: true, label: "Veo 3.1 Lite", service: "OpenRouter" },
+  { serviceKey: "google", id: "google:gemini-omni-1.2-flash", fromImageId: "google:gemini-omni-1.2-flash", referenceId: "google:gemini-omni-1.2-flash", maxImages: MAX_VIDEO_GEN_REFERENCES, usesFirstFrame: true, label: "Gemini Omni 1.2 Flash", service: "Google AI" },
+  { serviceKey: "fal", id: "fal:fal-ai/veo3.1/lite", fromImageId: "fal:fal-ai/veo3.1/lite/image-to-video", referenceId: null, maxImages: 1, usesFirstFrame: true, label: "Veo 3.1 Lite", service: "fal" },
+  { serviceKey: "xai", id: "xai:grok-imagine-video", fromImageId: "xai:grok-imagine-video", referenceId: "xai:grok-imagine-video", maxImages: 1, usesFirstFrame: true, label: "Grok Imagine Video", service: "xAI" },
+  { serviceKey: "venice", id: "venice:wan-3-0-text-to-video", fromImageId: "venice:wan-3-0-image-to-video", referenceId: null, maxImages: 1, usesFirstFrame: true, label: "Wan 3.0", service: "Venice" },
 ];
 
 /// One-based attached image reference passed to `image_gen` or `video_gen`.
@@ -192,6 +195,7 @@ export function availableVideoModels(
       item: {
         id: entry.id,
         fromImageId: entry.from_image_id ?? null,
+        referenceId: entry.reference_id ?? null,
         maxImages: entry.max_images ?? 0,
         usesFirstFrame: entry.uses_first_frame === true,
         label: entry.label,
@@ -204,9 +208,10 @@ export function availableVideoModels(
 
   const fallbacks = CURATED_VIDEO_MODELS
     .filter(item => !liveServices.has(item.serviceKey) && serviceConnected(item.serviceKey, "video", providerAuth, serverKeys))
-    .map(({ id, fromImageId, maxImages, usesFirstFrame, label, service }) => ({
+    .map(({ id, fromImageId, referenceId, maxImages, usesFirstFrame, label, service }) => ({
       id,
       fromImageId,
+      referenceId,
       maxImages,
       usesFirstFrame,
       label,
@@ -522,7 +527,7 @@ export function chatModelRows(
       const haystack = normalizeSearch(`${item.label} ${item.service} ${item.id} image`);
       if (!words.length || words.every(word => haystack.includes(word))) {
         const cost = formatMediaPrice(findMediaPrice(mediaPrices, item.id, "image"));
-        const note = [cost, item.service].filter(Boolean).join(" · ");
+        const note = [cost, item.service, item.editId && "refs"].filter(Boolean).join(" · ");
         rows.push({ kind: "image", id: item.id, label: item.label, note, thinking: null });
       }
     }
@@ -541,7 +546,7 @@ export function chatModelRows(
       const haystack = normalizeSearch(`${item.label} ${item.service} ${item.id} video`);
       if (!words.length || words.every(word => haystack.includes(word))) {
         const cost = formatMediaPrice(findMediaPrice(mediaPrices, item.id, "video"));
-        const note = [cost, item.service].filter(Boolean).join(" · ");
+        const note = [cost, item.service, item.referenceId && "refs"].filter(Boolean).join(" · ");
         rows.push({ kind: "video", id: item.id, label: item.label, note, thinking: null });
       }
     }
@@ -577,7 +582,7 @@ export function chatModelRows(
       const haystack = normalizeSearch(`${item.label} ${item.service} ${item.id} image`);
       if (words.every(word => haystack.includes(word))) {
         const cost = formatMediaPrice(findMediaPrice(mediaPrices, item.id, "image"));
-        const note = ["Image", cost, item.service].filter(Boolean).join(" · ");
+        const note = ["Image", cost, item.service, item.editId && "refs"].filter(Boolean).join(" · ");
         rows.push({ kind: "image", id: item.id, label: item.label, note, thinking: null });
       }
     }
@@ -585,7 +590,7 @@ export function chatModelRows(
       const haystack = normalizeSearch(`${item.label} ${item.service} ${item.id} video`);
       if (words.every(word => haystack.includes(word))) {
         const cost = formatMediaPrice(findMediaPrice(mediaPrices, item.id, "video"));
-        const note = ["Video", cost, item.service].filter(Boolean).join(" · ");
+        const note = ["Video", cost, item.service, item.referenceId && "refs"].filter(Boolean).join(" · ");
         rows.push({ kind: "video", id: item.id, label: item.label, note, thinking: null });
       }
     }
@@ -839,27 +844,16 @@ export function cleanMediaDirectiveHtml(html: string): string {
   return html.replace(MEDIA_DIRECTIVE_HTML_TAIL, "");
 }
 
-function videoImageSpec(id: string): {
-  readonly fromImageId: string;
+/// What `id` does with attached pictures, as listed.
+function videoImageSpec(id: string, listed: readonly VideoPromptModelOption[]): {
+  readonly fromImageId: string | null;
+  readonly referenceId: string | null;
   readonly maxImages: number;
   readonly usesFirstFrame: boolean;
 } {
-  const curated = CURATED_VIDEO_MODELS.find(item => item.id === id);
-  if (curated) {
-    return {
-      fromImageId: curated.fromImageId ?? curated.id,
-      maxImages: curated.maxImages,
-      usesFirstFrame: curated.usesFirstFrame,
-    };
-  }
-  const lower = id.toLowerCase();
-  if (lower.startsWith("kling:")) {
-    return { fromImageId: id, maxImages: MAX_KLING_REFERENCES, usesFirstFrame: false };
-  }
-  if (lower.startsWith("fal:") || lower.startsWith("venice:") || lower.startsWith("xai:")) {
-    return { fromImageId: id, maxImages: 1, usesFirstFrame: true };
-  }
-  return { fromImageId: id, maxImages: MAX_VIDEO_GEN_REFERENCES, usesFirstFrame: true };
+  // A typed id has no row: the server and the provider say what it takes.
+  return listed.find(item => item.id === id)
+    ?? { fromImageId: id, referenceId: null, maxImages: MAX_VIDEO_GEN_REFERENCES, usesFirstFrame: true };
 }
 
 /// Formats an outgoing chat message so `image_gen` or `video_gen` receives the chosen model
@@ -868,10 +862,15 @@ export function prepareMediaPrompt(input: {
   readonly text: string;
   readonly attachedPictures: number;
   readonly pick: MediaPromptPick;
+  readonly imageModels: readonly ImagePromptModelOption[];
+  readonly videoModels: readonly VideoPromptModelOption[];
 }): PreparedMediaPrompt {
   const { pick } = input;
-  const videoSpec = pick.kind === "video" ? videoImageSpec(pick.id) : null;
+  const videoSpec = pick.kind === "video" ? videoImageSpec(pick.id, input.videoModels) : null;
   const maxRefs = videoSpec ? videoSpec.maxImages : MAX_IMAGE_GEN_REFERENCES;
+  if (maxRefs === 0 && input.attachedPictures > 0) {
+    return { ok: false, error: `${pick.label} makes videos from text only` };
+  }
   const references = buildMediaReferences(input.attachedPictures, maxRefs);
   if (references === null) {
     return {
@@ -897,7 +896,8 @@ export function prepareMediaPrompt(input: {
     if (references.length > 0 && curated && curated.editId === null) {
       return { ok: false, error: `${pick.label} only makes new images from text` };
     }
-    const modelId = references.length > 0 && curated?.editId ? curated.editId : pick.id;
+    const editId = input.imageModels.find(item => item.id === pick.id)?.editId ?? curated?.editId;
+    const modelId = references.length > 0 && editId ? editId : pick.id;
     const visible = summary || `Make an image from the attached reference ${references.length === 1 ? "image" : "images"}.`;
     const directive = references.length > 0
       ? `[Thingy image: use image_gen with model ${modelId} and images ${JSON.stringify(references)}]`
@@ -909,10 +909,10 @@ export function prepareMediaPrompt(input: {
   let directive: string;
   if (references.length === 0) {
     directive = `[Thingy video: use video_gen with model ${pick.id}]`;
-  } else if (videoSpec?.usesFirstFrame && references.length === 1) {
+  } else if (videoSpec?.usesFirstFrame && videoSpec.fromImageId && references.length === 1) {
     directive = `[Thingy video: use video_gen with model ${videoSpec.fromImageId} and first_frame ${JSON.stringify(references[0])}]`;
   } else {
-    directive = `[Thingy video: use video_gen with model ${pick.id} and references ${JSON.stringify(references)}]`;
+    directive = `[Thingy video: use video_gen with model ${videoSpec?.referenceId ?? pick.id} and references ${JSON.stringify(references)}]`;
   }
 
   return { ok: true, prompt: `${visible}\n\n${directive}` };

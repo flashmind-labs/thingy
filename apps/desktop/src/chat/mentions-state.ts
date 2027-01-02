@@ -53,7 +53,7 @@ export function typedMention(text: string, caret: number): Typed | null {
 const FIRST = 2;
 
 /// A picture or video model as the menu lists it.
-export interface MentionModel { id: string; label: string; service: string }
+export interface MentionModel { id: string; label: string; service: string; takesReferences: boolean }
 
 /// The menu's items for the models, one each, also for one that makes both. Pictures and video
 /// take turns, so both show before anything is typed. The service is part of the name where two
@@ -67,12 +67,14 @@ export function modelItems(images: readonly MentionModel[], videos: readonly Men
   const models = new Map<string, MentionModel & { makes: string }>();
   for (const model of turns) {
     const listed = models.get(model.id);
-    models.set(model.id, listed && listed.makes !== model.makes ? { ...listed, makes: "image and video" } : model);
+    models.set(model.id, listed && listed.makes !== model.makes
+      ? { ...listed, makes: "image and video", takesReferences: listed.takesReferences || model.takesReferences }
+      : model);
   }
 
   const all = [...models.values()];
-  return all.map(({ id, label, service, makes }) => ({
-    kind: "model", id, note: `${service}, ${makes}`,
+  return all.map(({ id, label, service, makes, takesReferences }) => ({
+    kind: "model", id, note: [service, makes, takesReferences && "refs"].filter(Boolean).join(", "),
     name: all.some(other => other.label === label && other.service !== service) ? `${label} (${service})` : label,
   }));
 }

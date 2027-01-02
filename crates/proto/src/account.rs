@@ -603,6 +603,10 @@ ffi_structs! {
         /// Full `service:model` id to call when editing or animating an attached image, if supported.
         #[serde(default)]
         pub from_image_id: Option<String>,
+        /// For video models, the full `service:model` id to call with reference pictures, if it
+        /// takes them.
+        #[serde(default)]
+        pub reference_id: Option<String>,
         /// Maximum reference/input images accepted (`0` when text-only).
         #[serde(default)]
         pub max_images: u32,

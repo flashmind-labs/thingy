@@ -379,6 +379,7 @@ impl MultiProvider {
                 capabilities,
                 pricing: ModelPricing::default(),
                 image: ImageModelCapabilities::default(),
+                video: Default::default(),
             }
         });
         Some(listed.collect())

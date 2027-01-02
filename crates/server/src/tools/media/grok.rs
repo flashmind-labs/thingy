@@ -11,11 +11,11 @@ use anyhow::{Context, Result, bail, ensure};
 use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flashmind::{
-    llm::{image_edit::stitch_edit_boxes, responses::AccessTokenSource},
+    llm::responses::AccessTokenSource,
     types::{
         CompletionRequest, CompletionStream, FinishReason, ImageEditRequest, ImageGenRequest,
         LlmProvider, ModelCapabilities, ModelInfo, ModelPricing, Provider, StreamEvent,
-        llm::ImageModelCapabilities, validate_edit_boxes,
+        llm::ImageModelCapabilities, stitch_edit_boxes, validate_edit_boxes,
     },
 };
 use futures::{StreamExt, stream};
@@ -52,6 +52,7 @@ pub(super) fn models() -> Vec<ModelInfo> {
             max_edit_images: u32::try_from(MAX_EDIT_PICTURES).ok(),
             ..Default::default()
         },
+        video: Default::default(),
     };
 
     MODELS.into_iter().map(model).collect()

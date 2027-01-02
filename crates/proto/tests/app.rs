@@ -303,6 +303,7 @@ mod model_choices {
                 created: Some(1_796_749_366),
                 from_text: true,
                 from_image_id: Some("openrouter:google/gemini-nano-banana-3".to_owned()),
+                reference_id: None,
                 max_images: 14,
                 uses_first_frame: false,
                 max_input_pixels: Some(16_777_216),

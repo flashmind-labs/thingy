@@ -170,7 +170,17 @@ async fn model_line(app: &App, user: &User, mention: &Mention) -> String {
                 let with_pictures = sibling.map_or_else(String::new, |sibling| {
                     format!(" With a picture as `first_frame`, use model {sibling:?} instead.")
                 });
-                format!(" For a video, call video_gen with model {id:?}.{with_pictures}")
+                let with_references = model
+                    .reference_id
+                    .as_deref()
+                    .map_or_else(String::new, |reference| {
+                        format!(
+                            " With reference pictures as `references`, use model {reference:?}."
+                        )
+                    });
+                format!(
+                    " For a video, call video_gen with model {id:?}.{with_pictures}{with_references}"
+                )
             }
         })
         .collect();

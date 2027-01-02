@@ -3,6 +3,7 @@
 use super::*;
 use crate::{
     account::user::UserKey,
+    apps::permissions::ApprovalPayload,
     store::{TestDb, test_chat, test_turn},
     tools::media::services::Service,
 };
@@ -15,7 +16,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use flashmind::{
     llm::OpenRouterProvider,
     types::{
-        CompletionRequest, CompletionStream, FinishReason, LlmProvider, Provider, StreamEvent,
+        CompletionRequest, CompletionStream, FinishReason, LlmProvider, ModelCategory, ModelInfo,
+        Provider, StreamEvent, llm::VideoModelCapabilities,
     },
 };
 use image::{ImageFormat, Rgba, RgbaImage};
@@ -1511,4 +1513,209 @@ async fn image_locate_feeds_image_edit_with_server_guide_overlay_source_files_an
         &streamed[2],
         RunEvent::ToolResult { name, .. } if name == IMAGE
     ));
+}
+
+#[tokio::test]
+async fn catalog_keeps_one_row_per_model_and_says_which_take_references() {
+    // Nothing listens there, so only the fake catalogs are read.
+    let openrouter = Arc::new(
+        OpenRouterProvider::new("test-key".into())
+            .with_base_url("http://127.0.0.1:9".parse().unwrap()),
+    );
+    let services = Services::for_test(
+        vec![
+            (Service::Fal, Arc::new(FakeCatalog)),
+            (Service::Kling, Arc::new(FakeCatalog)),
+        ],
+        openrouter,
+    );
+    let catalog = services.media_catalog().await.unwrap();
+
+    let offered: Vec<_> = catalog
+        .models
+        .iter()
+        .filter(|model| model.from_text && model.id.starts_with("fal:"))
+        .map(|model| {
+            (
+                model.label.as_str(),
+                model.from_image_id.as_deref(),
+                model.reference_id.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        offered,
+        [
+            ("Kling Image (o3)", None, None),
+            ("Kling Image (v3)", None, None),
+            (
+                "Kling 4.5 Preview",
+                Some("fal:kling/v4.5-preview/image-to-video"),
+                Some("fal:kling/v4.5-preview/reference-to-video"),
+            ),
+            ("Kling Image V4", Some("fal:kling/v4/image-to-image"), None,),
+        ]
+    );
+
+    let kling = |id: &str| {
+        let model = catalog.models.iter().find(|model| model.id == id).unwrap();
+        (
+            model.reference_id.is_some(),
+            model.uses_first_frame,
+            model.max_images,
+        )
+    };
+    assert_eq!(kling("kling:kling-4.0"), (true, false, 7));
+    assert_eq!(kling("kling:kling-2.6"), (false, true, 1));
+
+    // The card names the endpoint that takes what the call sends.
+    let db = TestDb::new().await.unwrap();
+    let store = db.store().await.unwrap();
+    let chat = test_chat("video-route");
+    test_turn(&store, &UserKey::for_test("alice"), chat, "hi", 1000)
+        .await
+        .unwrap();
+    let user = User::for_test(store, "alice");
+    let voice = user
+        .save_file(chat, "voice.mp3", "audio/mpeg", b"ID3")
+        .await
+        .unwrap();
+    let sent = SentPictures::default();
+    let picture = encode_png(&solid_image(8, 8, Rgba([1, 2, 3, 255])));
+    sent.sent(&[format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(picture)
+    )]);
+    let media = Media {
+        user,
+        chat,
+        services,
+        sent,
+        voices: Arc::new(NoVoices),
+        vision: None,
+    };
+    let mut tools = ToolRegistry::new();
+    register(&mut tools, media, true, Approved::default());
+    let cancel = CancellationToken::new();
+
+    for (args, endpoint) in [
+        (json!({}), "kling/v4.5-preview/text-to-video"),
+        (
+            json!({"first_frame": {"attached": 1}}),
+            "kling/v4.5-preview/image-to-video",
+        ),
+        (
+            json!({"references": [{"attached": 1}]}),
+            "kling/v4.5-preview/reference-to-video",
+        ),
+        (
+            json!({"audio": [voice]}),
+            "kling/v4.5-preview/reference-to-video",
+        ),
+    ] {
+        let mut args = args;
+        args["prompt"] = json!("a lantern");
+        args["model"] = json!("fal:kling/v4.5-preview/text-to-video");
+        let ctx = ToolContext::new("call-video", args, None, &cancel);
+        let asked = tools.get(VIDEO).unwrap().execute(ctx).await.unwrap();
+        let card = &asked
+            .payload()
+            .expect("a card")
+            .as_any()
+            .downcast_ref::<ApprovalPayload>()
+            .expect("an approval card")
+            .approval;
+        let model = card.fields.iter().find(|field| field.label == "Model");
+        assert_eq!(model.unwrap().value, format!("{endpoint} on fal"));
+    }
+}
+
+/// The endpoints fal and Kling list, by what each takes.
+struct FakeCatalog;
+
+#[async_trait]
+impl LlmProvider for FakeCatalog {
+    fn name(&self) -> &str {
+        "catalog"
+    }
+
+    fn provider(&self) -> Provider {
+        Provider::Custom("catalog".into())
+    }
+
+    fn complete(&self, _request: CompletionRequest) -> CompletionStream {
+        unreachable!("only the catalog is read")
+    }
+
+    async fn video_capabilities(&self, model: &str) -> Option<VideoModelCapabilities> {
+        let input = model.strip_prefix("kling/v4.5-preview/")?;
+
+        Some(VideoModelCapabilities {
+            first_frame: Some(input == "image-to-video"),
+            reference_images: Some(input == "reference-to-video"),
+            max_reference_images: None,
+            audio_references: Some(input == "reference-to-video"),
+        })
+    }
+
+    async fn list_models(&self) -> Option<Vec<ModelInfo>> {
+        use ModelCategory::{ImageEditing, ImageGeneration, ImageToVideo, VideoGeneration};
+        let model = |id: &str, name: &str, categories: &[ModelCategory]| ModelInfo {
+            id: id.into(),
+            name: Some(name.into()),
+            created_at: None,
+            context_length: None,
+            max_completion_tokens: None,
+            capabilities: Default::default(),
+            categories: categories.to_vec(),
+            pricing: Default::default(),
+            image: Default::default(),
+            video: VideoModelCapabilities {
+                reference_images: Some(id != "kling-2.6"),
+                max_reference_images: Some(7),
+                ..Default::default()
+            },
+        };
+        let pictured: &[ModelCategory] = &[ImageToVideo, VideoGeneration];
+
+        Some(vec![
+            model(
+                "kling/v4.5-preview/text-to-video",
+                "Kling 4.5 Preview Text to Video",
+                &[VideoGeneration],
+            ),
+            model(
+                "kling/v4.5-preview/image-to-video",
+                "Kling 4.5 Preview Image to Video",
+                pictured,
+            ),
+            model(
+                "kling/v4.5-preview/reference-to-video",
+                "Kling 4.5 Preview Reference to Video",
+                pictured,
+            ),
+            model(
+                "kling/v4/text-to-image",
+                "Kling Image V4 Text to Image",
+                &[ImageGeneration],
+            ),
+            model(
+                "kling/v4/image-to-image",
+                "Kling Image V4 Image to Image",
+                &[ImageEditing],
+            ),
+            model(
+                "fal-ai/kling-image/v3/text-to-image",
+                "Kling Image",
+                &[ImageGeneration],
+            ),
+            model(
+                "fal-ai/kling-image/o3/text-to-image",
+                "Kling Image",
+                &[ImageGeneration],
+            ),
+            model("kling-4.0", "Kling 4.0", pictured),
+            model("kling-2.6", "Kling 2.6", pictured),
+        ])
+    }
 }

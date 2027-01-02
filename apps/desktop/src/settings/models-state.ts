@@ -398,6 +398,7 @@ export interface ListedMediaModel {
   readonly created?: number | null;
   readonly from_text?: boolean;
   readonly from_image_id?: string | null;
+  readonly reference_id?: string | null;
   readonly max_images?: number;
   readonly uses_first_frame?: boolean;
   readonly max_input_pixels?: number | null;

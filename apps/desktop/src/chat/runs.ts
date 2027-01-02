@@ -40,7 +40,7 @@ import { attachmentsWait, carries, deniesCard, route, type QueuedPrompt } from "
 import { useReconnecting } from "../ui/server-connection.tsx";
 import { cancelDictation } from "./dictation.ts";
 import { chatModels, modelToSend } from "./model.ts";
-import { prepareMediaPrompt } from "./model-state.ts";
+import { availableImageModels, availableVideoModels, prepareMediaPrompt } from "./model-state.ts";
 import { beganWithPicks } from "./picks-sync.ts";
 import { thinkingToSend } from "./thinking.ts";
 import { VIDEO_TOOL } from "./video-state.ts";
@@ -440,13 +440,15 @@ export async function send(message: string, spoken = false) {
   const clear = () => { if (!spoken) setAsk(""); };
   const prompt: QueuedPrompt = { text: message.trim(), pics: attached.pics.slice(), files: attached.files.slice() };
   if (!spoken) {
-    const { mediaPick } = chatModels.getState();
+    const { mediaPick, providerAuth, serverKeys, mediaModels } = chatModels.getState();
     // A model picked with `@` counts over the composer's pick.
     if (mediaPick && !mentionsIn(prompt.text).some(mention => mention.kind === "model") && (prompt.text || carries(prompt))) {
       const prepared = prepareMediaPrompt({
         text: prompt.text,
         attachedPictures: prompt.pics.length,
         pick: mediaPick,
+        imageModels: availableImageModels(providerAuth, serverKeys, mediaModels),
+        videoModels: availableVideoModels(providerAuth, serverKeys, mediaModels),
       });
       if (!prepared.ok) {
         attachError(prepared.error);

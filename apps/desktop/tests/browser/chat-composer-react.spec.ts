@@ -501,8 +501,10 @@ test("composer selects video models across providers for text-to-video and attac
       ],
       media_models: [
         { id: "kling:kling-4.5-preview", label: "Kling 4.5 Preview", service: "Kling", kind: "video", created: 2 },
-        { id: "kling:kling-4.0", label: "Kling 4.0", service: "Kling", kind: "video", created: 1 },
+        { id: "kling:kling-4.0", label: "Kling 4.0", service: "Kling", kind: "video", created: 1, from_image_id: "kling:kling-4.0", reference_id: "kling:kling-4.0", max_images: 7 },
         { id: "kling:kling-4.0", label: "Kling 4.0", service: "Kling", kind: "image", created: 1 },
+        { id: "fal:fal-ai/veo3.1/lite", label: "Veo 3.1 Lite", service: "fal", kind: "video", from_image_id: "fal:fal-ai/veo3.1/lite/image-to-video", max_images: 1, uses_first_frame: true },
+        { id: "fal:fal-ai/kling-video/o3/pro/text-to-video", label: "Kling O3 Pro", service: "fal", kind: "video", from_image_id: "fal:fal-ai/kling-video/o3/pro/image-to-video", reference_id: "fal:fal-ai/kling-video/o3/pro/reference-to-video", max_images: 4, uses_first_frame: true },
         { id: "fal:meta/muse-image-2", label: "Muse Image 2", service: "fal", kind: "image", created: 1 },
         { id: "openrouter:meta/muse-image-2", label: "Muse Image 2", service: "OpenRouter", kind: "image", created: 1 },
       ],
@@ -567,7 +569,10 @@ test("composer selects video models across providers for text-to-video and attac
   await expect(dialog.getByRole("option", { name: /Veo 3\.1 Fast.*OpenRouter/ })).toContainText("$0.10/s · OpenRouter");
   await expect(dialog.getByRole("option", { name: /Veo 3\.1 Lite.*fal/ })).toContainText("$0.05/s · fal");
   await expect(dialog.getByRole("option", { name: /Wan 3\.0.*Venice/ })).toBeVisible();
-  await dialog.getByRole("option", { name: /^Kling 4\.0 Kling$/ }).click();
+  // A row says when its model takes reference pictures.
+  await expect(dialog.getByRole("option", { name: /Kling O3 Pro/ })).toContainText("fal · refs");
+  await expect(dialog.getByRole("option", { name: /Veo 3\.1 Lite.*fal/ })).not.toContainText("refs");
+  await dialog.getByRole("option", { name: /^Kling 4\.0 Kling · refs$/ }).click();
 
   await expect(modelBtn).toHaveAccessibleName("Video model: Kling 4.0");
   await expect(page.locator("#clearVideoAsk")).toBeVisible();
@@ -639,7 +644,7 @@ test("composer selects video models across providers for text-to-video and attac
   await ask.pressSequentially("@kling 4.0");
   const models = page.getByRole("listbox", { name: "Mention" }).getByRole("option");
   await expect(models).toHaveCount(1);
-  await expect(models).toHaveAccessibleName("Kling 4.0 Kling, image and video");
+  await expect(models).toHaveAccessibleName("Kling 4.0 Kling, image and video, refs");
   await expect(models.locator(".dvendor")).toHaveAttribute("data-logo", "kling");
   // A model shows its maker's logo, whichever service runs it.
   await ask.fill("");
@@ -673,10 +678,28 @@ test("composer selects video models across providers for text-to-video and attac
     thinking: null,
   });
 
+  // Several pictures go to the model's reference endpoint, under its one row.
+  await modelBtn.click();
+  await dialog.getByRole("button", { name: "Video" }).click();
+  await dialog.getByRole("option", { name: /Kling O3 Pro/ }).click();
+  const references = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Attach", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Files…" }).click();
+  await (await references).setFiles([
+    { name: "tower.png", mimeType: "image/png", buffer: PNG },
+    { name: "bird.png", mimeType: "image/png", buffer: PNG },
+  ]);
+  await ask.fill("The bird lands");
+  await ask.press("Enter");
+  await expect.poll(() => sent().then(list => list.at(-1)?.message)).toBe(
+    'The bird lands\n\n[Thingy video: use video_gen with model fal:fal-ai/kling-video/o3/pro/reference-to-video and references [{"attached":1},{"attached":2}]]',
+  );
+  await page.locator("#clearVideoAsk").click();
+
   // 5. Re-selecting Kling 4.0 keeps the existing video_gen approval card flow.
   await modelBtn.click();
   await dialog.getByRole("button", { name: "Video" }).click();
-  await dialog.getByRole("option", { name: /^Kling 4\.0 Kling$/ }).click();
+  await dialog.getByRole("option", { name: /^Kling 4\.0 Kling · refs$/ }).click();
   await captureRun(page);
   await ask.fill("Waves breaking over basalt cliffs");
   await ask.press("Enter");
@@ -853,8 +876,8 @@ test("composer selects image models for text-to-image and reference edits, enfor
   const dialog = page.getByRole("dialog", { name: "Provider, model and thinking" });
   await dialog.getByRole("button", { name: "Images" }).click();
   await expect(dialog.getByRole("radiogroup", { name: "Thinking" })).toHaveCount(0);
-  await expect(dialog.getByRole("option", { name: /^Qwen-Image-3 \$0\.03 · OpenRouter$/ })).toBeVisible();
-  await expect(dialog.getByRole("option", { name: /^FLUX\.2 \$0\.012\/MP · fal$/ })).toBeVisible();
+  await expect(dialog.getByRole("option", { name: /^Qwen-Image-3 \$0\.03 · OpenRouter · refs$/ })).toBeVisible();
+  await expect(dialog.getByRole("option", { name: /^FLUX\.2 \$0\.012\/MP · fal · refs$/ })).toBeVisible();
   await expect(dialog.getByRole("option", { name: /Kling 4\.0/ })).toBeVisible();
   await dialog.getByRole("option", { name: /Nano Banana 3/ }).click();
 

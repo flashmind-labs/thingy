@@ -23,7 +23,7 @@ use flashmind::{
     },
     types::{
         ImagePriceUnit, LlmProvider, ModelCategory, ModelInfo, Provider, ProviderRegistry,
-        VideoGenRequest,
+        VideoGenRequest, llm::VideoModelCapabilities,
     },
 };
 use futures::{
@@ -46,6 +46,9 @@ const MEDIA_PRICE_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Bounded concurrent requests when reading per-model image endpoint pricing on OpenRouter.
 const OPENROUTER_ENDPOINT_CONCURRENCY: usize = 16;
+
+/// Pictures a video call takes where the model may take several and states no count.
+const UNSTATED_VIDEO_PICTURES: u32 = 4;
 
 /// Live connected media models and prices for the composer and Image Studio pickers.
 #[derive(Clone, Debug, Default)]
@@ -258,6 +261,10 @@ impl Service {
             Self::Venice if request.duration.is_none() => {
                 Some("Venice needs a length: give `seconds`.")
             }
+            Self::OpenRouter if !request.audio_references.is_empty() => Some(
+                "OpenRouter takes audio only from a public web address, which a chat file has \
+                 not: use a fal model.",
+            ),
             _ => None,
         }
     }
@@ -496,13 +503,35 @@ impl Services {
                 }
                 Some(timeout(MEDIA_PRICE_TIMEOUT, provider.list_video_models()).await)
             };
+            // Only the full model list says what each video model takes.
+            let inputs_future = async {
+                if !or_video {
+                    return HashMap::new();
+                }
+
+                let listed = timeout(MEDIA_PRICE_TIMEOUT, provider.list_models())
+                    .await
+                    .ok()
+                    .flatten();
+
+                if listed.is_none() {
+                    log::warn!("media: unable to read what OpenRouter video models take");
+                }
+
+                listed
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|info| (info.id, info.video))
+                    .collect::<HashMap<_, _>>()
+            };
             let image_list_future = async {
                 if !or_images {
                     return None;
                 }
                 Some(timeout(MEDIA_PRICE_TIMEOUT, provider.list_image_models()).await)
             };
-            let (videos, image_list) = tokio::join!(video_future, image_list_future);
+            let (videos, image_list, inputs) =
+                tokio::join!(video_future, image_list_future, inputs_future);
             let mut succeeded = false;
             let mut models_out = Vec::new();
             let mut prices_out = Vec::new();
@@ -545,6 +574,8 @@ impl Services {
                             .flatten()
                             .any(|frame| frame == "first_frame");
                         let from_text = model.id != "tbc/mischief-1";
+                        let video = inputs.get(&model.id).copied().unwrap_or_default();
+                        let takes_references = video.reference_images == Some(true);
                         models_out.push(ListedMediaModel {
                             label: short_catalog_label(model.name.as_deref(), &model.id),
                             id: full_id.clone(),
@@ -552,8 +583,14 @@ impl Services {
                             kind: MediaModelKind::Video,
                             created: model.created,
                             from_text,
-                            from_image_id: uses_first_frame.then_some(full_id),
-                            max_images: if uses_first_frame { 4 } else { 0 },
+                            from_image_id: uses_first_frame.then(|| full_id.clone()),
+                            reference_id: takes_references.then_some(full_id),
+                            max_images: video_pictures(
+                                Service::OpenRouter,
+                                video,
+                                uses_first_frame,
+                                takes_references,
+                            ),
                             uses_first_frame,
                             max_input_pixels: None,
                             min_input_edge: None,
@@ -607,6 +644,7 @@ impl Services {
                             created: model.created,
                             from_text: min_refs == 0,
                             from_image_id: (max_refs > 0).then_some(full_id),
+                            reference_id: None,
                             max_images: max_refs,
                             uses_first_frame: false,
                             max_input_pixels: spec.as_ref().and_then(|s| s.max_input_pixels),
@@ -829,6 +867,70 @@ impl Services {
             .estimate_usd(&VideoPriceQuery::from(request))
     }
 
+    /// The endpoint for what `request` sends: fal has one for each input, and each one's
+    /// schema says what it takes. Refuses what none takes, so the user never allows a call
+    /// that cannot run.
+    pub(super) async fn route_video(
+        &self,
+        mut picked: Picked,
+        request: &VideoGenRequest,
+    ) -> Result<Picked> {
+        let frames = !request.frame_images.is_empty();
+        let references = !request.input_references.is_empty();
+        let audio = !request.audio_references.is_empty();
+
+        if picked.service != Service::Fal {
+            if audio {
+                let video = picked.client.video_capabilities(&picked.model).await;
+                ensure!(
+                    video.and_then(|video| video.audio_references) != Some(false),
+                    "{} takes no audio files.",
+                    picked.model
+                );
+            }
+            return Ok(picked);
+        }
+
+        if !(frames || references || audio) {
+            return Ok(picked);
+        }
+
+        // The endpoint for the pictures first, then the named one. Audio is mostly on the
+        // reference endpoint, whatever the pictures are.
+        let mut endpoints = Vec::new();
+
+        if references {
+            endpoints.push(fal_endpoint(&picked.model, "reference-to-video"));
+        } else if frames {
+            endpoints.push(fal_endpoint(&picked.model, "image-to-video"));
+        }
+
+        endpoints.push(picked.model.clone());
+
+        if audio {
+            endpoints.push(fal_endpoint(&picked.model, "reference-to-video"));
+        }
+
+        for endpoint in endpoints {
+            let Some(video) = picked.client.video_capabilities(&endpoint).await else {
+                continue;
+            };
+            let takes = (!frames || video.first_frame == Some(true))
+                && (!references || video.reference_images == Some(true))
+                && (!audio || video.audio_references == Some(true));
+
+            if takes {
+                picked.model = endpoint;
+                return Ok(picked);
+            }
+        }
+
+        bail!(
+            "{} has no endpoint that takes all of that, or fal could not be read.",
+            picked.model
+        )
+    }
+
     /// Whether a service with a key can make it.
     /// Why `model` cannot do `making` here, as [`Self::pick`] tells it.
     pub(crate) fn check(&self, model: &str, making: Making) -> Result<()> {
@@ -946,10 +1048,116 @@ fn provider_for_service(service: Service) -> Provider {
     }
 }
 
+/// What a video model can start from, and the ids that take each.
+struct VideoInputs {
+    label: String,
+    from_text: bool,
+    from_image: Option<String>,
+    reference: Option<String>,
+}
+
+/// The endpoint beside fal's text one `model` for another `input`.
+fn fal_endpoint(model: &str, input: &str) -> String {
+    let base = model.strip_suffix("/text-to-video").unwrap_or(model);
+    format!("{base}/{input}")
+}
+
+/// fal has one endpoint for each input. The text one stands for the model, and the others
+/// stay listed as what only takes pictures.
+fn fal_video_inputs(
+    info: &ModelInfo,
+    takes_picture: bool,
+    listed: &HashMap<&str, &ModelInfo>,
+) -> VideoInputs {
+    let label = short_catalog_label(info.name.as_deref(), &info.id);
+
+    if takes_picture {
+        return VideoInputs {
+            label,
+            from_text: false,
+            from_image: Some(info.id.clone()),
+            reference: None,
+        };
+    }
+
+    let sibling = |input: &str| {
+        let id = fal_endpoint(&info.id, input);
+        listed.contains_key(id.as_str()).then_some(id)
+    };
+
+    VideoInputs {
+        label: without_words(&label, "text to video"),
+        from_text: true,
+        from_image: sibling("image-to-video"),
+        reference: sibling("reference-to-video"),
+    }
+}
+
+/// Most pictures a call sends a video model, from what its provider says of it.
+fn video_pictures(
+    service: Service,
+    video: VideoModelCapabilities,
+    first_frame: bool,
+    takes_references: bool,
+) -> u32 {
+    if takes_references {
+        return video
+            .max_reference_images
+            .unwrap_or(UNSTATED_VIDEO_PICTURES);
+    }
+
+    match (video.reference_images, service) {
+        // Unknown is not no: these send them and let the provider answer.
+        (None, Service::Google | Service::OpenRouter) => UNSTATED_VIDEO_PICTURES,
+        _ => u32::from(first_frame),
+    }
+}
+
+/// The inputs of a video model on the services other than fal. The label is the caller's.
+fn video_inputs(
+    info: &ModelInfo,
+    is_vid_gen: bool,
+    is_i2v: bool,
+    listed: &HashMap<&str, &ModelInfo>,
+) -> VideoInputs {
+    let id = info.id.as_str();
+    let lower = id.to_ascii_lowercase();
+    let i2v_only = lower.contains("-image-to-video");
+    let non_text_variant = i2v_only
+        || lower.contains("-reference-to-video")
+        || lower.contains("-video-to-video")
+        || lower.contains("-edit-video");
+    let sibling = lower
+        .contains("-text-to-video")
+        .then(|| id.replace("-text-to-video", "-image-to-video"))
+        .filter(|sibling| listed.contains_key(sibling.as_str()));
+    let from_image = match is_i2v || i2v_only {
+        true => Some(id.to_owned()),
+        false => sibling,
+    };
+
+    VideoInputs {
+        label: String::new(),
+        from_text: is_vid_gen && !non_text_variant,
+        from_image,
+        reference: (info.video.reference_images == Some(true)).then(|| id.to_owned()),
+    }
+}
+
+/// `label` without `words`, whatever their case: fal ends names with `Text to Video`.
+fn without_words(label: &str, words: &str) -> String {
+    let Some(start) = label.to_ascii_lowercase().find(words) else {
+        return label.to_owned();
+    };
+    let rest = format!("{}{}", &label[..start], &label[start + words.len()..]);
+    rest.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn provider_media_models(service: Service, infos: &[ModelInfo]) -> Vec<ListedMediaModel> {
     let prefix = service.as_ref();
     let service_name = service.name();
     let provider = provider_for_service(service);
+    let fal = service == Service::Fal;
     let info_by_id: HashMap<&str, &ModelInfo> =
         infos.iter().map(|info| (info.id.as_str(), info)).collect();
     let mut out = Vec::new();
@@ -976,14 +1184,21 @@ fn provider_media_models(service: Service, infos: &[ModelInfo]) -> Vec<ListedMed
         if is_img_gen || is_img_edit {
             let edit_slash = format!("{}/edit", info.id);
             let edit_dash = format!("{}-edit", info.id);
+            // fal also names the pair after what each takes.
+            let named_edits: Vec<String> = match info.id.strip_suffix("/text-to-image") {
+                Some(base) if fal => ["image-to-image", "edit-image", "edit"]
+                    .map(|input| format!("{base}/{input}"))
+                    .into(),
+                _ => Vec::new(),
+            };
             let edit_slug = if is_img_edit {
                 Some(info.id.as_str())
-            } else if info_by_id.contains_key(edit_slash.as_str()) {
-                Some(edit_slash.as_str())
-            } else if info_by_id.contains_key(edit_dash.as_str()) {
-                Some(edit_dash.as_str())
             } else {
-                None
+                [&edit_slash, &edit_dash]
+                    .into_iter()
+                    .chain(&named_edits)
+                    .map(String::as_str)
+                    .find(|slug| info_by_id.contains_key(slug))
             };
             let from_image_id = edit_slug.map(|slug| format!("{prefix}:{slug}"));
             let edit_info = edit_slug
@@ -1007,12 +1222,16 @@ fn provider_media_models(service: Service, infos: &[ModelInfo]) -> Vec<ListedMed
             };
             out.push(ListedMediaModel {
                 id: full_id.clone(),
-                label: label.clone(),
+                label: match fal {
+                    true => without_words(&label, "text to image"),
+                    false => label.clone(),
+                },
                 service: service_name.to_owned(),
                 kind: MediaModelKind::Image,
                 created,
                 from_text: is_img_gen,
                 from_image_id,
+                reference_id: None,
                 max_images,
                 uses_first_frame: false,
                 max_input_pixels: spec.as_ref().and_then(|s| s.max_input_pixels),
@@ -1038,41 +1257,31 @@ fn provider_media_models(service: Service, infos: &[ModelInfo]) -> Vec<ListedMed
         let is_i2v =
             ModelCategory::ImageToVideo.matches(info) && service.makes(Making::VideoFromPicture);
         if is_vid_gen || is_i2v {
-            let i2v_only = lower.ends_with("/image-to-video") || lower.contains("-image-to-video");
-            let non_text_variant = i2v_only
-                || lower.contains("-reference-to-video")
-                || lower.contains("-video-to-video")
-                || lower.contains("-edit-video");
-            let t2v_sibling = lower
-                .contains("-text-to-video")
-                .then(|| info.id.replace("-text-to-video", "-image-to-video"));
-            let slash_sibling = format!("{}/image-to-video", info.id);
-            let from_image_id = if is_i2v || i2v_only {
-                Some(full_id.clone())
-            } else if let Some(ref sibling) = t2v_sibling
-                && info_by_id.contains_key(sibling.as_str())
-            {
-                Some(format!("{prefix}:{sibling}"))
-            } else if info_by_id.contains_key(slash_sibling.as_str()) {
-                Some(format!("{prefix}:{slash_sibling}"))
-            } else {
-                None
+            let listed = match fal {
+                true => fal_video_inputs(info, is_i2v, &info_by_id),
+                false => VideoInputs {
+                    label,
+                    ..video_inputs(info, is_vid_gen, is_i2v, &info_by_id)
+                },
             };
-            let uses_first_frame = service != Service::Kling && from_image_id.is_some();
-            let max_images = match (service, from_image_id.is_some()) {
-                (_, false) => 0,
-                (Service::Kling, true) => 7,
-                (Service::Google | Service::OpenRouter, true) => 4,
-                (_, true) => 1,
-            };
+            // Kling takes even one attached picture as a reference, where it takes any.
+            let uses_first_frame = listed.from_image.is_some()
+                && !(service == Service::Kling && listed.reference.is_some());
+            let max_images = video_pictures(
+                service,
+                info.video,
+                listed.from_image.is_some(),
+                listed.reference.is_some(),
+            );
             out.push(ListedMediaModel {
                 id: full_id,
-                label,
+                label: listed.label,
                 service: service_name.to_owned(),
                 kind: MediaModelKind::Video,
                 created,
-                from_text: is_vid_gen && !non_text_variant,
-                from_image_id,
+                from_text: listed.from_text,
+                from_image_id: listed.from_image.map(|slug| format!("{prefix}:{slug}")),
+                reference_id: listed.reference.map(|slug| format!("{prefix}:{slug}")),
                 max_images,
                 uses_first_frame,
                 max_input_pixels: None,
@@ -1085,7 +1294,59 @@ fn provider_media_models(service: Service, infos: &[ModelInfo]) -> Vec<ListedMed
         }
     }
 
+    if fal {
+        tell_apart(&mut out);
+    }
+
     out
+}
+
+/// fal gives some models one name, so what differs in their ids is added to it.
+fn tell_apart(models: &mut [ListedMediaModel]) {
+    let mut named = BTreeMap::<(bool, String), Vec<usize>>::new();
+
+    for (at, model) in models.iter().enumerate() {
+        if model.from_text {
+            let video = model.kind == MediaModelKind::Video;
+            named
+                .entry((video, model.label.clone()))
+                .or_default()
+                .push(at);
+        }
+    }
+
+    for ((_, label), same) in named {
+        if same.len() < 2 {
+            continue;
+        }
+
+        // The first segment is who made it, and the input is the same for all.
+        let parts: Vec<Vec<String>> = same
+            .iter()
+            .map(|&at| {
+                models[at]
+                    .id
+                    .split('/')
+                    .skip(1)
+                    .filter(|part| !matches!(*part, "text-to-video" | "text-to-image"))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .collect();
+        let common = (0..)
+            .take_while(|&i| {
+                parts[0]
+                    .get(i)
+                    .is_some_and(|first| parts.iter().all(|other| other.get(i) == Some(first)))
+            })
+            .count();
+
+        for (&at, own) in same.iter().zip(&parts) {
+            if own.len() > common {
+                models[at].label = format!("{label} ({})", own[common..].join("/"));
+            }
+        }
+    }
 }
 
 fn decimal_usd(value: Option<Decimal>) -> Option<f64> {
