@@ -30,6 +30,10 @@ test("openui blocks in a chat reply draw natively, follow the skin, and send but
   await expect(ready).toContainText("Trip to Lisbon");
   await expect(ready).toContainText("418 EUR");
   await expect(ready).toContainText("Alfama walk");
+  // The block's tools stand clear of the text before it.
+  const lead = await page.getByText("Here is the plan:").boundingBox(), tools = await ready.locator(".oui-tools").boundingBox();
+  expect(tools?.y).toBeGreaterThanOrEqual((lead?.y ?? 0) + (lead?.height ?? 0));
+
   // The source the block was drawn from stays out of sight.
   await expect(page.locator("pre:has(> code.language-openui)")).toBeHidden();
 

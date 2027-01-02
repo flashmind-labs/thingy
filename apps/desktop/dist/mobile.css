@@ -220,6 +220,7 @@ html[data-mobile="1"] .cwin :is(.nt-bell, .cc-top-act), html[data-mobile="1"] :i
 html[data-mobile="1"] .nt-n { top: 1px; right: 1px }
 html[data-mobile="1"] .cc-top .chat-title { padding: 8px 0 }
 html[data-mobile="1"] #pane-box .dcopy { min-height: 32px }
+html[data-mobile="1"] .oui-host { margin-top: 36px }
 html[data-mobile="1"] #pane-box .dcoderen.agent.md pre.dcode .dcopy { box-sizing: border-box; min-width: 48px; line-height: 30px; text-align: center }
 html[data-mobile="1"] #pane-box .mg-tabs button { min-height: 34px; padding: 0 12px }
 html[data-mobile="1"] :is(#pane-box, .cc-set) .dchip { min-height: 34px }

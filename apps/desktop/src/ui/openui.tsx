@@ -5,7 +5,7 @@
 // with the skin's tokens and no iframe.
 import { memo, Suspense, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createDocumentScope } from "./document-root.tsx";
-import { CopyButton, Spinner } from "./kit.tsx";
+import { CopyAction, IconAction, Spinner } from "./kit.tsx";
 import { CardPicturesContext, HoldPictures } from "../share/held-picture-view.tsx";
 import { AskForPictures, AskToAct, AskToLoad, asksFirst, shownPage, useAskedCalls, usePictureAsks, withOffer, type Asks, type KeptYes, type Offer, type ToolRequest } from "./openui-asks.tsx";
 import { invoke } from "./tauri.ts";
@@ -210,8 +210,8 @@ function LoadedBlock({ source, streaming, held, kept, onAction }: BlockProps) {
       ) : (
         <div className="oui-block" tabIndex={asked.current ? -1 : undefined} data-openui={streaming ? "streaming" : "ready"}>
           <div className="oui-tools" data-active={showSource ? "true" : undefined}>
-            <button type="button" className="dcopy" onClick={() => setShowSource(open => !open)}>{showSource ? "View UI" : "Source"}</button>
-            <CopyButton text={source} className="dcopy" />
+            <IconAction icon={showSource ? "eye" : "code"} label={showSource ? "View UI" : "Source"} disabled={false} run={() => setShowSource(open => !open)} />
+            <CopyAction label="Copy" text={source} />
           </div>
 
           {showSource && (
