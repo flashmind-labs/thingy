@@ -66,6 +66,15 @@ restart every assistant with `node host/runner.ts restart`, under the same
 environment as the runner. Deleting an assistant on the website erases its
 containers, volumes and folder.
 
+## Hindsight memory
+
+Optional. Each assistant gets its own Hindsight container, about 1 GB of memory
+each. In `server.toml`, set `[memory.hindsight]` with
+`url = "http://hindsight:8888"` and a long random `api_key`. Run the runner with
+`COMPOSE_PROFILES=hindsight`, `HINDSIGHT_API_KEY` (the same key) and
+`HINDSIGHT_LLM_API_KEY` (an OpenRouter key). For assistants that already run,
+`node host/runner.ts restart` adds it.
+
 ## Check
 
 ```sh

@@ -110,9 +110,8 @@ provider_key = "sk-or-v1-YOUR-KEY-HERE"
 # name = "Thingy"
 
 # Optional: a Hindsight memory server beside this one, which users can pick under
-# Settings > General > Memory backend. With docker compose, start it with
-# `docker compose --profile hindsight up -d` and set the same key there in
-# HINDSIGHT_API_KEY.
+# Settings > General > Memory backend. With docker compose, set
+# COMPOSE_PROFILES=hindsight and the same key in HINDSIGHT_API_KEY in .env.
 # [memory.hindsight]
 # url = "http://hindsight:8888"
 # api_key = "a-long-random-string"

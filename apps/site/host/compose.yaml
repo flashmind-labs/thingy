@@ -44,6 +44,52 @@ services:
     # The server shuts down cleanly on ctrl-c only.
     stop_signal: SIGINT
 
+  # Optional memory backend. Run the runner with COMPOSE_PROFILES=hindsight,
+  # HINDSIGHT_API_KEY and HINDSIGHT_LLM_API_KEY, and set [memory.hindsight] in
+  # server.toml. Every assistant then gets its own Hindsight.
+  hindsight-db:
+    profiles: [hindsight]
+    image: pgvector/pgvector:pg17
+    restart: "no"
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    # The postgres volume usually exists already, so its database is made here.
+    command:
+      - sh
+      - -c
+      - >-
+        psql -h postgres -U thingy -d thingy -tAc "SELECT 1 FROM pg_database WHERE datname = 'hindsight'"
+        | grep -q 1 || createdb -h postgres -U thingy hindsight
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  hindsight:
+    profiles: [hindsight]
+    # The slim image has no local models: it gets embeddings from OpenRouter.
+    image: images.hindsight.ai/hindsight:1.4.1-slim
+    restart: unless-stopped
+    environment:
+      HINDSIGHT_API_DATABASE_URL: postgresql://thingy:${POSTGRES_PASSWORD}@postgres:5432/hindsight
+      HINDSIGHT_API_TENANT_EXTENSION: hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension
+      HINDSIGHT_API_TENANT_API_KEY: ${HINDSIGHT_API_KEY:-}
+      # Hindsight's own model calls: extraction, consolidation, reflect and the profile.
+      HINDSIGHT_API_LLM_PROVIDER: openrouter
+      HINDSIGHT_API_LLM_MODEL: ${HINDSIGHT_LLM_MODEL:-deepseek/deepseek-v4.1-flash-1214}
+      HINDSIGHT_API_LLM_API_KEY: ${HINDSIGHT_LLM_API_KEY:-}
+      # Uses the same OpenRouter key. Recall drops matches under a similarity of
+      # 0.3, so the model has to score related text above that.
+      HINDSIGHT_API_EMBEDDINGS_PROVIDER: openrouter
+      HINDSIGHT_API_EMBEDDINGS_OPENROUTER_MODEL: baai/bge-m3
+      # Results keep the order the searches give them: no reranking model.
+      HINDSIGHT_API_RERANKER_PROVIDER: rrf
+      HINDSIGHT_API_RECALL_MAX_QUERY_TOKENS: "2000"
+    # Never publish this port: the server reaches it on the compose network.
+    depends_on:
+      hindsight-db:
+        condition: service_completed_successfully
+    mem_limit: 1g
+
 volumes:
   postgres:
   data:

@@ -116,13 +116,18 @@ Each of these is optional. `config.example.toml` describes every setting.
 ### Hindsight memory
 
 [Hindsight](https://github.com/hindsightai/hindsight) is an optional second
-container. It needs about 7 GB of disk and 1.5 GB of memory, and makes its own
-model calls, which Thingy's usage screen does not count.
+container. It needs about 2.2 GB of disk and 1 GB of memory. It makes its own
+model calls and gets embeddings through OpenRouter, so memory text goes there.
+Thingy's usage screen does not count these calls.
 
 1. In `config.toml`, set `[memory.hindsight]` as in `config.example.toml`.
-2. Set `HINDSIGHT_API_KEY` to the same key, and `HINDSIGHT_LLM_API_KEY` to an
-   OpenRouter key. A `.env` file beside `docker-compose.yml` works.
-3. Run `docker compose --profile hindsight up -d`.
+2. In a `.env` file beside `docker-compose.yml`, set:
+   ```sh
+   COMPOSE_PROFILES=hindsight
+   HINDSIGHT_API_KEY=the-key-from-config.toml
+   HINDSIGHT_LLM_API_KEY=your-openrouter-key
+   ```
+3. Run `docker compose up -d`. It starts the server, Postgres and Hindsight.
 
 Each person then picks it under **Settings > General > Memory backend**.
 

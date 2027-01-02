@@ -158,6 +158,8 @@ async function restart(host: Host): Promise<void> {
     await place(join(folder, id));
     await idle(host, id);
     await compose(host, id, "up", "-d", "--no-deps", "--force-recreate", "--wait", "--wait-timeout", "120", "server");
+    // Then whatever else the project lacks or has changed, such as a profile turned on since it started.
+    await compose(host, id, "up", "-d", "--wait", "--wait-timeout", "120");
     console.log(`restarted ${id}`);
   }
 }
