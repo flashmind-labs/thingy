@@ -262,6 +262,7 @@ impl App {
             failed,
             descriptions,
             scripted: Default::default(),
+            models: live.models_used(),
         };
         let mut turns = TurnsByTime::new();
 

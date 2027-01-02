@@ -316,6 +316,7 @@ impl App {
             failed: failed.into_iter().collect(),
             descriptions: Default::default(),
             scripted: Default::default(),
+            models: Default::default(),
         };
         let mut saved = steps::steps(context.entries(), Some(started), &calls, &turns);
 

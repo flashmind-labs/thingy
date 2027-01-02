@@ -908,6 +908,7 @@ impl App {
                 voices: self.openrouter_voices(),
                 vision: Some(self.vision_context(user, kind, &model)),
             };
+            live.offer_media(media.services.clone());
             media::register(&mut registry, media, !background, approved.clone());
 
             // Its card needs someone to answer it.
@@ -2164,6 +2165,7 @@ impl App {
             failed: failed_tools,
             descriptions: live.tool_descriptions(),
             scripted: scripted.0,
+            models: live.models_used(),
         };
 
         // A resumed turn's first message here is one sent into it, not its opener.
@@ -2576,6 +2578,7 @@ impl App {
             let open = keep_stopped(ran.conversation, String::new(), String::new(), restarted);
             let calls = steps::CallNotes {
                 failed: ran.failed.into_iter().chain(open).collect(),
+                models: live.models_used(),
                 ..steps::CallNotes::default()
             };
             let finished =

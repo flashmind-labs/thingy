@@ -5,7 +5,7 @@ use crate::{
     routines::cron,
     routines::wake,
     store::{Step, StepBody, StepThought, StoredBody, StoredMessage, TurnRecord},
-    tools,
+    tools::{self, media::ModelUsed},
 };
 use chrono::{DateTime, Utc};
 use flashmind::{
@@ -37,6 +37,8 @@ pub struct CallNotes {
     pub descriptions: HashMap<String, String>,
     /// The calls each `js` call's script made, by its id: shown as calls of the turn.
     pub scripted: HashMap<String, Vec<Scripted>>,
+    /// The model each media call ran on, by call id.
+    pub(crate) models: HashMap<String, ModelUsed>,
 }
 
 /// A call a script made, which the conversation does not hold.
@@ -152,8 +154,11 @@ pub fn steps(
             } => {
                 place(&mut out, &mut thought);
                 let raw_name = names.get(call_id.as_str()).copied().unwrap_or_default();
-                let (projected_name, projected_args) =
-                    project_tool_for_apps(raw_name, arguments.get(call_id.as_str()).copied());
+                let (projected_name, projected_args) = project_tool_for_apps(
+                    raw_name,
+                    arguments.get(call_id.as_str()).copied(),
+                    calls.models.get(call_id),
+                );
                 out.steps.push(Step {
                     sent_at,
                     body: StepBody::Tool {
@@ -167,8 +172,11 @@ pub fn steps(
                 });
 
                 for Scripted { call, output } in calls.scripted.get(call_id).into_iter().flatten() {
-                    let (script_name, script_args) =
-                        project_tool_for_apps(&call.name, Some(&call.arguments));
+                    let (script_name, script_args) = project_tool_for_apps(
+                        &call.name,
+                        Some(&call.arguments),
+                        calls.models.get(&call.id),
+                    );
                     out.steps.push(Step {
                         sent_at,
                         body: StepBody::Tool {
@@ -224,20 +232,28 @@ const SENT_TOOLS: &[&str] = &[
 ];
 
 /// Projects `image_edit` steps to `image_gen` with normalized `images` in saved arguments so
-/// released apps keep drawing generated picture cards and Image Studio lineage.
-pub(crate) fn project_tool_for_apps(name: &str, arguments: Option<&Value>) -> (String, String) {
-    if name == tools::media::EDIT {
-        let projected = arguments
-            .map(normalize_image_edit_arguments)
-            .map(|args| cap(&args.to_string(), MAX_TOOL_ARGUMENTS))
-            .unwrap_or_default();
-        return (tools::media::IMAGE.to_owned(), projected);
-    }
+/// released apps keep drawing generated picture cards and Image Studio lineage. A media call's
+/// arguments also say which model `used` it.
+pub(crate) fn project_tool_for_apps(
+    name: &str,
+    arguments: Option<&Value>,
+    used: Option<&ModelUsed>,
+) -> (String, String) {
+    let edit = name == tools::media::EDIT;
+    let shown = arguments.map(|args| {
+        let args = match edit {
+            true => normalize_image_edit_arguments(args),
+            false => args.clone(),
+        };
+        let args = match used {
+            Some(used) => used.name_in(&args),
+            None => args,
+        };
+        cap(&args.to_string(), MAX_TOOL_ARGUMENTS)
+    });
+    let name = if edit { tools::media::IMAGE } else { name };
 
-    let raw = arguments
-        .map(|args| cap(&args.to_string(), MAX_TOOL_ARGUMENTS))
-        .unwrap_or_default();
-    (name.to_owned(), raw)
+    (name.to_owned(), shown.unwrap_or_default())
 }
 
 pub(crate) fn normalize_image_edit_arguments(args: &Value) -> Value {

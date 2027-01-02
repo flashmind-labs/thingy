@@ -22,8 +22,8 @@ use thingy_server::{
     account::user::User,
     agent::models::ModelChoices,
     api::http::Local,
-    app::{Answer, App, Draws, Message, ServerTools},
-    protocol::{ApprovalDecision, DeviceKind},
+    app::{Answer, App, ConfigServiceKeys, Draws, Message, ServerKeysRuntime, ServerTools},
+    protocol::{ApprovalDecision, DeviceKind, RunEvent},
     push::Pulse,
     routines::cron,
     store::{CreateRun, TestDb},
@@ -109,6 +109,14 @@ impl LlmProvider for Scripted {
             .find(|tool| tool.name.to_uppercase().contains("SEND_MAIL"))
             .map(|tool| tool.name.clone());
         let call = match (main && last != Some(Role::Tool), action) {
+            (true, "film") => Some((
+                "video_gen".to_owned(),
+                json!({"prompt": "A duel", "first_frame": {"attached": 1}}),
+            )),
+            (true, "draw") => Some((
+                "image_gen".to_owned(),
+                json!({"prompt": "A duel", "images": [{"attached": 1}]}),
+            )),
             (true, "news") => Some(("notify_user".to_owned(), json!({}))),
             (true, "mail") => Some((mail.expect("the mail tool is offered"), json!({}))),
             (true, "find") => Some(("tool_search".to_owned(), json!({"query": rest}))),
@@ -198,8 +206,26 @@ impl Harness {
         Self::on(TestDb::new().await.unwrap(), SecretKey::generate()).await
     }
 
+    /// A server with a Google AI key, so it can make media.
+    async fn with_media() -> Self {
+        let _ = thingy_proto::https::crypto_provider().install_default();
+        let keys = ConfigServiceKeys {
+            google: Some("google-key".to_owned().into()),
+            ..ConfigServiceKeys::default()
+        };
+        let tools = ServerTools {
+            server_keys: Some(Arc::new(ServerKeysRuntime::from_config(&keys))),
+            ..ServerTools::default()
+        };
+        Self::with_tools(TestDb::new().await.unwrap(), SecretKey::generate(), tools).await
+    }
+
     /// A server over `db`, with the account of `key` signed in.
     async fn on(db: TestDb, key: SecretKey) -> Self {
+        Self::with_tools(db, key, ServerTools::default()).await
+    }
+
+    async fn with_tools(db: TestDb, key: SecretKey, tools: ServerTools) -> Self {
         let model = Arc::new(Scripted {
             seen: Mutex::default(),
             result: Mutex::default(),
@@ -210,7 +236,7 @@ impl Harness {
             db.store().await.unwrap(),
             model.clone(),
             AgentLlmConfig::new("openai:test".parse().unwrap()),
-            ServerTools::default(),
+            tools,
             ModelChoices::only("openai:test".parse().unwrap()),
         );
         let user = app.sign_in(&key.public()).await.unwrap().unwrap().user;
@@ -332,6 +358,53 @@ async fn a_run_on_outside_text_sees_only_its_note() {
     let seen = h.model.turn("news:mail from a stranger").text;
     assert!(!seen.contains("THE_USERS_PLAN"), "{seen}");
     assert!(seen.contains("You see only this note"), "{seen}");
+}
+
+/// The call names no model, so its details say which one the server chose. It fails on the
+/// missing picture before it reaches the service.
+#[tokio::test]
+async fn a_media_call_says_which_model_and_provider_it_used() {
+    let h = Harness::with_media().await;
+
+    for (asked, model) in [
+        ("film:duel", "google:gemini-omni-1.2-flash"),
+        ("draw:duel", "google:gemini-nano-banana-3"),
+    ] {
+        let chat = Uuid::new_v4();
+        let named = |arguments: &str| {
+            let arguments: Value = serde_json::from_str(arguments).unwrap();
+            assert_eq!(arguments["model"], model);
+            assert_eq!(arguments["provider"], "Google AI");
+        };
+
+        let created = h.app.submit(&h.user, typed(chat, asked)).await.unwrap();
+        let CreateRun::Created(run) = created else {
+            panic!("the run was not created");
+        };
+        // The run's task has not been polled yet, so it is still live.
+        let mut events = h.app.live(&run.id).unwrap().subscribe(0).live;
+        let live = timeout(Duration::from_secs(4), async {
+            loop {
+                let event = events.recv().await.unwrap().event;
+                if let RunEvent::ToolArguments { arguments, .. } = event {
+                    break arguments;
+                }
+            }
+        })
+        .await
+        .expect("the call starts");
+        named(&live);
+
+        timeout(Duration::from_secs(4), async {
+            while h.app.live(&run.id).is_some() {
+                sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the run finishes");
+        let saved = h.user.tool_arguments(chat).await.unwrap().unwrap();
+        named(&saved[0].arguments);
+    }
 }
 
 /// An MCP server with one tool, which acts, so a run asks before it.

@@ -3,13 +3,14 @@
 use crate::{
     agent::steps::started_arguments,
     protocol::{Event, Mention, RunEvent, Steered, Upload},
+    tools::media::{ModelUsed, Services},
 };
 use flashmind::core::CancellationToken;
 use serde_json::Value;
 use std::{
     collections::{HashMap, VecDeque},
     mem,
-    sync::{Mutex, MutexGuard},
+    sync::{Mutex, MutexGuard, OnceLock},
 };
 use tokio::sync::{Notify, broadcast, oneshot};
 use uuid::Uuid;
@@ -22,6 +23,10 @@ pub struct LiveRun {
     tx: broadcast::Sender<Event>,
     steering: Mutex<Steering>,
     steered: Notify,
+    /// The services the run's media tools call, once it offers them.
+    media: OnceLock<Services>,
+    /// The model each media call runs on, by call id.
+    models: Mutex<HashMap<String, ModelUsed>>,
 }
 
 /// Messages the user sent into a running turn, waiting for the model's next
@@ -115,6 +120,8 @@ impl LiveRun {
             tx,
             steering: Mutex::default(),
             steered: Notify::new(),
+            media: OnceLock::new(),
+            models: Mutex::default(),
         }
     }
 
@@ -265,13 +272,23 @@ impl LiveRun {
         description: String,
         arguments: &Value,
     ) {
-        let projected_args = if name == crate::tools::media::EDIT {
+        let mut projected_args = if name == crate::tools::media::EDIT {
             std::borrow::Cow::Owned(crate::agent::steps::normalize_image_edit_arguments(
                 arguments,
             ))
         } else {
             std::borrow::Cow::Borrowed(arguments)
         };
+        let used = self
+            .media
+            .get()
+            .and_then(|services| ModelUsed::of(services, &name, &projected_args));
+
+        if let Some(used) = used {
+            projected_args = std::borrow::Cow::Owned(used.name_in(&projected_args));
+            crate::lock(&self.models).insert(call_id.clone(), used);
+        }
+
         self.push(RunEvent::ToolStarted {
             name,
             call_id: call_id.clone(),
@@ -281,6 +298,17 @@ impl LiveRun {
             call_id,
             arguments: started_arguments(&projected_args),
         });
+    }
+
+    /// Lets the run say which model each call to a media tool of `services` runs on.
+    pub(crate) fn offer_media(&self, services: Services) {
+        // A run offers its media tools once.
+        let _ = self.media.set(services);
+    }
+
+    /// The model each media call of the run ran on, by call id.
+    pub(crate) fn models_used(&self) -> HashMap<String, ModelUsed> {
+        crate::lock(&self.models).clone()
     }
 
     /// Tells the apps, once a run, that the reply can hold a chat that another person shared.

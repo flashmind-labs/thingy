@@ -11,7 +11,7 @@ use super::{
     locate::{ImageLocateTool, VisionContext},
     providers::normalize_usd,
     services::{Making, Picked, Services, VoiceList},
-    speech::{AudioTool, VoicesTool},
+    speech::{AUDIO, AudioTool, VoicesTool},
 };
 use crate::{
     account::user::User,
@@ -56,6 +56,63 @@ pub(super) const VIDEO_SECS: u64 = 40 * 60;
 const NAME_WORDS: usize = 6;
 /// How many models one listing returns.
 const LISTED: usize = 60;
+
+/// The model a media call runs on, shown with what it was called with.
+#[derive(Debug, Clone)]
+pub(crate) struct ModelUsed {
+    /// As `service:model`, the way a call names it.
+    pub(crate) model: String,
+    pub(crate) provider: &'static str,
+}
+
+impl ModelUsed {
+    /// The model a call of tool `name` with `args` runs on; `None` for another
+    /// tool, or a call no service takes.
+    pub(crate) fn of(services: &Services, name: &str, args: &Value) -> Option<Self> {
+        let given = |key: &str| match args.get(key) {
+            Some(Value::Array(items)) => !items.is_empty(),
+            value => value.is_some_and(|value| !value.is_null()),
+        };
+        let making = match name {
+            IMAGE if !given("images") => Making::Picture,
+            IMAGE | EDIT => Making::Edit,
+            VIDEO => video_making(
+                given("first_frame"),
+                given("last_frame"),
+                given("references"),
+            ),
+            AUDIO => Making::Speech,
+            _ => return None,
+        };
+        let named = args.get("model").and_then(Value::as_str);
+        let picked = services.pick(named, making).ok()?;
+
+        Some(Self {
+            model: format!("{}:{}", picked.service.as_ref(), picked.model),
+            provider: picked.service.name(),
+        })
+    }
+
+    /// `args` with the model and the service it runs on.
+    pub(crate) fn name_in(&self, args: &Value) -> Value {
+        let mut args = args.clone();
+
+        if let Value::Object(fields) = &mut args {
+            fields.insert("model".to_owned(), json!(self.model));
+            fields.insert("provider".to_owned(), json!(self.provider));
+        }
+
+        args
+    }
+}
+
+fn video_making(first_frame: bool, last_frame: bool, references: bool) -> Making {
+    match (first_frame, last_frame, references) {
+        (false, false, false) => Making::Video,
+        (true, false, false) => Making::VideoFromPicture,
+        _ => Making::VideoFromPictures,
+    }
+}
 
 /// What the media tools of a turn share.
 pub(crate) struct Media {
@@ -1816,11 +1873,11 @@ impl Tool for VideoTool {
             Ok(args) => args,
             Err(error) => return Ok(ToolResult::failure(id, error.to_string())),
         };
-        let making = match (&args.first_frame, &args.last_frame, args.references.len()) {
-            (None, None, 0) => Making::Video,
-            (Some(_), None, 0) => Making::VideoFromPicture,
-            _ => Making::VideoFromPictures,
-        };
+        let making = video_making(
+            args.first_frame.is_some(),
+            args.last_frame.is_some(),
+            !args.references.is_empty(),
+        );
         let picked = match self.media.services.pick(args.model.as_deref(), making) {
             Ok(picked) => picked,
             Err(error) => return Ok(ToolResult::failure(id, format!("{error:#}"))),
