@@ -1,5 +1,0 @@
-### Changed
-
-- Server: the tools of every connected app and MCP server load only when a
-  chat needs them, even for an app with few tools, so messages use fewer
-  tokens.

@@ -1,3 +1,0 @@
-### Added
-
-- Server: per-user runtime memory backend selection (`GetMemoryBackend` and `SetMemoryBackend`) plus portable memory export, import and cross-backend migration (`ExportMemories`, `ImportMemories` and `CopyMemoriesFromBackend`), keeping the built-in Postgres memory store as the default and adding an opt-in Honcho v3 adapter with per-user sealed API keys, workspace-per-account isolation, peer-per-scope isolation, post-turn message sync, and explicit errors for operations Honcho does not support. Bulk imports and migrations into Honcho upload up to 100 conclusions per batch (so items sharing a batch share one Honcho batch timestamp while inter-batch order and spoken-language preferences preserve chronological recency).
