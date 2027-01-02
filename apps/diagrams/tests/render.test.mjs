@@ -82,6 +82,17 @@ test('renders inline SVG drawing, keeps internal refs, strips unsafe nodes, and 
   assert.doesNotMatch(out, /<script|onclick|evil\.example|<a\b|javascript:/);
 });
 
+// WebKit is the Mac app's engine. It draws nothing outside the SVG namespace, which Chromium hides.
+test('a drawing that leaves out its namespace keeps its shapes in WebKit', async t => {
+  const mac = await webkit.launch();
+  t.after(() => mac.close());
+  const page = await hostedPage(mac, t, 'index.html');
+  await page.evaluate(input => window.renderDiagram(input), { source: '<svg viewBox="0 0 10 10"><rect width="5" height="5"/></svg>', format: 'svg' });
+  await page.locator('#export').click(); await page.locator('#svg').click();
+  const saved = await page.evaluate(() => atob(window.messages.find(m => m.action === 'save').data));
+  assert.doesNotMatch(saved, /xmlns=""/);
+});
+
 test('a drawing loses its own panel only where its labels still show', async t => {
   const source = '<svg viewBox="0 0 350 220"><title>Lens</title><rect width="350" height="220" rx="13" fill="#111827"/><text x="20" y="40" fill="#e5e7eb">Lens</text></svg>';
 

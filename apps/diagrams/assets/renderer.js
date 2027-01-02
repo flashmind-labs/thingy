@@ -154,7 +154,12 @@
     if (spans("x", "width", left, width) && spans("y", "height", top, height)) first.remove();
   }
   function sanitizeSvg(raw, isDrawing) {
-    const doc = new DOMParser().parseFromString(raw, "image/svg+xml");
+    const parse = text => new DOMParser().parseFromString(text, "image/svg+xml");
+    let doc = parse(raw);
+    // The namespace has to be there as the text is read. Added later, WebKit writes the shapes outside it.
+    if (doc.documentElement.localName === "svg" && !doc.documentElement.namespaceURI) {
+      doc = parse(raw.replace(/<svg(?=[\s/>])/, '<svg xmlns="http://www.w3.org/2000/svg"'));
+    }
     if (doc.querySelector("parsererror")) throw new Error("Invalid SVG image.");
     const root = doc.documentElement;
     if (!root || root.localName !== "svg") throw new Error("Invalid SVG root.");
@@ -190,7 +195,6 @@
     }
 
     if (box[2] > 100000 || box[3] > 100000) throw new Error("Invalid diagram size.");
-    if (!root.getAttribute("xmlns")) root.setAttribute("xmlns", "http://www.w3.org/2000/svg");
     root.setAttribute("width", String(Math.ceil(box[2])));
     root.setAttribute("height", String(Math.ceil(box[3])));
     const priorStyle = isDrawing ? (root.getAttribute("style") ?? "").trim() : "";
