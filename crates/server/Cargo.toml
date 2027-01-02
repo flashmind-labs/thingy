@@ -108,5 +108,7 @@ text-splitter = "0.33"
 libc = "0.2"
 
 [dev-dependencies]
+# Moves the clock past idle limits without waiting them out.
+tokio = { version = "1", features = ["test-util"] }
 # Renders a shared chat's text as the desktop does, to check no card comes out of it.
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }

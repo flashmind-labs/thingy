@@ -483,3 +483,95 @@ async fn an_allowed_call_the_server_died_in_is_not_run_again() {
         "the model reads that it may have run"
     );
 }
+
+/// Writes a `js` call in two pieces, each once let go, then answers.
+struct WritesSlowly {
+    writing: Arc<Semaphore>,
+    go: Arc<Semaphore>,
+    calls: Mutex<usize>,
+}
+
+#[async_trait]
+impl LlmProvider for WritesSlowly {
+    fn name(&self) -> &str {
+        "test"
+    }
+    fn provider(&self) -> Provider {
+        Provider::OpenAi
+    }
+    fn complete(&self, request: CompletionRequest) -> CompletionStream {
+        let main = request.tools.iter().any(|tool| tool.name == "memory");
+        let first = main && {
+            let mut calls = self.calls.lock().expect("the calls are available");
+            *calls += 1;
+            *calls == 1
+        };
+        let (writing, go) = (self.writing.clone(), self.go.clone());
+        Box::pin(async_stream::stream! {
+            if !first {
+                yield Ok(StreamEvent::ContentDelta(if main { "Done." } else { "{}" }.into()));
+                yield Ok(StreamEvent::Finished(FinishReason::Stop));
+                return;
+            }
+
+            yield Ok(StreamEvent::ToolCallStart {
+                index: 0,
+                id: "call-js".into(),
+                name: "js".into(),
+            });
+            for piece in [r#"{"code": "return "#, r#"6 * 7;"}"#] {
+                writing.add_permits(1);
+                go.acquire().await.expect("the semaphore is open").forget();
+                yield Ok(StreamEvent::ToolCallDelta {
+                    index: 0,
+                    arguments: piece.into(),
+                });
+            }
+            yield Ok(StreamEvent::Finished(FinishReason::ToolCalls));
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_tool_call_written_for_longer_than_the_idle_limit_still_runs() {
+    let db = TestDb::new().await.expect("a test database");
+    let provider = Arc::new(WritesSlowly {
+        writing: Arc::new(Semaphore::new(0)),
+        go: Arc::new(Semaphore::new(0)),
+        calls: Mutex::new(0),
+    });
+    let app = app_on(db.store().await.expect("a store"), provider.clone()).await;
+    let user = app.user_for(&Account {
+        id: "alice".into(),
+        external_id: "alice".into(),
+    });
+    let crate::store::CreateRun::Created(run) = app
+        .submit(&user, message(Uuid::new_v4()))
+        .await
+        .expect("submitted")
+    else {
+        panic!("the run was not created");
+    };
+    let live = app.live(&run.id).expect("the run is going");
+
+    // Each gap is within the limit; the two together are past it.
+    for _ in 0..2 {
+        timeout(Duration::from_secs(30), provider.writing.acquire())
+            .await
+            .expect("the model is writing")
+            .expect("the semaphore is open")
+            .forget();
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(60)).await;
+        // Lets the turn see the clock moved before the next piece is there.
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        tokio::time::resume();
+        provider.go.add_permits(1);
+    }
+
+    timeout(Duration::from_secs(30), live.done.cancelled())
+        .await
+        .expect("the run finishes");
+    let ended = user.run(&run.id).await.expect("run read").expect("the run");
+    assert_eq!(ended.status, "completed");
+}

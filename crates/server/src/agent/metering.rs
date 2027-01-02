@@ -13,6 +13,7 @@ use flashmind::types::{
 use futures::{FutureExt, StreamExt, future::BoxFuture};
 use rust_decimal::prelude::ToPrimitive;
 use std::{collections::HashMap, future::Future, sync::Arc};
+use tokio::{sync::watch, time::Instant};
 use uuid::Uuid;
 
 tokio::task_local! {
@@ -97,6 +98,7 @@ pub struct ForJob {
     user: String,
     work: Work,
     charge: Option<Charge>,
+    heard: Option<watch::Sender<Instant>>,
 }
 
 impl ForJob {
@@ -107,7 +109,15 @@ impl ForJob {
             user: user.to_owned(),
             work,
             charge: CHARGED_TO.try_with(Charge::clone).ok(),
+            heard: None,
         }
+    }
+
+    /// Sends `heard` the time of each thing the model streams, including what
+    /// an agent keeps to itself, such as a tool call's arguments.
+    pub fn heard_by(mut self, heard: watch::Sender<Instant>) -> Self {
+        self.heard = Some(heard);
+        self
     }
 }
 
@@ -123,9 +133,16 @@ forward_llm!(ForJob {
 
         let call = || WORK.sync_scope(self.work, || self.inner.complete(request));
 
-        match &self.charge {
+        let stream = match &self.charge {
             Some(charge) => CHARGED_TO.sync_scope(charge.clone(), call),
             None => call(),
+        };
+
+        match self.heard.clone() {
+            Some(heard) => Box::pin(stream.inspect(move |_| {
+                heard.send_replace(Instant::now());
+            })),
+            None => stream,
         }
     }
 });

@@ -71,7 +71,7 @@ use flashmind::{
         tool::{Tool, ToolResult},
     },
 };
-use futures::StreamExt;
+use futures::{Stream, StreamExt};
 use secrecy::ExposeSecret;
 use std::{
     collections::{HashMap, HashSet},
@@ -80,9 +80,12 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
-use tokio::time::{Instant, timeout};
+use tokio::{
+    sync::watch,
+    time::{Instant, timeout, timeout_at},
+};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -1368,7 +1371,9 @@ impl App {
             job: Some(kind.into()),
             agent: Some(AgentName::ChatTurn),
         };
-        let provider = Arc::new(ForJob::new(self.provider.clone(), work, user.id()));
+        let (heard, last_heard) = watch::channel(Instant::now());
+        let provider =
+            Arc::new(ForJob::new(self.provider.clone(), work, user.id()).heard_by(heard));
         let mut agent = Agent::builder(provider)
             .llm(llm)
             .tools(registry)
@@ -1572,6 +1577,11 @@ impl App {
                             .as_ref()
                             .is_some_and(|agent_turn| agent_turn.has_active());
                         let save_due = checkpoints.as_ref().and_then(|saves| saves.due());
+                        let idle_limit = if tools_running > 0 || compacting || agents_active {
+                            TOOL_IDLE_TIMEOUT
+                        } else {
+                            IDLE_TIMEOUT
+                        };
                         let event = tokio::select! {
                             biased;
                             _ = cancel.cancelled() => break self.stopped(),
@@ -1597,17 +1607,10 @@ impl App {
                                 }
                                 continue;
                             }
-                            event = timeout(
-                                if tools_running > 0 || compacting || agents_active {
-                                    TOOL_IDLE_TIMEOUT
-                                } else {
-                                    IDLE_TIMEOUT
-                                },
-                                stream.next(),
-                            ) => match event {
-                                Ok(event) => event,
+                            event = next_unless_idle(&mut stream, &last_heard, idle_limit) => match event {
+                                Some(event) => event,
                                 // Nothing from the model or a tool for this long: the stream is stuck.
-                                Err(_) => { cancel.cancel(); break RunStatus::Stalled; }
+                                None => { cancel.cancel(); break RunStatus::Stalled; }
                             },
                         };
                         let event = match event {
@@ -3020,6 +3023,28 @@ pub(super) async fn saved_memories(
             log::warn!("unable to check recalled memories; user={user}");
             memory_context::discard_saved(conversation);
             Vec::new()
+        }
+    }
+}
+
+/// The next of `stream`, or `None` once it gave nothing and the model wrote nothing for `limit`.
+/// A tool call's arguments are written without an event of their own.
+async fn next_unless_idle<S: Stream + Unpin>(
+    stream: &mut S,
+    last_heard: &watch::Receiver<Instant>,
+    limit: Duration,
+) -> Option<Option<S::Item>> {
+    let mut until = Instant::now() + limit;
+
+    loop {
+        if let Ok(next) = timeout_at(until, stream.next()).await {
+            return Some(next);
+        }
+
+        until = *last_heard.borrow() + limit;
+
+        if until <= Instant::now() {
+            return None;
         }
     }
 }
