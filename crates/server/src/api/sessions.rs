@@ -256,6 +256,13 @@ pub(super) async fn get_picture_thumb(
     Ok(thumb)
 }
 
+pub(super) async fn get_session_image_edits(
+    cx: Cx,
+    GetSessionImageEdits { session_id }: GetSessionImageEdits,
+) -> Reply<Vec<StudioImageEdit>> {
+    Ok(cx.user.studio_image_edits(session_id).await?)
+}
+
 fn encode_server_thumb(mime: &str, bytes: Vec<u8>) -> Option<PictureThumb> {
     use image::{
         DynamicImage, ImageDecoder, ImageReader, Limits, imageops::FilterType,

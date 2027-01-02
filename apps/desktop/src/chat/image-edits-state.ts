@@ -2310,6 +2310,14 @@ export interface ImageEditFailureInfo {
   readonly message: string;
 }
 
+export interface StudioImageEditRecord {
+  readonly id: string;
+  readonly file: PicFile;
+  readonly tool_arguments: string;
+  readonly tool_output: string;
+  readonly created_at_ms: number;
+}
+
 export interface EditImageReplyInfo {
   readonly session_id: string;
   readonly file: PicFile | null;
@@ -2320,6 +2328,245 @@ export interface EditImageReplyInfo {
   readonly input_tokens?: number | null;
   readonly output_tokens?: number | null;
   readonly total_tokens?: number | null;
+  readonly edits?: readonly StudioImageEditRecord[];
+}
+
+export function studioEditToPictureEntry(
+  edit: StudioImageEditRecord,
+  turnIndex: number,
+): ChatPictureEntry | null {
+  let rawOut: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = JSON.parse(edit.tool_output);
+    if (isRecord(parsed)) rawOut = { ...parsed };
+  } catch { /* Malformed JSON falls back to tool_arguments. */ }
+
+  let rawArgs: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = JSON.parse(edit.tool_arguments);
+    if (isRecord(parsed)) rawArgs = parsed;
+  } catch { /* Optional fallback. */ }
+
+  if (!rawOut.prompt && typeof rawArgs.prompt === "string") rawOut.prompt = rawArgs.prompt;
+  if (!rawOut.model && typeof rawArgs.model === "string") rawOut.model = rawArgs.model;
+  if (rawOut.crop_edit === undefined && rawArgs.crop_edit === true) rawOut.crop_edit = true;
+  if (rawOut.locked_pixels === undefined && rawArgs.locked_pixels === true) rawOut.locked_pixels = true;
+  if (!rawOut.size && typeof rawArgs.size === "string") rawOut.size = rawArgs.size;
+  if (!rawOut.edit_boxes && Array.isArray(rawArgs.edit_boxes)) rawOut.edit_boxes = rawArgs.edit_boxes;
+  if (!rawOut.edit_polygons && Array.isArray(rawArgs.edit_polygons)) rawOut.edit_polygons = rawArgs.edit_polygons;
+  if (!rawOut.expand_padding && isRecord(rawArgs.expand_padding)) rawOut.expand_padding = rawArgs.expand_padding;
+  if (!rawOut.sources) {
+    if (Array.isArray(rawArgs.images)) rawOut.sources = rawArgs.images;
+    else if (isRecord(rawArgs.image)) rawOut.sources = [rawArgs.image];
+  }
+
+  const meta = parseGeneratedMeta(rawOut);
+  if (!meta) return null;
+  const firstImg = Array.isArray(rawOut.images) && isRecord(rawOut.images[0]) ? rawOut.images[0] : null;
+  const caption = firstImg && typeof firstImg.caption === "string" && firstImg.caption.trim()
+    ? firstImg.caption
+    : meta.prompt;
+
+  return {
+    kind: "generated",
+    file: edit.file,
+    caption,
+    turnIndex,
+    prompt: meta.prompt,
+    costUsd: meta.costUsd,
+    inputTokens: meta.inputTokens,
+    outputTokens: meta.outputTokens,
+    totalTokens: meta.totalTokens,
+    model: meta.model,
+    lockedPixels: meta.lockedPixels,
+    cropEdit: meta.cropEdit,
+    size: meta.size,
+    editBoxes: meta.editBoxes,
+    editPolygons: meta.editPolygons,
+    expandPadding: meta.expandPadding,
+    sources: meta.sources,
+    sourceFiles: meta.sourceFiles,
+  };
+}
+
+export const EMPTY_STUDIO_EDITS: readonly StudioImageEditRecord[] = [];
+
+export interface StudioImageEditsState {
+  readonly bySession: Readonly<Record<string, readonly StudioImageEditRecord[]>>;
+  readonly revision: number;
+}
+
+export const studioImageEdits = createStore<StudioImageEditsState>(() => ({
+  bySession: {},
+  revision: 0,
+}));
+
+function mergeStudioEditLists(
+  existing: readonly StudioImageEditRecord[],
+  incoming: readonly StudioImageEditRecord[],
+): readonly StudioImageEditRecord[] {
+  if (existing.length === 0 && incoming.length === 0) return EMPTY_STUDIO_EDITS;
+  const byFileId = new Map<string, StudioImageEditRecord>();
+  for (const item of existing) byFileId.set(item.file.id, item);
+  for (const item of incoming) byFileId.set(item.file.id, item);
+  const merged = [...byFileId.values()].sort(
+    (a, b) => (a.created_at_ms - b.created_at_ms) || a.id.localeCompare(b.id),
+  );
+  if (
+    merged.length === existing.length
+    && merged.every((item, idx) => item.id === existing[idx]?.id && item.file.id === existing[idx]?.file.id)
+  ) {
+    return existing;
+  }
+  return merged;
+}
+
+export function getSessionStudioEdits(sessionId: string | null): readonly StudioImageEditRecord[] {
+  if (!sessionId) return EMPTY_STUDIO_EDITS;
+  return studioImageEdits.getState().bySession[sessionId] ?? EMPTY_STUDIO_EDITS;
+}
+
+export function setSessionStudioEdits(
+  sessionId: string,
+  incoming: readonly StudioImageEditRecord[],
+): void {
+  if (!sessionId) return;
+  const state = studioImageEdits.getState();
+  const prev = state.bySession[sessionId] ?? EMPTY_STUDIO_EDITS;
+  const next = mergeStudioEditLists(prev, incoming);
+  if (next === prev) return;
+  studioImageEdits.setState({
+    bySession: {
+      ...state.bySession,
+      [sessionId]: next,
+    },
+    revision: state.revision + 1,
+  });
+}
+
+export function appendSessionStudioEdits(
+  sessionId: string,
+  added: readonly StudioImageEditRecord[],
+): void {
+  if (!sessionId || added.length === 0) return;
+  setSessionStudioEdits(sessionId, added);
+}
+
+// ---------- Concurrent per-photo Studio flights ----------
+
+export interface StudioFlightChip {
+  readonly key: string;
+  readonly label: string;
+  readonly colorStroke: string | null;
+  readonly text: string;
+}
+
+export interface ActiveStudioFlight {
+  readonly requestId: string;
+  readonly targetKey: string;
+  readonly studioKey: number | null;
+  readonly albumSlotIndex: number | null;
+  readonly rootKey: string | null;
+  readonly photoName: string;
+  readonly thumbPic: ViewerPic;
+  readonly startedAt: number;
+  readonly targetSession: string;
+  readonly modelLabel: string;
+  readonly scope: EditScope;
+  readonly lockedBoxes: readonly { left: number; top: number; width: number; height: number }[];
+  readonly lockedPolygons?: readonly (readonly LassoPoint[])[];
+  readonly chips: readonly StudioFlightChip[];
+  readonly nextBadge: string;
+  cancel(): void;
+}
+
+export interface StudioFlightOutcome {
+  readonly targetKey: string;
+  readonly albumSlotIndex: number | null;
+  readonly rootKey: string | null;
+  readonly completedAt: number;
+  readonly badge: string | null;
+  readonly error: string | null;
+  readonly failure: ImageEditFailureInfo | null;
+}
+
+export interface StudioFlightsState {
+  readonly flights: Readonly<Record<string, ActiveStudioFlight>>;
+  readonly outcomes: Readonly<Record<string, StudioFlightOutcome>>;
+}
+
+export const studioFlights = createStore<StudioFlightsState>(() => ({
+  flights: {},
+  outcomes: {},
+}));
+
+export function registerStudioFlight(flight: ActiveStudioFlight): void {
+  studioFlights.setState(prev => {
+    const nextOutcomes = { ...prev.outcomes };
+    delete nextOutcomes[flight.targetKey];
+    return {
+      flights: {
+        ...prev.flights,
+        [flight.targetKey]: flight,
+      },
+      outcomes: nextOutcomes,
+    };
+  });
+}
+
+export function removeStudioFlight(targetKey: string, requestId?: string): void {
+  studioFlights.setState(prev => {
+    const active = prev.flights[targetKey];
+    if (!active || (requestId !== undefined && active.requestId !== requestId)) return prev;
+    const nextFlights = { ...prev.flights };
+    delete nextFlights[targetKey];
+    return {
+      ...prev,
+      flights: nextFlights,
+    };
+  });
+}
+
+export function finishStudioFlight(
+  targetKey: string,
+  requestId: string,
+  outcome: Omit<StudioFlightOutcome, "targetKey" | "completedAt"> | null,
+): void {
+  studioFlights.setState(prev => {
+    const active = prev.flights[targetKey];
+    if (active && active.requestId !== requestId) return prev;
+    const nextFlights = { ...prev.flights };
+    delete nextFlights[targetKey];
+    if (!outcome) {
+      return {
+        ...prev,
+        flights: nextFlights,
+      };
+    }
+    return {
+      flights: nextFlights,
+      outcomes: {
+        ...prev.outcomes,
+        [targetKey]: {
+          ...outcome,
+          targetKey,
+          completedAt: Date.now(),
+        },
+      },
+    };
+  });
+}
+
+export function clearStudioFlightOutcome(targetKey: string): void {
+  studioFlights.setState(prev => {
+    if (!(targetKey in prev.outcomes)) return prev;
+    const nextOutcomes = { ...prev.outcomes };
+    delete nextOutcomes[targetKey];
+    return {
+      ...prev,
+      outcomes: nextOutcomes,
+    };
+  });
 }
 
 export interface PreparedDirectEdit {
@@ -2839,6 +3086,65 @@ export function promoteImageStudioToFile(chatSession: string | null, file: PicFi
       chatSession,
     },
   });
+}
+
+/// Promotes a specific album slot (or active single image) to `file` when a background edit finishes,
+/// without disturbing the currently viewed photo when the user has already switched to another album slot.
+export function promoteImageStudioTargetFile(input: {
+  readonly studioKey: number | null;
+  readonly albumSlotIndex: number | null;
+  readonly chatSession: string | null;
+  readonly file: PicFile;
+}): boolean {
+  const current = imageStudio.getState();
+  if (!current.session) return false;
+  if (input.studioKey !== null && current.session.key !== input.studioKey) return false;
+
+  const prevAlbum = current.session.album;
+  if (prevAlbum && input.albumSlotIndex !== null) {
+    const slotIdx = input.albumSlotIndex;
+    const updatedItems = prevAlbum.items.map((item, idx) => (
+      idx === slotIdx && !item.file ? { file: input.file } : item
+    ));
+    const isViewingSlot = prevAlbum.index === slotIdx;
+    if (!isViewingSlot) {
+      imageStudio.setState({
+        session: {
+          ...current.session,
+          chatSession: input.chatSession ?? current.session.chatSession,
+          album: {
+            items: updatedItems,
+            index: prevAlbum.index,
+          },
+        },
+      });
+      return false;
+    }
+
+    const companion = current.session.companion
+      ? { picture: current.session.companion.picture, attachedUrl: null }
+      : null;
+    imageStudio.setState({
+      session: {
+        ...current.session,
+        pictures: [{ file: input.file }],
+        at: 0,
+        rootKey: null,
+        attachedAt: null,
+        attachedUrl: null,
+        companion,
+        album: {
+          items: updatedItems,
+          index: prevAlbum.index,
+        },
+        chatSession: input.chatSession ?? current.session.chatSession,
+      },
+    });
+    return true;
+  }
+
+  promoteImageStudioToFile(input.chatSession, input.file);
+  return true;
 }
 
 export function setImageStudioCompanion(companion: StudioCompanion | null): void {

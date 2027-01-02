@@ -252,6 +252,27 @@ impl User {
         self.store.kept_file(&self.key, chat, id).await
     }
 
+    /// Saves a silent Photo Studio image edit row in `chat` without adding a chat turn.
+    pub(crate) async fn save_studio_image_edit(
+        &self,
+        chat: Uuid,
+        file: FileRef,
+        tool_arguments: &serde_json::Value,
+        tool_output: &serde_json::Value,
+    ) -> Result<crate::protocol::StudioImageEdit> {
+        self.store
+            .save_studio_image_edit(&self.key, chat, file, tool_arguments, tool_output)
+            .await
+    }
+
+    /// Lists silent Photo Studio image edits saved for `chat`, oldest first.
+    pub async fn studio_image_edits(
+        &self,
+        chat: Uuid,
+    ) -> Result<Vec<crate::protocol::StudioImageEdit>> {
+        self.store.studio_image_edits(&self.key, chat).await
+    }
+
     /// Keeps the pictures the user sent with a message.
     pub(crate) async fn save_pictures(
         &self,

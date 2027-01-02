@@ -8,9 +8,9 @@ use feeds::{
 };
 pub use routes::router;
 use runs::{
-    active_run, answer_approval, answer_choice, answer_secret, cancel_run, chat, chat_live,
-    device_result, drop_steer, drop_steer_with, edit_image, get_events, get_run, list_active_runs,
-    speak_notice, steer_run, steer_run_with, stop_agent,
+    active_run, answer_approval, answer_choice, answer_secret, cancel_image_edit, cancel_run, chat,
+    chat_live, device_result, drop_steer, drop_steer_with, edit_image, get_events, get_run,
+    list_active_runs, speak_notice, steer_run, steer_run_with, stop_agent,
 };
 
 mod auth;

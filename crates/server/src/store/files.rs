@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     account::user::UserKey,
-    protocol::{FilePart, FileRef, ImageRef, SentFiles, SentImages},
+    protocol::{FilePart, FileRef, ImageRef, SentFiles, SentImages, StudioImageEdit},
 };
 use anyhow::Result;
 use sqlx::{Row, postgres::PgRow};
@@ -405,6 +405,82 @@ impl Store {
         let mime: String = row.try_get("mime")?;
         let size: i64 = row.try_get("size")?;
         Ok(Some((mime, u64::try_from(size.max(0))?)))
+    }
+
+    /// Saves a silent Photo Studio image edit row linked to `file` without adding a chat turn.
+    pub(crate) async fn save_studio_image_edit(
+        &self,
+        user: &UserKey,
+        chat: Uuid,
+        file: FileRef,
+        tool_arguments: &serde_json::Value,
+        tool_output: &serde_json::Value,
+    ) -> Result<StudioImageEdit> {
+        let id = Uuid::new_v4();
+        let created_at_ms: i64 = sqlx::query_scalar(
+            "INSERT INTO studio_image_edits (id, user_id, chat_id, file_id, tool_arguments, tool_output)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             RETURNING (extract(epoch from created_at) * 1000)::bigint",
+        )
+        .bind(id)
+        .bind(user.as_ref())
+        .bind(chat)
+        .bind(&file.id)
+        .bind(tool_arguments)
+        .bind(tool_output)
+        .fetch_one(&self.pool)
+        .await?;
+
+        Ok(StudioImageEdit {
+            id,
+            file,
+            tool_arguments: tool_arguments.to_string(),
+            tool_output: tool_output.to_string(),
+            created_at_ms,
+        })
+    }
+
+    /// Lists non-expired silent Photo Studio image edits saved for `user`'s `chat`, oldest first.
+    pub(crate) async fn studio_image_edits(
+        &self,
+        user: &UserKey,
+        chat: Uuid,
+    ) -> Result<Vec<StudioImageEdit>> {
+        let rows = sqlx::query(
+            "SELECT e.id, f.id AS file_id, f.name, f.mime, f.size,
+                    e.tool_arguments::text AS tool_arguments,
+                    e.tool_output::text AS tool_output,
+                    (extract(epoch from e.created_at) * 1000)::bigint AS created_at_ms
+             FROM studio_image_edits e
+             JOIN files f ON f.id = e.file_id
+             WHERE e.user_id = $1 AND e.chat_id = $2
+               AND (f.message_id IS NOT NULL OR f.created_at >= now() - make_interval(secs => $3))
+             ORDER BY e.created_at ASC, e.id ASC",
+        )
+        .bind(user.as_ref())
+        .bind(chat)
+        .bind(FILE_KEEP.as_secs_f64())
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut edits = Vec::with_capacity(rows.len());
+        for row in rows {
+            let size: i64 = row.try_get("size")?;
+            edits.push(StudioImageEdit {
+                id: row.try_get("id")?,
+                file: FileRef {
+                    id: row.try_get("file_id")?,
+                    name: row.try_get("name")?,
+                    mime: row.try_get("mime")?,
+                    size: u64::try_from(size.max(0))?,
+                },
+                tool_arguments: row.try_get("tool_arguments")?,
+                tool_output: row.try_get("tool_output")?,
+                created_at_ms: row.try_get("created_at_ms")?,
+            });
+        }
+
+        Ok(edits)
     }
 }
 

@@ -392,6 +392,7 @@ mod edit_image {
             input_tokens: Some(100),
             output_tokens: Some(200),
             total_tokens: Some(300),
+            edits: Vec::new(),
         };
         let released: ReleasedReply = decode(&encode(&multi).unwrap()).unwrap();
         assert_eq!(released.file.unwrap().id, "f1");

@@ -32,7 +32,7 @@ import { AudioPlayer, PendingVideo, VideoPlayer } from "./player.tsx";
 import { panelKind, openPanel } from "./panel.ts";
 import { isInteractivePage, pageTitle, playableAs } from "./panel-state.ts";
 import { copyPic, copyUrl, fileKind, fileSize, GONE, GONE_PIC, isPicGone, loadPicThumb, openFile, openViewer, picMime, pictures, pictureThumbs, savePic, savePicturesZip, saveSentFile, saveUrl, type PicRef, type ProductCard, type SentFile, type SentImage, type ViewerPic } from "./media.ts";
-import { canRetryIteration, findIterationByKey, formatImageUsage, parseDisplayedImageEdit, parseGeneratedMeta, userPictureKey, type DisplayedEditItem } from "./image-edits-state.ts";
+import { canRetryIteration, findIterationByKey, formatImageUsage, parseDisplayedImageEdit, parseGeneratedMeta, studioFlights, userPictureKey, type DisplayedEditItem } from "./image-edits-state.ts";
 import { useIterationPrefs, visibleGroupIterations } from "./image-lineage.ts";
 import { cleanMediaDirectiveHtml } from "./model-state.ts";
 import { CompareSplitIcon, isTransientGuidePicture, latestAlbumViewerPics, openAlbumPicture, openChatPicture, openChatPictureForRetry, openChatPictureInSidePanel, openPictureInSidePanel, openPictureWithIterations, sentImagesToViewerPics, useIterationAnalysis, useIterationGroups } from "./image-edit-view.tsx";
@@ -694,21 +694,48 @@ function Product({ card }: { card: ProductCard }) {
     <CopyLink url={card.url} />
   </div>;
 }
+function useRootStudioFlightBadge(rootKey: string | null): string | null {
+  return useStore(studioFlights, state => {
+    if (!rootKey) return null;
+    for (const flight of Object.values(state.flights)) {
+      if (flight.rootKey === rootKey) return flight.nextBadge;
+    }
+    return null;
+  });
+}
+
 function ReplyPicture({ image, images, index }: { image: SentImage; images: readonly SentImage[]; index: number }) {
-  const file = image.file, held = useHeldFile(file ?? null), place = useHeldPicture(file ? null : image.url, image.caption);
+  const baseFile = image.file, held = useHeldFile(baseFile ?? null), place = useHeldPicture(baseFile ? null : image.url, image.caption);
   const groups = useIterationGroups();
-  const hit = file && !held ? findIterationByKey(groups, `file:${file.id}`) : null;
-  const activeIteration = hit ? hit.group.iterations[hit.index] : null;
+  const hit = baseFile && !held ? findIterationByKey(groups, `file:${baseFile.id}`) : null;
+  const { hidden } = useIterationPrefs(hit?.group ?? null);
+  const resolvedEntry = useMemo(() => {
+    if (!hit || hit.group.iterations.length === 0) return null;
+    if (hit.group.iterations.length <= 1) {
+      return { item: hit.group.iterations[hit.index], index: hit.index };
+    }
+    const visible = visibleGroupIterations(hit.group, hidden).visible;
+    return visible.at(-1) ?? {
+      item: hit.group.iterations[hit.group.iterations.length - 1],
+      index: hit.group.iterations.length - 1,
+    };
+  }, [hit, hidden]);
+  const activeIteration = resolvedEntry?.item ?? null;
+  const activeIndex = resolvedEntry?.index ?? 0;
+  const file = (!held && activeIteration?.viewerPic.file) ? activeIteration.viewerPic.file : baseFile;
   const compareIteration = hit && activeIteration && activeIteration.step > 0
     ? ((activeIteration.parentKey
       ? hit.group.iterations.find(it => it.key === activeIteration.parentKey)
-      : null) ?? (hit.index > 0 ? hit.group.iterations[hit.index - 1] : null))
+      : null) ?? (activeIndex > 0 ? hit.group.iterations[activeIndex - 1] : null))
     : null;
   const totalVersions = hit && hit.group.iterations.length > 1 ? hit.group.iterations.length : 0;
+  const runningBadge = useRootStudioFlightBadge(
+    !held ? (hit?.group.rootKey ?? (baseFile ? `file:${baseFile.id}` : null)) : null,
+  );
   const generatedMeta = useMemo(() => (held ? null : parseGeneratedMeta(image.generated)), [held, image.generated]);
   const usage = useMemo(() => formatImageUsage(activeIteration ?? generatedMeta, true), [activeIteration, generatedMeta]);
 
-  const [src, setSrc] = useState<string | null>(file ? null : image.url);
+  const [src, setSrc] = useState<string | null>(file ? null : (image.url ?? null));
   const [compareSrc, setCompareSrc] = useState<string | null>(null);
   const [wantsCompare, setWantsCompare] = useState(false);
   const [holdingCompare, setHoldingCompare] = useState(false);
@@ -802,7 +829,8 @@ function ReplyPicture({ image, images, index }: { image: SentImage; images: read
   >
     <button className="pic" aria-label={image.caption || name || "Picture"} onClick={open}>{displayedSrc && <img alt="" src={displayedSrc} referrerPolicy={held ? "no-referrer" : undefined} onLoad={() => setWaiting(false)} onError={() => setGone(true)} />}</button>
     {usage && <span className="drpic-usage" title={usage.title}>{[usage.tokensText, usage.costText].filter(Boolean).join(" · ")}</span>}
-    {!held && compareIteration && activeIteration ? <button
+    {runningBadge ? <button type="button" className="iter-badge running" aria-label={`Generating ${runningBadge}`} onClick={open}><span className="cc-iedit-orbit sm" aria-hidden="true" /><span>{runningBadge}</span></button>
+      : (!held && compareIteration && activeIteration ? <button
       type="button"
       className={`iter-badge${holdingCompare ? " holding" : ""}`}
       aria-label={`${activeIteration.badge}, hold to compare with ${compareIteration.badge}`}
@@ -828,7 +856,7 @@ function ReplyPicture({ image, images, index }: { image: SentImage; images: read
       }}
       onBlur={() => setHoldingCompare(false)}
     ><CompareSplitIcon /><span>{holdingCompare ? compareIteration.badge : activeIteration.badge}</span></button>
-      : totalVersions > 1 && <button type="button" className="iter-badge" aria-label={`${totalVersions} versions`} title="Open stored versions" onClick={open}>{activeIteration ? `${activeIteration.badge} · ${totalVersions}` : String(totalVersions)}</button>}
+      : totalVersions > 1 && <button type="button" className="iter-badge" aria-label={`${totalVersions} versions`} title="Open stored versions" onClick={open}>{activeIteration ? `${activeIteration.badge} · ${totalVersions}` : String(totalVersions)}</button>)}
     {!held && <button type="button" className="edit edit-cta" aria-label={name ? `Edit ${name}` : "Edit picture"} title="Edit image" onClick={edit}><Icon name="edit" size={13} /></button>}
     {file && <button className="save" aria-label={`Save ${name}`} title="Save to Downloads" onClick={() => void savePic(file)} dangerouslySetInnerHTML={{ __html: ICON.save }} />}
   </span>;
@@ -874,6 +902,9 @@ function ReplyAlbumTile({
       : null) ?? (activeIndex > 0 ? hit.group.iterations[activeIndex - 1] : null))
     : null;
   const totalVersions = hit && hit.group.iterations.length > 1 ? hit.group.iterations.length : 0;
+  const runningBadge = useRootStudioFlightBadge(
+    !held ? (hit?.group.rootKey ?? (baseFile ? `file:${baseFile.id}` : null)) : null,
+  );
 
   const [src, setSrc] = useState<string | null>(directUrl);
   const [compareSrc, setCompareSrc] = useState<string | null>(null);
@@ -982,7 +1013,13 @@ function ReplyAlbumTile({
           />)}
       {extraCount > 0 && <span className="cc-album-more" aria-hidden="true">{`+${extraCount}`}</span>}
     </button>
-    {extraCount === 0 && !gone && (!held && compareIteration && activeIteration ? <button
+    {extraCount === 0 && !gone && (runningBadge ? <button
+      type="button"
+      className="iter-badge running"
+      aria-label={`Generating ${runningBadge}`}
+      onClick={open}
+    ><span className="cc-iedit-orbit sm" aria-hidden="true" /><span>{runningBadge}</span></button>
+      : (!held && compareIteration && activeIteration ? <button
       type="button"
       className={`iter-badge${holdingCompare ? " holding" : ""}`}
       aria-label={`${activeIteration.badge}, hold to compare with ${compareIteration.badge}`}
@@ -1008,7 +1045,7 @@ function ReplyAlbumTile({
       }}
       onBlur={() => setHoldingCompare(false)}
     ><CompareSplitIcon /><span>{holdingCompare ? compareIteration.badge : activeIteration.badge}</span></button>
-      : totalVersions > 1 && <button type="button" className="iter-badge" aria-label={`${totalVersions} versions`} title="Open stored versions" onClick={open}>{activeIteration ? `${activeIteration.badge} · ${totalVersions}` : String(totalVersions)}</button>)}
+      : totalVersions > 1 && <button type="button" className="iter-badge" aria-label={`${totalVersions} versions`} title="Open stored versions" onClick={open}>{activeIteration ? `${activeIteration.badge} · ${totalVersions}` : String(totalVersions)}</button>))}
     {extraCount === 0 && !gone && !held && <button
       type="button"
       className="edit edit-cta"

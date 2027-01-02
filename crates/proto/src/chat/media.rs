@@ -316,6 +316,15 @@ ffi_structs! {
         pub message: String,
     }
 
+    /// A silent Photo Studio edit kept for a session without adding a chat turn.
+    pub struct StudioImageEdit {
+        pub id: Uuid,
+        pub file: FileRef,
+        pub tool_arguments: String,
+        pub tool_output: String,
+        pub created_at_ms: i64,
+    }
+
     /// Result of `EditImage`: either the saved picture in `file`, or `failure` with no turn saved.
     pub struct EditImageReply {
         pub session_id: Uuid,
@@ -331,6 +340,8 @@ ffi_structs! {
         pub output_tokens: Option<u64>,
         #[serde(default)]
         pub total_tokens: Option<u64>,
+        #[serde(default)]
+        pub edits: Vec<StudioImageEdit>,
     }
 }
 

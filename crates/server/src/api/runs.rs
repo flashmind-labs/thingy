@@ -345,6 +345,14 @@ pub(super) async fn edit_image(cx: Cx, req: EditImage) -> Reply<EditImageReply> 
     {
         attached.push(guide.to_owned());
     }
+    if let Some(reference) = req
+        .reference_image
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        attached.push(reference.to_owned());
+    }
     check_images(&attached).await?;
 
     if cx.app.draining() {
@@ -372,6 +380,13 @@ pub(super) async fn cancel_run(cx: Cx, CancelRun { id }: CancelRun) -> Reply<()>
     owned_run(&cx, &id).await?;
     cx.app.cancel(&id).await;
     Ok(())
+}
+
+pub(super) async fn cancel_image_edit(
+    cx: Cx,
+    CancelImageEdit { request_id }: CancelImageEdit,
+) -> Reply<bool> {
+    Ok(cx.app.cancel_image_edit(cx.user.id(), request_id))
 }
 
 /// Sends a message into a running run; answers once the run takes it, or

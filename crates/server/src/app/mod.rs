@@ -121,6 +121,8 @@ pub struct App {
     /// Runs in progress, with their event feed. A watch, so shutdown waits for the last to end
     /// without polling.
     runs: watch::Sender<HashMap<String, Arc<LiveRun>>>,
+    /// Concurrent in-place Photo Studio image edits, keyed by `(user_id, request_id)` for cancellation.
+    pub(super) image_edits: Mutex<HashMap<(String, Uuid), flashmind::core::CancellationToken>>,
     /// Saves a chat's runs one at a time.
     starting: PerChat,
     /// Questions sent to a phone, keyed by query id, waiting for its answer.
@@ -434,6 +436,7 @@ impl App {
             shared,
             users: Mutex::new(HashMap::new()),
             runs: watch::Sender::default(),
+            image_edits: Mutex::new(HashMap::new()),
             starting: PerChat::default(),
             device_queries: device::DeviceQueries::default(),
             terminals: terminals::Terminals::new(command_idle),

@@ -12,7 +12,9 @@ use crate::{
         steps::{self, TurnsByTime},
     },
     apps::permissions,
-    protocol::{ApiError, EditImage, EditImageReply, FileRef, RESTARTING, Run, RunEvent},
+    protocol::{
+        ApiError, EditImage, EditImageReply, FileRef, RESTARTING, Run, RunEvent, StudioImageEdit,
+    },
     store::{
         BotRow, BotTool, CreateRun, FinishedTurn, NewRun, PicturesOf, RunStatus, SessionRef,
         TurnRecord,
@@ -99,7 +101,82 @@ impl Drop for CancelOnDrop {
     }
 }
 
+struct InPlaceEditGuard<'a> {
+    app: &'a App,
+    key: (String, Uuid),
+    cancel: CancellationToken,
+    armed: bool,
+}
+
+impl<'a> InPlaceEditGuard<'a> {
+    fn register(app: &'a App, user_id: &str, request_id: Uuid) -> Option<Self> {
+        let key = (user_id.to_owned(), request_id);
+        let cancel = CancellationToken::new();
+        let mut edits = crate::lock(&app.image_edits);
+        if edits.contains_key(&key) {
+            return None;
+        }
+        edits.insert(key.clone(), cancel.clone());
+        Some(Self {
+            app,
+            key,
+            cancel,
+            armed: true,
+        })
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for InPlaceEditGuard<'_> {
+    fn drop(&mut self) {
+        crate::lock(&self.app.image_edits).remove(&self.key);
+        if self.armed {
+            self.cancel.cancel();
+        }
+    }
+}
+
+async fn save_inline_picture(
+    user: &User,
+    chat: Uuid,
+    uri: &str,
+    stem: &str,
+) -> Result<String, ApiError> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+    let (header, encoded) = uri
+        .strip_prefix("data:")
+        .and_then(|rest| rest.split_once(";base64,"))
+        .ok_or_else(|| ApiError::bad_request("expected a base64 image data URI"))?;
+    let mime = header.trim();
+    let ext = match mime {
+        "image/png" => "png",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        _ => "jpg",
+    };
+    let bytes = STANDARD
+        .decode(encoded.trim())
+        .map_err(|_| ApiError::bad_request("invalid base64 image payload"))?;
+    let name = format!("{stem}.{ext}");
+    Ok(user.save_file(chat, &name, mime, &bytes).await?)
+}
+
 impl App {
+    pub(crate) fn cancel_image_edit(&self, user_id: &str, request_id: Uuid) -> bool {
+        let key = (user_id.to_owned(), request_id);
+        let token = crate::lock(&self.image_edits).get(&key).cloned();
+        if let Some(token) = token {
+            token.cancel();
+            true
+        } else {
+            false
+        }
+    }
+
     pub(crate) async fn edit_image(
         self: &Arc<Self>,
         user: &Arc<User>,
@@ -123,6 +200,25 @@ impl App {
             return Err(ApiError::bad_request(
                 "This bot does not have permission to edit images.",
             ));
+        }
+
+        if req.in_place {
+            if self.draining() {
+                return Err(ApiError::Conflict {
+                    message: RESTARTING.into(),
+                });
+            }
+
+            let Some(mut guard) = InPlaceEditGuard::register(self, user.id(), req.request_id)
+            else {
+                return Err(ApiError::Conflict {
+                    message: "image edit already running".into(),
+                });
+            };
+
+            let result = self.execute_in_place_edit(user, &guard.cancel, req).await;
+            guard.disarm();
+            return result;
         }
 
         let (app, started_user) = (self.clone(), user.clone());
@@ -376,6 +472,7 @@ impl App {
                         input_tokens: None,
                         output_tokens: None,
                         total_tokens: None,
+                        edits: Vec::new(),
                     });
                 }
                 Some(Ok(DirectEditOutcome::Cancelled)) => {
@@ -515,6 +612,220 @@ impl App {
             input_tokens: first.input_tokens,
             output_tokens: first.output_tokens,
             total_tokens: first.total_tokens,
+            edits: Vec::new(),
+        })
+    }
+
+    async fn execute_in_place_edit(
+        self: &Arc<Self>,
+        user: &Arc<User>,
+        cancel: &CancellationToken,
+        req: EditImage,
+    ) -> Result<EditImageReply, ApiError> {
+        let chat = req.session_id;
+        let mut base_file_id = req
+            .base_file_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let base_image = req
+            .base_image
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let guide_image = req
+            .guide_image
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let mut reference_file_id = req
+            .reference_file_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let reference_image = req
+            .reference_image
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        if base_file_id.is_none() {
+            let Some(base_uri) = base_image else {
+                return Err(ApiError::bad_request(
+                    "give either base_file_id or base_image",
+                ));
+            };
+            let saved_id = save_inline_picture(user, chat, base_uri, "original-picture").await?;
+            base_file_id = Some(saved_id);
+        }
+
+        if reference_file_id.is_none()
+            && let Some(ref_uri) = reference_image
+        {
+            let saved_ref = save_inline_picture(user, chat, ref_uri, "reference-picture").await?;
+            reference_file_id = Some(saved_ref);
+        }
+
+        let guide_attached = guide_image.is_some();
+        let mut sent_uris = Vec::new();
+        if let Some(guide) = guide_image {
+            sent_uris.push(guide);
+        }
+
+        let sent = SentPictures::default();
+        sent.sent(&sent_uris);
+        let media = Media {
+            user: user.clone(),
+            chat,
+            services: self.media_services(user),
+            sent,
+            voices: self.openrouter_voices(),
+            vision: None,
+        };
+        let edit_boxes: Vec<EditBox> = req
+            .edit_boxes
+            .into_iter()
+            .map(|bounds| EditBox {
+                ymin: bounds.ymin,
+                xmin: bounds.xmin,
+                ymax: bounds.ymax,
+                xmax: bounds.xmax,
+            })
+            .collect();
+        let edit_polygons: Vec<EditPolygon> = req
+            .edit_polygons
+            .into_iter()
+            .map(|poly| EditPolygon {
+                points: poly
+                    .points
+                    .into_iter()
+                    .map(|pt| EditPoint { x: pt.x, y: pt.y })
+                    .collect(),
+            })
+            .collect();
+        let expand_padding = req.expand_padding.map(media::ExpandPadding::from);
+
+        let selected_models = collect_requested_models(req.model.as_deref(), &req.extra_models);
+        let edit_futures = selected_models.into_iter().map(|model| {
+            media::run_direct_edit(
+                &media,
+                DirectImageEdit {
+                    base_file_id: base_file_id.clone(),
+                    guide_attached,
+                    reference_file_id: reference_file_id.clone(),
+                    reference_sent_place: None,
+                    reference_user_place: None,
+                    prompt: req.prompt.clone(),
+                    model,
+                    size: req.size.clone(),
+                    edit_boxes: edit_boxes.clone(),
+                    edit_polygons: edit_polygons.clone(),
+                    crop_edit: req.crop_edit,
+                    expand_padding,
+                    name: req.name.clone(),
+                },
+                cancel,
+            )
+        });
+        let outcomes = futures::future::join_all(edit_futures).await;
+
+        if cancel.is_cancelled() {
+            return Err(ApiError::Conflict {
+                message: "cancelled".into(),
+            });
+        }
+
+        let mut saved_edits = Vec::new();
+        let mut first_non_saved = None;
+
+        for outcome in outcomes {
+            match outcome {
+                Ok(DirectEditOutcome::Saved {
+                    file,
+                    model,
+                    cost_usd,
+                    input_tokens,
+                    output_tokens,
+                    total_tokens,
+                    tool_arguments,
+                    tool_output,
+                }) => {
+                    saved_edits.push(SavedDirectEdit {
+                        file,
+                        model,
+                        cost_usd,
+                        input_tokens,
+                        output_tokens,
+                        total_tokens,
+                        tool_arguments,
+                        tool_output,
+                    });
+                }
+                other => {
+                    if first_non_saved.is_none() {
+                        first_non_saved = Some(other);
+                    }
+                }
+            }
+        }
+
+        if saved_edits.is_empty() {
+            return match first_non_saved {
+                Some(Ok(DirectEditOutcome::Failed(failure))) => Ok(EditImageReply {
+                    session_id: chat,
+                    file: None,
+                    extra_files: Vec::new(),
+                    model: Some(failure.model.clone()),
+                    cost_usd: None,
+                    failure: Some(failure),
+                    input_tokens: None,
+                    output_tokens: None,
+                    total_tokens: None,
+                    edits: Vec::new(),
+                }),
+                Some(Ok(DirectEditOutcome::Cancelled)) => Err(ApiError::Conflict {
+                    message: "cancelled".into(),
+                }),
+                Some(Err(reason)) => Err(ApiError::bad_request(reason)),
+                None | Some(Ok(DirectEditOutcome::Saved { .. })) => Err(ApiError::Internal {}),
+            };
+        }
+
+        let mut edits: Vec<StudioImageEdit> = Vec::with_capacity(saved_edits.len());
+        for item in &saved_edits {
+            let stored = user
+                .save_studio_image_edit(
+                    chat,
+                    item.file.clone(),
+                    &item.tool_arguments,
+                    &item.tool_output,
+                )
+                .await?;
+            edits.push(stored);
+        }
+
+        let mut iter = saved_edits.into_iter();
+        let first = iter
+            .next()
+            .expect("saved_edits was checked non-empty above");
+        let extra_files: Vec<FileRef> = iter.map(|item| item.file).collect();
+
+        user.changed(&chat.to_string());
+
+        Ok(EditImageReply {
+            session_id: chat,
+            file: Some(first.file),
+            extra_files,
+            model: Some(first.model),
+            cost_usd: first.cost_usd,
+            failure: None,
+            input_tokens: first.input_tokens,
+            output_tokens: first.output_tokens,
+            total_tokens: first.total_tokens,
+            edits,
         })
     }
 }

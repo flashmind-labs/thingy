@@ -2242,6 +2242,8 @@ requests! {
         expand_padding: Option<ImageExpandPadding>,
         #[serde(default)]
         extra_models: Vec<String>,
+        #[serde(default)]
+        in_place: bool,
     } => Call<EditImageReply>
     /// The icon of a site that a chat links, as a `data:` copy: the one its home page declares,
     /// else its `/favicon.ico`. `None` when there is none, or the site is not public. Servers
@@ -2292,4 +2294,10 @@ requests! {
     /// version strips load over throttled or relay links without downloading
     /// full-resolution originals first.
     720 GetPictureThumb { id: String } => Call<PictureThumb>
+    /// Silent Photo Studio image edits saved for `session_id` without chat
+    /// turns, oldest first.
+    721 GetSessionImageEdits { session_id: Uuid } => Call<Vec<StudioImageEdit>>
+    /// Cancels an in-flight `EditImage` call by its `request_id`; `false` when
+    /// it already finished or was not found.
+    722 CancelImageEdit { request_id: Uuid } => Call<bool>
 }

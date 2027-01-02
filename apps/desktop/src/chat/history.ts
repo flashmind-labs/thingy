@@ -16,6 +16,7 @@ import type { ToolOutput } from "./turns.ts";
 import { answerHtml } from "./turnrows.ts";
 import { changed, live, queued, S } from "../bar/core.ts";
 import type { AskFile } from "./attach.ts";
+import { setSessionStudioEdits, type StudioImageEditRecord } from "./image-edits-state.ts";
 import { pictures as pictureCache, type ImageRef, type PicRef } from "./media.ts";
 import type { Mention } from "./mentions-state.ts";
 import { replyActs, stoppedRow, stoppedView } from "./rerun.ts";
@@ -334,11 +335,22 @@ export function drawThrough(b: ChatBody, n: number) {
   while (earlierPrompts(b).length > n && drawEarlier(b));
 }
 
+const SESSION_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function loadSessionImageEdits(id: string): Promise<void> {
+  if (!SESSION_UUID_RE.test(id)) return;
+  const edits = await invoke<StudioImageEditRecord[] | null>("session_image_edits", { id }).catch(() => null);
+  if (Array.isArray(edits) && edits.length > 0) {
+    setSessionStudioEdits(id, edits);
+  }
+}
+
 function loadSides(id: string, b: ChatBody) {
   loadAskFiles(id, b);
   loadAgents(id, b);
   loadSources(id, b);
   void loadReplyMemories(id, b);
+  void loadSessionImageEdits(id);
 }
 
 /// The turns for the server's messages `turns`, built apart from the page,

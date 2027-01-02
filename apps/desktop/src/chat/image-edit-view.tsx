@@ -15,36 +15,37 @@ import { invoke } from "../ui/tauri.ts";
 import { fitSize, type Rect } from "./annotate-state.ts";
 import {
   MAX_PIC_CHARS, MAX_TOTAL_PIC_CHARS, PIC_SIDE, TOTAL_PICS_LIMIT_ERROR,
-  attachError, attached, canvasJpeg, readStudioImageFiles, shrinkSource, unattach, unattachPictureUrl,
+  attachError, attachPicture, attached, canvasJpeg, drawAttached, readStudioImageFiles, shrinkSource, unattach, unattachPictureUrl,
 } from "./attach.ts";
 import { body } from "./chat.ts";
 import { touch } from "./chats.ts";
 import { chatAsk } from "./chat-shell.tsx";
 import { openSession, refreshSession } from "./history.ts";
 import {
-  DEFAULT_EXPAND_PROMPT, EDIT_RESOLUTIONS, type EditResolution, EMPTY_HIGHLIGHTS, HIGHLIGHT_SIZES,
+  DEFAULT_EXPAND_PROMPT, EDIT_RESOLUTIONS, type EditResolution, EMPTY_HIGHLIGHTS, EMPTY_STUDIO_EDITS, HIGHLIGHT_SIZES,
   MAX_COMPARE_MODELS, MAX_EDIT_BOXES, REGION_COLORS, RESIZE_DIRS,
-  addColorRegion, addHighlightMark, analyzeIterations, availableEditModels,
+  addColorRegion, addHighlightMark, analyzeIterations, appendSessionStudioEdits, availableEditModels,
   brushOutline, canRetryIteration, clampHistoryToCropLimit, clampMovedUnitPosition,
   clampNewUnitBox, clampResizedUnitBox, clampUnit, clearHighlights,
-  clearImageStudioPendingRetry, closeImageStudio, collectEditBoxes,
+  clearImageStudioPendingRetry, clearStudioFlightOutcome, closeImageStudio, collectEditBoxes,
   computeExpandPaddingForPreset, computeModelCanvasConstraint, computeModelInputFrame, createClampedPointRegion,
   cycleRegionColor, distinctBrushColors, expandImageStudio,
-  findIterationByKey, findIterationForPic, formatImageUsage, guideAttachmentPlace,
+  findIterationByKey, findIterationForPic, finishStudioFlight, formatImageUsage, getSessionStudioEdits, guideAttachmentPlace,
   hasAnyAnnotations, hasExpandPadding, imageContainBox, imageStudio, minimizeImageStudio,
   nextRegionColor, openImageStudio, parseGeneratedMeta,
-  prepareDirectImageEdit, prepareIterationRetry, promoteImageStudioToFile,
-  rebindImageStudioChatSession, recordHighlightSnapshot, redoHighlight,
-  removeBrushColor, removeColorRegion, replaceImageStudioPictures,
+  prepareDirectImageEdit, prepareIterationRetry, promoteImageStudioTargetFile, promoteImageStudioToFile,
+  rebindImageStudioChatSession, recordHighlightSnapshot, redoHighlight, registerStudioFlight,
+  removeBrushColor, removeColorRegion, removeStudioFlight, replaceImageStudioPictures,
   resolveEditModelOption, selectImageStudioAlbumSlot, setImageStudioCompanion, shortModelLabel, siblingIterationsFor,
-  snapshotOf, summarizeEditPrompt, swapImageStudioCompanion, trimMarksWithEraser,
+  snapshotOf, studioEditToPictureEntry, studioFlights, studioImageEdits, summarizeEditPrompt, swapImageStudioCompanion, trimMarksWithEraser,
   undoHighlight, updateBrushNote, updateColorRegion, userPictureKey,
-  type ChatPictureEntry, type ColorRegion, type EditImageReplyInfo, type EditMarkTool,
+  type ActiveStudioFlight, type ChatPictureEntry, type ColorRegion, type EditImageReplyInfo, type EditMarkTool,
   type EditScope, type ExpandPadding1000, type HighlightHistory, type HighlightMark, type HighlightPoint,
   type HighlightSnapshot, type ImageEditFailureInfo,
   type ImageIteration, type ImageStudioSession, type IterationAnalysis,
   type IterationGroup, type ModelCanvasConstraint, type RegionColor,
   type ResizeDir, type RetryColorBox, type StudioAlbumState, type StudioCompanion,
+  type StudioImageEditRecord,
 } from "./image-edits-state.ts";
 import { ImageExpandOverlay } from "./image-expand-overlay.tsx";
 import {
@@ -185,8 +186,11 @@ export function useImageEditModels() {
 
 // ---------- Transcript extraction ----------
 
-/// Extracts chronological user and `image_gen` pictures from `turns`.
-export function entriesFromTurns(turns: readonly TurnView[]): ChatPictureEntry[] {
+/// Extracts chronological user, `image_gen`, and silent Photo Studio pictures from `turns` and `studioEdits`.
+export function entriesFromTurns(
+  turns: readonly TurnView[],
+  studioEdits: readonly StudioImageEditRecord[] = EMPTY_STUDIO_EDITS,
+): ChatPictureEntry[] {
   const entries: ChatPictureEntry[] = [];
 
   for (let turnIndex = 0; turnIndex < turns.length; turnIndex++) {
@@ -254,13 +258,23 @@ export function entriesFromTurns(turns: readonly TurnView[]): ChatPictureEntry[]
     }
   }
 
+  for (let i = 0; i < studioEdits.length; i++) {
+    const entry = studioEditToPictureEntry(studioEdits[i], turns.length + i);
+    if (entry) entries.push(entry);
+  }
+
   return entries;
 }
 
 const EMPTY_ANALYSIS: IterationAnalysis = { groups: [], guideKeys: new Set<string>() };
 
 let cachedTurnsRef: readonly TurnView[] | null = null;
+let cachedStudioEditsRef: readonly StudioImageEditRecord[] = EMPTY_STUDIO_EDITS;
 let cachedAnalysis: IterationAnalysis | null = null;
+
+function activeStudioSessionId(): string | null {
+  return imageStudio.getState().session?.chatSession ?? S.session;
+}
 
 function turnsHaveSamePictureInputs(
   prev: readonly TurnView[],
@@ -285,22 +299,27 @@ function turnsHaveSamePictureInputs(
 }
 
 /// Memoized iteration analysis shared across chat picture components and imperative lookups.
-export function analysisForTurns(turns: readonly TurnView[]): IterationAnalysis {
-  if (turns.length === 0) return EMPTY_ANALYSIS;
-  if (turns === cachedTurnsRef && cachedAnalysis !== null) {
+export function analysisForTurns(
+  turns: readonly TurnView[],
+  studioEdits: readonly StudioImageEditRecord[] = getSessionStudioEdits(activeStudioSessionId()),
+): IterationAnalysis {
+  if (turns.length === 0 && studioEdits.length === 0) return EMPTY_ANALYSIS;
+  if (turns === cachedTurnsRef && studioEdits === cachedStudioEditsRef && cachedAnalysis !== null) {
     return cachedAnalysis;
   }
   if (
     cachedTurnsRef !== null
     && cachedAnalysis !== null
+    && studioEdits === cachedStudioEditsRef
     && turnsHaveSamePictureInputs(cachedTurnsRef, turns)
   ) {
     cachedTurnsRef = turns;
     return cachedAnalysis;
   }
 
-  const analysis = analyzeIterations(entriesFromTurns(turns));
+  const analysis = analyzeIterations(entriesFromTurns(turns, studioEdits));
   cachedTurnsRef = turns;
+  cachedStudioEditsRef = studioEdits;
   cachedAnalysis = analysis;
   return analysis;
 }
@@ -308,8 +327,8 @@ export function analysisForTurns(turns: readonly TurnView[]): IterationAnalysis 
 /// Snapshot of the active chat's image iteration groups.
 export function currentIterationGroups(): readonly IterationGroup[] {
   const store = peekTranscriptStore(body());
-  if (!store) return [];
-  return analysisForTurns(store.getState().turns).groups;
+  const turns = store ? store.getState().turns : EMPTY_TURNS;
+  return analysisForTurns(turns).groups;
 }
 
 /// Kept pictures in the active chat for the `@` menu, newest first.
@@ -586,8 +605,22 @@ export function useOpenChatTurns(): readonly TurnView[] {
 export function useIterationAnalysis(): IterationAnalysis {
   const store = peekTranscriptStore(body());
   return useSyncExternalStore(
-    onStoreChange => store ? store.subscribe(onStoreChange) : () => {},
-    () => store ? analysisForTurns(store.getState().turns) : EMPTY_ANALYSIS,
+    onStoreChange => {
+      const unsubTurns = store ? store.subscribe(onStoreChange) : () => {};
+      const unsubEdits = studioImageEdits.subscribe(onStoreChange);
+      const unsubStudio = imageStudio.subscribe((state, prev) => {
+        if (state.session?.chatSession !== prev.session?.chatSession) onStoreChange();
+      });
+      return () => {
+        unsubTurns();
+        unsubEdits();
+        unsubStudio();
+      };
+    },
+    () => {
+      const turns = store ? store.getState().turns : EMPTY_TURNS;
+      return analysisForTurns(turns, getSessionStudioEdits(activeStudioSessionId()));
+    },
     () => EMPTY_ANALYSIS,
   );
 }
@@ -1864,6 +1897,47 @@ export interface ReusedEditDraft {
   readonly hasMarks: boolean;
 }
 
+export interface StudioPhotoDraft {
+  readonly highlights: HighlightHistory;
+  readonly wholeNote: string;
+  readonly userScope: EditScope | null;
+}
+
+/// Attaches `pic` (either an in-memory data URI or a kept server `PicFile`) into the chat composer's
+/// attached pictures without sending a prompt automatically.
+async function addViewerPicToChat(pic: ViewerPic): Promise<boolean> {
+  let dataUrl: string | null = null;
+  const label = pictureName(pic) || "Photo";
+
+  if (pic.file) {
+    dataUrl = await loadPic(pic.file.id, pic.file.mime);
+  } else if (pic.url.startsWith("data:")) {
+    dataUrl = pic.url;
+  } else if (pic.url) {
+    const img = await loadImageElement(pic.url);
+    if (img) dataUrl = shrinkSource(img, img.naturalWidth, img.naturalHeight, 0.9);
+  }
+
+  if (!dataUrl) {
+    attachError(`${label} is still loading. Try again in a moment.`);
+    return false;
+  }
+
+  if (dataUrl.length > MAX_TOTAL_PIC_CHARS) {
+    const img = await loadImageElement(dataUrl);
+    if (img) {
+      dataUrl = shrinkSource(img, img.naturalWidth, img.naturalHeight, 0.9);
+    }
+  }
+
+  if (attached.pics.includes(dataUrl)) {
+    drawAttached();
+    return true;
+  }
+
+  return attachPicture(dataUrl);
+}
+
 export function ImageEditBar({
   layout = "bottom",
   allowMultiCompare = false,
@@ -1877,6 +1951,17 @@ export function ImageEditBar({
   iteration,
   nextBadge = "v1",
   stageKey = "single",
+  flightTargetKey,
+  studioKey = null,
+  albumSlotIndex = null,
+  photoName: targetPhotoName,
+  controlledWholeNote,
+  onWholeNoteChange,
+  controlledUserScope,
+  onUserScopeChange,
+  onFlightLaunched,
+  onFlightFailedOrCancelled,
+  onTargetSaved,
   history,
   setHistory,
   focusedRegionId,
@@ -1900,6 +1985,24 @@ export function ImageEditBar({
   iteration: ImageIteration | null;
   nextBadge?: string;
   stageKey?: string;
+  flightTargetKey?: string;
+  studioKey?: number | null;
+  albumSlotIndex?: number | null;
+  photoName?: string;
+  controlledWholeNote?: string;
+  onWholeNoteChange?: (next: string) => void;
+  controlledUserScope?: EditScope | null;
+  onUserScopeChange?: (next: EditScope | null) => void;
+  onFlightLaunched?: (targetKey: string, savedDraft: StudioPhotoDraft) => void;
+  onFlightFailedOrCancelled?: (targetKey: string, savedDraft: StudioPhotoDraft) => void;
+  onTargetSaved?: (saved: {
+    targetKey: string;
+    albumSlotIndex: number | null;
+    sessionId: string;
+    file: PicFile;
+    extraFiles: readonly PicFile[];
+    models: readonly (string | null)[];
+  }) => void;
   history: HighlightHistory;
   setHistory(next: HighlightHistory | ((prev: HighlightHistory) => HighlightHistory)): void;
   focusedRegionId?: string | null;
@@ -1916,6 +2019,7 @@ export function ImageEditBar({
     models: readonly (string | null)[];
   }): void;
 }) {
+  const barRootRef = useRef<HTMLDivElement>(null);
   const { models, recent } = useImageEditModels();
   const mediaPrices = useStore(chatModels, state => state.mediaPrices);
   useEffect(() => { ensureChatModelsLoaded(); }, []);
@@ -1928,7 +2032,12 @@ export function ImageEditBar({
     if (compareModels.length > 0) return compareModels;
     return resolvedModel ? [resolvedModel] : [];
   }, [allowMultiCompare, compareModels, resolvedModel]);
-  const [userScope, setUserScope] = useState<EditScope | null>(null);
+  const [localUserScope, setLocalUserScope] = useState<EditScope | null>(null);
+  const userScope = controlledUserScope !== undefined ? controlledUserScope : localUserScope;
+  const setUserScope = (next: EditScope | null) => {
+    if (onUserScopeChange) onUserScopeChange(next);
+    else setLocalUserScope(next);
+  };
   const [expandPadding, setExpandPadding] = useState<ExpandPadding1000>(() => (
     computeExpandPaddingForPreset("+25%", null)
   ));
@@ -1979,25 +2088,60 @@ export function ImageEditBar({
   }, [naturalSize, preservesOriginal]);
   const dimensions = baseSize ? `${baseSize.width} × ${baseSize.height} px` : null;
 
-  const [wholeNote, setWholeNote] = useState<string>(() => attachedAt !== null ? (chatAsk.current?.value ?? "") : "");
-  const [error, setError] = useState<string | null>(null);
-  const [failure, setFailure] = useState<ImageEditFailureInfo | null>(null);
+  const [localWholeNote, setLocalWholeNote] = useState<string>(() => attachedAt !== null ? (chatAsk.current?.value ?? "") : "");
+  const wholeNote = controlledWholeNote !== undefined ? controlledWholeNote : localWholeNote;
+  const setWholeNote = (next: string) => {
+    if (onWholeNoteChange) onWholeNoteChange(next);
+    else setLocalWholeNote(next);
+  };
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [localFailure, setLocalFailure] = useState<ImageEditFailureInfo | null>(null);
+  const targetFlight = useStore(studioFlights, state => (
+    flightTargetKey ? (state.flights[flightTargetKey] ?? null) : null
+  ));
+  const targetOutcome = useStore(studioFlights, state => (
+    flightTargetKey ? (state.outcomes[flightTargetKey] ?? null) : null
+  ));
+  const error = localError ?? targetOutcome?.error ?? null;
+  const failure = localFailure ?? targetOutcome?.failure ?? null;
+  const setError = (next: string | null) => {
+    setLocalError(next);
+    if (next === null && flightTargetKey && targetOutcome?.error) {
+      clearStudioFlightOutcome(flightTargetKey);
+    }
+  };
+  const setFailure = (next: ImageEditFailureInfo | null) => {
+    setLocalFailure(next);
+    if (next === null && flightTargetKey && targetOutcome?.failure) {
+      clearStudioFlightOutcome(flightTargetKey);
+    }
+  };
   const [appliedDraftSeq, setAppliedDraftSeq] = useState(0);
   if (reusedDraft && reusedDraft.seq !== appliedDraftSeq) {
     setAppliedDraftSeq(reusedDraft.seq);
     setWholeNote(reusedDraft.wholeNote);
     setUserScope(reusedDraft.hasMarks ? reusedDraft.scope : null);
-    setError(null);
-    setFailure(null);
+    setLocalError(null);
+    setLocalFailure(null);
+    if (flightTargetKey) clearStudioFlightOutcome(flightTargetKey);
   }
-  const [applying, setApplying] = useState(false);
-  const [flightState, setFlightState] = useState<EditFlightState | null>(null);
+  const [localApplying, setLocalApplying] = useState(false);
+  const [localFlightState, setLocalFlightState] = useState<EditFlightState | null>(null);
+  const applying = flightTargetKey ? targetFlight !== null : localApplying;
+  const flightState: EditFlightState | null = flightTargetKey ? targetFlight : localFlightState;
   const elapsed = useFlightElapsed(flightState?.startedAt ?? null);
-  const flightTokenRef = useRef<{ aborted: boolean } | null>(null);
   const onFlightChangeRef = useRef(onFlightChange);
   onFlightChangeRef.current = onFlightChange;
-  const updateFlight = (next: EditFlightState | null) => {
-    setFlightState(next);
+  const onFlightLaunchedRef = useRef(onFlightLaunched);
+  onFlightLaunchedRef.current = onFlightLaunched;
+  const onFlightFailedRef = useRef(onFlightFailedOrCancelled);
+  onFlightFailedRef.current = onFlightFailedOrCancelled;
+  const onTargetSavedRef = useRef(onTargetSaved);
+  onTargetSavedRef.current = onTargetSaved;
+  const onSentRef = useRef(onSent);
+  onSentRef.current = onSent;
+  const updateLocalFlight = (next: EditFlightState | null) => {
+    setLocalFlightState(next);
     onFlightChangeRef.current?.(next);
   };
   const mountedRef = useRef(true);
@@ -2005,9 +2149,11 @@ export function ImageEditBar({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      onFlightChangeRef.current?.(null);
+      if (!flightTargetKey) {
+        onFlightChangeRef.current?.(null);
+      }
     };
-  }, []);
+  }, [flightTargetKey]);
   const regionInputs = useRef<Map<string, HTMLInputElement>>(new Map());
   const brushInputs = useRef<Map<string, HTMLInputElement>>(new Map());
   const wholeInputRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
@@ -2104,15 +2250,266 @@ export function ImageEditBar({
   }, [focusedRegionId, history.regions.length]);
 
   useEffect(() => {
-    setError(null);
-    setFailure(null);
-  }, [history, effectiveScope, wholeNote]);
+    setLocalError(null);
+    setLocalFailure(null);
+  }, [history, effectiveScope, wholeNote, flightTargetKey]);
 
   const retryModels = useMemo(() => {
     if (!failure) return [];
     const failedId = failure.model || resolvedModel;
     return models.filter(opt => opt.id !== failedId).slice(0, 3);
   }, [failure, models, resolvedModel]);
+
+  const launchEditRequest = async (params: {
+    readonly baseFileId: string | null;
+    readonly baseImage: string | null;
+    readonly guideImage: string | null;
+    readonly referenceFileId: string | null;
+    readonly referenceImage: string | null;
+    readonly userMessage: string;
+    readonly modelPrompt: string;
+    readonly chosenModel: string | null;
+    readonly extraModels: readonly string[];
+    readonly batchModels: readonly (string | null)[];
+    readonly size: string | null;
+    readonly editBoxes: readonly { ymin: number; xmin: number; ymax: number; xmax: number }[];
+    readonly editPolygons: readonly { points: readonly { x: number; y: number }[] }[];
+    readonly cropEdit: boolean;
+    readonly expandPadding: ExpandPadding1000 | null;
+    readonly mentions: unknown[];
+    readonly modelLabel: string;
+    readonly flightBadge: string;
+    readonly scope: EditScope;
+    readonly lockedBoxes: readonly { left: number; top: number; width: number; height: number }[];
+    readonly lockedPolygons: readonly (readonly LassoPoint[])[];
+    readonly chips: readonly FlightChip[];
+    readonly consumedPrimaryUrl: string | null;
+    readonly consumedCompanionUrl: string | null;
+    readonly isAttachedDraft: boolean;
+    readonly savedDraft: StudioPhotoDraft;
+  }) => {
+    const boundStudioSession = imageStudio.getState().session?.chatSession ?? null;
+    const wasNewChat = S.session === null && boundStudioSession === null;
+    const targetSession = S.session ?? boundStudioSession ?? crypto.randomUUID();
+    const requestId = crypto.randomUUID();
+    const token = { aborted: false };
+    const capturedTargetKey = flightTargetKey ?? null;
+    const capturedStudioKey = studioKey;
+    const capturedSlotIndex = albumSlotIndex;
+    const capturedRootKey = group?.rootKey ?? (params.baseFileId ? `file:${params.baseFileId}` : null);
+    const capturedThumbPic = picture;
+    const capturedPhotoName = targetPhotoName ?? pictureName(picture);
+
+    // Blur active text input inside the edit bar so pressing ArrowRight/ArrowLeft right after Enter
+    // immediately switches photos without needing a click outside the input.
+    if (capturedTargetKey && document.activeElement instanceof HTMLElement && barRootRef.current?.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+
+    const cancelFlight = () => {
+      if (token.aborted) return;
+      token.aborted = true;
+      if (capturedTargetKey) {
+        removeStudioFlight(capturedTargetKey, requestId);
+        onFlightFailedRef.current?.(capturedTargetKey, params.savedDraft);
+      } else if (mountedRef.current) {
+        setLocalApplying(false);
+        updateLocalFlight(null);
+      }
+      void invoke("cancel_image_edit", { requestId }).catch(() => {});
+    };
+
+    const flightDescriptor: EditFlightState = {
+      startedAt: Date.now(),
+      targetSession,
+      modelLabel: params.modelLabel,
+      scope: params.scope,
+      lockedBoxes: params.lockedBoxes,
+      lockedPolygons: params.lockedPolygons,
+      chips: params.chips,
+      nextBadge: params.flightBadge,
+      cancel: cancelFlight,
+    };
+
+    if (capturedTargetKey) {
+      registerStudioFlight({
+        ...flightDescriptor,
+        requestId,
+        targetKey: capturedTargetKey,
+        studioKey: capturedStudioKey,
+        albumSlotIndex: capturedSlotIndex,
+        rootKey: capturedRootKey,
+        photoName: capturedPhotoName,
+        thumbPic: capturedThumbPic,
+      });
+      onFlightLaunchedRef.current?.(capturedTargetKey, params.savedDraft);
+    } else {
+      setLocalApplying(true);
+      updateLocalFlight(flightDescriptor);
+    }
+
+    try {
+      const reply = await invoke<EditImageReplyInfo | null>("edit_image", {
+        session: targetSession,
+        requestId,
+        inPlace: true,
+        baseFileId: params.baseFileId,
+        baseImage: params.baseImage,
+        guideImage: params.guideImage,
+        referenceFileId: params.referenceFileId,
+        referenceImage: params.referenceImage,
+        userMessage: params.userMessage,
+        prompt: params.modelPrompt,
+        model: params.chosenModel,
+        extraModels: params.extraModels.length > 0 ? params.extraModels : undefined,
+        size: params.size,
+        editBoxes: params.editBoxes,
+        editPolygons: params.editPolygons,
+        cropEdit: params.cropEdit,
+        expandPadding: params.expandPadding,
+        name: null,
+        mentions: params.mentions,
+        botId: S.botId ?? null,
+      });
+
+      if (token.aborted) return;
+
+      if (!reply) {
+        const msg = "The server did not return an edit response.";
+        if (capturedTargetKey) {
+          finishStudioFlight(capturedTargetKey, requestId, {
+            albumSlotIndex: capturedSlotIndex,
+            rootKey: capturedRootKey,
+            badge: null,
+            error: msg,
+            failure: null,
+          });
+          onFlightFailedRef.current?.(capturedTargetKey, params.savedDraft);
+        } else if (mountedRef.current) {
+          setLocalError(msg);
+        }
+        return;
+      }
+
+      if (reply.failure || !reply.file) {
+        if (capturedTargetKey) {
+          finishStudioFlight(capturedTargetKey, requestId, {
+            albumSlotIndex: capturedSlotIndex,
+            rootKey: capturedRootKey,
+            badge: null,
+            error: reply.failure ? null : "The image model returned no edited picture.",
+            failure: reply.failure ?? null,
+          });
+          onFlightFailedRef.current?.(capturedTargetKey, params.savedDraft);
+        } else if (mountedRef.current) {
+          if (reply.failure) setLocalFailure(reply.failure);
+          else setLocalError("The image model returned no edited picture.");
+        }
+        return;
+      }
+
+      for (let i = params.extraModels.length - 1; i >= 0; i--) {
+        rememberModel(params.extraModels[i]);
+      }
+      rememberModel(params.chosenModel);
+      const sessionId = reply.session_id;
+      const savedFile = reply.file;
+      const extraFiles = reply.extra_files ?? [];
+      const silentEdits = reply.edits ?? [];
+      const isSilentInPlace = silentEdits.length > 0;
+
+      if (isSilentInPlace) {
+        appendSessionStudioEdits(sessionId, silentEdits);
+      }
+
+      rebindImageStudioChatSession(sessionId);
+
+      if (capturedTargetKey) {
+        finishStudioFlight(capturedTargetKey, requestId, {
+          albumSlotIndex: capturedSlotIndex,
+          rootKey: capturedRootKey,
+          badge: params.flightBadge,
+          error: null,
+          failure: null,
+        });
+        if (onTargetSavedRef.current) {
+          onTargetSavedRef.current({
+            targetKey: capturedTargetKey,
+            albumSlotIndex: capturedSlotIndex,
+            sessionId,
+            file: savedFile,
+            extraFiles,
+            models: params.batchModels,
+          });
+        } else {
+          onSentRef.current({ sessionId, file: savedFile, extraFiles, models: params.batchModels });
+        }
+      } else {
+        onSentRef.current({ sessionId, file: savedFile, extraFiles, models: params.batchModels });
+        if (mountedRef.current) {
+          setWholeNote("");
+          setHistory(EMPTY_HIGHLIGHTS);
+          updateLocalFlight(null);
+        }
+      }
+
+      if (isSilentInPlace) {
+        // Silent in-place Photo Studio version: keep the chat transcript and user draft untouched!
+        if (S.session === null) {
+          S.session = sessionId;
+        }
+        if (params.isAttachedDraft && params.consumedPrimaryUrl) {
+          const attachIdx = attached.pics.indexOf(params.consumedPrimaryUrl);
+          if (attachIdx >= 0) {
+            const updatedDataUrl = await loadPic(savedFile.id, savedFile.mime);
+            if (updatedDataUrl && updatedDataUrl.length <= MAX_TOTAL_PIC_CHARS && attached.pics[attachIdx] === params.consumedPrimaryUrl) {
+              attached.pics[attachIdx] = updatedDataUrl;
+              drawAttached();
+            }
+          }
+        }
+      } else {
+        // Legacy fallback when connected to an older server (or mock test) that saved a chat turn.
+        if (params.isAttachedDraft) {
+          if (params.consumedPrimaryUrl) unattachPictureUrl(params.consumedPrimaryUrl);
+          else if (attachedAt !== null && attachedAt >= 0 && attachedAt < attached.pics.length) unattach(attachedAt);
+          if (chatAsk.current?.value.trim()) setAsk("");
+        }
+        if (params.consumedCompanionUrl) {
+          unattachPictureUrl(params.consumedCompanionUrl);
+        }
+        if (wasNewChat || S.session !== sessionId) {
+          S.session = sessionId;
+          touch(sessionId, params.userMessage || "Image edit");
+          await openSession(sessionId);
+        } else {
+          touch(sessionId);
+          await refreshSession(sessionId);
+        }
+      }
+    } catch (err) {
+      if (token.aborted) return;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/cancel/i.test(msg)) return;
+      if (capturedTargetKey) {
+        finishStudioFlight(capturedTargetKey, requestId, {
+          albumSlotIndex: capturedSlotIndex,
+          rootKey: capturedRootKey,
+          badge: null,
+          error: msg,
+          failure: null,
+        });
+        onFlightFailedRef.current?.(capturedTargetKey, params.savedDraft);
+      } else if (mountedRef.current) {
+        setLocalError(msg);
+      }
+    } finally {
+      if (!capturedTargetKey && !token.aborted && mountedRef.current) {
+        setLocalApplying(false);
+        updateLocalFlight(null);
+      }
+    }
+  };
 
   const commit = async (modelOverride?: string | null) => {
     if (!canSubmit || tooManyBoxes || applying) return;
@@ -2127,7 +2524,7 @@ export function ImageEditBar({
     const batchModels: readonly (string | null)[] = [chosenModel, ...extraModels];
     const fileId = iteration?.fileId ?? picture.file?.id ?? null;
     const targetName = picture.file?.name ?? iteration?.name ?? pictureName(picture);
-    const inPlace = (attachedUrl !== null || attachedAt !== null) && fileId === null;
+    const isAttachedDraft = (attachedUrl !== null || attachedAt !== null) && fileId === null;
 
     let cleanUrl: string | null = null;
     if (fileId === null) {
@@ -2188,11 +2585,6 @@ export function ImageEditBar({
       resolution: chosenRes,
     });
     const mentions = mentionsIn(prepared.userMessage);
-    const wasNewChat = S.session === null;
-    const targetSession = S.session ?? crypto.randomUUID();
-    const token = { aborted: false };
-    flightTokenRef.current = token;
-
     const modelLabel = batchModels
       .map(id => models.find(item => item.id === id)?.label ?? shortModelLabel(id) ?? "Auto model")
       .join(" + ");
@@ -2237,123 +2629,37 @@ export function ImageEditBar({
     const lockedPolygons = prepared.editPolygons.map(poly =>
       poly.points.map(pt => [clampUnit(pt.x / 1000), clampUnit(pt.y / 1000)] as const),
     );
+    const consumedPrimaryUrl = attachedUrl ?? (isAttachedDraft && attachedAt !== null ? (attached.pics[attachedAt] ?? null) : null);
+    const consumedCompanionUrl = companion?.attachedUrl ?? null;
 
-    const cancelFlight = () => {
-      if (token.aborted) return;
-      token.aborted = true;
-      if (mountedRef.current) {
-        setApplying(false);
-        updateFlight(null);
-      }
-      void (async () => {
-        for (let attempt = 0; attempt < 4; attempt++) {
-          const run = await invoke<{ id: string } | null>("active_run", { session: targetSession }).catch(() => null);
-          if (run?.id) {
-            await invoke("cancel_run", { runId: run.id }).catch(() => {});
-            return;
-          }
-          await new Promise(resolve => setTimeout(resolve, 80));
-        }
-      })();
-    };
-
-    setApplying(true);
-    updateFlight({
-      startedAt: Date.now(),
-      targetSession,
+    await launchEditRequest({
+      baseFileId: fileId,
+      baseImage: cleanUrl,
+      guideImage: guideUrl,
+      referenceFileId,
+      referenceImage,
+      userMessage: prepared.userMessage,
+      modelPrompt: prepared.modelPrompt,
+      chosenModel: prepared.model,
+      extraModels,
+      batchModels,
+      size: prepared.size,
+      editBoxes: prepared.editBoxes,
+      editPolygons: prepared.editPolygons,
+      cropEdit: prepared.cropEdit,
+      expandPadding: prepared.expandPadding,
+      mentions,
       modelLabel,
+      flightBadge,
       scope: effectiveScope,
       lockedBoxes,
       lockedPolygons,
       chips,
-      nextBadge: flightBadge,
-      cancel: cancelFlight,
+      consumedPrimaryUrl,
+      consumedCompanionUrl,
+      isAttachedDraft,
+      savedDraft: { highlights: history, wholeNote, userScope },
     });
-
-    try {
-      const reply = await invoke<EditImageReplyInfo | null>("edit_image", {
-        session: targetSession,
-        baseFileId: fileId,
-        baseImage: cleanUrl,
-        guideImage: guideUrl,
-        referenceFileId,
-        referenceImage,
-        userMessage: prepared.userMessage,
-        prompt: prepared.modelPrompt,
-        model: prepared.model,
-        extraModels,
-        size: prepared.size,
-        editBoxes: prepared.editBoxes,
-        editPolygons: prepared.editPolygons,
-        cropEdit: prepared.cropEdit,
-        expandPadding: prepared.expandPadding,
-        name: null,
-        mentions,
-        botId: S.botId ?? null,
-      });
-
-      if (token.aborted) return;
-
-      if (!reply) {
-        if (mountedRef.current) setError("The server did not return an edit response.");
-        return;
-      }
-
-      if (reply.failure || !reply.file) {
-        if (mountedRef.current) {
-          if (reply.failure) setFailure(reply.failure);
-          else setError("The image model returned no edited picture.");
-        }
-        return;
-      }
-
-      for (let i = extraModels.length - 1; i >= 0; i--) {
-        rememberModel(extraModels[i]);
-      }
-      rememberModel(chosenModel);
-      const sessionId = reply.session_id;
-      const savedFile = reply.file;
-      const extraFiles = reply.extra_files ?? [];
-      const consumedPrimaryUrl = attachedUrl ?? (inPlace && attachedAt !== null ? (attached.pics[attachedAt] ?? null) : null);
-      const consumedCompanionUrl = companion?.attachedUrl ?? null;
-
-      rebindImageStudioChatSession(sessionId);
-      onSent({ sessionId, file: savedFile, extraFiles, models: batchModels });
-
-      if (inPlace) {
-        if (consumedPrimaryUrl) unattachPictureUrl(consumedPrimaryUrl);
-        else if (attachedAt !== null && attachedAt >= 0 && attachedAt < attached.pics.length) unattach(attachedAt);
-        if (chatAsk.current?.value.trim()) setAsk("");
-      }
-      if (consumedCompanionUrl) {
-        unattachPictureUrl(consumedCompanionUrl);
-      }
-      if (mountedRef.current) {
-        setWholeNote("");
-        setHistory(EMPTY_HIGHLIGHTS);
-        updateFlight(null);
-      }
-
-      if (wasNewChat || S.session !== sessionId) {
-        S.session = sessionId;
-        touch(sessionId, prepared.userMessage || "Image edit");
-        await openSession(sessionId);
-      } else {
-        touch(sessionId);
-        await refreshSession(sessionId);
-      }
-    } catch (err) {
-      if (token.aborted) return;
-      if (mountedRef.current) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (!/cancel/i.test(msg)) setError(msg);
-      }
-    } finally {
-      if (!token.aborted && mountedRef.current) {
-        setApplying(false);
-        updateFlight(null);
-      }
-    }
   };
 
   const commitVersionRetry = async (target: ImageIteration, chosenModel: string | null) => {
@@ -2412,11 +2718,6 @@ export function ImageEditBar({
       ? (prepareIterationRetry(group, target, chosenModel, parentMentionTag, true) ?? initialPlan)
       : initialPlan;
     const mentions = mentionsIn(prepared.userMessage);
-    const wasNewChat = S.session === null;
-    const targetSession = S.session ?? crypto.randomUUID();
-    const token = { aborted: false };
-    flightTokenRef.current = token;
-
     const modelOption = models.find(item => item.id === chosenModel);
     const modelLabel = modelOption?.label ?? shortModelLabel(chosenModel) ?? "Auto model";
     const lockedBoxes = prepared.editBoxes.map(box => ({
@@ -2429,105 +2730,34 @@ export function ImageEditBar({
       poly.points.map(pt => [clampUnit(pt.x / 1000), clampUnit(pt.y / 1000)] as const),
     );
 
-    const cancelFlight = () => {
-      if (token.aborted) return;
-      token.aborted = true;
-      if (mountedRef.current) {
-        setApplying(false);
-        updateFlight(null);
-      }
-      void (async () => {
-        for (let attempt = 0; attempt < 4; attempt++) {
-          const run = await invoke<{ id: string } | null>("active_run", { session: targetSession }).catch(() => null);
-          if (run?.id) {
-            await invoke("cancel_run", { runId: run.id }).catch(() => {});
-            return;
-          }
-          await new Promise(resolve => setTimeout(resolve, 80));
-        }
-      })();
-    };
-
-    setApplying(true);
-    updateFlight({
-      startedAt: Date.now(),
-      targetSession,
+    await launchEditRequest({
+      baseFileId: parentFileId,
+      baseImage: parentFileId === null ? parentBaseImage : null,
+      guideImage: guideUrl,
+      referenceFileId: null,
+      referenceImage: null,
+      userMessage: prepared.userMessage,
+      modelPrompt: prepared.modelPrompt,
+      chosenModel: prepared.model,
+      extraModels: [],
+      batchModels: [chosenModel],
+      size: prepared.size,
+      editBoxes: prepared.editBoxes,
+      editPolygons: prepared.editPolygons,
+      cropEdit: prepared.cropEdit,
+      expandPadding: prepared.expandPadding,
+      mentions,
       modelLabel,
+      flightBadge: nextBadge,
       scope: prepared.scope,
       lockedBoxes,
       lockedPolygons,
       chips: prepared.chips,
-      nextBadge,
-      cancel: cancelFlight,
+      consumedPrimaryUrl: null,
+      consumedCompanionUrl: null,
+      isAttachedDraft: false,
+      savedDraft: { highlights: history, wholeNote, userScope },
     });
-
-    try {
-      const reply = await invoke<EditImageReplyInfo | null>("edit_image", {
-        session: targetSession,
-        baseFileId: parentFileId,
-        baseImage: parentFileId === null ? parentBaseImage : null,
-        guideImage: guideUrl,
-        referenceFileId: null,
-        referenceImage: null,
-        userMessage: prepared.userMessage,
-        prompt: prepared.modelPrompt,
-        model: prepared.model,
-        size: prepared.size,
-        editBoxes: prepared.editBoxes,
-        editPolygons: prepared.editPolygons,
-        cropEdit: prepared.cropEdit,
-        expandPadding: prepared.expandPadding,
-        name: null,
-        mentions,
-        botId: S.botId ?? null,
-      });
-
-      if (token.aborted) return;
-
-      if (!reply) {
-        if (mountedRef.current) setError("The server did not return an edit response.");
-        return;
-      }
-
-      if (reply.failure || !reply.file) {
-        if (mountedRef.current) {
-          if (reply.failure) setFailure(reply.failure);
-          else setError("The image model returned no edited picture.");
-        }
-        return;
-      }
-
-      rememberModel(chosenModel);
-      const sessionId = reply.session_id;
-      const savedFile = reply.file;
-
-      rebindImageStudioChatSession(sessionId);
-      onSent({ sessionId, file: savedFile, extraFiles: [], models: [chosenModel] });
-
-      if (mountedRef.current) {
-        updateFlight(null);
-      }
-
-      if (wasNewChat || S.session !== sessionId) {
-        S.session = sessionId;
-        touch(sessionId, prepared.userMessage || "Image edit");
-        await openSession(sessionId);
-      } else {
-        touch(sessionId);
-        await refreshSession(sessionId);
-      }
-    } catch (err) {
-      if (token.aborted) return;
-      if (mountedRef.current) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (!/cancel/i.test(msg)) setError(msg);
-      }
-    } finally {
-      if (!token.aborted && mountedRef.current) {
-        setApplying(false);
-        updateFlight(null);
-      }
-    }
   };
 
   const commitQuickAction = async (action: ImageQuickAction) => {
@@ -2542,7 +2772,7 @@ export function ImageEditBar({
     const chosenOption = resolveEditModelOption(models, chosenModel);
     const fileId = iteration?.fileId ?? picture.file?.id ?? null;
     const targetName = picture.file?.name ?? iteration?.name ?? pictureName(picture);
-    const inPlace = (attachedUrl !== null || attachedAt !== null) && fileId === null;
+    const isAttachedDraft = (attachedUrl !== null || attachedAt !== null) && fileId === null;
 
     let cleanUrl: string | null = null;
     if (fileId === null) {
@@ -2606,11 +2836,6 @@ export function ImageEditBar({
 
     const { prepared } = plan;
     const mentions = mentionsIn(prepared.userMessage);
-    const wasNewChat = S.session === null;
-    const targetSession = S.session ?? crypto.randomUUID();
-    const token = { aborted: false };
-    flightTokenRef.current = token;
-
     const modelLabel = batchModels
       .map(id => models.find(item => item.id === id)?.label ?? shortModelLabel(id) ?? "Auto model")
       .join(" + ");
@@ -2618,123 +2843,37 @@ export function ImageEditBar({
     const lockedPolygons = prepared.editPolygons.map(poly =>
       poly.points.map(pt => [clampUnit(pt.x / 1000), clampUnit(pt.y / 1000)] as const),
     );
+    const consumedPrimaryUrl = attachedUrl ?? (isAttachedDraft && attachedAt !== null ? (attached.pics[attachedAt] ?? null) : null);
+    const consumedCompanionUrl = companion?.attachedUrl ?? null;
 
-    const cancelFlight = () => {
-      if (token.aborted) return;
-      token.aborted = true;
-      if (mountedRef.current) {
-        setApplying(false);
-        updateFlight(null);
-      }
-      void (async () => {
-        for (let attempt = 0; attempt < 4; attempt++) {
-          const run = await invoke<{ id: string } | null>("active_run", { session: targetSession }).catch(() => null);
-          if (run?.id) {
-            await invoke("cancel_run", { runId: run.id }).catch(() => {});
-            return;
-          }
-          await new Promise(resolve => setTimeout(resolve, 80));
-        }
-      })();
-    };
-
-    setApplying(true);
-    updateFlight({
-      startedAt: Date.now(),
-      targetSession,
+    await launchEditRequest({
+      baseFileId: fileId,
+      baseImage: cleanUrl,
+      guideImage: guideUrl,
+      referenceFileId,
+      referenceImage,
+      userMessage: prepared.userMessage,
+      modelPrompt: prepared.modelPrompt,
+      chosenModel: prepared.model,
+      extraModels,
+      batchModels,
+      size: prepared.size,
+      editBoxes: prepared.editBoxes,
+      editPolygons: prepared.editPolygons,
+      cropEdit: prepared.cropEdit,
+      expandPadding: prepared.expandPadding,
+      mentions,
       modelLabel,
+      flightBadge,
       scope: plan.scope,
       lockedBoxes: plan.lockedBoxes,
       lockedPolygons,
       chips: plan.chips,
-      nextBadge: flightBadge,
-      cancel: cancelFlight,
+      consumedPrimaryUrl,
+      consumedCompanionUrl,
+      isAttachedDraft,
+      savedDraft: { highlights: plan.runHistory, wholeNote, userScope },
     });
-
-    try {
-      const reply = await invoke<EditImageReplyInfo | null>("edit_image", {
-        session: targetSession,
-        baseFileId: fileId,
-        baseImage: cleanUrl,
-        guideImage: guideUrl,
-        referenceFileId,
-        referenceImage,
-        userMessage: prepared.userMessage,
-        prompt: prepared.modelPrompt,
-        model: prepared.model,
-        extraModels,
-        size: prepared.size,
-        editBoxes: prepared.editBoxes,
-        editPolygons: prepared.editPolygons,
-        cropEdit: prepared.cropEdit,
-        expandPadding: prepared.expandPadding,
-        name: null,
-        mentions,
-        botId: S.botId ?? null,
-      });
-
-      if (token.aborted) return;
-
-      if (!reply) {
-        if (mountedRef.current) setError("The server did not return an edit response.");
-        return;
-      }
-
-      if (reply.failure || !reply.file) {
-        if (mountedRef.current) {
-          if (reply.failure) setFailure(reply.failure);
-          else setError("The image model returned no edited picture.");
-        }
-        return;
-      }
-
-      for (let i = extraModels.length - 1; i >= 0; i--) {
-        rememberModel(extraModels[i]);
-      }
-      rememberModel(chosenModel);
-      const sessionId = reply.session_id;
-      const savedFile = reply.file;
-      const extraFiles = reply.extra_files ?? [];
-      const consumedPrimaryUrl = attachedUrl ?? (inPlace && attachedAt !== null ? (attached.pics[attachedAt] ?? null) : null);
-      const consumedCompanionUrl = companion?.attachedUrl ?? null;
-
-      rebindImageStudioChatSession(sessionId);
-      onSent({ sessionId, file: savedFile, extraFiles, models: batchModels });
-
-      if (inPlace) {
-        if (consumedPrimaryUrl) unattachPictureUrl(consumedPrimaryUrl);
-        else if (attachedAt !== null && attachedAt >= 0 && attachedAt < attached.pics.length) unattach(attachedAt);
-        if (chatAsk.current?.value.trim()) setAsk("");
-      }
-      if (consumedCompanionUrl) {
-        unattachPictureUrl(consumedCompanionUrl);
-      }
-      if (mountedRef.current) {
-        setWholeNote("");
-        setHistory(EMPTY_HIGHLIGHTS);
-        updateFlight(null);
-      }
-
-      if (wasNewChat || S.session !== sessionId) {
-        S.session = sessionId;
-        touch(sessionId, prepared.userMessage || "Image edit");
-        await openSession(sessionId);
-      } else {
-        touch(sessionId);
-        await refreshSession(sessionId);
-      }
-    } catch (err) {
-      if (token.aborted) return;
-      if (mountedRef.current) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (!/cancel/i.test(msg)) setError(msg);
-      }
-    } finally {
-      if (!token.aborted && mountedRef.current) {
-        setApplying(false);
-        updateFlight(null);
-      }
-    }
   };
 
   const onEnterSubmit = (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -2769,7 +2908,7 @@ export function ImageEditBar({
     </div>
   </div>;
 
-  return <div className={`cc-iedit-bar${isSidebar ? " sidebar" : ""}${applying ? " in-flight" : ""}`}>
+  return <div ref={barRootRef} className={`cc-iedit-bar${isSidebar ? " sidebar" : ""}${applying ? " in-flight" : ""}`}>
     {applying && <div className="cc-iedit-hairline" aria-hidden="true" />}
     <div className="cc-iedit-meta" inert={applying}>
       {isSidebar && <div className="cc-iedit-side-row">
@@ -3608,6 +3747,8 @@ function ImageUsedRegionsOverlay({
 function StudioAlbumThumb({
   picture,
   badge,
+  runningBadge,
+  justFinished,
   index,
   total,
   active,
@@ -3616,6 +3757,8 @@ function StudioAlbumThumb({
 }: {
   picture: ViewerPic;
   badge: string | null;
+  runningBadge: string | null;
+  justFinished: boolean;
   index: number;
   total: number;
   active: boolean;
@@ -3653,39 +3796,63 @@ function StudioAlbumThumb({
 
   return <button
     type="button"
-    className={`cc-studio-album-thumb${active ? " active" : ""}`}
+    className={`cc-studio-album-thumb${active ? " active" : ""}${runningBadge ? " running" : ""}${justFinished ? " done" : ""}`}
     data-studio="album-item"
     data-album-slot={index}
-    aria-label={`Photo ${index + 1} of ${total}`}
+    data-running={runningBadge ? "1" : undefined}
+    aria-label={runningBadge ? `Photo ${index + 1} of ${total} (generating ${runningBadge})` : `Photo ${index + 1} of ${total}`}
     aria-current={active ? "true" : undefined}
     disabled={disabled}
-    title={pictureName(picture)}
+    title={runningBadge
+      ? `${pictureName(picture)} · Generating ${runningBadge}`
+      : `${pictureName(picture)} (← / → to switch)`}
     onClick={onClick}
   >
     {src ? <img src={src} alt="" /> : <span className="cc-iter-wait" />}
-    {badge && <span className="cc-studio-album-badge">{badge}</span>}
+    {runningBadge
+      ? <span className="cc-studio-album-badge running"><span className="cc-iedit-orbit xs" aria-hidden="true" /><span>{runningBadge}</span></span>
+      : (badge && <span className={`cc-studio-album-badge${justFinished ? " done" : ""}`}>{justFinished ? `✓ ${badge}` : badge}</span>)}
   </button>;
 }
 
 function StudioAlbumBar({
+  studioKey,
   album,
   groups,
-  disabled,
   onSelectSlot,
 }: {
+  studioKey: number;
   album: StudioAlbumState;
   groups: readonly IterationGroup[];
-  disabled: boolean;
   onSelectSlot(index: number): void;
 }) {
   const [zipping, setZipping] = useState(false);
+  const flightsMap = useStore(studioFlights, state => state.flights);
+  const outcomesMap = useStore(studioFlights, state => state.outcomes);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  const hasRecentDone = useMemo(() => {
+    const cutoff = nowTick - 3200;
+    for (let i = 0; i < album.items.length; i++) {
+      const outcome = outcomesMap[`album:${studioKey}:${i}`];
+      if (outcome && outcome.badge && outcome.completedAt >= cutoff) return true;
+    }
+    return false;
+  }, [album.items.length, outcomesMap, studioKey, nowTick]);
+
+  useEffect(() => {
+    if (!hasRecentDone) return;
+    const timer = setTimeout(() => setNowTick(Date.now()), 850);
+    return () => clearTimeout(timer);
+  }, [hasRecentDone, outcomesMap]);
+
   const resolvedSlots = useMemo(
     () => album.items.map((_, idx) => resolveAlbumSlotTarget(groups, album.items, idx, true)),
     [groups, album.items],
   );
 
   const onDownloadZip = () => {
-    if (zipping || disabled) return;
+    if (zipping) return;
     setZipping(true);
     void savePicturesZip(resolvedSlots.map(slot => slot.latestPic)).finally(() => {
       setZipping(false);
@@ -3699,33 +3866,45 @@ function StudioAlbumBar({
         className="cc-beside-act"
         data-studio="album-prev"
         aria-label="Previous album photo"
-        title="Previous photo"
-        disabled={disabled || album.index <= 0}
+        title="Previous photo (←)"
+        disabled={album.index <= 0}
         onClick={() => onSelectSlot(album.index - 1)}
       ><BackArrowIcon /></button>
-      <span className="cc-studio-album-pos">{`Photo ${album.index + 1} of ${album.items.length}`}</span>
+      <span className="cc-studio-album-pos" title="Use Left and Right arrow keys to switch photos">{`Photo ${album.index + 1} of ${album.items.length}`}</span>
       <button
         type="button"
         className="cc-beside-act"
         data-studio="album-next"
         aria-label="Next album photo"
-        title="Next photo"
-        disabled={disabled || album.index >= album.items.length - 1}
+        title="Next photo (→)"
+        disabled={album.index >= album.items.length - 1}
         onClick={() => onSelectSlot(album.index + 1)}
       ><NextArrowIcon /></button>
     </div>
 
     <div className="cc-studio-album-strip">
-      {resolvedSlots.map((slot, idx) => <StudioAlbumThumb
-        key={idx}
-        picture={slot.latestPic}
-        badge={slot.badge}
-        index={idx}
-        total={album.items.length}
-        active={idx === album.index}
-        disabled={disabled}
-        onClick={() => onSelectSlot(idx)}
-      />)}
+      {resolvedSlots.map((slot, idx) => {
+        const slotTargetKey = `album:${studioKey}:${idx}`;
+        const slotFlight = flightsMap[slotTargetKey] ?? null;
+        const slotOutcome = outcomesMap[slotTargetKey] ?? null;
+        const justFinished = Boolean(
+          !slotFlight
+          && slotOutcome?.badge
+          && (Date.now() - slotOutcome.completedAt) < 3200,
+        );
+        return <StudioAlbumThumb
+          key={idx}
+          picture={slot.latestPic}
+          badge={slot.badge}
+          runningBadge={slotFlight ? slotFlight.nextBadge : null}
+          justFinished={justFinished}
+          index={idx}
+          total={album.items.length}
+          active={idx === album.index}
+          disabled={false}
+          onClick={() => onSelectSlot(idx)}
+        />;
+      })}
     </div>
 
     <button
@@ -3733,13 +3912,80 @@ function StudioAlbumBar({
       className="cc-studio-album-zip"
       data-studio="album-zip"
       aria-label="Download ZIP"
-      title="Download all album photos as a ZIP archive"
-      disabled={disabled || zipping}
+      title="Download latest version of all album photos as a ZIP archive"
+      disabled={zipping}
       onClick={onDownloadZip}
     >
       <Icon name="save" size={13} />
       <span>{zipping ? "Saving…" : "Download ZIP"}</span>
     </button>
+  </div>;
+}
+
+function StudioFlightQueueRow({
+  flight,
+  active,
+  onJump,
+}: {
+  flight: ActiveStudioFlight;
+  active: boolean;
+  onJump(): void;
+}) {
+  const elapsed = useFlightElapsed(flight.startedAt);
+  const label = flight.albumSlotIndex !== null
+    ? `Photo ${flight.albumSlotIndex + 1} · ${flight.photoName}`
+    : flight.photoName;
+  return <div className={`cc-studio-qrow${active ? " active" : ""}`} data-studio="queue-row">
+    <button
+      type="button"
+      className="cc-studio-qmain"
+      onClick={onJump}
+      title={`View ${label}`}
+    >
+      <StudioMiniThumb picture={flight.thumbPic} />
+      <span className="cc-studio-qcopy">
+        <b>{label}</b>
+        <small>{`Generating ${flight.nextBadge} · ${flight.modelLabel}`}</small>
+      </span>
+      <time className="cc-iedit-timer">{elapsed}</time>
+    </button>
+    <button
+      type="button"
+      className="cc-beside-act warn cc-studio-qcancel"
+      aria-label={`Cancel edit on ${flight.photoName}`}
+      title="Cancel this edit"
+      onClick={flight.cancel}
+    ><Icon name="x" size={11} /></button>
+  </div>;
+}
+
+function StudioBackgroundQueue({
+  flights,
+  activeTargetKey,
+  onSelectSlot,
+}: {
+  flights: readonly ActiveStudioFlight[];
+  activeTargetKey: string;
+  onSelectSlot(slotIndex: number): void;
+}) {
+  if (flights.length === 0) return null;
+  const hasOther = flights.some(item => item.targetKey !== activeTargetKey);
+  if (!hasOther && flights.length < 2) return null;
+
+  return <div className="cc-studio-queue" data-studio="background-queue" role="region" aria-label="Running photo edits">
+    <div className="cc-studio-qhead">
+      <span>{`Running (${flights.length})`}</span>
+    </div>
+    <div className="cc-studio-qlist">
+      {flights.map(item => <StudioFlightQueueRow
+        key={item.requestId}
+        flight={item}
+        active={item.targetKey === activeTargetKey}
+        onJump={() => {
+          if (item.albumSlotIndex !== null) onSelectSlot(item.albumSlotIndex);
+        }}
+      />)}
+    </div>
   </div>;
 }
 
@@ -3778,10 +4024,17 @@ function ImageStudioView({
   const { pictures, at } = live;
   const picture = pictures[at] ?? studio.pictures[0];
   const many = pictures.length > 1;
+  const hasAlbum = Boolean(studio.album && studio.album.items.length >= 2);
   const hasIterations = live.group !== null && (
     live.group.iterations.length > 1
     || live.group.iterations[0]?.model !== null
   );
+
+  const targetKey = studio.album
+    ? `album:${studio.key}:${studio.album.index}`
+    : (live.group?.rootKey ?? studio.rootKey ?? (picture.file ? `file:${picture.file.id}` : `single:${studio.key}:${at}`));
+  const targetKeyRef = useRef(targetKey);
+  targetKeyRef.current = targetKey;
 
   const { models: editModels } = useImageEditModels();
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -3794,17 +4047,36 @@ function ImageStudioView({
   const [dropHover, setDropHover] = useState<StudioDropHover | null>(null);
   const [secondaryZoomPct, setSecondaryZoomPct] = useState(100);
   const [highlights, setHighlights] = useState<HighlightHistory>(EMPTY_HIGHLIGHTS);
+  const [wholeNote, setWholeNote] = useState<string>(() => (
+    studio.attachedAt !== null ? (chatAsk.current?.value ?? "") : ""
+  ));
+  const [userScope, setUserScope] = useState<EditScope | null>(null);
   const [focusedRegionId, setFocusedRegionId] = useState<string | null>(null);
   const [reusedDraft, setReusedDraft] = useState<ReusedEditDraft | null>(null);
   const [retryTarget, setRetryTarget] = useState<ImageIteration | null>(null);
   const [retryOpenSeq, setRetryOpenSeq] = useState(0);
   const [modelConstraint, setModelConstraint] = useState<ModelCanvasConstraint | null>(null);
-  const [flight, setFlight] = useState<EditFlightState | null>(null);
   const [justCompleted, setJustCompleted] = useState(false);
+  const [addingToChat, setAddingToChat] = useState(false);
+  const [addedToChatFlash, setAddedToChatFlash] = useState(false);
   const [paneView, setPaneView] = useState<View>(() => current().view);
   const primaryPaneRef = useRef<HTMLDivElement>(null);
   const secondaryPaneRef = useRef<HTMLDivElement>(null);
   const pickerInputRef = useRef<HTMLInputElement>(null);
+  const draftsByTargetRef = useRef<Map<string, StudioPhotoDraft>>(new Map());
+  const currentDraftRef = useRef<StudioPhotoDraft>({ highlights, wholeNote, userScope });
+  currentDraftRef.current = { highlights, wholeNote, userScope };
+
+  const allFlightsMap = useStore(studioFlights, state => state.flights);
+  const runningFlights = useMemo(
+    () => Object.values(allFlightsMap).sort((a, b) => a.startedAt - b.startedAt),
+    [allFlightsMap],
+  );
+  const activeStudioFlight: ActiveStudioFlight | null = allFlightsMap[targetKey] ?? null;
+  const flight: EditFlightState | null = activeStudioFlight;
+  const anyFlightRunning = runningFlights.length > 0;
+  const primaryRunningFlight: ActiveStudioFlight | null = activeStudioFlight ?? runningFlights[0] ?? null;
+
   const pendingReuseRef = useRef<{
     targetKey: string;
     history: HighlightHistory;
@@ -3813,6 +4085,8 @@ function ImageStudioView({
   const prevKeyRef = useRef<string | null>(live.activeIteration?.key ?? null);
   const flightRef = useRef<EditFlightState | null>(null);
   flightRef.current = flight;
+  const anyFlightRef = useRef(anyFlightRunning);
+  anyFlightRef.current = anyFlightRunning;
 
   const companionPic = studio.companion?.picture ?? null;
   const siblingCandidates = useMemo(
@@ -3846,9 +4120,10 @@ function ImageStudioView({
   );
 
   const selectAlbumSlot = (nextSlotIndex: number) => {
-    if (!studio.album || flightRef.current !== null) return;
+    if (!studio.album) return;
     const clamped = Math.min(Math.max(0, nextSlotIndex), studio.album.items.length - 1);
     if (clamped === studio.album.index) return;
+    draftsByTargetRef.current.set(targetKeyRef.current, currentDraftRef.current);
     const target = resolveAlbumSlotTarget(allGroups, studio.album.items, clamped, true);
     selectImageStudioAlbumSlot({
       index: clamped,
@@ -3863,41 +4138,85 @@ function ImageStudioView({
     const currentSlot = studio.album?.index ?? null;
     if (prevAlbumSlotRef.current !== currentSlot) {
       prevAlbumSlotRef.current = currentSlot;
+      const incomingKey = studio.album ? `album:${studio.key}:${studio.album.index}` : targetKey;
+      const savedDraft = draftsByTargetRef.current.get(incomingKey) ?? null;
       setLocalAt(studio.at);
       setComparing(false);
       setMultiCompareOpen(false);
       setMultiBatch(null);
       setRetryTarget(null);
       pendingReuseRef.current = null;
-      setHighlights(EMPTY_HIGHLIGHTS);
+      setHighlights(savedDraft ? savedDraft.highlights : EMPTY_HIGHLIGHTS);
+      setWholeNote(savedDraft ? savedDraft.wholeNote : "");
+      setUserScope(savedDraft ? savedDraft.userScope : null);
       setFocusedRegionId(null);
+      setAddedToChatFlash(false);
     }
-  }, [studio.album?.index, studio.at]);
+  }, [studio.album?.index, studio.at, studio.key, targetKey]);
 
+  const prevVersionTargetRef = useRef<{ slot: number | null; iterKey: string | null }>({
+    slot: studio.album?.index ?? null,
+    iterKey: live.activeIteration?.key ?? null,
+  });
   useEffect(() => {
+    const slotNow = studio.album?.index ?? null;
+    const iterNow = live.activeIteration?.key ?? null;
+    const prev = prevVersionTargetRef.current;
+    prevVersionTargetRef.current = { slot: slotNow, iterKey: iterNow };
+    if (prev.slot !== slotNow) return;
     setComparing(false);
     const pending = pendingReuseRef.current;
-    if (pending && live.activeIteration?.key === pending.targetKey) {
+    if (pending && iterNow === pending.targetKey) {
       pendingReuseRef.current = null;
       setHighlights(pending.history);
       setFocusedRegionId(pending.focusId);
       return;
     }
-    pendingReuseRef.current = null;
-    setHighlights(EMPTY_HIGHLIGHTS);
-    setFocusedRegionId(null);
-  }, [at, live.activeIteration?.key]);
+    if (prev.iterKey !== iterNow) {
+      pendingReuseRef.current = null;
+      setHighlights(EMPTY_HIGHLIGHTS);
+      setFocusedRegionId(null);
+      setAddedToChatFlash(false);
+    }
+  }, [at, live.activeIteration?.key, studio.album?.index]);
 
   useEffect(() => {
     if (minimized) return;
     return pushLayer(() => {
-      if (flightRef.current) minimizeImageStudio();
+      if (anyFlightRef.current) minimizeImageStudio();
       else closeImageStudio();
     });
   }, [minimized]);
 
   useEffect(() => {
     if (minimized) return;
+    const stepVersion = (dir: -1 | 1): boolean => {
+      if (flightRef.current || pictures.length <= 1) return false;
+      if (live.group) {
+        const { visible } = visibleGroupIterations(live.group, iterationPrefs.getState().hidden);
+        if (dir < 0) {
+          const prev = [...visible].reverse().find(entry => entry.index < at);
+          if (prev) {
+            live.selectIndex(prev.index);
+            return true;
+          }
+        } else {
+          const next = visible.find(entry => entry.index > at);
+          if (next) {
+            live.selectIndex(next.index);
+            return true;
+          }
+        }
+        return false;
+      }
+      const nextIdx = at + dir;
+      if (nextIdx >= 0 && nextIdx < pictures.length) {
+        live.selectIndex(nextIdx);
+        return true;
+      }
+      return false;
+    };
+
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -3919,35 +4238,40 @@ function ImageStudioView({
         setShowUsedRegions(on => !on);
         return;
       }
-      if (flightRef.current || pictures.length <= 1) return;
-      if (live.group) {
-        const { visible } = visibleGroupIterations(live.group, iterationPrefs.getState().hidden);
+      if (studio.album && studio.album.items.length >= 2) {
         if (event.key === "ArrowLeft") {
-          const prev = [...visible].reverse().find(entry => entry.index < at);
-          if (prev) {
+          if (studio.album.index > 0) {
             event.preventDefault();
-            live.selectIndex(prev.index);
+            selectAlbumSlot(studio.album.index - 1);
           }
-        } else if (event.key === "ArrowRight") {
-          const next = visible.find(entry => entry.index > at);
-          if (next) {
+          return;
+        }
+        if (event.key === "ArrowRight") {
+          if (studio.album.index < studio.album.items.length - 1) {
             event.preventDefault();
-            live.selectIndex(next.index);
+            selectAlbumSlot(studio.album.index + 1);
           }
+          return;
+        }
+        if (event.key === "ArrowUp") {
+          if (stepVersion(-1)) event.preventDefault();
+          return;
+        }
+        if (event.key === "ArrowDown") {
+          if (stepVersion(1)) event.preventDefault();
+          return;
         }
         return;
       }
-      if (event.key === "ArrowLeft" && at > 0) {
-        event.preventDefault();
-        live.selectIndex(at - 1);
-      } else if (event.key === "ArrowRight" && at < pictures.length - 1) {
-        event.preventDefault();
-        live.selectIndex(at + 1);
+      if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+        if (stepVersion(-1)) event.preventDefault();
+      } else if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+        if (stepVersion(1)) event.preventDefault();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [minimized, pictures.length, at, live, hasUsedRegions]);
+  }, [minimized, pictures.length, at, live, hasUsedRegions, studio.album, allGroups]);
 
   useEffect(() => {
     const host = secondaryPaneRef.current;
@@ -3987,6 +4311,12 @@ function ImageStudioView({
   }, [live.activeIteration?.key]);
 
   useEffect(() => {
+    if (!addedToChatFlash) return;
+    const timer = setTimeout(() => setAddedToChatFlash(false), 1600);
+    return () => clearTimeout(timer);
+  }, [addedToChatFlash]);
+
+  useEffect(() => {
     const onPaneChange = (now: { view: View; session: string | null }) => {
       setPaneView(now.view);
       if (now.view !== "chat") {
@@ -3995,7 +4325,7 @@ function ImageStudioView({
       }
       const boundSession = imageStudio.getState().session?.chatSession ?? null;
       if (now.session !== boundSession) {
-        if (flightRef.current !== null) minimizeImageStudio();
+        if (anyFlightRef.current) minimizeImageStudio();
         else closeImageStudio();
       }
     };
@@ -4007,10 +4337,14 @@ function ImageStudioView({
   }, []);
 
   const name = pictureName(picture);
+  const albumPart = studio.album && studio.album.items.length >= 2
+    ? `Photo ${studio.album.index + 1} of ${studio.album.items.length}`
+    : "";
   const versionPart = live.activeIteration && (live.group?.iterations.length ?? 0) > 1
     ? `${live.activeIteration.badge} (${at + 1} of ${pictures.length})`
-    : (live.activeIteration?.badge && live.activeIteration.model ? live.activeIteration.badge : (many ? `${at + 1} of ${pictures.length}` : ""));
+    : (live.activeIteration?.badge && live.activeIteration.model ? live.activeIteration.badge : (!hasAlbum && many ? `${at + 1} of ${pictures.length}` : ""));
   const about = [
+    albumPart,
     versionPart,
     sideBySide && companionPic ? `Side by side with ${pictureName(companionPic)}` : "",
     picture.file ? [fileKind(picture.file), picture.file.size ? fileSize(picture.file.size) : ""].filter(Boolean).join(", ") : "",
@@ -4018,8 +4352,20 @@ function ImageStudioView({
   const keeps = Boolean(picture.file || picture.saves);
   const save = () => { if (picture.file) void savePic(picture.file); else void saveUrl(picture.url, picture.name || "image"); };
   const copy = () => { if (picture.file) void copyPic(picture.file); else void copyUrl(picture.url); };
+  const onAddPhotoToChat = async (targetPic: ViewerPic = picture) => {
+    if (addingToChat) return;
+    setAddingToChat(true);
+    try {
+      const ok = await addViewerPicToChat(targetPic);
+      if (ok && targetPic === picture) {
+        setAddedToChatFlash(true);
+      }
+    } finally {
+      setAddingToChat(false);
+    }
+  };
   const upcomingBadge = nextVersionBadge(live.group);
-  const elapsed = useFlightElapsed(flight?.startedAt ?? null);
+  const elapsed = useFlightElapsed(primaryRunningFlight?.startedAt ?? null);
 
   const reuseIterationMarks = (target: ImageIteration) => {
     if (flightRef.current !== null) return;
@@ -4076,7 +4422,12 @@ function ImageStudioView({
 
   const openPicContextMenu = (event: ReactMouseEvent, targetPic: ViewerPic, inChain: boolean) => {
     if (MOBILE) return;
-    const items: MenuItem[] = [];
+    const items: MenuItem[] = [
+      {
+        label: "Add photo to chat",
+        on: () => { void onAddPhotoToChat(targetPic); },
+      },
+    ];
     if (inChain && flight === null && live.activeIteration) {
       if (reconstructIterationDraft(live.activeIteration) !== null) {
         const target = live.activeIteration;
@@ -4238,9 +4589,9 @@ function ImageStudioView({
     : (live.compareIteration ? `Compare · ${live.compareIteration.badge}` : "Second image");
 
   return <>
-    {minimized && (paneView === "chat" || flight !== null) && <div
+    {minimized && (paneView === "chat" || anyFlightRunning) && <div
       id="image-studio-mini"
-      className={`cc-studio-mini${flight ? " running" : ""}`}
+      className={`cc-studio-mini${anyFlightRunning ? " running" : ""}`}
       role="region"
       aria-label="Minimized image editor"
     >
@@ -4248,18 +4599,20 @@ function ImageStudioView({
         type="button"
         className="cc-studio-mini-main"
         onClick={expandImageStudio}
-        title={flight ? "Expand Image Studio" : "Resume in Image Studio"}
+        title={anyFlightRunning ? "Expand Image Studio" : "Resume in Image Studio"}
       >
-        <StudioMiniThumb picture={picture} />
-        {flight && <span className="cc-iedit-orbit sm" aria-hidden="true" />}
+        <StudioMiniThumb picture={primaryRunningFlight ? primaryRunningFlight.thumbPic : picture} />
+        {anyFlightRunning && <span className="cc-iedit-orbit sm" aria-hidden="true" />}
         <span className="cc-studio-mini-copy">
-          <b>{flight
-            ? `Generating ${flight.nextBadge}…`
-            : (justCompleted && live.activeIteration
-              ? `${live.activeIteration.badge} ready · ${name}`
-              : `Editing ${name}`)}</b>
-          <small>{flight
-            ? `${flight.modelLabel} · ${elapsed}`
+          <b>{runningFlights.length >= 2
+            ? `${runningFlights.length} photos editing…`
+            : (primaryRunningFlight
+              ? `Generating ${primaryRunningFlight.nextBadge}…`
+              : (justCompleted && live.activeIteration
+                ? `${live.activeIteration.badge} ready · ${name}`
+                : `Editing ${name}`))}</b>
+          <small>{primaryRunningFlight
+            ? `${primaryRunningFlight.modelLabel} · ${elapsed}`
             : (hasAnyAnnotations(highlights)
               ? "Marked changes paused in Image Studio"
               : (live.activeIteration ? `${live.activeIteration.badge} paused in Image Studio` : "Paused in Image Studio"))}</small>
@@ -4270,25 +4623,25 @@ function ImageStudioView({
           type="button"
           className="cc-beside-act"
           data-studio="expand"
-          aria-label={flight ? "Expand image editor" : "Resume image editor"}
-          title={flight ? "Expand" : "Resume"}
+          aria-label={anyFlightRunning ? "Expand image editor" : "Resume image editor"}
+          title={anyFlightRunning ? "Expand" : "Resume"}
           onClick={expandImageStudio}
         ><ExpandStudioIcon /></button>
-        {flight ? <button
+        {runningFlights.length === 1 && primaryRunningFlight ? <button
           type="button"
           className="cc-beside-act warn"
           data-studio="cancel-mini"
           aria-label="Cancel edit"
           title="Cancel edit"
-          onClick={flight.cancel}
-        ><StopSquareIcon /></button> : <button
+          onClick={primaryRunningFlight.cancel}
+        ><StopSquareIcon /></button> : (!anyFlightRunning && <button
           type="button"
           className="cc-beside-act"
           data-studio="close-mini"
           aria-label="Close minimized image editor"
           title="Close"
           onClick={closeImageStudio}
-        ><Icon name="x" size={12} /></button>}
+        ><Icon name="x" size={12} /></button>)}
       </div>
     </div>}
 
@@ -4322,7 +4675,7 @@ function ImageStudioView({
           className="cc-beside-act cc-studio-back"
           data-studio="minimize"
           aria-label="Minimize to conversation"
-          title={flight ? "Minimize to conversation (Esc)" : "Minimize to conversation"}
+          title={anyFlightRunning ? "Minimize to conversation (Esc)" : "Minimize to conversation"}
           onClick={minimizeImageStudio}
         ><MinimizeStudioIcon /></button>
         <div className="cc-studio-title">
@@ -4330,6 +4683,27 @@ function ImageStudioView({
           {about && <small>{about}</small>}
         </div>
         <div className="cc-studio-acts">
+          {anyFlightRunning && <span
+            className="cc-studio-queue-pill"
+            data-studio="queue-pill"
+            role="status"
+            title={`${runningFlights.length} photo edit${runningFlights.length === 1 ? "" : "s"} running`}
+          >
+            <span className="cc-iedit-orbit xs" aria-hidden="true" />
+            <span>{`${runningFlights.length} editing`}</span>
+          </span>}
+          <button
+            type="button"
+            className={`cc-studio-chat-btn${addedToChatFlash ? " added" : ""}`}
+            data-studio="add-to-chat"
+            aria-label="Add photo to chat"
+            disabled={addingToChat}
+            title="Attach this photo version to your chat message without sending a prompt"
+            onClick={() => void onAddPhotoToChat()}
+          >
+            {addedToChatFlash ? <Icon name="check" size={13} /> : <AddImageIcon />}
+            <span>{addedToChatFlash ? "Added to chat" : "Add to chat"}</span>
+          </button>
           {hasUsedRegions && <button
             type="button"
             className="cc-beside-act"
@@ -4375,14 +4749,15 @@ function ImageStudioView({
             <button type="button" className="cc-beside-act" aria-label="Copy picture" title="Copy picture" onClick={copy}><Icon name="copy" size={15} /></button>
             <button type="button" className="cc-beside-act" aria-label="Save to Downloads" title="Save to Downloads" onClick={save}><Icon name="save" size={15} /></button>
           </>}
-          {flight ? <button
+          {flight && <button
             type="button"
             className="cc-beside-act warn"
             data-studio="cancel"
             aria-label="Cancel edit"
-            title="Cancel edit"
+            title="Cancel edit on this photo"
             onClick={flight.cancel}
-          ><StopSquareIcon /></button> : <button
+          ><StopSquareIcon /></button>}
+          {!anyFlightRunning && <button
             type="button"
             className="cc-beside-act"
             data-studio="close"
@@ -4394,9 +4769,9 @@ function ImageStudioView({
       </header>
 
       {studio.album && studio.album.items.length >= 2 && <StudioAlbumBar
+        studioKey={studio.key}
         album={studio.album}
         groups={allGroups}
-        disabled={flight !== null}
         onSelectSlot={selectAlbumSlot}
       />}
 
@@ -4491,7 +4866,22 @@ function ImageStudioView({
               onAdjust={reuseIterationMarks}
               onHide={() => setShowUsedRegions(false)}
             />}
-          {!hasIterations && many && !flight && <>
+          {studio.album && studio.album.items.length >= 2 ? <>
+            {studio.album.index > 0 && <button
+              type="button"
+              className="cc-studio-nav prev"
+              aria-label="Previous album photo"
+              title="Previous photo (←)"
+              onClick={() => selectAlbumSlot(studio.album!.index - 1)}
+            ><BackArrowIcon /></button>}
+            {studio.album.index < studio.album.items.length - 1 && <button
+              type="button"
+              className="cc-studio-nav next"
+              aria-label="Next album photo"
+              title="Next photo (→)"
+              onClick={() => selectAlbumSlot(studio.album!.index + 1)}
+            ><NextArrowIcon /></button>}
+          </> : (!hasIterations && many && !flight && <>
             {at > 0 && <button
               type="button"
               className="cc-studio-nav prev"
@@ -4504,7 +4894,7 @@ function ImageStudioView({
               aria-label="Next picture"
               onClick={() => live.selectIndex(at + 1)}
             ><NextArrowIcon /></button>}
-          </>}
+          </>)}
         </div>}
 
         {sideBySide && secondPic && <div
@@ -4621,6 +5011,59 @@ function ImageStudioView({
           iteration={live.activeIteration}
           nextBadge={upcomingBadge}
           stageKey={showingMultiCompare ? "multi" : "single"}
+          flightTargetKey={targetKey}
+          studioKey={studio.key}
+          albumSlotIndex={studio.album?.index ?? null}
+          photoName={name}
+          controlledWholeNote={wholeNote}
+          onWholeNoteChange={setWholeNote}
+          controlledUserScope={userScope}
+          onUserScopeChange={setUserScope}
+          onFlightLaunched={launchedKey => {
+            draftsByTargetRef.current.delete(launchedKey);
+            if (targetKeyRef.current === launchedKey) {
+              setComparing(false);
+              setMultiCompareOpen(false);
+              setMultiBatch(null);
+              setHighlights(EMPTY_HIGHLIGHTS);
+              setWholeNote("");
+            }
+          }}
+          onFlightFailedOrCancelled={(failedKey, savedDraft) => {
+            draftsByTargetRef.current.set(failedKey, savedDraft);
+            if (targetKeyRef.current === failedKey) {
+              setHighlights(savedDraft.highlights);
+              setWholeNote(savedDraft.wholeNote);
+              setUserScope(savedDraft.userScope);
+            }
+          }}
+          onTargetSaved={({ targetKey: savedKey, albumSlotIndex: savedSlot, sessionId, file, extraFiles, models: batchModels }) => {
+            draftsByTargetRef.current.delete(savedKey);
+            const stillViewingSavedTarget = promoteImageStudioTargetFile({
+              studioKey: studio.key,
+              albumSlotIndex: savedSlot,
+              chatSession: sessionId,
+              file,
+            }) && targetKeyRef.current === savedKey;
+
+            if (stillViewingSavedTarget) {
+              setComparing(false);
+              live.selectFileId(file.id);
+              if (extraFiles.length > 0) {
+                const allFiles = [file, ...extraFiles];
+                setSbsCompare(false);
+                setSyncZoom(true);
+                setMultiBatch(allFiles.map((saved, idx) => ({
+                  file: saved,
+                  modelId: batchModels[idx] ?? null,
+                })));
+                setMultiCompareOpen(true);
+              } else {
+                setMultiBatch(null);
+                setMultiCompareOpen(false);
+              }
+            }
+          }}
           history={highlights}
           setHistory={setHighlights}
           focusedRegionId={focusedRegionId}
@@ -4629,14 +5072,6 @@ function ImageStudioView({
           retryOpenSeq={retryOpenSeq}
           onClearRetryTarget={() => setRetryTarget(null)}
           onModelConstraintChange={setModelConstraint}
-          onFlightChange={nextFlight => {
-            if (nextFlight) {
-              setComparing(false);
-              setMultiCompareOpen(false);
-              setMultiBatch(null);
-            }
-            setFlight(nextFlight);
-          }}
           onSent={({ sessionId, file, extraFiles, models: batchModels }) => {
             setComparing(false);
             promoteImageStudioToFile(sessionId, file);
@@ -4655,6 +5090,12 @@ function ImageStudioView({
               setMultiCompareOpen(false);
             }
           }}
+        />
+
+        <StudioBackgroundQueue
+          flights={runningFlights}
+          activeTargetKey={targetKey}
+          onSelectSlot={selectAlbumSlot}
         />
 
         {showStrip && syntheticGroup && <IterationsStrip

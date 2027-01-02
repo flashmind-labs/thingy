@@ -2966,5 +2966,27 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 .cc-studio-album-thumb { position: relative; flex: none; width: 32px; height: 32px; padding: 0; border-radius: 6px; border: 1.5px solid var(--border); background: var(--elev); overflow: hidden; cursor: pointer; opacity: .72; transition: opacity .12s, border-color .12s, transform .12s }
 .cc-studio-album-thumb:hover:not(:disabled) { opacity: .95; border-color: var(--border-hi) }
 .cc-studio-album-thumb.active { opacity: 1; border-color: var(--accent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent) }
+.cc-studio-album-thumb.running { opacity: 1; border-color: var(--accent) }
+.cc-studio-album-thumb.done { opacity: 1 }
 .cc-studio-album-thumb img { display: block; width: 100%; height: 100%; object-fit: cover }
-.cc-studio-album-badge { position: absolute; right: 1px; bottom: 1px; padding: 0 3px; border-radius: 3px; background: rgba(8, 9, 13, .76); color: #fff; font-size: 8.5px; font-weight: 700; line-height: 12px }
+.cc-studio-album-badge { position: absolute; right: 1px; bottom: 1px; padding: 0 3px; border-radius: 3px; background: rgba(8, 9, 13, .78); color: #fff; font-size: 8.5px; font-weight: 700; line-height: 12px; display: inline-flex; align-items: center; gap: 2px }
+.cc-studio-album-badge.running { background: var(--accent); color: var(--on-accent) }
+.cc-studio-album-badge.done { background: #1e8e5a; color: #fff }
+.cc-iedit-orbit.xs { width: 8px; height: 8px; border-width: 1.4px }
+.cc-studio-queue-pill { height: 26px; padding: 0 9px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--border)); background: color-mix(in srgb, var(--accent) 12%, var(--elev)); color: var(--accent); font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; white-space: nowrap }
+.cc-studio-chat-btn { height: 27px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--border); background: var(--elev); color: var(--fg); font: inherit; font-size: 11.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; white-space: nowrap; transition: border-color .12s, background .12s, color .12s }
+.cc-studio-chat-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--hover) }
+.cc-studio-chat-btn.added { border-color: color-mix(in srgb, #1e8e5a 45%, var(--border)); background: color-mix(in srgb, #1e8e5a 14%, var(--elev)); color: #24a166 }
+.cc-studio-chat-btn:disabled { opacity: .55; cursor: default }
+.cc-studio-queue { flex: none; display: flex; flex-direction: column; gap: 5px; padding: 8px 12px; border-top: 1px solid var(--border); background: color-mix(in srgb, var(--accent) 5%, var(--panel, var(--surface))) }
+.cc-studio-qhead { display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; font-weight: 600; color: var(--muted); letter-spacing: .02em }
+.cc-studio-qlist { display: flex; flex-direction: column; gap: 4px; max-height: 120px; overflow-y: auto }
+.cc-studio-qrow { display: flex; align-items: center; gap: 4px; padding: 3px 4px 3px 5px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface) }
+.cc-studio-qrow.active { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 8%, var(--surface)) }
+.cc-studio-qmain { flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; display: flex; align-items: center; gap: 7px; cursor: pointer; text-align: left }
+.cc-studio-qmain .cc-studio-mini-thumb { width: 26px; height: 26px; border-radius: 4px }
+.cc-studio-qcopy { flex: 1; min-width: 0; display: flex; flex-direction: column }
+.cc-studio-qcopy b { font-size: 11px; font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.cc-studio-qcopy small { font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.cc-studio-qcancel { width: 22px; height: 22px; flex: none }
+.cc-album-tile .iter-badge.running, .drpic .iter-badge.running { border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--accent) }

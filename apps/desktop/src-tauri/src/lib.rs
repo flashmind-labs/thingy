@@ -328,6 +328,8 @@ pub fn run_with(context: tauri::Context) {
             chat::sessions::search_sessions,
             chat::sessions::send_prompt,
             chat::sessions::edit_image,
+            chat::sessions::session_image_edits,
+            chat::sessions::cancel_image_edit,
             chat::sessions::find_site_icon,
             chat::sessions::shown_card,
             chat::sessions::session_agents,

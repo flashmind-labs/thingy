@@ -14,14 +14,15 @@ use std::{collections::HashMap, time::Duration};
 use tauri::{Manager, State, WebviewWindow, ipc::Channel};
 use thingy_desktop_core::thingy::{SyncStatus, image_uris, uploads};
 use thingy_proto::{
-    ApiError, ArchiveSession, CancelRun, Chart, ChartRange, ChatPick, ContextUsage, DeleteSession,
-    DeleteTurnsFrom, DistanceTo, DropSteer, DropSteerWith, EditImage, EditImageReply, FindPicture,
-    FindSiteIcon, GetChatDraft, GetChatPick, GetContextUsage, GetRouteCard, GetSessionAgents,
-    GetSessionFiles, GetSessionMemories, GetSessionSources, GetShownCard, ImageEditBox,
-    ImageEditPolygon, ImageExpandPadding, ListActiveRuns, Mention, PinSession, ReadSession,
-    ReasoningLevel, RenameSession, ReorderPinnedSessions, RouteCard, SentFiles, Session,
-    SessionMatch, SetChatDraft, SetChatPick, ShownCard, SteerRun, SteerRunWith, Steered,
-    StockChart, StopAgent, TurnAgent, TurnMemories, TurnSources, UnreadSession,
+    ApiError, ArchiveSession, CancelImageEdit, CancelRun, Chart, ChartRange, ChatPick,
+    ContextUsage, DeleteSession, DeleteTurnsFrom, DistanceTo, DropSteer, DropSteerWith, EditImage,
+    EditImageReply, FindPicture, FindSiteIcon, GetChatDraft, GetChatPick, GetContextUsage,
+    GetRouteCard, GetSessionAgents, GetSessionFiles, GetSessionImageEdits, GetSessionMemories,
+    GetSessionSources, GetShownCard, ImageEditBox, ImageEditPolygon, ImageExpandPadding,
+    ListActiveRuns, Mention, PinSession, ReadSession, ReasoningLevel, RenameSession,
+    ReorderPinnedSessions, RouteCard, SentFiles, Session, SessionMatch, SetChatDraft, SetChatPick,
+    ShownCard, SteerRun, SteerRunWith, Steered, StockChart, StopAgent, StudioImageEdit, TurnAgent,
+    TurnMemories, TurnSources, UnreadSession,
 };
 use uuid::Uuid;
 
@@ -95,8 +96,11 @@ pub async fn edit_image(
     name: Option<String>,
     mentions: Vec<Mention>,
     bot_id: Option<String>,
+    request_id: Option<Uuid>,
+    in_place: Option<bool>,
 ) -> Result<EditImageReply> {
     let session_id = chat_id(session.as_deref());
+    let in_place = in_place.unwrap_or(false);
     let base_image = match base_image {
         Some(image) => image_uris(vec![image])?.into_iter().next(),
         None => None,
@@ -113,7 +117,7 @@ pub async fn edit_image(
         .call_within(
             EditImage {
                 session_id,
-                request_id: Uuid::new_v4(),
+                request_id: request_id.unwrap_or_else(Uuid::new_v4),
                 base_file_id,
                 base_image,
                 guide_image,
@@ -131,17 +135,31 @@ pub async fn edit_image(
                 reference_image,
                 expand_padding,
                 extra_models: extra_models.unwrap_or_default(),
+                in_place,
             },
             IMAGE_EDIT_TIMEOUT,
         )
         .await?;
 
-    if reply.file.is_some() {
+    if reply.file.is_some() && (!in_place || reply.edits.is_empty()) {
         center::remember_for(&window, &thingy, Some(reply.session_id.to_string()));
         thingy.sync_now().await;
     }
 
     Ok(reply)
+}
+
+/// Silent Photo Studio image edits saved for session `id`, oldest first.
+/// Empty when the server is older than in-place Studio edits.
+#[tauri::command]
+pub async fn session_image_edits(thingy: Service<'_>, id: Uuid) -> Result<Vec<StudioImageEdit>> {
+    Ok(known(thingy.call(GetSessionImageEdits { session_id: id }).await)?.unwrap_or_default())
+}
+
+/// Cancels one in-flight Photo Studio image edit by `request_id`.
+#[tauri::command]
+pub async fn cancel_image_edit(thingy: Service<'_>, request_id: Uuid) -> Result<bool> {
+    Ok(known(thingy.call(CancelImageEdit { request_id }).await)?.unwrap_or_default())
 }
 
 /// Sends the chat's prompt again, the one at `at` (the server's time for
