@@ -2,7 +2,7 @@
 // what tools sent under it.
 import { turnState } from "./turn-state.ts";
 import { appendTurn, createTurn, setView, turnsOf, viewOf, type Sent, type SentItem, type Turn, type WorkBlock, type WorkRow, type WorkThought, type WorkView } from "./transcript.ts";
-import { endThinking, findCall, layout, liveLine, think, toolSteps, write, type WorkRowAt } from "./turn-steps-state.ts";
+import { endThinking, findCall, isWriting, layout, liveLine, think, toolSteps, write, type WorkRowAt } from "./turn-steps-state.ts";
 import type { AskFile } from "./attach.ts";
 import { type Chart } from "./charts.ts";
 import type { AnsweredChoice } from "./choice-cards-state.ts";
@@ -177,7 +177,7 @@ function videoCards(turn: Turn): VideoCard[] {
 /// A thought as its row draws it: the live one open and following its
 /// newest line, one that just ended laid out open once so it folds.
 function thoughtRow(th: TurnThought, key: string, index: number, running: boolean): WorkThought {
-  const live = running && th.ms === null, folding = !live && !th.touched && !th.ended;
+  const live = running && isWriting(th), folding = !live && !th.touched && !th.ended;
   if (!live) th.ended = true;
   if (live) trackLive(key); else if (folding) endLive(key);
   return { key, index, text: th.text, ms: th.ms, live, folding, open: live ? !th.touched || th.open : th.open || folding };

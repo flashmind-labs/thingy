@@ -60,7 +60,7 @@ export function liveLine(steps: readonly TurnStep[], holdups: Holdups, begun: nu
   if (holdups.compacting !== null) return { kind: "compacting", start: holdups.compacting, doing: null };
   const last = steps.at(-1);
   if (last?.kind === "text") return null;
-  const thinking = (last?.kind === "thinking" && last.thought.ms === null) || !toolSteps(steps).some(step => step.state === "run");
+  const thinking = (last?.kind === "thinking" && isWriting(last.thought)) || !toolSteps(steps).some(step => step.state === "run");
   return { kind: thinking ? "thinking" : "working", start: begun, doing: thinking ? thinkingNow(steps) : null };
 }
 
@@ -68,16 +68,19 @@ export function liveLine(steps: readonly TurnStep[], holdups: Holdups, begun: nu
 /// starts the next one.
 export function think(steps: TurnStep[], delta: string, now: number) {
   const last = steps.at(-1);
-  if (last?.kind === "thinking" && last.thought.ms === null) { last.thought.text += delta; return; }
+  if (last?.kind === "thinking" && isWriting(last.thought)) { last.thought.text += delta; return; }
   endThinking(steps, now);
   steps.push({ kind: "thinking", thought: newThought(delta, now) });
 }
 
-const newThought = (text: string, start: number): TurnThought => ({ text, start, ms: null, touched: false, open: false, ended: false });
+const newThought = (text: string, start: number | null): TurnThought => ({ text, start, ms: null, touched: false, open: false, ended: false });
+
+/// Whether `thought` is the one being written: a saved one never is.
+export const isWriting = (thought: TurnThought) => thought.ms === null && thought.start !== null;
 
 /// Something other than a thought came: the one being written ends.
 export function endThinking(steps: TurnStep[], now: number) {
-  for (const step of steps) if (step.kind === "thinking" && step.thought.ms === null) step.thought.ms = now - step.thought.start;
+  for (const step of steps) if (step.kind === "thinking" && step.thought.ms === null && step.thought.start !== null) step.thought.ms = now - step.thought.start;
 }
 
 /// The text of `segment` so far is `html`: it replaces the text of that
@@ -180,7 +183,7 @@ export function savedSteps<T>(saved: readonly SavedStep<T>[], tool: (step: T) =>
     if (step.kind === "thinking") {
       if (!step.text.trim()) continue;
       if (last?.kind === "thinking") last.thought.text += `\n\n${step.text}`;
-      else steps.push({ kind: "thinking", thought: newThought(step.text, 0) });
+      else steps.push({ kind: "thinking", thought: newThought(step.text, null) });
     } else if (step.kind === "text") {
       if (step.html) steps.push({ kind: "text", segment: null, html: step.html });
     } else {
@@ -335,7 +338,7 @@ export function layout(steps: readonly TurnStep[], phase: TurnPhase, openBoxes: 
     };
     const live = (index: number) => {
       const step = steps[index];
-      return phase === "running" && step.kind === "thinking" && step.thought.ms === null && index === steps.length - 1;
+      return phase === "running" && step.kind === "thinking" && isWriting(step.thought) && index === steps.length - 1;
     };
     const thinking = each.at.some(live);
     const hides = thinking || each.at.some(index => steps[index].kind === "tool" && !kept(index));
@@ -420,7 +423,7 @@ function callsSummary(calls: readonly Step[]): string {
 /// thought still going.
 export function thinkingNow(steps: readonly TurnStep[]): string | null {
   const last = steps.at(-1);
-  if (last?.kind !== "thinking" || last.thought.ms !== null) return null;
+  if (last?.kind !== "thinking" || !isWriting(last.thought)) return null;
   const lines = last.thought.text.split("\n").map(line => line.trim()).filter(Boolean);
   const heading = lines.findLast(line => /^#+\s/.test(line) || /^\*\*[^*]+\*\*$/.test(line));
   const line = (heading ?? lines[0] ?? "").replace(/^#+\s*/, "").replaceAll("**", "").trim();

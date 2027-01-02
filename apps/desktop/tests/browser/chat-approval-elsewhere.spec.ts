@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openDesktop } from "./harness.ts";
+import { captureRun, openDesktop, runEvents } from "./harness.ts";
 
 const user = { role: "user", text: "Copy the plans", html: "", at: 1, images: [], model: "", thinking: "" };
 const call = (label: string) => ({ kind: "tool", name: "mcp_storage", label, call_id: label, success: true, route: null, shown: null, agent: null, output: "", arguments: null, images: [], file: null, products: null, cards: null, chart: null, choice: null, code_agent: null });
@@ -38,4 +38,18 @@ test("a card answered on another device goes, and the chat follows the reply it 
   await expect(page.locator(".dcard")).toHaveCount(0);
   await expect(page.locator("#body")).toContainText("All renamed");
   await expect(page.locator("#body").getByText("Copy the plans", { exact: true })).toHaveCount(1);
+});
+
+test("allowing a call on a reopened chat leaves its saved thoughts untimed", async ({ page }) => {
+  const thought = { kind: "thinking", text: "Checking the plans" };
+  await openDesktop(page, { open_session: [user, reply(thought, call("List"), thought), card], session_agents: [], session_files: [], session_sources: [], active_run: null });
+  await page.evaluate(id => window.__navigation.open({ chat: { session: id } }), chat);
+  await captureRun(page, "answer_approval");
+  await page.locator(".dcard").getByRole("button", { name: /^Allow(?! in)/ }).click();
+  const send = await runEvents(page);
+  await send({ kind: "reasoning", delta: "Renaming them now" });
+  await send({ kind: "tool_started", call_id: "c2", name: "mcp_storage", description: "Rename", parent: null });
+
+  // Only the new thought is timed, so the total is seconds, not years.
+  await expect(page.locator("#body")).toContainText(/Thought( for 1s)? · Used 2 app tools/);
 });

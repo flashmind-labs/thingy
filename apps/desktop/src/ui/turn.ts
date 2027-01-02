@@ -50,7 +50,8 @@ export interface AgentRun {
 /// reader's choice of folding it; `ended` that it folded once already.
 export interface TurnThought {
   text: string;
-  start: number;
+  /// When it began, `null` for a saved one, whose length is then not known.
+  start: number | null;
   ms: number | null;
   touched: boolean;
   open: boolean;
