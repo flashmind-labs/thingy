@@ -373,13 +373,14 @@ html, body.cbody { background: var(--ink) }
   .cwin.side-collapsed { grid-template-columns: 56px minmax(0, 1fr) }
   .side-collapsed .cc-mark b, .side-collapsed > .cc-grip,
   .side-collapsed .cc-side :is(.cc-bots-grip, .cc-foot, .cc-skel, .tt, .n, kbd, .cc-acts, .cc-chat-bot, .pa, .arc, .cc-bot-twist, .cc-bot-add, .cc-bot-chats, .cc-scroll-top),
-  .side-collapsed .cc-side .cc-grp:not(.cc-nav):not(:has(.sy-row, .cc-list :is(button.cc-si, .cc-chat, .cc-bot-row))) { display: none }
+  .side-collapsed .cc-side .cc-grp:not(.cc-nav):not(:has(.sy-row, .cc-list :is(button.cc-si, .cc-chat.pinned, .cc-bot-row))) { display: none }
   :root .cwin.side-collapsed .cc-side .cc-side-list { gap: 0 }
   :root .cwin.side-collapsed .cc-side .cc-grp h3 { min-height: 0; height: 1px; margin: 9px 6px 8px; padding: 0; overflow: hidden; background: var(--border); font-size: 0 }
   :root .cwin.side-collapsed .cc-side .cc-grp h3 > * { display: none }
   :root .cwin.side-collapsed .cc-side .cc-si { position: relative; display: grid; place-items: center; box-sizing: border-box; width: 32px; height: 32px; min-height: 0; padding: 0 }
   :root .cwin.side-collapsed .cc-side :is(.cc-chat .open, .cc-bot-open) { width: 32px; height: 32px; padding: 0; justify-content: center }
-  :root .cwin.side-collapsed .cc-side .cc-chat .sidebar-icon { display: none !important }
+  :root .cwin.side-collapsed .cc-side :is(.cc-day, .cc-chat:not(.pinned)) { display: none }
+  :root .cwin.side-collapsed .cc-side .cc-pin-mark { display: grid }
   :root .cwin.side-collapsed .cc-side .cc-chat.unread .open::before { position: absolute; left: 0; width: 5px; height: 5px }
   :root .cwin.side-collapsed .cc-side .cc-chat > .cc-run { position: absolute; inset: 3px; box-sizing: border-box; width: 26px; height: 26px; margin: 0; border-color: transparent; border-top-color: var(--accent); pointer-events: none }
   :root .cwin.side-collapsed .cc-side .cc-bot-block:has(.open[aria-current="true"]) .cc-bot-row { background: var(--selected) }
@@ -455,10 +456,9 @@ html, body.cbody { background: var(--ink) }
 @keyframes motion-rise { from { opacity: 0; transform: translateY(8px) } }
 @keyframes motion-paper { from { background-color: var(--intro) } 55% { background-color: var(--middle) } to { background-color: var(--ink) } }
 
-/* A chat's first letter stands for it beside the page; in the drawer its icon does. */
-.cc-initial { display: none }
-/* A bot's chats sit under it, so they need no icon. */
-.cc-bot-chat .sidebar-icon { display: none !important }
-.cc-chat .sidebar-icon svg { flex: none; width: 14px; height: 14px; color: var(--dim) }
+.cc-day { padding: 10px 8px 2px; font-size: 11px; font-weight: 600; color: var(--dim) }
+.cc-day:first-child { padding-top: 2px }
+/* Only the collapsed sidebar, which has no room for a title, shows a pinned chat's pin. */
+.cc-pin-mark { display: none }
 .cc-chat-bot { flex: none; display: grid; margin-left: auto }
 .cc-chat-bot + .cc-age.cc-age { margin-left: 0 }

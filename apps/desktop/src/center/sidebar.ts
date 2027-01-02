@@ -12,7 +12,7 @@ import { forgetDraft } from "../chat/drafts-sync.ts";
 import { confirmSheet, openMenu, renameSheet } from "../ui/menu.ts";
 import { openNewWindow } from "./pane.ts";
 import { type ChatItem, type GroupHead, type HeadAction, state, type GroupSlot, type SidebarGroup, groups } from "./state.ts";
-import { type ChatListView, type PinDropTarget, dropSide, leftArchived, listedChats, movePinnedChat, stepPinnedChat } from "./sidebar-chats-state.ts";
+import { type ChatListView, type PinDropTarget, chatSection, dropSide, leftArchived, listedChats, movePinnedChat, stepPinnedChat } from "./sidebar-chats-state.ts";
 import { currentLocation, go, goHome, drawTop } from "./views.ts";
 import { thingyViews } from "../settings/subscription.ts";
 import { assistantFooter, signedOutFooter } from "../settings/server-state.ts";
@@ -473,6 +473,7 @@ function dashboardReact(d: Dashboard): ReactNode {
 registerSidebarGroup<Dashboard>("dashboards", {
   order: 2,
   head: () => ({ title: "Dashboards", onTitle: null, back: false, actions: [] }),
+  section: () => null,
   // Hidden completely until the agent has created at least one dashboard.
   empty: null,
   load: async () => state.subscribed ? loadDashboardsCache() : [],
@@ -503,6 +504,7 @@ function chatsHead(): GroupHead {
 registerSidebarGroup<ChatItem>("chats", {
   order: 3,
   head: chatsHead,
+  section: chatSection,
   empty: () => {
     if (chatListView === "archived") return "No archived chats";
     return openChats().some(c => !c.bot_id) ? "" : "No chats yet";
@@ -616,6 +618,7 @@ export const newBot: HeadAction = {
 registerSidebarGroup<Bot>("bots", {
   order: 4,
   head: () => ({ title: "Bots", onTitle: () => { go("bots"); }, back: false, actions: [newBot] }),
+  section: () => null,
   empty: () => (state.subscribed ? "No bots yet" : ""),
   load: async () => state.subscribed ? loadBotsCache() : null,
   render: botReact,
@@ -629,6 +632,7 @@ setInterval(() => { if (!document.hidden && state.subscribed) drawSide(); }, 60_
 registerSidebarGroup("views", {
   order: 6,
   head: () => ({ title: "Thingy", onTitle: null, back: false, actions: [] }),
+  section: () => null,
   empty: null,
   load: async () => thingyViews([
     { view: "profile" as const, label: "Profile", svg: IC.user },

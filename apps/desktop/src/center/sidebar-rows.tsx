@@ -28,7 +28,7 @@ function Archive({ archived, archive }: { archived: boolean; archive(): void }) 
   return <button type="button" className="arc" aria-label={label} title={label} onClick={event => { event.stopPropagation(); archive(); }}><Icon name="archive" size={13} /></button>;
 }
 
-/// One chat. A pinned one shows a pin for its icon and, when it has one, its `bot`.
+/// One chat. A pinned one keeps a pin, which stands for it in the collapsed sidebar, and shows its `bot` when it has one.
 export function SidebarChatRow({
   chat,
   bot = null,
@@ -80,8 +80,7 @@ export function SidebarChatRow({
         aria-label={unread ? `${chat.title}, unread` : chat.title}
         aria-current={current ? "true" : undefined}
       >
-        <span className="sidebar-icon" style={{ display: "contents" }}><Icon name={pinned ? "pin" : "chat"} /></span>
-        <span className="cc-initial" aria-hidden="true">{[...chat.title.trim()][0]?.toUpperCase()}</span>
+        {pinned && <span className="cc-pin-mark"><Icon name="pin" /></span>}
         <span className="tt">{chat.title}</span>
         {bot && <span className="cc-chat-bot" title={bot.name}><BotAvatar color={bot.avatar_color} size={16} /></span>}
         {!answering && age && <span className="n cc-age">{age}</span>}

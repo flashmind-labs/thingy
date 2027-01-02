@@ -48,10 +48,7 @@ html, body.cbody { background: var(--ink) }
   .side-collapsed .cc-side > .cc-nav { padding-bottom: 0 }
   .cc-side > .cc-side-bottom { padding: 8px 0; border-top: 0 }
   .cc-side-bottom .views > h3 { display: none }
-  /* Every row starts with a 16px mark in one column. A bot's arrow goes after its name. */
-  .cc-side .cc-chat:not(.cc-bot-chat, .pinned) .sidebar-icon { display: none !important }
-  .cc-side .cc-chat:not(.cc-bot-chat, .pinned) .cc-initial, .side-collapsed .cc-chat .cc-initial { display: block; flex: none; width: 16px; text-align: center; font-weight: 600 }
-  .cc-side .cc-chat.pinned .sidebar-icon svg { box-sizing: border-box; width: 16px; height: 16px; padding: 1px }
+  /* Links and bots start with a 16px mark in one column, a chat with its title. A bot's arrow goes after its name. */
   .cc-side .cc-si.cc-chat .open { gap: 10px }
   .cc-side .cc-si.cc-bot-row { padding: 0 6px }
   .cc-side .cc-bot-open { gap: 8px; padding: 5px 0 }
@@ -64,7 +61,7 @@ html, body.cbody { background: var(--ink) }
 /* A reply not read yet: a dot, and its title in full strength. */
 .cc-side .cc-chat.unread { color: var(--fg) }
 .cc-side .cc-chat.unread .tt { font-weight: 600 }
-/* In Chats the dot comes after the title, so every icon lines up. */
+/* In Chats the dot comes after the title, so every title lines up. */
 .cc-side .cc-chat.unread:not(.cc-bot-chat) .open::before { order: 1; margin-left: auto }
 .cc-side .cc-chat.unread:not(.cc-bot-chat) .open .cc-chat-bot { order: 2; margin-left: 0 }
 .cc-side .cc-chat.unread:not(.cc-bot-chat) .open .cc-age { order: 3; margin-left: 0 }

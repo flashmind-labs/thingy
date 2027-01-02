@@ -40,6 +40,8 @@ export interface SidebarGroup<T> {
   load(): Promise<T[] | null>;
   key(item: T): string;
   render(item: T): ReactNode;
+  /// The heading an item sits under, shown where it changes; null for none.
+  section(item: T): string | null;
   /// What an empty group says; nothing leaves it out.
   empty: (() => string) | null;
 }

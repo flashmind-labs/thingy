@@ -119,3 +119,29 @@ test("pinned chats keep their order across activity and reorder by drag @webkit"
 
   expect(errors).toEqual([]);
 });
+
+test("the sidebar groups chats by the day they were last active", async ({ page }) => {
+  const now = new Date(2027, 0, 20, 15, 0), hoursAgo = (hours: number) => now.getTime() - hours * 3_600_000;
+  await page.clock.setFixedTime(now);
+  await openDesktop(page, {
+    list_sessions: [
+      session("kept", hoursAgo(400), { title: "Kept", pinned: true, pin_order: 1 }),
+      session("morning", hoursAgo(3), { title: "Morning" }),
+      session("lunch", hoursAgo(5), { title: "Lunch" }),
+      session("late", hoursAgo(20), { title: "Late" }),
+      session("midweek", hoursAgo(72), { title: "Midweek" }),
+      session("old", hoursAgo(480), { title: "Old" }),
+    ],
+  });
+
+  const chats = page.locator("#side .cc-grp.chats");
+  await expect(chats.locator(".cc-day, .cc-chat .tt")).toHaveText(["Pinned", "Kept", "Today", "Morning", "Lunch", "Yesterday", "Late", "Previous 7 days", "Midweek", "Older", "Old"]);
+  await expect(chats.locator(".cc-chat", { hasText: "Morning" })).toHaveText(/^Morning3h ago$/);
+  await expect(chats.locator(".cc-pin-mark:visible")).toHaveCount(0);
+
+  // The collapsed rail has no room for names, so it keeps the pinned chats alone.
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  await expect(chats.locator(".cc-day:visible")).toHaveCount(0);
+  await expect(chats.locator(".cc-chat:visible")).toHaveCount(1);
+  await expect(chats.locator(".cc-chat.pinned .cc-pin-mark svg")).toBeVisible();
+});

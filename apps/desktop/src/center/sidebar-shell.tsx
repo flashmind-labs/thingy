@@ -35,8 +35,13 @@ export function SidebarGroup({ name, group }: { name: string; group: GroupSlot<u
   }, [count, height, items.length, head.back]);
   const none = group.empty?.() ?? "";
   if (!items.length && !none && !head.actions.length) return null;
+  const heading = (item: unknown, index: number) => {
+    const section = group.section(item);
+    if (section === null || (index > 0 && group.section(items[index - 1]) === section)) return null;
+    return <div className="cc-day">{section}</div>;
+  };
   const rows = <>
-    <div ref={first} style={{ display: "contents" }}>{items.slice(0, count).map(item => <Fragment key={group.key(item)}>{group.render(item)}</Fragment>)}</div>
+    <div ref={first} style={{ display: "contents" }}>{items.slice(0, count).map((item, index) => <Fragment key={group.key(item)}>{heading(item, index)}{group.render(item)}</Fragment>)}</div>
     {count < items.length && <div ref={end} style={{ height: height ? `${(items.length - count) * height}px` : undefined }} />}
   </>;
 
@@ -67,7 +72,8 @@ const VISIBLE_CHATS = 10;
 function ChatScroll({ children }: { children: ReactNode }) {
   const list = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState<ScrollEdges>({ awayFromTop: false, moreBelow: false });
-  const scrollTo = useTickScroll(list, ".cc-si", true);
+  // A section's heading is the stop for its first chat, so a wheel tick never moves by the heading alone.
+  const scrollTo = useTickScroll(list, ".cc-day, :not(.cc-day) + .cc-si", true);
 
   useEffect(() => {
     const el = list.current;
@@ -84,7 +90,7 @@ function ChatScroll({ children }: { children: ReactNode }) {
       );
     };
 
-    const limitRow = el.querySelector(`.cc-chat:nth-child(${el.querySelectorAll(".cc-chat.pinned").length + VISIBLE_CHATS})`);
+    const limitRow = el.querySelectorAll(".cc-chat")[el.querySelectorAll(".cc-chat.pinned").length + VISIBLE_CHATS - 1] ?? null;
     const resize = () => {
       if (limitRow) {
         const height = limitRow.getBoundingClientRect().bottom - el.getBoundingClientRect().top + el.scrollTop;

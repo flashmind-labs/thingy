@@ -1,4 +1,5 @@
 import type { ChatItem } from "./state.ts";
+import { dayDiff } from "../ui/format.ts";
 
 /// Which chats the sidebar's chat group lists.
 export type ChatListView = "open" | "archived";
@@ -10,8 +11,21 @@ export function listedChats(chats: ChatItem[], view: ChatListView): ChatItem[] {
       const open = chats.filter(c => !c.archived);
       return [...open.filter(c => c.pinned), ...open.filter(c => !c.pinned && !c.bot_id)];
     }
-    case "archived": return chats.filter(c => c.archived);
+    // Pins do not apply to archived chats, so they list by date alone.
+    case "archived": return chats.filter(c => c.archived).sort((a, b) => b.updated_at - a.updated_at);
   }
+}
+
+export type ChatSection = "Pinned" | "Today" | "Yesterday" | "Previous 7 days" | "Older";
+
+/// The heading a chat sits under: by its pin, else by the calendar day it was last active.
+export function chatSection(chat: ChatItem, now = Date.now()): ChatSection {
+  if (chat.pinned && !chat.archived) return "Pinned";
+
+  const days = dayDiff(new Date(chat.updated_at), new Date(now));
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  return days <= 7 ? "Previous 7 days" : "Older";
 }
 
 /// The view after a restore: back to the open chats when none are left archived.
