@@ -1068,7 +1068,7 @@ impl App {
             let mut agent_app_tools =
                 tools::sessions::scrub_tools(agent_app_tools, self, &owner, &vault);
 
-            for name in [media::LOCATE, media::EDIT] {
+            for name in [media::LOCATE, media::EDIT, "x_search"] {
                 if let Some(tool) = registry.get(name).cloned() {
                     agent_app_tools.push(tool);
                 }
@@ -2893,6 +2893,10 @@ impl App {
     ) {
         if let Some(search) = &web.search {
             registry.register(search.clone());
+        }
+
+        if let Some(x_search) = self.x_search_tool(user.id()) {
+            registry.register(Arc::new(x_search));
         }
 
         if let Some(key) = &web.key {

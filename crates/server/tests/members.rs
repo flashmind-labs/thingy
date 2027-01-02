@@ -38,12 +38,12 @@ use thingy_server::{
     memory::memories::embeddings::EmbedderConfig,
     protocol::{
         AddMcpServerWith, ApiError, CancelMemberInvite, Chat, ChatPick, CompactionSettings,
-        DeleteMemberData, GetCredits, GetFirecrawlIntegration, GetProviderAuth, GetServerKeys,
-        GetServerPeople, GetUsageBreakdown, InviteDevice, InviteMember, JoinAccount, ListSessions,
-        McpAuth, McpPlace, McpTransport, MeetingHeard, ModelProviderAuth, OpenRouterAuthSource,
-        PeekInvite, RemoveMember, RunEvent, Say, SecretText, ServerPeople, ServerServiceKey,
-        SetCompactionSettings, SetPublicUrl, SetServerKey, SetSharedUse, SharedUse,
-        StartProviderAuth, TranscribeMeeting, UsageGroup, client::Client,
+        DeleteMemberData, FinishProviderAuth, GetCredits, GetFirecrawlIntegration, GetProviderAuth,
+        GetServerKeys, GetServerPeople, GetUsageBreakdown, InviteDevice, InviteMember, JoinAccount,
+        ListSessions, McpAuth, McpPlace, McpTransport, MeetingHeard, ModelProviderAuth,
+        OpenRouterAuthSource, PeekInvite, RemoveMember, RunEvent, Say, SecretText, ServerPeople,
+        ServerServiceKey, SetCompactionSettings, SetPublicUrl, SetServerKey, SetSharedUse,
+        SharedUse, StartProviderAuth, TranscribeMeeting, UsageGroup, client::Client,
     },
     push::Pulse,
     store::{Seat, TestDb},
@@ -211,6 +211,10 @@ struct Services {
     asked: Arc<Mutex<Vec<serde_json::Value>>>,
     /// The sign-in each Grok completion came with: its token and the CLI's marker.
     grok_asked: Arc<Mutex<Vec<(String, String)>>>,
+    /// The searches on X asked of the Grok plan.
+    searched: Arc<Mutex<Vec<serde_json::Value>>>,
+    /// What `x_search` answered the chat model.
+    found: Arc<Mutex<Vec<String>>>,
 }
 
 impl Services {
@@ -271,20 +275,19 @@ impl Services {
             })
         });
         let grok_asked = self.grok_asked.clone();
-        let grok_complete = post(move |headers: HeaderMap| {
-            let header = |name: &str| headers[name].to_str().unwrap().to_owned();
-            grok_asked
-                .lock()
-                .unwrap()
-                .push((header("authorization"), header("x-xai-token-auth")));
-            std::future::ready((
-                [("content-type", "text/event-stream")],
-                concat!(
-                    "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hello.\"}\n\n",
-                    "data: {\"type\":\"response.completed\",\"response\":{\"output\":[]}}\n\n",
-                ),
-            ))
-        });
+        let searched = self.searched.clone();
+        let found = self.found.clone();
+        let grok_complete = post(
+            move |headers: HeaderMap, Json(body): Json<serde_json::Value>| {
+                let header = |name: &str| headers[name].to_str().unwrap().to_owned();
+                grok_asked
+                    .lock()
+                    .unwrap()
+                    .push((header("authorization"), header("x-xai-token-auth")));
+                let events = grok_events(body, &searched, &found);
+                std::future::ready(([("content-type", "text/event-stream")], events))
+            },
+        );
         let asked = self.asked.clone();
         let xai_complete = post(move |Json(body): Json<serde_json::Value>| {
             asked.lock().unwrap().push(body);
@@ -355,9 +358,83 @@ impl Services {
     }
 }
 
+/// The Grok plan's answer: a search on X when that is what is asked for, and a chat turn
+/// that, asked about X, finds the deferred `x_search` and then calls it.
+fn grok_events(
+    body: serde_json::Value,
+    searched: &Mutex<Vec<serde_json::Value>>,
+    found: &Mutex<Vec<String>>,
+) -> String {
+    let event = |event: serde_json::Value| format!("data: {event}\n\n");
+    let completed =
+        event(serde_json::json!({ "type": "response.completed", "response": { "output": [] } }));
+
+    if body["tools"][0]["type"] == "x_search" {
+        searched.lock().unwrap().push(body);
+        let item = serde_json::json!({ "type": "message", "content": [{
+            "type": "output_text",
+            "text": "They launched it.",
+            "annotations": [{ "type": "url_citation", "url": "https://x.com/i/status/1" }],
+        }]});
+        let done = serde_json::json!({
+            "type": "response.output_item.done", "output_index": 0, "item": item,
+        });
+        return event(done) + &completed;
+    }
+
+    let input = body["input"].as_array().unwrap();
+    let outputs: Vec<_> = input
+        .iter()
+        .filter(|item| item["type"] == "function_call_output")
+        .collect();
+    let offered = |name: &str| {
+        body["tools"]
+            .as_array()
+            .is_some_and(|tools| tools.iter().any(|tool| tool["name"] == name))
+    };
+    let asked = body["input"].to_string().contains("what does X say");
+
+    match outputs.as_slice() {
+        // Deferred: its schema is not sent until a search finds it.
+        [] if asked && offered("tool_search") && !offered("x_search") => {
+            return called("tool_search", r#"{"query":"x_search"}"#) + &completed;
+        }
+        [_] if offered("x_search") => {
+            let arguments = r#"{"query":"the launch","handles":["@example"]}"#;
+            return called("x_search", arguments) + &completed;
+        }
+        [_, output] => found.lock().unwrap().push(output["output"].to_string()),
+        _ => {}
+    }
+
+    let hello = serde_json::json!({ "type": "response.output_text.delta", "delta": "Hello." });
+    event(hello) + &completed
+}
+
+/// The events of a reply that calls `name`.
+fn called(name: &str, arguments: &str) -> String {
+    let event = |event: serde_json::Value| format!("data: {event}\n\n");
+    let call = serde_json::json!({
+        "type": "function_call", "call_id": format!("call-{name}"), "name": name,
+    });
+    let added = serde_json::json!({
+        "type": "response.output_item.added", "output_index": 0, "item": call,
+    });
+    let delta = serde_json::json!({
+        "type": "response.function_call_arguments.delta", "output_index": 0, "delta": arguments,
+    });
+    let mut item = call;
+    item["arguments"] = arguments.into();
+    let done = serde_json::json!({
+        "type": "response.output_item.done", "output_index": 0, "item": item,
+    });
+
+    event(added) + &event(delta) + &event(done)
+}
+
 struct Server {
     _multi: Arc<MultiProvider>,
-    _services: Services,
+    services: Services,
     _db: TestDb,
     http: http::Local,
     app: Arc<App>,
@@ -450,7 +527,7 @@ impl Server {
             app,
             openrouter,
             _multi: multi,
-            _services: services,
+            services,
             admin,
             admin_id,
         }
@@ -906,6 +983,53 @@ fn request(model: &str, user: Option<&str>) -> CompletionRequest {
         provider_preferences: None,
         session_id: None,
     }
+}
+
+#[tokio::test]
+async fn a_connected_grok_plan_searches_x_for_its_own_person_only() {
+    let server = Server::new().await;
+    let sam = server.join("Sam").await;
+    server.share(SharedUse::ChatModels, true).await;
+
+    let start = StartProviderAuth {
+        provider: ModelProviderAuth::Grok,
+        redirect_uri: String::new(),
+    };
+    let started = server.admin.call(&start).await.unwrap();
+    let finish = FinishProviderAuth {
+        provider: ModelProviderAuth::Grok,
+        code: String::new(),
+        state: started.state,
+        client_id: None,
+    };
+    // The first ask finds the sign-in not yet approved.
+    server.admin.call(&finish).await.unwrap();
+    server.admin.call(&finish).await.unwrap();
+
+    let picked = || ChatPick {
+        model: Some("grok:grok-test".into()),
+        ..ChatPick::default()
+    };
+    let chat_id = Uuid::new_v4();
+    let failed = say_with(&server.admin, chat_id, "what does X say", picked()).await;
+    assert_eq!(failed, None);
+
+    let searched = server.services.searched.lock().unwrap().clone();
+    assert_eq!(searched.len(), 1, "{searched:?}");
+    assert_eq!(searched[0]["input"][0]["content"], "the launch");
+    assert_eq!(
+        searched[0]["tools"][0]["allowed_x_handles"],
+        serde_json::json!(["example"])
+    );
+    let found = server.services.found.lock().unwrap().join("\n");
+    assert!(found.contains("They launched it."), "{found}");
+    assert!(found.contains("https://x.com/i/status/1"), "{found}");
+
+    // A chat on another model has the tool too, and another person's chat does not.
+    assert_eq!(chat(&server.admin).await, None);
+    assert!(server.openrouter.offered(&server.admin_id, "x_search"));
+    assert_eq!(chat(&sam.client).await, None);
+    assert!(!server.openrouter.offered(&sam.id, "x_search"));
 }
 
 #[tokio::test]

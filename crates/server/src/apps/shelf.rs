@@ -125,6 +125,12 @@ pub(crate) fn built_in_groups() -> impl Iterator<Item = Group> {
             &["dashboard_save", "dashboard_list", "dashboard_delete"],
         ),
         (
+            "x_search",
+            "X search",
+            "Search posts on X (Twitter) and answer with links to them",
+            &["x_search"],
+        ),
+        (
             "stocks",
             "Stock prices",
             "The latest price of a stock, fund, index, currency or crypto",

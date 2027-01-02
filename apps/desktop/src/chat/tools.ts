@@ -9,6 +9,7 @@ export const QUIET_TOOLS = new Set(["suggest_replies", "show_products", "show_ca
 /// Unknown tools fall back to their name: "GMAIL_SEND_EMAIL" becomes "Gmail: send email".
 export const TOOL_LABELS: Record<string, string> = {
   web_search: "Searching the web",
+  x_search: "Searching X",
   decision: "Weighing the options",
   get_location: "Checking your location",
   get_time: "Checking the time",

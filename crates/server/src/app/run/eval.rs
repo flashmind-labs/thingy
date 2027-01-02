@@ -188,6 +188,7 @@ fn server_tool_reads(tool: &str, args: &Value) -> Option<bool> {
         "event_topics",
         "event_recent",
         "web_search",
+        "x_search",
         "web_search_read",
         "web_scrape",
         "web_map",

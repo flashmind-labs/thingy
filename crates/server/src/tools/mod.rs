@@ -26,6 +26,7 @@ pub mod search;
 pub(crate) mod shell;
 pub(crate) mod skills;
 pub(crate) mod usage;
+pub(crate) mod x_search;
 
 use cards::image;
 pub(crate) use cards::stocks::QUOTE as STOCK_QUOTE;

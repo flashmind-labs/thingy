@@ -22,7 +22,7 @@ use crate::{
         ApiError, MediaModelKind, ModelProviderAuth, OpenRouterAuthSource, ProviderAuthStart,
         ProviderAuthStatus, ServerServiceKey,
     },
-    tools::media::Service as MediaService,
+    tools::{media::Service as MediaService, x_search::XSearchTool},
 };
 use anyhow::Result;
 use flashmind::{
@@ -219,6 +219,15 @@ impl App {
                 false
             }
         }
+    }
+
+    /// Search on X, for a person whose Grok plan is connected.
+    pub(crate) fn x_search_tool(&self, user: &str) -> Option<XSearchTool> {
+        let runtime = self.provider_runtime().ok()?;
+        let tokens = runtime.multi.grok_tokens(&self.seat(user))?;
+        let inference = &runtime.grok_endpoints.inference;
+
+        Some(XSearchTool::new(runtime.http.clone(), inference, tokens))
     }
 
     fn use_grok(&self, runtime: &ProviderAuthRuntime, seat: &Seat, auth: grok::StoredGrokAuth) {

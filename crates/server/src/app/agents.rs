@@ -2480,6 +2480,11 @@ impl Tool for CallBotTool {
         if bot.has_builtin(crate::store::BotTool::Files) {
             app_tools.push(turn.send_file(asker.clone()));
         }
+        if bot.has_builtin(crate::store::BotTool::Web)
+            && let Some(x_search) = turn.app.x_search_tool(turn.user.id())
+        {
+            app_tools.push(Arc::new(x_search));
+        }
 
         let scoped_tools = permissions::guard_asking(
             app_tools,
@@ -2489,7 +2494,12 @@ impl Tool for CallBotTool {
             asker.clone(),
             turn.toolkit.guard.clone(),
         );
-        let groups = composio.groups.into_iter().chain(mcp.groups).collect();
+        let groups = composio
+            .groups
+            .into_iter()
+            .chain(mcp.groups)
+            .chain(shelf::built_in_groups())
+            .collect();
         let scoped_tools = turn.guarded(scoped_tools, &readers, &asker);
         let mut scoped_tools = shelf::for_agent(scoped_tools, groups);
         let mut own = Vec::new();

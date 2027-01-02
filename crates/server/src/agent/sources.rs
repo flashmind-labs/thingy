@@ -9,7 +9,7 @@ use reqwest::Url;
 enum Found {
     /// `web_scrape`: a page the model read.
     Read,
-    /// `web_search`: a result it saw a snippet of.
+    /// `web_search` or `x_search`: a result it did not read whole.
     Listed,
 }
 
@@ -18,7 +18,7 @@ impl Found {
     fn by(tool: &str) -> Option<Self> {
         match tool {
             "web_scrape" => Some(Self::Read),
-            "web_search" => Some(Self::Listed),
+            "web_search" | "x_search" => Some(Self::Listed),
             _ => None,
         }
     }

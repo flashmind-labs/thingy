@@ -45,9 +45,9 @@ pub(crate) const OPENROUTER_NOT_SHARED: &str =
 /// A call that names nobody cannot run: it would spend someone's plan without asking whose.
 const NO_CALLER: &str = "This model call names no account, so it was not made.";
 
-const GROK_PLAN_REFUSED: &str =
+pub(crate) const GROK_PLAN_REFUSED: &str =
     "xAI does not let this Grok subscription be used here. Pick another model in the chat.";
-const GROK_LIMIT_REACHED: &str =
+pub(crate) const GROK_LIMIT_REACHED: &str =
     "Your Grok plan usage limit was reached. Try again later or pick another model.";
 
 /// Model id prefix used for ChatGPT plan models in picker and settings.
