@@ -482,6 +482,19 @@ impl App {
         let vault = Arc::new(tools::command_secrets::Vault::load(self, user).await);
         let approved = Approved::new(vault.clone());
 
+        // Their names and hosts, with or without a way to run commands. A turn on untrusted
+        // text learns none, and a custom bot only when it may run commands.
+        let secret_list: Option<Arc<dyn Tool>> = (!untrusted && allow_builtin(BotTool::Shell))
+            .then(|| {
+                Arc::new(tools::command_secrets::ListSecretsTool {
+                    vault: vault.clone(),
+                }) as _
+            });
+
+        if let Some(tool) = &secret_list {
+            registry.register(tool.clone());
+        }
+
         if let Some(answer) = answer.filter(|_| allowed) {
             let device = self.store.card_field(chat, &answer.card, lasting::WHERE);
             let device = device.await?;
@@ -1047,6 +1060,8 @@ impl App {
             if let Some(search) = &web.search {
                 plain.push(search.clone());
             }
+
+            plain.extend(secret_list.clone());
 
             // An agent reads no secret typed into the chat's sessions either.
             let plain = tools::sessions::scrub_tools(plain, self, &owner, &vault);

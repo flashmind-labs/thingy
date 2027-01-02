@@ -20,9 +20,13 @@ use crate::{
     store::{ChatAllow, OpenedSecret},
     vault::{HostPattern, Lease, SecretName, proxy::Grant},
 };
-use flashmind::{core::CancellationToken, types::tool::ToolResult};
+use async_trait::async_trait;
+use flashmind::{
+    core::CancellationToken,
+    types::tool::{Tool, ToolContext, ToolResult},
+};
 use secrecy::SecretString;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
@@ -167,6 +171,46 @@ impl Vault {
             .iter()
             .find(|item| item.name.as_ref() == name)
             .map(Entry::OnePassword)
+    }
+}
+
+/// Tells which secrets the user saved, also where no command can run.
+pub(crate) struct ListSecretsTool {
+    pub(crate) vault: Arc<Vault>,
+}
+
+#[async_trait]
+impl Tool for ListSecretsTool {
+    fn name(&self) -> &str {
+        "secret_list"
+    }
+
+    fn description(&self) -> &str {
+        "List the secrets the user saved, each by name with the hosts it may go to. Values \
+         are never shown. Only the user can add one, in Thingy's Settings > Secrets."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({ "type": "object", "properties": {}, "additionalProperties": false })
+    }
+
+    fn concurrent(&self) -> bool {
+        true
+    }
+
+    fn humanize(&self, _: &Value) -> String {
+        "Checking saved secrets".to_owned()
+    }
+
+    async fn execute(&self, ctx: ToolContext<'_>) -> anyhow::Result<ToolResult> {
+        let listed = match self.vault.is_empty() {
+            true => "The user has no saved secrets. Only they can add one, in Thingy's \
+                     Settings > Secrets."
+                .to_owned(),
+            false => self.vault.describe(),
+        };
+
+        Ok(ToolResult::success(ctx.tool_call_id, listed))
     }
 }
 

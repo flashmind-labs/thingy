@@ -73,6 +73,7 @@ export const TOOL_LABELS: Record<string, string> = {
   routine_context: "Setting what a routine remembers",
   wake_me: "Waiting for work to end",
   event_topics: "Checking which updates you get",
+  secret_list: "Checking saved secrets",
   mcp_list: "Checking MCP servers",
   mcp_add: "Adding an MCP server",
   mcp_deploy: "Deploying an MCP server",

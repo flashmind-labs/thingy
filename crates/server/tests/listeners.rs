@@ -849,6 +849,46 @@ async fn the_agent_changes_what_a_listener_connects_to_once_allowed() {
     assert_logs_are_clean();
 }
 
+/// The listener secrets' names and hosts, which `secret_list` tells without a command.
+#[tokio::test]
+async fn a_turn_without_commands_lists_secret_names_and_never_values() {
+    let tls = Tls::new();
+    let h = Harness::new(&tls, &[]).await;
+    h.secret("STREAM_KEY", PASSWORD, &[API, STREAM]).await;
+
+    let shown = h.ask(Uuid::new_v4(), "secret_list", json!({})).await;
+    let (output, success) = result_of(&shown, "secret_list");
+    assert!(success, "{output}");
+    assert_eq!(output, format!("STREAM_KEY ({API}, {STREAM})"));
+
+    // A turn on text anyone can send learns no names.
+    let chat = Uuid::new_v4();
+    *h.brain.tool.lock().unwrap() = Some(("secret_list".to_owned(), json!({})));
+    h.chat(Message {
+        untrusted: true,
+        ..typed(chat, USE_TOOL)
+    })
+    .await;
+    let (output, success) = result_of(&h.shown(chat).await, "secret_list");
+    assert!(!success && !output.contains("STREAM_KEY"), "{output}");
+}
+
+/// The output of the call of `tool` that `shown` holds, and whether it worked.
+fn result_of(shown: &[StoredBody], tool: &str) -> (String, bool) {
+    shown
+        .iter()
+        .find_map(|body| match body {
+            StoredBody::Tool {
+                name,
+                output,
+                success,
+                ..
+            } if name == tool => Some((output.clone(), *success)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no {tool} result in {shown:?}"))
+}
+
 fn typed(chat: Uuid, text: &str) -> Message {
     Message {
         mentions: Vec::new(),
