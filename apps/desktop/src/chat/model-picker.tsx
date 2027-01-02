@@ -55,6 +55,7 @@ function ServiceBadge({ service }: { service: string }) {
     case "fal": return <span className="dmodel-rmk" aria-hidden="true"><Logo logo="fal" /></span>;
     case "Venice": return <span className="dmodel-rmk" aria-hidden="true"><Logo logo="venice" /></span>;
     case "Kling": return <span className="dmodel-rmk" aria-hidden="true"><Logo logo="kling" /></span>;
+    case "Grok plan":
     case "xAI": return <span className="dmodel-rmk" aria-hidden="true"><Logo logo="xai" /></span>;
     case "Z.ai": return <span className="dmodel-rmk" aria-hidden="true"><Logo logo="zai" /></span>;
     default: return <span className="dmodel-rmk" aria-hidden="true">{providerMark(service.toLowerCase()) ?? <Icon name="paneModel" />}</span>;

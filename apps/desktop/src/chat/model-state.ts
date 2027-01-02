@@ -35,7 +35,7 @@ export interface VideoPromptModelOption {
 }
 
 const CURATED_IMAGE_MODELS: readonly {
-  readonly serviceKey: "openrouter" | "google" | "open_ai" | "fal" | "venice" | "kling" | "zai" | "xai";
+  readonly serviceKey: "openrouter" | "google" | "open_ai" | "fal" | "venice" | "kling" | "zai" | "xai" | "grok";
   readonly id: string;
   readonly editId: string | null;
   readonly label: string;
@@ -53,6 +53,7 @@ const CURATED_IMAGE_MODELS: readonly {
   { serviceKey: "kling", id: "kling:kling-4.0", editId: "kling:kling-4.0", label: "Kling 4.0", service: "Kling" },
   { serviceKey: "zai", id: "zai:glm-image", editId: null, label: "GLM Image", service: "Z.ai" },
   { serviceKey: "xai", id: "xai:grok-imagine-image-2.0", editId: "xai:grok-imagine-image-2.0", label: "Grok Imagine 2.0", service: "xAI" },
+  { serviceKey: "grok", id: "grok:grok-imagine-image-2.0", editId: "grok:grok-imagine-image-2.0", label: "Grok Imagine 2.0", service: "Grok plan" },
 ];
 
 const CURATED_VIDEO_MODELS: readonly {
@@ -99,7 +100,7 @@ export function klingAvailable(serverKeys: ServerKeysStatus | null): boolean {
   return serverKeys.can_use_kling === true;
 }
 
-type MediaServiceKey = "openrouter" | "google" | "open_ai" | "fal" | "venice" | "kling" | "zai" | "xai";
+type MediaServiceKey = "openrouter" | "google" | "open_ai" | "fal" | "venice" | "kling" | "zai" | "xai" | "grok";
 
 export function mediaServiceKeyForId(id: string): MediaServiceKey | null {
   const colon = id.indexOf(":");
@@ -114,6 +115,7 @@ export function mediaServiceKeyForId(id: string): MediaServiceKey | null {
     case "kling": return "kling";
     case "zai": return "zai";
     case "xai": return "xai";
+    case "grok": return "grok";
     default: return null;
   }
 }
@@ -124,6 +126,8 @@ function serviceConnected(
   providerAuth: ProviderAuthStatus | null,
   serverKeys: ServerKeysStatus | null,
 ): boolean {
+  // The plan is the person's own, a member's too, and has no switch in Settings.
+  if (serviceKey === "grok") return kind === "image" && providerAuth?.grok_connected === true;
   if (!providerMediaAllowed(providerAuth, serviceKey, kind)) return false;
   if (serviceKey === "kling") return klingAvailable(serverKeys);
   const isMember = providerAuth?.can_change === false || serverKeys?.can_change === false;
@@ -469,7 +473,7 @@ function duplicateNote(model: ListedModel, peers: readonly ListedModel[], search
 /// reading (e.g. `sonnet high`) when a search word names a thinking level, and a typed
 /// `vendor/model` or `openai:<model>` fallback when not listed. When `provider` is set,
 /// rows are scoped to that provider.
-const TYPED_IMAGE_MODEL = /^(?:openrouter|openai|google|fal|venice|kling|zai|xai):[a-z0-9][a-z0-9._/-]{0,190}$/i;
+const TYPED_IMAGE_MODEL = /^(?:openrouter|openai|google|fal|venice|kling|zai|xai|grok):[a-z0-9][a-z0-9._/-]{0,190}$/i;
 const TYPED_VIDEO_MODEL = /^(?:openrouter|google|fal|venice|kling|xai):[a-z0-9][a-z0-9._/-]{0,190}$/i;
 
 /// Looks up the reported unit price of `id` (`service:model`) for `kind`.

@@ -760,6 +760,28 @@ test("member composer enables Video only when shared media allows can_use_kling"
   await dialog.getByRole("button", { name: "Video" }).click();
   await expect(dialog.getByRole("option", { name: /^Kling 4\.0 Kling$/ })).toBeVisible();
   await expect(dialog.getByRole("option", { name: /OpenRouter/ })).toHaveCount(0);
+
+  // A member's own Grok plan draws pictures with no key, once it is connected.
+  const grok = dialog.getByRole("option", { name: /Grok Imagine 2\.0/ });
+  await dialog.getByRole("button", { name: "Images" }).click();
+  await expect(grok).toHaveCount(0);
+  await page.evaluate(() => {
+    window.__navigation.respond("provider_auth", {
+      can_change: false,
+      needs_setup: false,
+      chatgpt_connected: false,
+      chatgpt_email: null,
+      chatgpt_plan: null,
+      chatgpt_usage_url: "https://chatgpt.com/settings/usage",
+      openrouter_connected: true,
+      openrouter_source: "config",
+      embeddings_enabled: true,
+      openrouter_chat: true,
+      grok_connected: true,
+    });
+    window.__navigation.emit("link-state", "linked");
+  });
+  await expect(grok).toBeVisible();
   expect(errors).toEqual([]);
 });
 

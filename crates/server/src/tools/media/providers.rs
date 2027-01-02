@@ -832,7 +832,7 @@ fn join_segments(base: &Url, segments: &[&str]) -> Result<Url> {
     Ok(url)
 }
 
-async fn read_json(response: reqwest::Response) -> Result<Value> {
+pub(super) async fn read_json(response: reqwest::Response) -> Result<Value> {
     let status = response.status();
     let mut data = Vec::new();
     let mut chunks = response.bytes_stream();
@@ -852,7 +852,7 @@ async fn read_json(response: reqwest::Response) -> Result<Value> {
     serde_json::from_slice(&data).context("invalid response")
 }
 
-async fn load_picture_bytes(client: &Client, url: &str) -> Result<(String, Vec<u8>)> {
+pub(super) async fn load_picture_bytes(client: &Client, url: &str) -> Result<(String, Vec<u8>)> {
     if let Some(rest) = url.strip_prefix("data:") {
         let (mime, encoded) = rest
             .split_once(";base64,")

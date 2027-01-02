@@ -40,10 +40,11 @@ use thingy_server::{
         AddMcpServerWith, ApiError, CancelMemberInvite, Chat, ChatPick, CompactionSettings,
         DeleteMemberData, FinishProviderAuth, GetCredits, GetFirecrawlIntegration, GetProviderAuth,
         GetServerKeys, GetServerPeople, GetUsageBreakdown, InviteDevice, InviteMember, JoinAccount,
-        ListSessions, McpAuth, McpPlace, McpTransport, MeetingHeard, ModelProviderAuth,
-        OpenRouterAuthSource, PeekInvite, RemoveMember, RunEvent, Say, SecretText, ServerPeople,
-        ServerServiceKey, SetCompactionSettings, SetPublicUrl, SetServerKey, SetSharedUse,
-        SharedUse, StartProviderAuth, TranscribeMeeting, UsageGroup, client::Client,
+        ListOwnerModelChoices, ListSessions, McpAuth, McpPlace, McpTransport, MeetingHeard,
+        ModelProviderAuth, OpenRouterAuthSource, PeekInvite, RemoveMember, RunEvent, Say,
+        SecretText, ServerPeople, ServerServiceKey, SetCompactionSettings, SetPublicUrl,
+        SetServerKey, SetSharedUse, SharedUse, StartProviderAuth, TranscribeMeeting, UsageGroup,
+        client::Client,
     },
     push::Pulse,
     store::{Seat, TestDb},
@@ -203,6 +204,9 @@ impl LlmProvider for OpenRouter {
     }
 }
 
+/// Where a picture was asked of, with which CLI marker and what.
+type Drawn = (&'static str, String, serde_json::Value);
+
 /// The APIs of the services chat runs on without OpenRouter: Venice with one model it
 /// keeps private and one it passes on, Mistral, Z.ai and xAI. And xAI's, for Grok subscriptions.
 #[derive(Clone, Default)]
@@ -215,6 +219,8 @@ struct Services {
     searched: Arc<Mutex<Vec<serde_json::Value>>>,
     /// What `x_search` answered the chat model.
     found: Arc<Mutex<Vec<String>>>,
+    /// The pictures asked of the Grok plan: where, and with what.
+    drawn: Arc<Mutex<Vec<Drawn>>>,
 }
 
 impl Services {
@@ -288,6 +294,16 @@ impl Services {
                 std::future::ready(([("content-type", "text/event-stream")], events))
             },
         );
+        let picture = |path: &'static str| {
+            let drawn = self.drawn.clone();
+            post(
+                move |headers: HeaderMap, Json(body): Json<serde_json::Value>| {
+                    let marker = headers["x-xai-token-auth"].to_str().unwrap().to_owned();
+                    drawn.lock().unwrap().push((path, marker, body));
+                    std::future::ready(Json(serde_json::json!({ "data": [{ "b64_json": DOT }] })))
+                },
+            )
+        };
         let asked = self.asked.clone();
         let xai_complete = post(move |Json(body): Json<serde_json::Value>| {
             asked.lock().unwrap().push(body);
@@ -328,6 +344,8 @@ impl Services {
             .route("/grok/revoke", post(|| std::future::ready(StatusCode::OK)))
             .route("/grok/v1/models", listing(grok_models))
             .route("/grok/v1/responses", grok_complete)
+            .route("/grok/v1/images/generations", picture("generations"))
+            .route("/grok/v1/images/edits", picture("edits"))
             .route("/api/v1/models", listing(venice))
             .route("/api/v1/chat/completions", complete.clone())
             .route("/v1/models", listing(mistral))
@@ -394,6 +412,20 @@ fn grok_events(
     };
     let asked = body["input"].to_string().contains("what does X say");
 
+    let pictured = offered("image_gen") && outputs.is_empty();
+    let said = body["input"].to_string();
+
+    if pictured && said.contains("draw a dot") {
+        let arguments = r#"{"prompt":"a dot","model":"grok:grok-imagine-image-2.0"}"#;
+        return called("image_gen", arguments) + &completed;
+    }
+
+    if pictured && said.contains("make it blue") {
+        let arguments =
+            r#"{"prompt":"blue","model":"grok:grok-imagine-image-2.0","images":[{"attached":1}]}"#;
+        return called("image_gen", arguments) + &completed;
+    }
+
     match outputs.as_slice() {
         // Deferred: its schema is not sent until a search finds it.
         [] if asked && offered("tool_search") && !offered("x_search") => {
@@ -410,6 +442,9 @@ fn grok_events(
     let hello = serde_json::json!({ "type": "response.output_text.delta", "delta": "Hello." });
     event(hello) + &completed
 }
+
+/// A PNG of one pixel.
+const DOT: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 /// The events of a reply that calls `name`.
 fn called(name: &str, arguments: &str) -> String {
@@ -594,6 +629,25 @@ async fn say_with(
     message: &str,
     pick: ChatPick,
 ) -> Option<String> {
+    send(client, session_id, message, Vec::new(), pick).await
+}
+
+async fn say_showing(
+    client: &Client,
+    message: &str,
+    images: Vec<String>,
+    pick: ChatPick,
+) -> Option<String> {
+    send(client, Uuid::new_v4(), message, images, pick).await
+}
+
+async fn send(
+    client: &Client,
+    session_id: Uuid,
+    message: &str,
+    images: Vec<String>,
+    pick: ChatPick,
+) -> Option<String> {
     let chat = Chat {
         mentions: Vec::new(),
         browser: true,
@@ -601,7 +655,7 @@ async fn say_with(
         session_id,
         request_id: Uuid::new_v4(),
         message: message.into(),
-        images: Vec::new(),
+        images,
         model: None,
         thinking: None,
         platform: None,
@@ -986,7 +1040,7 @@ fn request(model: &str, user: Option<&str>) -> CompletionRequest {
 }
 
 #[tokio::test]
-async fn a_connected_grok_plan_searches_x_for_its_own_person_only() {
+async fn a_connected_grok_plan_searches_x_and_draws_for_its_own_person_only() {
     let server = Server::new().await;
     let sam = server.join("Sam").await;
     server.share(SharedUse::ChatModels, true).await;
@@ -1030,6 +1084,37 @@ async fn a_connected_grok_plan_searches_x_for_its_own_person_only() {
     assert!(server.openrouter.offered(&server.admin_id, "x_search"));
     assert_eq!(chat(&sam.client).await, None);
     assert!(!server.openrouter.offered(&sam.id, "x_search"));
+
+    // Pictures run on the plan too: a new one, and an edit of an attached one.
+    assert_eq!(
+        say_with(&server.admin, Uuid::new_v4(), "draw a dot", picked()).await,
+        None
+    );
+    let attached = format!("data:image/png;base64,{DOT}");
+    assert_eq!(
+        say_showing(&server.admin, "make it blue", vec![attached], picked()).await,
+        None
+    );
+
+    let drawn = server.services.drawn.lock().unwrap().clone();
+    let paths: Vec<_> = drawn.iter().map(|(path, ..)| *path).collect();
+    assert_eq!(paths, ["generations", "edits"]);
+    assert!(drawn.iter().all(|(_, marker, _)| marker == "xai-grok-cli"));
+    assert_eq!(drawn[0].2["model"], "grok-imagine-image-2.0");
+    let source = drawn[1].2["image"]["url"].as_str().unwrap();
+    assert!(source.starts_with("data:image/"), "{source}");
+
+    // Only the person with the plan sees its picture models.
+    let shown = |models: thingy_server::protocol::OwnerModelChoices| {
+        let id = "grok:grok-imagine-image-2.0";
+        models.media_models.iter().any(|model| model.id == id)
+    };
+    assert!(shown(
+        server.admin.call(&ListOwnerModelChoices {}).await.unwrap()
+    ));
+    assert!(!shown(
+        sam.client.call(&ListOwnerModelChoices {}).await.unwrap()
+    ));
 }
 
 #[tokio::test]

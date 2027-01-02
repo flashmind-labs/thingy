@@ -168,13 +168,12 @@ export function useImageEditModels() {
       ? providerAuth.openrouter_connected && providerAuth.openrouter_images !== false
       : null;
     const imagesOff = new Set<string>(providerAuth?.images_off ?? []);
-    const configured = serverKeys
-      ? new Set<string>(
-          serverKeys.keys
-            .filter(entry => entry.configured && !imagesOff.has(entry.service))
-            .map(entry => entry.service),
-        )
-      : null;
+    const keyed = serverKeys?.keys
+      .filter(entry => entry.configured && !imagesOff.has(entry.service))
+      .map(entry => entry.service) ?? [];
+    // The person's Grok plan needs no key.
+    const plan = providerAuth?.grok_connected ? ["grok"] : [];
+    const configured = serverKeys || plan.length ? new Set<string>([...keyed, ...plan]) : null;
     return availableEditModels(openrouter, configured, mediaModels);
   }, [probed, providerAuth, serverKeys, mediaModels]);
 

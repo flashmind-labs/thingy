@@ -102,6 +102,7 @@ function stillAllowed(
 ): MediaPromptPick | null {
   if (!pick) return null;
   const serviceKey = mediaServiceKeyForId(pick.id);
+  if (serviceKey === "grok") return providerAuth !== null && providerAuth.grok_connected !== true ? null : pick;
   if (serviceKey && !providerMediaAllowed(providerAuth, serviceKey, pick.kind)) return null;
   if (serviceKey === "kling") return serverKeys !== null && !klingAvailable(serverKeys) ? null : pick;
   const isMember = providerAuth?.can_change === false || serverKeys?.can_change === false;

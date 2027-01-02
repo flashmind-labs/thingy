@@ -276,8 +276,17 @@ impl Catalog {
 
     /// Connected media models and per-unit prices, cached for `CATALOG_FOR`.
     pub(crate) async fn media(&self, services: Services, fresh: bool) -> Option<MediaCatalog> {
+        let plan = services.plan_models();
         let read = async move { services.media_catalog().await };
-        self.media.get(lasts(fresh), read).await
+        let shared = self.media.get(lasts(fresh), read).await;
+
+        if plan.is_empty() {
+            return shared;
+        }
+
+        let mut catalog = shared.unwrap_or_default();
+        catalog.models = catalog.models.iter().cloned().chain(plan).collect();
+        Some(catalog)
     }
 }
 
@@ -717,8 +726,12 @@ impl App {
                 Some(choices)
             },
             async {
+                // A member sees no media of the server's keys here, only their own plan's.
                 if user.is_member() || !user.may_use(SharedUse::Media) {
-                    return MediaCatalog::default();
+                    return MediaCatalog {
+                        models: self.media_services(user).plan_models().into(),
+                        ..Default::default()
+                    };
                 }
 
                 self.catalog

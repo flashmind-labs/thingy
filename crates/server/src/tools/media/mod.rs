@@ -2,6 +2,7 @@
 //! flashmind's providers. A video or a 3D model shows the user a card first; the rest do not.
 
 mod crop;
+mod grok;
 mod input;
 mod job;
 mod locate;
@@ -12,6 +13,7 @@ mod speech;
 mod tools;
 
 pub(crate) use crop::{EditPoint, EditPolygon, ExpandPadding};
+pub(crate) use grok::GrokPictures;
 pub(crate) use input::SentPictures;
 pub(crate) use locate::{LOCATE, VisionContext};
 pub(crate) use meshy::{Meshy, makes_files, pays, register as register_meshy};

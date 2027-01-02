@@ -2,6 +2,7 @@
 
 use super::{
     crop::ModelInputSpec,
+    grok::{self, GrokPictures},
     providers::{GoogleMediaProvider, OpenAiMediaProvider, VeniceMediaProvider, normalize_usd},
 };
 use crate::{
@@ -10,7 +11,7 @@ use crate::{
     },
     voice::GEORGE,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use async_trait::async_trait;
 use flashmind::{
     llm::{
@@ -102,13 +103,15 @@ pub(crate) enum Service {
     ElevenLabs,
     Mistral,
     Xai,
+    /// Pictures on a person's own Grok plan, with their sign-in and no key.
+    Grok,
 }
 
 impl Service {
     /// The setting its key is kept under; OpenRouter's is the chat models' own.
     pub(crate) fn key(self) -> Option<ServerServiceKey> {
         Some(match self {
-            Self::OpenRouter => return None,
+            Self::OpenRouter | Self::Grok => return None,
             Self::OpenAi => ServerServiceKey::OpenAi,
             Self::Google => ServerServiceKey::Google,
             Self::Fal => ServerServiceKey::Fal,
@@ -151,6 +154,7 @@ impl Service {
             Self::ElevenLabs => "ElevenLabs",
             Self::Mistral => "Mistral",
             Self::Xai => "xAI",
+            Self::Grok => "Grok plan",
         }
     }
 
@@ -164,6 +168,10 @@ impl Service {
 
     fn makes(self, making: Making) -> bool {
         let only_speaks = matches!(self, Self::ElevenLabs | Self::Mistral);
+
+        if self == Self::Grok {
+            return matches!(making, Making::Picture | Making::Edit);
+        }
 
         match making {
             Making::Speech => {
@@ -221,7 +229,9 @@ impl Service {
                 | Making::VideoFromPictures,
             ) => Some("kling-4.0"),
             (Self::Zai, Making::Picture) => Some("glm-image"),
-            (Self::Xai, Making::Picture | Making::Edit) => Some("grok-imagine-image-2.0"),
+            (Self::Xai | Self::Grok, Making::Picture | Making::Edit) => {
+                Some("grok-imagine-image-2.0")
+            }
             (Self::Xai, Making::Video | Making::VideoFromPicture) => Some("grok-imagine-video"),
             (Self::Xai, Making::Speech) => Some("grok-tts"),
             (
@@ -232,7 +242,8 @@ impl Service {
                 | Self::Zai
                 | Self::ElevenLabs
                 | Self::Mistral
-                | Self::Xai,
+                | Self::Xai
+                | Self::Grok,
                 _,
             ) => None,
         }
@@ -308,6 +319,7 @@ impl Service {
             Self::ElevenLabs => Ok(Arc::new(ElevenLabsProvider::new(key.to_owned())?)),
             Self::Mistral => Ok(Arc::new(MistralProvider::new(key.to_owned()))),
             Self::Xai => Ok(Arc::new(XaiProvider::new(key.to_owned()))),
+            Self::Grok => bail!("the Grok plan takes no key"),
         }
     }
 }
@@ -348,6 +360,28 @@ impl Services {
             clients: clients.collect(),
             catalog: key(Service::OpenRouter).map(|key| Arc::new(openrouter(key.expose_secret()))),
             disabled: HashSet::new(),
+        }
+    }
+
+    /// Adds the caller's own Grok plan, after the services with a key.
+    pub(crate) fn with_grok(mut self, pictures: Option<GrokPictures>) -> Self {
+        if let Some(pictures) = pictures {
+            self.clients.push((Service::Grok, Arc::new(pictures)));
+        }
+
+        self
+    }
+
+    /// The picture models of the caller's own plan. They stay out of the catalog, which
+    /// everyone shares.
+    pub(crate) fn plan_models(&self) -> Vec<ListedMediaModel> {
+        match self
+            .clients
+            .iter()
+            .any(|(service, _)| *service == Service::Grok)
+        {
+            true => provider_media_models(Service::Grok, &grok::models()),
+            false => Vec::new(),
         }
     }
 
@@ -441,7 +475,7 @@ impl Services {
             .clients
             .iter()
             .filter(|(service, _)| {
-                !matches!(service, Service::OpenRouter)
+                !matches!(service, Service::OpenRouter | Service::Grok)
                     && (self.kind_allowed(*service, MediaModelKind::Image)
                         || self.kind_allowed(*service, MediaModelKind::Video))
             })

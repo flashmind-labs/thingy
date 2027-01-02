@@ -417,9 +417,11 @@ impl App {
         Services::new(|service: Service| match service.key() {
             _ if !shared => None,
             Some(key) => self.server_keys.key(key),
-            None => self.provider_auth.as_ref()?.openrouter_key(),
+            None if service == Service::OpenRouter => self.provider_auth.as_ref()?.openrouter_key(),
+            None => None,
         })
         .with_disabled(self.server_keys.disabled_media())
+        .with_grok(self.grok_pictures(user.id()))
     }
 
     /// Meshy with the key the server has now, for the 3D model tools.

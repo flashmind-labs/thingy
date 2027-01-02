@@ -1475,7 +1475,7 @@ export function resolveEditModelOption(
 }
 
 const CURATED_EDIT_MODELS: readonly {
-  serviceKey: "fal" | "venice" | "openrouter" | "google" | "open_ai" | "kling";
+  serviceKey: "fal" | "venice" | "openrouter" | "google" | "open_ai" | "kling" | "grok";
   id: string;
   label: string;
   service: string;
@@ -1492,6 +1492,7 @@ const CURATED_EDIT_MODELS: readonly {
   { serviceKey: "open_ai", id: "openai:gpt-image-2.6-flare", label: "GPT-Image 2.6", service: "OpenAI" },
   { serviceKey: "openrouter", id: "openrouter:openai/gpt-image-2.5-flare", label: "GPT-Image 2.5", service: "OpenRouter" },
   { serviceKey: "kling", id: "kling:kling-4.0", label: "Kling 4.0", service: "Kling" },
+  { serviceKey: "grok", id: "grok:grok-imagine-image-2.0", label: "Grok Imagine 2.0", service: "Grok plan" },
 ];
 
 function listedEntryToEditOption(
